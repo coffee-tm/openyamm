@@ -258,7 +258,7 @@ jobs:
           constexpr const char *WantedPackages[] = {"engine", "mm8"};
 
           // Bumped whenever this file changes so a log can be matched to an NRO build.
-          constexpr const char *BootstrapTag = "bootstrap-2026-11-28-c";
+          constexpr const char *BootstrapTag = "bootstrap-2026-11-29-a";
           // The download worker gets its own stack: std::thread inherits newlib's default,
           // which is far too small for curl + TLS + the JSON parse (a silent overflow).
           constexpr size_t WorkerStackSize = 512 * 1024;
@@ -965,8 +965,11 @@ jobs:
               }
               else
               {
-                  // The pad is only used for the B button; a failure here must not stop the download.
-                  SDL_InitSubSystem(SDL_INIT_GAMEPAD);
+                  // The pad is only used to cancel; a failure here must not stop the download.
+                  if (!SDL_InitSubSystem(SDL_INIT_GAMEPAD))
+                  {
+                      blog("SDL_INIT_GAMEPAD failed: %s", SDL_GetError());
+                  }
 
                   // SDL's Switch video driver refuses to create a window until its EGL is
                   // loaded (SWITCH_CreateWindow checks _this->egl_data) and SDL only loads it
@@ -1011,6 +1014,12 @@ jobs:
               // Without a window the content still has to arrive, so keep downloading headless.
               uint64_t finishedAt = 0;
               uint64_t loopCount = 0;
+              bool loggedFirstButton = false;
+
+              // Do not rely on SDL's event stream alone: poll libnx directly as well, so a
+              // cancel works even if the gamepad subsystem delivered nothing at all.
+              PadState pad;
+              padInitializeDefault(&pad);
 
               while (true)
               {
@@ -1020,14 +1029,52 @@ jobs:
 
                       while (SDL_PollEvent(&event))
                       {
-                          if (event.type == SDL_EVENT_QUIT
-                              || (event.type == SDL_EVENT_GAMEPAD_BUTTON_DOWN
-                                  && event.gbutton.button == SDL_GAMEPAD_BUTTON_EAST)
-                              || (event.type == SDL_EVENT_KEY_DOWN && event.key.key == SDLK_ESCAPE))
+                          // SDL's Switch driver swaps the face buttons (the physical B at the
+                          // bottom is logical SOUTH, not EAST), so a test for EAST alone made
+                          // "press B to cancel" dead on arrival. Any button now cancels: there
+                          // is nothing else this screen can do.
+                          if (event.type == SDL_EVENT_GAMEPAD_BUTTON_DOWN
+                              || event.type == SDL_EVENT_JOYSTICK_BUTTON_DOWN
+                              || event.type == SDL_EVENT_FINGER_DOWN)
+                          {
+                              if (!loggedFirstButton)
+                              {
+                                  loggedFirstButton = true;
+
+                                  if (event.type == SDL_EVENT_GAMEPAD_BUTTON_DOWN)
+                                  {
+                                      blog("first pad event: gamepad button %d", event.gbutton.button);
+                                  }
+                                  else
+                                  {
+                                      blog("first pad event: type 0x%08x", event.type);
+                                  }
+                              }
+
+                              blog("cancel requested by the player");
+                              state.cancel.store(true);
+                          }
+                          else if (event.type == SDL_EVENT_QUIT
+                                   || (event.type == SDL_EVENT_KEY_DOWN && event.key.key == SDLK_ESCAPE))
                           {
                               blog("cancel requested by the player");
                               state.cancel.store(true);
                           }
+                      }
+                  }
+
+                  // libnx fallback, and also covers the headless case (no window, no events).
+                  // The first second is ignored so a button held during launch cannot cancel.
+                  if (loopCount > 20)
+                  {
+                      padUpdate(&pad);
+
+                      const u64 pressed = padGetButtonsDown(&pad);
+
+                      if (pressed != 0)
+                      {
+                          blog("cancel requested by the player (pad 0x%llx)", (unsigned long long)pressed);
+                          state.cancel.store(true);
                       }
                   }
 
