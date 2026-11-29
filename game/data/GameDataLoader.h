@@ -34,6 +34,7 @@
 #include "game/tables/MonsterTable.h"
 #include "game/tables/MergedBaseTables.h"
 #include "game/tables/WebOfWorldsTable.h"
+#include "game/tables/MapEntranceTable.h"
 #include "game/tables/NpcDialogTable.h"
 #include "game/tables/ObjectTable.h"
 #include "game/tables/PortraitFrameTable.h"
@@ -213,6 +214,7 @@ public:
     const MergedTownPortalSwitchTable &getMergedTownPortalSwitchTable() const;
     const MergedDimensionDoorTable &getMergedDimensionDoorTable() const;
     const WebOfWorldsTable &getWebOfWorldsTable() const;
+    const MapEntranceTable &getMapEntranceTable() const;
     const MergedTransportIndexTable &getMergedTransportIndexTable() const;
     const MergedTransportLocationTable &getMergedTransportLocationTable() const;
 
@@ -314,6 +316,9 @@ private:
         const std::string &tableName,
         size_t keyColumn,
         std::vector<std::vector<std::string>> &rows);
+    // The shop and guild rows the mounted worlds add to house_rules (tableContributions `house_rules`, mode append):
+    // each under an engine section, keyed by an id in the world's range of the contribution's idDomain.
+    bool appendWorldHouseRuleRows(const Engine::AssetFileSystem &assetFileSystem);
     bool loadPotionEffects(const Engine::AssetFileSystem &assetFileSystem);
     // The solo run's talents (data_tables/talents.yml), bound for the rules and screens (soloTalentTable()).
     bool loadSoloTalents(const Engine::AssetFileSystem &assetFileSystem);
@@ -321,6 +326,9 @@ private:
     // Every skill teacher from the loaded tables, with trainer_places.txt (and the mounted worlds' own rows), the
     // Ledger of Teachers' teacher_ledger.yml and, when MM9 is mounted, Chedian's actor teachers.
     bool loadTrainerDirectory(const Engine::AssetFileSystem &assetFileSystem);
+    // The mounted worlds' map entrances (tableContributions `map_entrances`, mode append), checked against map stats;
+    // no contribution, no entrance markers.
+    bool loadMapEntranceTable(const Engine::AssetFileSystem &assetFileSystem);
     // Applies the active ruleset's override or replacement of this engine table, if it has one, then the named mods'
     // rows of it.
     bool applyActiveRulesetTable(
@@ -430,6 +438,7 @@ private:
     MergedTownPortalSwitchTable m_mergedTownPortalSwitchTable;
     MergedDimensionDoorTable m_mergedDimensionDoorTable;
     WebOfWorldsTable m_webOfWorldsTable;
+    MapEntranceTable m_mapEntranceTable;
     MergedTransportIndexTable m_mergedTransportIndexTable;
     MergedTransportLocationTable m_mergedTransportLocationTable;
     MapAssetLoadSharedCache m_mapAssetLoadSharedCache;

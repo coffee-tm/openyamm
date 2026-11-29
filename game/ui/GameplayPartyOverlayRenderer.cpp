@@ -35,6 +35,7 @@
 #include "game/tables/SpellTable.h"
 #include "game/ui/GameplayHudCommon.h"
 #include "game/ui/GameplayJournalMapUi.h"
+#include "game/ui/GameplayMapEntrances.h"
 #include "game/ui/GameplayJournalAuras.h"
 #include "game/ui/GameplayJournalProgress.h"
 #include "game/ui/GameplayJournalTrainers.h"
@@ -91,6 +92,8 @@ constexpr float ActorInspectMonsterHpFillHeight = 6.0f;
 constexpr float ActorInspectMonsterHpCapWidth = 5.0f;
 constexpr float ActorInspectMonsterHpTopOffsetY = 32.0f;
 constexpr float ActorInspectMonsterHpFillOffsetY = 34.0f;
+// An energy shield's meter takes the health bar's place and pushes it down.
+constexpr float ActorInspectMonsterShieldBarHeight = 6.0f;
 constexpr float Pi = 3.14159265358979323846f;
 
 struct PointerRenderInput
@@ -533,49 +536,13 @@ void submitJournalTextureClipped(
         v1);
 }
 
-bool runtimeMapNoteMatchesMap(
-    const JournalMapNote &note,
-    const std::string &normalizedCurrentMapFileName)
-{
-    return !note.mapFileName.empty()
-        && gameplayJournalNormalizeMapFileName(note.mapFileName) == normalizedCurrentMapFileName;
-}
-
-const JournalMapNote *findVisibleRuntimeMapNote(
-    const Party *pParty,
-    const std::string &normalizedCurrentMapFileName,
-    uint32_t noteId)
-{
-    if (pParty == nullptr || noteId == 0)
-    {
-        return nullptr;
-    }
-
-    for (const JournalMapNote &note : pParty->campaign().journalMapNotes())
-    {
-        if (note.id == noteId && runtimeMapNoteMatchesMap(note, normalizedCurrentMapFileName))
-        {
-            return &note;
-        }
-    }
-
-    return nullptr;
-}
-
-const JournalMapNote *activeJournalMapNote(
-    const Party *pParty,
-    const std::string &normalizedCurrentMapFileName,
+// The pin the note line under the map describes: the hovered one, else the selected one.
+const GameplayJournalMapPin *activeJournalMapPin(
+    const std::vector<GameplayJournalMapPin> &pins,
     const GameplayUiController::JournalScreenState &journalScreen)
 {
-    const JournalMapNote *pHoveredNote =
-        findVisibleRuntimeMapNote(pParty, normalizedCurrentMapFileName, journalScreen.hoveredMapNoteId);
-
-    if (pHoveredNote != nullptr)
-    {
-        return pHoveredNote;
-    }
-
-    return findVisibleRuntimeMapNote(pParty, normalizedCurrentMapFileName, journalScreen.selectedMapNoteId);
+    const GameplayJournalMapPin *pHoveredPin = findGameplayJournalMapPin(pins, journalScreen.hoveredMapNoteId);
+    return pHoveredPin != nullptr ? pHoveredPin : findGameplayJournalMapPin(pins, journalScreen.selectedMapNoteId);
 }
 
 // A search field (the journal's notes, the inventory's items): a dark well, its border lit while typing goes to it, the
@@ -642,44 +609,23 @@ void renderRuntimeMapNotes(
     GameplayScreenRuntime &context,
     const GameplayScreenRuntime::ResolvedHudLayoutElement &mapResolved,
     const GameplayUiController::JournalScreenState &journalScreen,
-    const Party *pParty,
-    const std::string &normalizedCurrentMapFileName,
+    const std::vector<GameplayJournalMapPin> &pins,
     const GameplayMinimapState *pMinimapState = nullptr)
 {
-    if (pParty == nullptr)
-    {
-        return;
-    }
-
     const uint32_t highlightedNoteId =
         journalScreen.hoveredMapNoteId != 0 ? journalScreen.hoveredMapNoteId : journalScreen.selectedMapNoteId;
-    std::vector<const JournalMapNote *> notes;
-
-    for (const JournalMapNote &note : pParty->campaign().journalMapNotes())
-    {
-        if (runtimeMapNoteMatchesMap(note, normalizedCurrentMapFileName))
-        {
-            notes.push_back(&note);
-        }
-    }
-
-    std::sort(
-        notes.begin(),
-        notes.end(),
-        [](const JournalMapNote *pLeft, const JournalMapNote *pRight)
-        {
-            return pLeft->id < pRight->id;
-        });
 
     const auto renderNote =
         [&context, &mapResolved, &journalScreen, pMinimapState](
-            const JournalMapNote &note,
+            const GameplayJournalMapPin &pin,
             bool highlighted)
         {
-            // The player's own notes are gold.
+            // The player's own notes are gold; a known map entrance is a door, lit while hovered or selected.
+            const char *pTextureName = pin.entrance
+                ? (highlighted ? MapEntranceMarkerHoverTextureName : MapEntranceMarkerTextureName)
+                : highlighted ? "map-pin2" : pin.personal ? "map-pin-personal" : "map-pin";
             const std::optional<GameplayScreenRuntime::HudTextureHandle> pinTexture =
-                context.gameplayUiRuntime().ensureHudTextureLoaded(
-                    highlighted ? "map-pin2" : note.personal ? "map-pin-personal" : "map-pin");
+                context.gameplayUiRuntime().ensureHudTextureLoaded(pTextureName);
 
             if (!pinTexture)
             {
@@ -687,8 +633,8 @@ void renderRuntimeMapNotes(
             }
 
             const GameplayJournalMapPoint screenPoint = gameplayJournalWorldToScreen(
-                static_cast<float>(note.x),
-                static_cast<float>(note.y),
+                static_cast<float>(pin.x),
+                static_cast<float>(pin.y),
                 mapResolved.x,
                 mapResolved.y,
                 mapResolved.width,
@@ -708,27 +654,28 @@ void renderRuntimeMapNotes(
                 mapResolved);
         };
 
-    for (const JournalMapNote *pNote : notes)
+    // Doors under the notes, the highlighted pin on top.
+    for (const bool entrances : {true, false})
     {
-        if (pNote->id != highlightedNoteId)
+        for (const GameplayJournalMapPin &pin : pins)
         {
-            renderNote(*pNote, false);
+            if (pin.entrance == entrances && pin.id != highlightedNoteId)
+            {
+                renderNote(pin, false);
+            }
         }
     }
 
-    for (const JournalMapNote *pNote : notes)
+    if (const GameplayJournalMapPin *pHighlighted = findGameplayJournalMapPin(pins, highlightedNoteId))
     {
-        if (pNote->id == highlightedNoteId)
-        {
-            renderNote(*pNote, true);
-        }
+        renderNote(*pHighlighted, true);
     }
 }
 
 std::string journalMapCoordinatesText(
     const GameplayScreenRuntime &context,
     const GameplayUiController::JournalScreenState &journalScreen,
-    const JournalMapNote *pActiveNote)
+    const GameplayJournalMapPin *pActiveNote)
 {
     if (pActiveNote != nullptr)
     {
@@ -752,7 +699,7 @@ void renderJournalMapTextFields(
     const GameplayUiController::JournalScreenState &journalScreen,
     int width,
     int height,
-    const JournalMapNote *pActiveNote)
+    const GameplayJournalMapPin *pActiveNote)
 {
     const GameplayScreenRuntime::HudLayoutElement *pNoteLayout =
         context.findHudLayoutElement("JournalMapNoteText");
@@ -786,7 +733,9 @@ void renderJournalMapTextFields(
         }
         else if (pActiveNote != nullptr)
         {
-            context.renderLayoutLabel(*pNoteLayout, *noteResolved, pActiveNote->text);
+            // A door says which dungeon it leads into, by the dungeon's name.
+            context.renderLayoutLabel(*pNoteLayout, *noteResolved,
+                pActiveNote->entrance ? Engine::localize(pActiveNote->text) : pActiveNote->text);
         }
         else
         {
@@ -807,8 +756,7 @@ void renderJournalVectorMap(
     GameplayScreenRuntime &context,
     const GameplayScreenRuntime::ResolvedHudLayoutElement &mapResolved,
     GameplayUiController::JournalScreenState &journalScreen,
-    int width,
-    int height)
+    const std::vector<GameplayJournalMapPin> &pins)
 {
     GameplayMinimapState minimapState = {};
 
@@ -902,15 +850,7 @@ void renderJournalVectorMap(
         return;
     }
 
-    const std::string normalizedCurrentMapFileName =
-        gameplayJournalNormalizeMapFileName(context.currentMapFileName());
-    renderRuntimeMapNotes(
-        context,
-        mapResolved,
-        journalScreen,
-        context.partyReadOnly(),
-        normalizedCurrentMapFileName,
-        &minimapState);
+    renderRuntimeMapNotes(context, mapResolved, journalScreen, pins, &minimapState);
 
     const GameplayJournalMapPoint markerPoint = gameplayJournalWorldToScreen(
         context.partyX(),
@@ -4710,8 +4650,12 @@ void GameplayPartyOverlayRenderer::renderJournalOverlay(GameplayScreenRuntime &c
             pWorldRuntime != nullptr ? pWorldRuntime->eventRuntimeState() : nullptr;
         const std::string normalizedCurrentMapFileName =
             gameplayJournalNormalizeMapFileName(context.currentMapFileName());
-        const JournalMapNote *pActiveMapNote =
-            activeJournalMapNote(context.partyReadOnly(), normalizedCurrentMapFileName, journalScreen);
+        const Party *pMapParty = context.partyReadOnly();
+        const std::vector<GameplayJournalMapPin> mapPins = gameplayJournalMapPins(
+            pMapParty != nullptr ? &pMapParty->campaign() : nullptr,
+            normalizedCurrentMapFileName,
+            context.knownMapEntrances());
+        const GameplayJournalMapPin *pActiveMapNote = activeJournalMapPin(mapPins, journalScreen);
 
         if (pMapTitleLayout != nullptr && mapTitleResolved && pWorldRuntime != nullptr)
         {
@@ -4893,8 +4837,7 @@ void GameplayPartyOverlayRenderer::renderJournalOverlay(GameplayScreenRuntime &c
                         context,
                         *mapResolved,
                         journalScreen,
-                        context.partyReadOnly(),
-                        normalizedCurrentMapFileName,
+                        mapPins,
                         hasMinimapState ? &minimapState : nullptr);
 
                     const GameplayJournalMapPoint markerPoint = gameplayJournalWorldToScreen(
@@ -4931,7 +4874,7 @@ void GameplayPartyOverlayRenderer::renderJournalOverlay(GameplayScreenRuntime &c
             }
             else
             {
-                renderJournalVectorMap(context, *mapResolved, journalScreen, width, height);
+                renderJournalVectorMap(context, *mapResolved, journalScreen, mapPins);
             }
         }
 
@@ -5352,18 +5295,18 @@ void GameplayPartyOverlayRenderer::renderUtilitySpellOverlay(GameplayScreenRunti
             context.renderLayoutLabel(*pDoorNameLayout, nameResolved, Engine::localize(destination.label));
         }
 
-        // Every continent this installation has towns on; Dimension Door's single map has no buttons. With the Web of
-        // Worlds (always the last page) the row is the compact one and the Web has its own tab.
+        // Every continent this installation has towns on; Dimension Door's single map has no buttons. The Web of
+        // Worlds (always the last page) has its own button on the page's corner, once a planet is unlocked.
         const std::vector<GameplayTownPortalContinent> &continents = context.townPortalContinents();
         const bool webTab = GameplayWebOfWorlds::hasPage(context);
         const size_t continentButtons = continents.size() - (webTab ? 1 : 0);
 
-        for (size_t index = 0; continents.size() > 1 && index < continentButtons; ++index)
+        for (size_t index = 0; (continentButtons > 1 || webTab) && index < continentButtons; ++index)
         {
             const std::string label = Engine::localize(continents[index].label);
             GameplayUiSkin::renderButton(
                 context,
-                townPortalContinentButtonId(index, webTab),
+                townPortalContinentButtonId(index),
                 width,
                 height,
                 index == context.townPortalContinentIndex(),
@@ -8499,10 +8442,13 @@ void GameplayPartyOverlayRenderer::renderReadableScrollOverlay(GameplayScreenRun
     }
 }
 
-void GameplayPartyOverlayRenderer::renderBuffInspectOverlay(GameplayScreenRuntime &context, int width, int height)
+namespace
 {
-    const GameplayUiController::BuffInspectOverlayState &overlay = context.buffInspectOverlayReadOnly();
-
+// The buff inspect popup's frame, title and wrapped body; with a meter (a world object's hit points), a health bar
+// under the body.
+void renderTitledInspectPopup(GameplayScreenRuntime &context, int width, int height,
+    const GameplayUiController::BuffInspectOverlayState &overlay, std::optional<float> meterFraction)
+{
     if (!overlay.active
         || !context.hasHudRenderResources()
         || width <= 0
@@ -8551,10 +8497,13 @@ void GameplayPartyOverlayRenderer::renderBuffInspectOverlay(GameplayScreenRuntim
             : std::vector<std::string>{overlay.body};
     const float bodyHeight = bodyLines.empty() ? bodyLineHeight : bodyLineHeight * static_cast<float>(bodyLines.size());
     static constexpr float BuffInspectBottomPadding = 14.0f;
+    static constexpr float MeterGap = 6.0f;
+    static constexpr float MeterHeight = 10.0f;
+    const float meterSpace = meterFraction ? (MeterGap + MeterHeight) * popupScale : 0.0f;
     const float rootWidth = provisionalRoot.width;
     const float rootHeight = std::max(
         provisionalRoot.height,
-        bodyRectForSizing.y + bodyHeight + BuffInspectBottomPadding * popupScale);
+        bodyRectForSizing.y + bodyHeight + meterSpace + BuffInspectBottomPadding * popupScale);
     const float popupGap = 10.0f * popupScale;
     float rootX = overlay.sourceX + overlay.sourceWidth + popupGap;
 
@@ -8699,6 +8648,46 @@ void GameplayPartyOverlayRenderer::renderBuffInspectOverlay(GameplayScreenRuntim
         context.renderHudFontLayer(*pBodyFont, coloredMainLayer, line, textX, textY, popupScale);
         textY += bodyLineHeight;
     }
+
+    if (!meterFraction)
+    {
+        return;
+    }
+
+    // The bar: a bronze rim, a dark trough and the health gradient for what is left.
+    const auto submitSolidQuad = [&context](float x, float y, float quadWidth, float quadHeight, uint32_t abgr)
+    {
+        const std::optional<GameplayScreenRuntime::HudTextureHandle> solidTexture =
+            context.gameplayUiRuntime().ensureSolidHudTextureLoaded("__inspect_meter_" + std::to_string(abgr), abgr);
+
+        if (solidTexture && quadWidth > 0.0f && quadHeight > 0.0f)
+        {
+            context.submitHudTexturedQuad(*solidTexture, x, y, quadWidth, quadHeight);
+        }
+    };
+    const float inset = std::max(1.0f, std::round(popupScale));
+    const float meterX = textX;
+    const float meterY = std::round(textY + MeterGap * popupScale);
+    const float meterWidth = std::round(bodyWidthScaled);
+    const float meterHeight = std::round(MeterHeight * popupScale);
+    const float fraction = std::clamp(*meterFraction, 0.0f, 1.0f);
+    submitSolidQuad(meterX - inset, meterY - inset, meterWidth + 2 * inset, meterHeight + 2 * inset,
+        makeAbgrColor(107, 90, 62, 255));
+    submitSolidQuad(meterX, meterY, meterWidth, meterHeight, makeAbgrColor(20, 14, 12, 240));
+    const std::optional<GameplayScreenRuntime::HudTextureHandle> fill = GameplayUiSkin::healthMeterTexture(context,
+        fraction);
+
+    if (fill && fraction > 0.0f)
+    {
+        context.submitHudTexturedQuad(*fill, meterX, meterY, std::max(1.0f, std::round(meterWidth * fraction)),
+            meterHeight);
+    }
+}
+}
+
+void GameplayPartyOverlayRenderer::renderBuffInspectOverlay(GameplayScreenRuntime &context, int width, int height)
+{
+    renderTitledInspectPopup(context, width, height, context.buffInspectOverlayReadOnly(), std::nullopt);
 }
 
 void GameplayPartyOverlayRenderer::renderCharacterDetailOverlay(GameplayScreenRuntime &context, int width, int height)
@@ -11788,6 +11777,27 @@ void GameplayPartyOverlayRenderer::renderActorInspectOverlay(GameplayScreenRunti
     const uint32_t animationTicks = context.gameplayUiRuntime().actorInspectAnimationTicks(
         actorInspect.active && pWorldRuntime != nullptr, currentAnimationTicks());
 
+    if (actorInspect.active && actorInspect.worldObject)
+    {
+        // A map object (a Ward Heart): its name, its text and its hit points as a bar.
+        GameplayUiController::BuffInspectOverlayState popup;
+        popup.active = true;
+        popup.title = actorInspect.objectTitle;
+        popup.body = actorInspect.objectDescription.empty()
+            ? Engine::tr("Hit points: {hp} / {max}", {{"hp", std::to_string(actorInspect.objectHp)},
+                {"max", std::to_string(actorInspect.objectMaxHp)}})
+            : Engine::tr("{text}\nHit points: {hp} / {max}", {{"text", actorInspect.objectDescription},
+                {"hp", std::to_string(actorInspect.objectHp)}, {"max", std::to_string(actorInspect.objectMaxHp)}});
+        popup.sourceX = actorInspect.sourceX;
+        popup.sourceY = actorInspect.sourceY;
+        popup.sourceWidth = actorInspect.sourceWidth;
+        popup.sourceHeight = actorInspect.sourceHeight;
+        renderTitledInspectPopup(context, width, height, popup, actorInspect.objectMaxHp > 0
+                ? std::optional<float>(float(actorInspect.objectHp) / float(actorInspect.objectMaxHp))
+                : std::nullopt);
+        return;
+    }
+
     if (!actorInspect.active
         || pWorldRuntime == nullptr
         || pMonsterTable == nullptr
@@ -12074,12 +12084,60 @@ void GameplayPartyOverlayRenderer::renderActorInspectOverlay(GameplayScreenRunti
         }
     }
 
+    // What holds its ward up (a Ward Heart, the Throne Conduits) shows whatever the party knows of the monster: a
+    // Ward boss must read as one.
+    if (!actorState.isDead)
+    {
+        std::vector<std::pair<std::string, int>> wardSources;
+
+        for (const std::string &name : pWorldRuntime->actorWardSourceNames(actorInspect.runtimeActorIndex))
+        {
+            const std::string shown = localizedActorName(name);
+            const auto known = std::find_if(wardSources.begin(), wardSources.end(),
+                [&shown](const std::pair<std::string, int> &source) { return source.first == shown; });
+
+            if (known != wardSources.end())
+            {
+                ++known->second;
+            }
+            else
+            {
+                wardSources.emplace_back(shown, 1);
+            }
+        }
+
+        std::vector<std::string> sourceTexts;
+
+        for (const auto &[name, count] : wardSources)
+        {
+            sourceTexts.push_back(count > 1
+                ? Engine::tr("{source} ({count})", {{"source", name}, {"count", std::to_string(count)}}) : name);
+        }
+
+        if (!sourceTexts.empty())
+        {
+            const std::string wardedBy = Engine::tr("Warded by {sources}", {{"sources", joinNonEmptyTexts(sourceTexts)}});
+
+            if (effectRows.size() == 1 && (effectRows[0] == unknownValueText || effectRows[0] == Engine::tr("None")))
+            {
+                effectRows[0] = wardedBy;
+            }
+            else
+            {
+                effectRows.push_back(wardedBy);
+            }
+        }
+    }
+
     const size_t extraAttackLines = visualLineCountForLayout("ActorInspectAttackValue", attackRows) - 1;
     const size_t extraDamageLines = visualLineCountForLayout("ActorInspectDamageValue", damageRows) - 1;
     const size_t extraSpellLines = visualLineCountForLayout("ActorInspectSpellValue", spellRows) - 1;
     // The effects box holds four lines before the panel grows.
     const size_t effectLines = visualLineCountForLayout("ActorInspectEffectsBody", effectRows);
-    const size_t extraRightLines = extraAttackLines + extraDamageLines + extraSpellLines + (showsLevel ? 1 : 0);
+    // An energy shield takes a row under the hit points and a meter above the health bar.
+    const GameplayActorShieldView &shield = runtimeActorState.shield;
+    const size_t extraRightLines = extraAttackLines + extraDamageLines + extraSpellLines + (showsLevel ? 1 : 0)
+        + (shield.present ? 1 : 0);
     const size_t extraLeftLines = effectLines > 4 ? effectLines - 4 : 0;
     const float rootHeight =
         (pRootLayout->height + static_cast<float>(std::max(extraRightLines, extraLeftLines)) * compactStatLineAdvance)
@@ -12267,8 +12325,9 @@ void GameplayPartyOverlayRenderer::renderActorInspectOverlay(GameplayScreenRunti
         const float fillHeight = std::round(ActorInspectMonsterHpFillHeight * popupScale);
         const float capWidth = std::round(ActorInspectMonsterHpCapWidth * popupScale);
         const float barX = std::round(rootRect.x + (rootRect.width - barWidth) * 0.5f);
-        const float barY = std::round(rootRect.y + ActorInspectMonsterHpTopOffsetY * popupScale);
-        const float fillY = std::round(rootRect.y + ActorInspectMonsterHpFillOffsetY * popupScale);
+        const float shieldDrop = shield.present ? ActorInspectMonsterShieldBarHeight + 1.0f : 0.0f;
+        const float barY = std::round(rootRect.y + (ActorInspectMonsterHpTopOffsetY + shieldDrop) * popupScale);
+        const float fillY = std::round(rootRect.y + (ActorInspectMonsterHpFillOffsetY + shieldDrop) * popupScale);
         const float barU1 = barLength / ActorInspectMonsterHpBarMaxWidth;
         const float fillU1 = filledLength / ActorInspectMonsterHpBarMaxWidth;
         const std::optional<GameplayScreenRuntime::HudTextureHandle> backgroundBarTexture =
@@ -12316,6 +12375,25 @@ void GameplayPartyOverlayRenderer::renderActorInspectOverlay(GameplayScreenRunti
         if (rightCapTexture)
         {
             context.submitHudTexturedQuad(*rightCapTexture, barX + barWidth, barY, capWidth, barHeight);
+        }
+
+        // The energy shield's meter above the health bar, as long and in the portrait rim's cyan: its points as a
+        // share of the pool.
+        if (shield.present)
+        {
+            const float meterY = std::round(rootRect.y + ActorInspectMonsterHpTopOffsetY * popupScale);
+            const float meterHeight = std::round(ActorInspectMonsterShieldBarHeight * popupScale);
+            const float inset = std::max(1.0f, std::round(popupScale));
+            submitSolidQuad(barX - inset, meterY, barWidth + 2 * inset, meterHeight, makeAbgrColor(107, 90, 62, 255));
+            submitSolidQuad(barX, meterY + inset, barWidth, meterHeight - 2 * inset, makeAbgrColor(16, 26, 34, 240));
+            const std::optional<GameplayScreenRuntime::HudTextureHandle> charge =
+                GameplayUiSkin::shieldMeterTexture(context);
+
+            if (charge && shield.fraction > 0.0f)
+            {
+                context.submitHudTexturedQuad(*charge, barX, meterY + inset,
+                    std::max(1.0f, std::round(barWidth * shield.fraction)), meterHeight - 2 * inset);
+            }
         }
     }
 
@@ -12449,7 +12527,9 @@ void GameplayPartyOverlayRenderer::renderActorInspectOverlay(GameplayScreenRunti
             return std::max(dynamicStatLineAdvance, lineOffset);
         };
 
-    const float levelOffset = showsLevel ? dynamicStatLineAdvance : 0.0f;
+    // The shield's row takes the line under the hit points; the rows below move down by it.
+    const float shieldOffset = shield.present ? dynamicStatLineAdvance : 0.0f;
+    const float levelOffset = shieldOffset + (showsLevel ? dynamicStatLineAdvance : 0.0f);
 
     for (const char *pLabelId : {
              "ActorInspectHitPointsLabel",
@@ -12482,10 +12562,18 @@ void GameplayPartyOverlayRenderer::renderActorInspectOverlay(GameplayScreenRunti
 
     renderTextForLayout("ActorInspectHitPointsValue", hitPointsText);
 
+    if (shield.present)
+    {
+        renderTextForLayout("ActorInspectArmorClassLabel", Engine::tr("Shield"));
+        renderTextForLayout("ActorInspectArmorClassValue", reveal.hitPointsAndArmorClass
+                ? std::to_string(int(std::ceil(shield.points))) + " / " + std::to_string(int(std::lround(shield.pool)))
+                : unknownValueText);
+    }
+
     if (showsLevel)
     {
-        renderTextForLayout("ActorInspectArmorClassLabel", Engine::tr("Level"));
-        renderTextForLayout("ActorInspectArmorClassValue", std::to_string(rulesNumbers->level));
+        renderTextForLayout("ActorInspectArmorClassLabel", Engine::tr("Level"), shieldOffset);
+        renderTextForLayout("ActorInspectArmorClassValue", std::to_string(rulesNumbers->level), shieldOffset);
     }
 
     if (const GameplayScreenRuntime::HudLayoutElement *pArmorClassLabel =

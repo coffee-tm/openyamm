@@ -7447,9 +7447,19 @@ GameplayActorShieldHit OutdoorWorldRuntime::applyActorShieldHit(
     const ShieldHitModifiers &shieldModifiers)
 {
     // An actor script's self:setInvulnerable: nothing reaches it, shield included (an MM9 script's physical
-    // immunity: no physical hit).
+    // immunity: no physical hit). A raised shield (a Ward boss's) still ripples where the hit meets it.
     if (m_actorBehaviors.invulnerable(actorIndex, shieldTier))
     {
+
+        if (m_actorShields.active() && actorIndex < m_mapActors.size())
+        {
+            const MapActorState &actor = m_mapActors[actorIndex];
+            const std::array<float, 3> impact = actorShieldImpactPoint({actor.preciseX, actor.preciseY,
+                actor.preciseZ}, float(actor.radius), float(actor.height), {sourceX, sourceY, sourceZ});
+            // Only a picture: the hit stays refused (no damage, no effects of the blow).
+            m_actorShields.rippleRaised(actorIndex, &impact);
+        }
+
         return GameplayActorShieldHit{.bodyDamage = 0};
     }
 
@@ -8319,6 +8329,117 @@ std::optional<GameplayChargeCounts> OutdoorWorldRuntime::chargeCounts() const
     return GameplayChargeCounts{m_actorModifiers.chargeCount(), m_actorModifiers.chargeHitCount(),
         m_actorModifiers.chargeMissCount(), m_actorModifiers.frenzyCount(), m_actorModifiers.detonationCount(),
         m_actorModifiers.detonationBlastCount(), m_actorModifiers.detonationCancelCount()};
+}
+
+bool OutdoorWorldRuntime::outdoorBodySpotFree(float x, float y, float z, float radius, float height) const
+{
+    if (m_pOutdoorMapData == nullptr)
+    {
+        return true;
+    }
+
+    constexpr float StepClearance = 4.0f;
+    const float footZ = std::max(z, sampleOutdoorActorPlacementFloorHeight(*m_pOutdoorMapData, x, y, z));
+    const float middle = footZ + height * 0.5f;
+    std::vector<size_t> faceIndices;
+    collectOutdoorFaceCandidates(x - radius, y - radius, x + radius, y + radius, faceIndices);
+    // A decoration's collision model (`collision:<id>`, a closed solid): the faces over the body's middle crossed
+    // by a line straight up, per model; an odd count holds the body inside it.
+    std::unordered_map<size_t, int> crossings;
+
+    for (const size_t faceIndex : faceIndices)
+    {
+        if (faceIndex >= m_outdoorFaces.size())
+        {
+            continue;
+        }
+
+        const OutdoorFaceGeometryData &face = m_outdoorFaces[faceIndex];
+
+        if (!outdoorFaceBlocksMovement(face))
+        {
+            continue;
+        }
+
+        // A wall, or a slope too steep to stand on whatever its type (a glass spire's facets), tested at the body's
+        // foot, middle and head.
+        if (!face.isWalkable || std::abs(face.normal.z) < 0.7f)
+        {
+            const float lowest = footZ + StepClearance;
+            const float highest = std::max(lowest, footZ + height - 2.0f * radius);
+
+            for (const float bottom : {lowest, (lowest + highest) * 0.5f, highest})
+            {
+                if (isOutdoorCylinderBlockedByFace(face, x, y, bottom, radius, 2.0f * radius))
+                {
+                    return false;
+                }
+            }
+        }
+
+        if (face.hasPlane && std::abs(face.normal.z) > 0.001f && face.maxZ > middle
+            && face.modelName.rfind("collision:", 0) == 0 && isPointInsideOutdoorPolygon(x, y, face.vertices)
+            && calculateOutdoorFaceHeight(face, x, y) > middle)
+        {
+            ++crossings[face.bModelIndex];
+        }
+    }
+
+    for (const std::pair<const size_t, int> &model : crossings)
+    {
+        if (model.second % 2 == 1)
+        {
+            return false;
+        }
+    }
+
+    for (const OutdoorDecorationCollision &decoration : m_blinkDecorationColliders)
+    {
+        if (decoration.radius <= 0 || (decoration.entityIndex < m_hiddenDecorationEntities.size()
+            && m_hiddenDecorationEntities[decoration.entityIndex]))
+        {
+            continue;
+        }
+
+        const float reach = radius + float(decoration.radius);
+        const float deltaX = float(decoration.worldX) - x;
+        const float deltaY = float(decoration.worldY) - y;
+
+        if (deltaX * deltaX + deltaY * deltaY < reach * reach && float(decoration.worldZ) < footZ + height
+            && float(decoration.worldZ) + float(decoration.height) > footZ)
+        {
+            return false;
+        }
+    }
+
+    return true;
+}
+
+bx::Vec3 OutdoorWorldRuntime::freeEncounterSpawnPosition(float x, float y, float z, uint16_t spawnRadius,
+    const MonsterTable::MonsterStatsEntry &stats, const MonsterEntry *pMonsterEntry, uint32_t ordinal,
+    uint32_t count) const
+{
+    // Lane SP (2026-11-27): Kreegfall's spawn rings put Brood and Troopers inside skulls and ribs, where they stayed.
+    constexpr uint32_t LaterPlaces = 16;
+    const uint16_t ringRadius = pMonsterEntry != nullptr ? std::max<uint16_t>(pMonsterEntry->radius, 32) : 32;
+    const float bodyRadius = stats.canFly && pMonsterEntry != nullptr && pMonsterEntry->radius > 0
+        ? float(pMonsterEntry->radius) : OeNonFlyingActorRadius;
+    const float bodyHeight = pMonsterEntry != nullptr && pMonsterEntry->height > 0 ? float(pMonsterEntry->height)
+        : bodyRadius * 2.0f + 2.0f;
+    const bx::Vec3 first = calculateEncounterSpawnPosition(x, y, z, spawnRadius, ringRadius, ordinal);
+
+    for (uint32_t later = 0; later <= LaterPlaces; ++later)
+    {
+        const bx::Vec3 place = later == 0 ? first : calculateEncounterSpawnPosition(
+            x, y, z, spawnRadius, ringRadius, ordinal + later * std::max<uint32_t>(count, 1));
+
+        if (outdoorBodySpotFree(place.x, place.y, place.z, bodyRadius, bodyHeight))
+        {
+            return place;
+        }
+    }
+
+    return first;
 }
 
 bool OutdoorWorldRuntime::blinkMapActorTo(
@@ -13733,7 +13854,7 @@ Party *OutdoorWorldRuntime::swapActingParty(Party *pParty)
     return pPrevious;
 }
 
-void OutdoorWorldRuntime::assignActorPartyPlayers(float partyX, float partyY)
+void OutdoorWorldRuntime::assignActorPartyPlayers()
 {
     if (m_guestBodies.empty())
     {
@@ -13750,13 +13871,43 @@ void OutdoorWorldRuntime::assignActorPartyPlayers(float partyX, float partyY)
         return;
     }
 
-    // Whom each monster fights (chooseMonsterTarget): a party that can act and can be seen, whoever last hurt it,
-    // else the nearest with some hold on its present target.
+    // Whom each monster fights (chooseMonsterTarget): a party that can act and can be seen, the player that holds
+    // it by having hurt it, else the nearest with some keep on its present target.
     m_actorPartyPlayersAssigned = true;
+    const std::vector<MonsterTargetCandidate> candidates = monsterTargetCandidates();
+
+    for (size_t actorIndex = 0; actorIndex < m_mapActors.size(); ++actorIndex)
+    {
+        MapActorState &actor = m_mapActors[actorIndex];
+        const std::optional<PlayerId> threat = m_gameMinutes < actor.threatUntilGameMinutes
+            ? std::optional<PlayerId>(actor.threatPlayer) : std::nullopt;
+        const PlayerId chosen = chooseMonsterTarget(
+            actor.preciseX, actor.preciseY, actor.preciseZ, actor.partyPlayer, threat, candidates);
+
+        if (chosen != actor.partyPlayer)
+        {
+            // Its route led to the party it fought before: it plans anew, with no wait left from a plan that
+            // failed towards that one.
+            actor.partyPlayer = chosen;
+            ++actor.partyPlayerSwitches;
+            m_actorPathRuntime.resetActor(actorIndex);
+        }
+    }
+}
+
+std::vector<MonsterTargetCandidate> OutdoorWorldRuntime::monsterTargetCandidates() const
+{
+    // The local player's own party and place, also while another player's party acts in its stead (a blow of that
+    // player's is noted then).
     std::vector<MonsterTargetCandidate> candidates;
-    candidates.push_back(MonsterTargetCandidate{LocalPlayer, partyX, partyY, partyFootZ(),
-        m_pParty != nullptr && m_pParty->hasActableMember(),
-        m_pParty != nullptr && m_pParty->hasPartyBuff(PartyBuffId::Invisibility)});
+
+    if (m_pPartyRuntime != nullptr)
+    {
+        const Party &localParty = m_pPartyRuntime->party();
+        candidates.push_back(MonsterTargetCandidate{LocalPlayer, m_pPartyRuntime->partyX(), m_pPartyRuntime->partyY(),
+            m_pPartyRuntime->partyFootZ(), localParty.hasActableMember(),
+            localParty.hasPartyBuff(PartyBuffId::Invisibility)});
+    }
 
     for (const GameplayGuestBody &guest : m_guestBodies)
     {
@@ -13767,22 +13918,14 @@ void OutdoorWorldRuntime::assignActorPartyPlayers(float partyX, float partyY)
         }
     }
 
-    for (size_t actorIndex = 0; actorIndex < m_mapActors.size(); ++actorIndex)
-    {
-        MapActorState &actor = m_mapActors[actorIndex];
-        const std::optional<PlayerId> threat = float(m_gameMinutes) < actor.threatUntilGameMinutes
-            ? std::optional<PlayerId>(actor.threatPlayer) : std::nullopt;
-        const PlayerId chosen = chooseMonsterTarget(
-            actor.preciseX, actor.preciseY, actor.preciseZ, actor.partyPlayer, threat, candidates);
+    return candidates;
+}
 
-        if (chosen != actor.partyPlayer)
-        {
-            // Its route led to the party it fought before: it plans anew, with no wait left from a plan that
-            // failed towards that one.
-            actor.partyPlayer = chosen;
-            m_actorPathRuntime.resetActor(actorIndex);
-        }
-    }
+GameplayActorPartyTarget OutdoorWorldRuntime::actorPartyTarget(size_t actorIndex) const
+{
+    return actorIndex < m_mapActors.size()
+        ? GameplayActorPartyTarget{m_mapActors[actorIndex].partyPlayer, m_mapActors[actorIndex].partyPlayerSwitches}
+        : GameplayActorPartyTarget{};
 }
 
 GameplayWorldPoint OutdoorWorldRuntime::actorPartyFeet(size_t actorIndex) const
@@ -13817,10 +13960,19 @@ PlayerId OutdoorWorldRuntime::nearestPartyPlayer(float x, float y) const
 
 void OutdoorWorldRuntime::noteActorThreat(size_t actorIndex, PlayerId player)
 {
-    if (actorIndex < m_mapActors.size() && !m_guestBodies.empty())
+    if (actorIndex >= m_mapActors.size() || m_guestBodies.empty())
     {
-        m_mapActors[actorIndex].threatPlayer = player;
-        m_mapActors[actorIndex].threatUntilGameMinutes = float(m_gameMinutes) + MonsterThreatGameMinutes;
+        return;
+    }
+
+    MapActorState &actor = m_mapActors[actorIndex];
+    const std::optional<PlayerId> holder = m_gameMinutes < actor.threatUntilGameMinutes
+        ? std::optional<PlayerId>(actor.threatPlayer) : std::nullopt;
+
+    if (monsterBlowTakesHold(actor.preciseX, actor.preciseY, actor.preciseZ, player, holder, monsterTargetCandidates()))
+    {
+        actor.threatPlayer = player;
+        actor.threatUntilGameMinutes = m_gameMinutes + MonsterThreatGameMinutes;
     }
 }
 
@@ -13918,7 +14070,7 @@ void OutdoorWorldRuntime::updateMapActors(float deltaSeconds, float partyX, floa
         }
 
         m_actorBehaviors.step(*this, ActorUpdateStepSeconds);
-        assignActorPartyPlayers(partyX, partyY);
+        assignActorPartyPlayers();
         const std::vector<bool> activeActorMask = selectOutdoorActiveActors(partyX, partyY, partyZ);
         ActorAiFrameFacts actorAiFacts =
             collectOutdoorActorAiFrameFacts(ActorUpdateStepSeconds, partyX, partyY, partyZ, activeActorMask);
@@ -16826,7 +16978,8 @@ void OutdoorWorldRuntime::applyProjectileFrameResult(
             : struckParty ? resolveProjectilePartyImpactDamage(projectile) : 0;
 
         if (m_pGameplayCombatController != nullptr && blastDamage > 0
-            && (!projectile.eventMissile || projectile.eventMissileStrikesParty))
+            && (!projectile.eventMissile || projectile.eventMissileStrikesParty)
+            && !GameplayProjectileService::blastSparesParties(projectile))
         {
             if (struckParty && collision.partyPlayer != LocalPlayer
                 && GameplayProjectileService::areaImpactReachesParty(
@@ -19702,14 +19855,8 @@ bool OutdoorWorldRuntime::spawnEncounterFromResolvedData(
 
         const MonsterEntry *pMonsterEntry =
             resolveMonsterEntry(*m_pMonsterTable, static_cast<int16_t>(pStats->id), pStats);
-        const uint16_t actorRadius = pMonsterEntry != nullptr ? std::max<uint16_t>(pMonsterEntry->radius, 32) : 32;
-        const bx::Vec3 spawnPosition = calculateEncounterSpawnPosition(
-            x,
-            y,
-            z,
-            radius,
-            actorRadius,
-            spawnOrdinal);
+        const bx::Vec3 spawnPosition =
+            freeEncounterSpawnPosition(x, y, z, radius, *pStats, pMonsterEntry, spawnOrdinal, count);
         MapActorState actor = buildSpawnedMapActorState(
             *m_pMonsterTable,
             m_pSpellTable,
@@ -20247,6 +20394,98 @@ bool OutdoorWorldRuntime::applyReplicaWorldItems(std::span<const uint8_t> bytes)
     }
 
     m_worldItems = std::move(worldItems);
+    return true;
+}
+
+uint64_t OutdoorWorldRuntime::replicaFaceAttributesRevision() const
+{
+    return m_pOutdoorMapDeltaData != nullptr ? m_pOutdoorMapDeltaData->surfaceRevision : 0;
+}
+
+std::vector<uint32_t> OutdoorWorldRuntime::replicaFaceAttributes() const
+{
+    if (m_pOutdoorMapData == nullptr || m_pOutdoorMapDeltaData == nullptr)
+    {
+        return {};
+    }
+
+    // The BModels' faces one after another, as the map delta keeps them; a face it does not hold yet has the map's.
+    const std::vector<uint32_t> &stored = m_pOutdoorMapDeltaData->faceAttributes;
+    std::vector<uint32_t> attributes;
+
+    for (const OutdoorBModel &bmodel : m_pOutdoorMapData->bmodels)
+    {
+        for (const OutdoorBModelFace &face : bmodel.faces)
+        {
+            attributes.push_back(attributes.size() < stored.size() ? stored[attributes.size()] : face.attributes);
+        }
+    }
+
+    return attributes;
+}
+
+bool OutdoorWorldRuntime::applyReplicaFaceAttributes(std::span<const ReplicaFaceAttributes> faces)
+{
+    if (m_pOutdoorMapData == nullptr || m_pOutdoorMapDeltaData == nullptr)
+    {
+        return false;
+    }
+
+    // Where each BModel's faces begin among all of them, and the map delta filled up to hold every face.
+    std::vector<uint32_t> &stored = m_pOutdoorMapDeltaData->faceAttributes;
+    std::vector<size_t> firstFaceOfBModel;
+    size_t faceCount = 0;
+
+    for (const OutdoorBModel &bmodel : m_pOutdoorMapData->bmodels)
+    {
+        firstFaceOfBModel.push_back(faceCount);
+
+        for (const OutdoorBModelFace &face : bmodel.faces)
+        {
+            if (faceCount == stored.size())
+            {
+                stored.push_back(face.attributes);
+            }
+
+            ++faceCount;
+        }
+    }
+
+    if (faces.size() > faceCount)
+    {
+        return false;
+    }
+
+    for (const ReplicaFaceAttributes &face : faces)
+    {
+        if (face.faceIndex >= faceCount)
+        {
+            return false;
+        }
+    }
+
+    bool changedAny = false;
+
+    for (const ReplicaFaceAttributes &face : faces)
+    {
+        if (stored[face.faceIndex] == face.attributes)
+        {
+            continue;
+        }
+
+        stored[face.faceIndex] = face.attributes;
+        changedAny = true;
+        const size_t bModelIndex = size_t(std::distance(firstFaceOfBModel.begin(),
+            std::upper_bound(firstFaceOfBModel.begin(), firstFaceOfBModel.end(), size_t(face.faceIndex)))) - 1;
+        setOutdoorFaceGeometryAttributes(bModelIndex, face.faceIndex - firstFaceOfBModel[bModelIndex], face.attributes);
+    }
+
+    if (changedAny)
+    {
+        ++m_pOutdoorMapDeltaData->surfaceRevision;
+        m_enclosedMinimapLinesValid = false;
+    }
+
     return true;
 }
 
@@ -20910,11 +21149,14 @@ void OutdoorWorldRuntime::applyPartyAttackMeleeEffects(
 
     MapActorState &actor = m_mapActors[actorIndex];
 
+    // A raised energy shield took the whole blow: its stun, paralysis and other effects never reach the body (a blow
+    // that broke the shield does).
     if (actor.currentHp <= 0
         || actor.aiState == ActorAiState::Dying
         || actor.aiState == ActorAiState::Dead
         || actor.isDead
-        || (actor.usesMm9ActorRules && !actor.canReceiveDamage))
+        || (actor.usesMm9ActorRules && !actor.canReceiveDamage)
+        || m_actorShields.shieldPoints(actorIndex) > 0.0f)
     {
         return;
     }
@@ -22365,6 +22607,48 @@ bool OutdoorWorldRuntime::ensureMapActorCorpseView(size_t actorIndex)
     return true;
 }
 
+bool OutdoorWorldRuntime::addMapActorLootItem(size_t actorIndex, const InventoryItem &item)
+{
+    if (actorIndex >= m_mapActors.size() || item.objectDescriptionId == 0 || m_pMonsterTable == nullptr)
+    {
+        return false;
+    }
+
+    const MapActorState &actor = m_mapActors[actorIndex];
+
+    if (!actor.isDead && actor.aiState != ActorAiState::Dying)
+    {
+        return false;
+    }
+
+    // An actor without a corpse is hidden at its death: the item falls where it died.
+    if (!actorShouldLeaveCorpse(m_pMonsterTable, actor))
+    {
+        return spawnMonsterDeathDropWorldItem(item, actor.preciseX, actor.preciseY, actor.preciseZ + 16.0f,
+            m_sessionChestSeed ^ actor.actorId * 2654435761u ^ item.objectDescriptionId * 3266489917u);
+    }
+
+    if (actor.isInvisible)
+    {
+        return false;
+    }
+
+    // A dying actor's loot is rolled now rather than at its death, so the item joins what it carries.
+    if (!ensureMapActorCorpseView(actorIndex))
+    {
+        return false;
+    }
+
+    appendCorpseLootItem(*m_mapActorCorpseViews[actorIndex], item);
+
+    if (m_activeCorpseView && m_activeCorpseView->sourceIndex == actorIndex)
+    {
+        appendCorpseLootItem(*m_activeCorpseView, item);
+    }
+
+    return true;
+}
+
 CorpseLoot OutdoorWorldRuntime::mapActorCorpseLoot(
     size_t actorIndex,
     const MonsterTable::MonsterStatsEntry &stats,
@@ -23451,14 +23735,8 @@ bool OutdoorWorldRuntime::summonFriendlyMonsterById(
     for (uint32_t summonIndex = 0; summonIndex < count; ++summonIndex)
     {
         const MonsterEntry *pMonsterEntry = resolveMonsterEntry(*m_pMonsterTable, monsterId, pStats);
-        const uint16_t actorRadius = pMonsterEntry != nullptr ? std::max<uint16_t>(pMonsterEntry->radius, 32) : 32;
-        const bx::Vec3 spawnPosition = calculateEncounterSpawnPosition(
-            x,
-            y,
-            z,
-            128,
-            actorRadius,
-            summonIndex);
+        const bx::Vec3 spawnPosition =
+            freeEncounterSpawnPosition(x, y, z, 128, *pStats, pMonsterEntry, summonIndex, count);
         MapActorState actor = buildSpawnedMapActorState(
             *m_pMonsterTable,
             m_pSpellTable,
@@ -23702,9 +23980,8 @@ bool OutdoorWorldRuntime::summonHostileMonsterById(
     for (uint32_t summonIndex = 0; summonIndex < count; ++summonIndex)
     {
         const MonsterEntry *pMonsterEntry = resolveMonsterEntry(*m_pMonsterTable, monsterId, pStats);
-        const uint16_t actorRadius = pMonsterEntry != nullptr ? std::max<uint16_t>(pMonsterEntry->radius, 32) : 32;
         const bx::Vec3 spawnPosition =
-            calculateEncounterSpawnPosition(x, y, z, 128, actorRadius, summonIndex);
+            freeEncounterSpawnPosition(x, y, z, 128, *pStats, pMonsterEntry, summonIndex, count);
         MapActorState actor = buildSpawnedMapActorState(
             *m_pMonsterTable,
             m_pSpellTable,

@@ -58,6 +58,7 @@ class IndoorGameView;
 class IndoorPartyRuntime;
 class MergedBolsterMapTable;
 class MergedBolsterMonsterTable;
+struct MonsterTargetCandidate;
 class MonsterProjectileTable;
 class SpellTable;
 class SpriteFrameTable;
@@ -75,9 +76,11 @@ public:
         // The player whose party this monster deals with: the nearest one that can still act
         // (assignActorPartyPlayers, each AI step). Always the local player in a game of one party; not saved.
         PlayerId partyPlayer = LocalPlayer;
-        // Who last hurt it and until when it fights that player for it (chooseMonsterTarget); a co-op host's.
+        // The player that holds it by having hurt it and until when (monsterBlowTakesHold, chooseMonsterTarget); a
+        // co-op host's. How often it turned from one player's party to another's (the console's `coop targets`).
         PlayerId threatPlayer = LocalPlayer;
-        float threatUntilGameMinutes = 0.0f;
+        double threatUntilGameMinutes = 0.0;
+        uint32_t partyPlayerSwitches = 0;
         // The monster that last hit it; it fights that one back (not saved).
         std::optional<uint32_t> lastActorAttackerId;
         int16_t monsterId = 0;
@@ -391,6 +394,11 @@ public:
     // A melee blow on a decoration (an entity index): a destructible prop takes its damage.
     bool applyPartyAttackMeleeEntityDamage(size_t entityIndex, int damage) override;
     bool isPartyAttackMeleeEntityTarget(size_t entityIndex) const override;
+    // Ward links: the actors' shield links with a beam and the destructibles with a ward_link, to each living
+    // visible actor of their group while they stand (devdocs/INDOOR_DESTRUCTIBLES.md "Ward sources").
+    void wardLinks(std::vector<GameplayWardLink> &links) const override;
+    std::vector<std::string> actorWardSourceNames(size_t actorIndex) const override;
+    bool worldObjectInspectState(const GameplayWorldHit &hit, GameplayWorldObjectInspectState &state) const override;
     const std::vector<WorldAmbientSound> *ambientSounds() const override;
     bool consumeWorldItem(const std::string &sourceId) override;
     bool setPersistentItemMechanismState(
@@ -421,6 +429,7 @@ public:
     float partyEngagementRange() const override;
     float partyHitReach() const override;
     GameplayWorldPoint actorPartyFeet(size_t actorIndex) const override;
+    GameplayActorPartyTarget actorPartyTarget(size_t actorIndex) const override;
     GameplayWorldPoint chooseBountyHuntSpawnPoint(uint32_t seed) const override;
     float gameplayCameraYawRadians() const override;
     float gameplayCameraPitchRadians() const override;
@@ -493,6 +502,7 @@ public:
     bool attachMapActorItem(size_t actorIndex, const std::string &model, const std::string &node) override;
     bool detachMapActorItem(size_t actorIndex, const std::string &node) override;
     bool killMapActor(size_t actorIndex) override;
+    bool addMapActorLootItem(size_t actorIndex, const InventoryItem &item) override;
     bool reviveMapActor(size_t actorIndex) override;
     bool setMapActorHp(size_t actorIndex, int hp) override;
     bool setMapActorImmobile(size_t actorIndex, bool immobile) override;
@@ -856,6 +866,10 @@ public:
     void applyReplicaActorPose(const ReplicaActorPose &pose) override;
     std::vector<uint8_t> encodeReplicaWorldItems() const override;
     bool applyReplicaWorldItems(std::span<const uint8_t> bytes) override;
+    uint64_t replicaFaceAttributesRevision() const override;
+    std::vector<uint32_t> replicaFaceAttributes() const override;
+    bool applyReplicaFaceAttributes(std::span<const ReplicaFaceAttributes> faces) override;
+    void showReplicaDestructibleBreaks(std::span<const uint32_t> ids) override;
     void setReplicaLootViews(
         std::optional<GameplayChestViewState> chestView,
         std::optional<GameplayCorpseViewState> corpseView) override;
@@ -1177,6 +1191,8 @@ private:
     uint32_t grantKillExperienceToPlayers(const MonsterKillReward &reward);
     // Gives every monster the player whose party it deals with (MapActorAiState::partyPlayer).
     void assignActorPartyPlayers();
+    // Every player's party as a monster weighs it (chooseMonsterTarget, monsterBlowTakesHold).
+    std::vector<MonsterTargetCandidate> monsterTargetCandidates() const;
     void materializeSemanticWorldItems();
     void dropRestingWorldItemsToFloor();
     void synchronizeSemanticWorldItemVisibility();
@@ -1302,8 +1318,14 @@ private:
     const IndoorDestructible *indoorDestructibleOfFace(size_t faceIndex) const;
     const IndoorDestructible *indoorDestructibleOfEntity(size_t entityIndex) const;
     bool indoorDestructibleTakesDamage(const IndoorDestructible *pDestructible) const;
+    // Not destroyed (a destructible nothing has hit yet stands).
+    bool indoorDestructibleStanding(const IndoorDestructible &destructible) const;
     RuntimeDestructibleState *indoorDestructibleState(const IndoorDestructible &destructible);
     void hideIndoorDestructible(const IndoorDestructible &destructible);
+    // Its debris where it stood (the scene's effect), for the frame's effects to spawn.
+    void requestIndoorDestructibleEffect(const IndoorDestructible &destructible);
+    // After a face's attributes changed in the map delta: what is drawn, collided with and pathed over follows.
+    void noteFaceAttributesChanged(MapDeltaData &mapDeltaData);
     // Whether a decoration of this SetSprite key carries a light (unknown: true).
     bool indoorDecorationCogCarriesLight(uint16_t cog) const;
     bool destroyIndoorDestructible(const IndoorDestructible &destructible);
@@ -1423,6 +1445,8 @@ private:
     };
     std::vector<DestructiblePropCollider> m_destructiblePropColliders;
     std::vector<std::array<GameplayWorldPoint, 2>> m_destructibleBounds;
+    // Some destructible holds up a ward (IndoorDestructible::wardGroup): wardLinks and the inspect panel look.
+    bool m_hasWardDestructibles = false;
     // Per map actor: its FoundPlayer greeting has run this visit; and the time since the last check.
     std::vector<bool> m_mm9FoundPlayerDone;
     float m_mm9FoundPlayerAccumulatorSeconds = 0.0f;

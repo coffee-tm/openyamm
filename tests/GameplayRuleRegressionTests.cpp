@@ -803,6 +803,49 @@ TEST_CASE("outdoor Levitate keeps the party off lava and water damage")
     }
 }
 
+TEST_CASE("outdoor Lava Walk keeps lava from burning or drowning the party")
+{
+    // A lava tile is water and burning ground (lavtyl's tile flags 0x0003). Lava Walk covers both; Water Walk only
+    // the water, so the lava still burns.
+    SyntheticOutdoorWaterBoundaryScenario lava = createSyntheticOutdoorWaterBoundaryScenario();
+    const size_t lavaTileIndex = static_cast<size_t>(63 * OpenYAMM::Game::OutdoorMapData::TerrainWidth + 62);
+    lava.mapData.attributeMap[lavaTileIndex] = 0x03;
+    OpenYAMM::Game::OutdoorMovementDriver movementDriver(
+        lava.mapData,
+        std::nullopt,
+        std::nullopt,
+        std::nullopt,
+        std::nullopt);
+    OpenYAMM::Game::ItemTable itemTable = {};
+    OpenYAMM::Game::OutdoorPartyRuntime partyRuntime(std::move(movementDriver), itemTable);
+    partyRuntime.initialize(lava.waterX, lava.waterY, 0.0f, true);
+
+    partyRuntime.update(OpenYAMM::Game::OutdoorMovementInput{}, 1.0f);
+
+    CHECK_EQ(partyRuntime.party().burningDamageTicks(), 1u);
+    CHECK_EQ(partyRuntime.movementStatusText(), "You are burning!");
+
+    partyRuntime.party().applyPartyBuff(
+        OpenYAMM::Game::PartyBuffId::LavaWalk, 36000.0f, 0, 0, 0, OpenYAMM::Game::SkillMastery::None, 0);
+    partyRuntime.syncSpellMovementStatesFromPartyBuffs();
+    const uint32_t waterTicks = partyRuntime.party().waterDamageTicks();
+    partyRuntime.update(OpenYAMM::Game::OutdoorMovementInput{}, 2.0f);
+
+    CHECK_EQ(partyRuntime.party().burningDamageTicks(), 1u);
+    CHECK_EQ(partyRuntime.party().waterDamageTicks(), waterTicks);
+    CHECK(partyRuntime.movementStatusText().empty());
+
+    partyRuntime.party().clearPartyBuff(OpenYAMM::Game::PartyBuffId::LavaWalk);
+    partyRuntime.party().applyPartyBuff(
+        OpenYAMM::Game::PartyBuffId::WaterWalk, 36000.0f, 0, 27, 1, OpenYAMM::Game::SkillMastery::Expert, 0);
+    partyRuntime.syncSpellMovementStatesFromPartyBuffs();
+    partyRuntime.update(OpenYAMM::Game::OutdoorMovementInput{}, 1.0f);
+
+    CHECK_EQ(partyRuntime.party().burningDamageTicks(), 2u);
+    CHECK_EQ(partyRuntime.party().waterDamageTicks(), waterTicks);
+    CHECK_EQ(partyRuntime.movementStatusText(), "You are burning!");
+}
+
 TEST_CASE("outdoor running recovery penalty applies only while the party runs")
 {
     const SyntheticOutdoorWaterBoundaryScenario boundary = createSyntheticOutdoorWaterBoundaryScenario();
@@ -2799,6 +2842,48 @@ TEST_CASE("mm7 Temple of the Moon scene keeps MMerge initial door states")
     {
         checkDoorState(doorId, 0u);
     }
+}
+
+TEST_CASE("a world's own liquids file applies to that world alone, before the engine's entries")
+{
+    const std::string engineYaml = R"(liquids:
+  - {id: lava, kind: lava, color: [255, 80, 0], applies_to: [face], match: {texture_names: [lavatyl]}}
+  - {id: water, kind: water, color: [20, 60, 150], applies_to: [terrain], match: {texture_names: [wtrtyl]}}
+)";
+    OpenYAMM::Game::LiquidTable table;
+    std::string error;
+    REQUIRE_MESSAGE(table.loadFromYaml(engineYaml, error), error);
+    // Entries without `worlds` take the file's world; one may also name it.
+    REQUIRE_MESSAGE(table.appendWorldLiquids(R"(liquids:
+  - {id: dark_lava, kind: lava, color: [196, 48, 9], applies_to: [face], match: {texture_names: [lavatyl]}}
+  - {id: ichor, kind: lava, color: [90, 200, 40], applies_to: [face], worlds: [TestPlanet],
+     match: {texture_names: [tp_ichor]}}
+)", "TestPlanet", error), error);
+
+    const OpenYAMM::Game::LiquidTable planet = table.forWorld("testplanet");
+    REQUIRE(planet.findMatch("lavatyl", 0, false) != nullptr);
+    CHECK(planet.findMatch("lavatyl", 0, false)->id == "dark_lava");
+    REQUIRE(planet.findMatch("tp_ichor", 0, false) != nullptr);
+    CHECK(planet.findMatch("tp_ichor", 0, false)->id == "ichor");
+    CHECK(planet.findMatch("wtrtyl", 0, true)->id == "water");
+
+    // Every other world sees the engine file alone.
+    for (const char *pWorld : {"mm6", "mm7", "xeen", ""})
+    {
+        const OpenYAMM::Game::LiquidTable other = table.forWorld(pWorld);
+        REQUIRE(other.findMatch("lavatyl", 0, false) != nullptr);
+        CHECK(other.findMatch("lavatyl", 0, false)->id == "lava");
+        CHECK(other.findMatch("tp_ichor", 0, false) == nullptr);
+    }
+
+    // A world file may not give another world (or every world) a liquid.
+    OpenYAMM::Game::LiquidTable refused;
+    REQUIRE(refused.loadFromYaml(engineYaml, error));
+    CHECK_FALSE(refused.appendWorldLiquids(
+        "liquids:\n  - {id: x, kind: tar, color: [1, 2, 3], applies_to: [face], worlds: [mm7], "
+        "match: {texture_names: [x]}}\n", "testplanet", error));
+    CHECK(error.find("may apply only to world testplanet") != std::string::npos);
+    CHECK_FALSE(refused.appendWorldLiquids("liquids: 3\n", "testplanet", error));
 }
 
 TEST_CASE("liquids scoped to a world override the shared ones there alone and shallow ones are waded")

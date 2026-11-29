@@ -1941,16 +1941,18 @@ void GameplayScreenRuntime::handleDialogueCloseRequest()
         return;
     }
 
-    // A co-op guest's game closes its own screens here and tells the host, which keeps this player's screens too.
-    if (IPlayerCommandRemote *pRemote = m_session.playerCommands().remote(); pRemote != nullptr)
-    {
-        pRemote->dialogueClose();
-    }
-
+    // The timetable is the game's own screen over the dialogue (a co-op guest's game opens it itself, and the host
+    // keeps none for it): Escape closes it and nothing else, and is nothing the host has to do.
     if (transportSchedule().active)
     {
         closeTransportSchedule();
         return;
+    }
+
+    // A co-op guest's game closes its own screens here and tells the host, which keeps this player's screens too.
+    if (IPlayerCommandRemote *pRemote = m_session.playerCommands().remote(); pRemote != nullptr)
+    {
+        pRemote->dialogueClose();
     }
 
     if (houseBankState().inputActive())
@@ -2874,6 +2876,32 @@ void GameplayScreenRuntime::executeActiveDialogAction(
             return;
         }
 
+        // A timetable (an MM9 dock's week of boats, a stable's or a boat house's) is this game's own screen over the
+        // dialogue: it opens here, from this game's tables and the party's copy, and the host is told nothing of it.
+        // A departure picked on it goes to the host as the override below.
+        if (!m_dialogActionOverride && selectionIndex < dialog.actions.size() && dialog.actions[selectionIndex].enabled)
+        {
+            const EventDialogAction &chosen = dialog.actions[selectionIndex];
+
+            if (chosen.kind == EventDialogActionKind::Mm9RudeTransportSchedule)
+            {
+                if (dialog.presentation == EventDialogPresentation::Mm9Rude)
+                {
+                    uiController().openMm9TransportSchedule(dialog.sourceId);
+                }
+
+                return;
+            }
+
+            if (chosen.kind == EventDialogActionKind::HouseService
+                && chosen.id == uint32_t(HouseActionId::TransportSchedule))
+            {
+                uiController().openTransportSchedule(
+                    dialog.isHouseDialog ? dialog.sourceId : pEventRuntimeState->dialogueState.hostHouseId);
+                return;
+            }
+        }
+
         if (m_dialogActionOverride)
         {
             pRemote->dialogueAction(selectionIndex, *m_dialogActionOverride, true);
@@ -3723,8 +3751,8 @@ void GameplayScreenRuntime::consumePendingEventRuntimeAudioRequests()
             };
         }
 
-        const GameAudioSystem::PlaybackGroup group =
-            request.positional ? GameAudioSystem::PlaybackGroup::World : GameAudioSystem::PlaybackGroup::Ui;
+        const GameAudioSystem::PlaybackGroup group = request.speech ? GameAudioSystem::PlaybackGroup::Speech
+            : request.positional ? GameAudioSystem::PlaybackGroup::World : GameAudioSystem::PlaybackGroup::Ui;
 
         if (request.kind == EventRuntimeState::PendingSound::Kind::PlayLoopingKeyed)
         {
@@ -3767,6 +3795,63 @@ void GameplayScreenRuntime::consumePendingEventRuntimeAudioRequests()
     }
 
     pEventRuntimeState->pendingSounds.clear();
+}
+
+void GameplayScreenRuntime::updateVoiceLines(float deltaSeconds, bool hold)
+{
+    IGameplayWorldRuntime *pWorldRuntime = worldRuntime();
+    EventRuntimeState *pEvents = pWorldRuntime != nullptr ? pWorldRuntime->eventRuntimeState() : nullptr;
+
+    if (pEvents != nullptr)
+    {
+        for (const EventRuntimeState::PendingVoiceLine &pending : pEvents->pendingVoiceLines)
+        {
+            VoiceLineQueue::Line line;
+            line.text = Engine::localize(pending.text);
+            line.soundName = pending.soundName;
+            line.seconds = pending.seconds > 0.0f ? pending.seconds : statusTextReadingSeconds(line.text);
+            line.delaySeconds = pending.delaySeconds;
+            line.follows = pending.follows;
+            line.mapName = pending.delaySeconds > 0.0f ? pEvents->mapFileName : std::string();
+            m_voiceLines.push(line);
+        }
+
+        pEvents->pendingVoiceLines.clear();
+    }
+
+    // A message box or dialogue over the world holds the next line too (the finale's box, then the Lantern).
+    const bool dialogOpen = hasPendingEventDialog() || activeEventDialog().isActive;
+    m_voiceLines.update(deltaSeconds, hold || dialogOpen || pEvents == nullptr,
+        pEvents != nullptr ? pEvents->mapFileName : std::string(),
+        [this, pEvents](const VoiceLineQueue::Line &line, float clock)
+        {
+            // The subtitle stays at least its reading time (setStatusBarEvent), the next line replacing it.
+            setStatusBarEvent(line.text, line.seconds + 0.5f, GameplayUiController::StatusBarEventPriority::High);
+            EventRuntimeState::StartedVoiceLine started;
+            started.text = line.text;
+            started.soundName = line.soundName;
+            started.startSeconds = clock;
+            started.seconds = line.seconds;
+
+            if (!line.soundName.empty())
+            {
+                EventRuntimeState::PendingSound sound;
+                sound.soundScope = SoundScope::World;
+                sound.soundName = line.soundName;
+                sound.speech = true;
+                started.speech = sound.speech;
+                pEvents->pendingSounds.push_back(std::move(sound));
+            }
+
+            // A short history: scenarios read it; nothing else does.
+            constexpr size_t MaximumStartedLines = 64;
+            if (pEvents->startedVoiceLines.size() >= MaximumStartedLines)
+            {
+                pEvents->startedVoiceLines.erase(pEvents->startedVoiceLines.begin());
+            }
+
+            pEvents->startedVoiceLines.push_back(std::move(started));
+        });
 }
 
 bool GameplayScreenRuntime::tryCastSpellFromMember(
@@ -5055,6 +5140,21 @@ void GameplayScreenRuntime::renderPortraitFx(
     float portraitHeight) const
 {
     uiRuntime().renderPortraitFx(memberIndex, portraitX, portraitY, portraitWidth, portraitHeight);
+}
+
+std::vector<GameplayKnownMapEntrance> GameplayScreenRuntime::knownMapEntrances() const
+{
+    const IGameplayWorldRuntime *pWorldRuntime = worldRuntime();
+    GameplayMinimapState minimapState = {};
+
+    if (pWorldRuntime == nullptr || pWorldRuntime->isIndoorMap() || !m_session.data().isBound()
+        || !pWorldRuntime->tryGetGameplayMinimapState(minimapState))
+    {
+        return {};
+    }
+
+    return gameplayKnownMapEntrances(m_session.data().mapEntranceTable(), currentMapFileName(), minimapState,
+        pWorldRuntime->journalMapFullyRevealedCells());
 }
 
 bool GameplayScreenRuntime::tryGetGameplayMinimapState(GameplayMinimapState &state) const

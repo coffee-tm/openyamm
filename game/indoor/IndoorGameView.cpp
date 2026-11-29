@@ -2126,6 +2126,32 @@ void IndoorGameView::updateActorInspectOverlayState(int width, int height, const
 
     if (!pick.has_value())
     {
+        // No actor: a map object with an inspect title under the cursor (a Ward Heart, devdocs/INDOOR_DESTRUCTIBLES.md).
+        IndoorWorldRuntime &worldRuntime = m_pIndoorSceneRuntime->worldRuntime();
+        const GameplayWorldPickRequest pickRequest = worldRuntime.buildWorldPickRequest(
+            GameplayWorldPickRequestInput{
+                .screenX = input.pointerX,
+                .screenY = input.pointerY,
+                .screenWidth = width,
+                .screenHeight = height,
+                .includeRay = true,
+            });
+        GameplayWorldObjectInspectState objectState = {};
+
+        if (worldRuntime.worldObjectInspectState(worldRuntime.pickPartyAttackTarget(pickRequest), objectState))
+        {
+            actorInspectOverlay.active = true;
+            actorInspectOverlay.worldObject = true;
+            actorInspectOverlay.objectTitle = objectState.title;
+            actorInspectOverlay.objectDescription = objectState.description;
+            actorInspectOverlay.objectHp = objectState.currentHp;
+            actorInspectOverlay.objectMaxHp = objectState.maxHp;
+            actorInspectOverlay.sourceX = input.pointerX;
+            actorInspectOverlay.sourceY = input.pointerY;
+            actorInspectOverlay.sourceWidth = 1.0f;
+            actorInspectOverlay.sourceHeight = 1.0f;
+        }
+
         return;
     }
 
@@ -2248,16 +2274,12 @@ void IndoorGameView::updateItemInspectOverlayState(int width, int height, const 
         return;
     }
 
-    if (!input.rightMouseButton.held)
-    {
-        screenRuntime.interactionState().itemInspectInteractionLatch = false;
-        screenRuntime.interactionState().itemInspectInteractionKey = 0;
-        return;
-    }
+    // The HUD items, by the picture under the pointer as outdoors (DD-05 p1: the paperdoll's cloak lies under the
+    // armour's rect, so a rect-only test opened the armour), and the solo bar.
+    GameplayScreenController::updateStandardHudItemInspectOverlayFromMouse(screenRuntime, input, width, height, true);
 
-    if (GameplayScreenController::updateRenderedHudItemInspectOverlay(screenRuntime, width, height, false))
+    if (itemInspectOverlay.active || !input.rightMouseButton.held)
     {
-        GameplayScreenController::applySharedItemInspectSkillInteraction(screenRuntime);
         return;
     }
 

@@ -25,6 +25,7 @@
 #include "game/gameplay/ReputationRuntime.h"
 #include "game/scene/IndoorSceneRuntime.h"
 #include "game/scene/OutdoorSceneRuntime.h"
+#include "game/items/InventoryBags.h"
 #include "game/items/ItemGenerator.h"
 #include "game/party/PartySpellSystem.h"
 #include "game/party/SkillData.h"
@@ -50,8 +51,10 @@
 #include "game/tables/ClassMultiplierTable.h"
 #include "game/tables/ClassSkillTable.h"
 #include "game/tables/ItemTable.h"
+#include "game/tables/MapEntranceTable.h"
 #include "game/tables/NpcDialogTable.h"
 #include "game/ui/GameplayFormationBuilder.h"
+#include "game/ui/GameplayMapEntrances.h"
 #include "game/ui/GameplayWebOfWorlds.h"
 #include "game/ui/GameplaySoloBarSelector.h"
 #include "game/ui/screens/ArcomageScreen.h"
@@ -132,6 +135,8 @@ struct PendingMapLeaveOutputs
     std::optional<EventRuntimeState::PendingMovie> pendingMovie;
     bool pendingReturnToMainMenu = false;
     std::vector<EventRuntimeState::PendingSound> pendingSounds;
+    // Voice lines the leaving map's events queued (a companion's goodbye): they play on the arriving map.
+    std::vector<EventRuntimeState::PendingVoiceLine> pendingVoiceLines;
     // Status lines the leaving map's events set and the game has not shown yet (a fall's line before its move): the
     // arriving map shows them.
     std::vector<std::string> statusMessages;
@@ -708,6 +713,8 @@ PendingMapLeaveOutputs consumePendingMapLeaveOutputs(EventRuntimeState &runtimeS
     runtimeState.pendingReturnToMainMenu = false;
     outputs.pendingSounds = std::move(runtimeState.pendingSounds);
     runtimeState.pendingSounds.clear();
+    outputs.pendingVoiceLines = std::move(runtimeState.pendingVoiceLines);
+    runtimeState.pendingVoiceLines.clear();
 
     for (size_t index = 0; index < runtimeState.statusMessages.size(); ++index)
     {
@@ -732,6 +739,10 @@ void appendPendingMapLeaveOutputs(EventRuntimeState &runtimeState, PendingMapLea
         runtimeState.pendingSounds.end(),
         std::make_move_iterator(outputs.pendingSounds.begin()),
         std::make_move_iterator(outputs.pendingSounds.end()));
+    runtimeState.pendingVoiceLines.insert(
+        runtimeState.pendingVoiceLines.begin(),
+        std::make_move_iterator(outputs.pendingVoiceLines.begin()),
+        std::make_move_iterator(outputs.pendingVoiceLines.end()));
 
     // Before the arriving map's own lines, each with its seconds (statusMessageSeconds is by index).
     if (!outputs.statusMessages.empty())
@@ -3253,12 +3264,13 @@ void GameApplication::registerDebugConsoleCommands()
         .description = "Show or switch the co-op session; add, place, show and check its other players.",
         .usage = "coop [on | off | show | host [port] | join <address> | leave | net | add [dx dy]"
                  " | remove <player> | pose <player> <x> <y> <z>"
-                 " | check <player> <hp|max_hp|hurt|xp|gold|down|members> <op> <value> | damage <player> <amount>"
+                 " | check <player> <hp|max_hp|hurt|xp|skill_points|gold|down|members> <op> <value>"
+                 " | damage <player> <amount>"
                  " | chest <player> [show|take|close] | dialog <player> [<choice>|close] | shop [buy <slot>]"
                  " | rest [<player> yes|no]"
                  " | return <player>"
                  " | vote <player> yes|no | vote force | stepout | stepback | away | sync [player] | propose <map file>"
-                 " | avatar [member]]",
+                 " | avatar [member] | targets [radius] [most switches]]",
         .callback = [this, activeGameplayWorld, commandResult](const DebugConsole::CommandContext &context)
         {
             const std::string action = context.args.empty() ? std::string() : toLowerCopy(context.args[0]);
@@ -3800,6 +3812,53 @@ void GameApplication::registerDebugConsoleCommands()
                 return commandResult(true, describePlayer(player));
             }
 
+            if (action == "targets" && context.args.size() <= 3)
+            {
+                // Every living monster hostile to the party, within the radius of the local party when one is given:
+                // the player whose party it fights and how often it has turned from one player's party to another's.
+                // With a third word the line fails when a monster turned more often than that.
+                if (pWorldRuntime == nullptr)
+                {
+                    return commandResult(false, "no map is loaded");
+                }
+
+                const float radius = context.args.size() >= 2 ? std::strtof(context.args[1].c_str(), nullptr) : 0.0f;
+                const std::optional<uint32_t> mostSwitches = context.args.size() == 3
+                    ? std::optional<uint32_t>(uint32_t(std::max(0, std::atoi(context.args[2].c_str())))) : std::nullopt;
+                const MonsterTable *pMonsterTable = pWorldRuntime->monsterTable();
+                std::ostringstream out;
+                size_t listed = 0;
+                bool withinMost = true;
+
+                for (size_t actorIndex = 0; actorIndex < pWorldRuntime->mapActorCount(); ++actorIndex)
+                {
+                    GameplayRuntimeActorState state = {};
+
+                    if (!pWorldRuntime->actorRuntimeState(actorIndex, state) || state.isDead || !state.hostileToParty
+                        || (radius > 0.0f && std::hypot(state.preciseX - pWorldRuntime->partyX(),
+                            state.preciseY - pWorldRuntime->partyY()) > radius))
+                    {
+                        continue;
+                    }
+
+                    const MonsterTable::MonsterStatsEntry *pStats =
+                        pMonsterTable != nullptr ? pMonsterTable->findStatsById(state.monsterId) : nullptr;
+                    const GameplayActorPartyTarget target = pWorldRuntime->actorPartyTarget(actorIndex);
+                    out << (listed > 0 ? "\n" : "") << "actor " << actorIndex << ' '
+                        << (pStats != nullptr ? pStats->name : "?") << " fights player " << int(target.player) << ", "
+                        << target.switches << (target.switches == 1 ? " switch" : " switches");
+                    withinMost = withinMost && (!mostSwitches || target.switches <= *mostSwitches);
+                    ++listed;
+                }
+
+                if (listed == 0)
+                {
+                    return commandResult(false, "no living hostile monster");
+                }
+
+                return commandResult(withinMost, out.str());
+            }
+
             const PlayerId player =
                 context.args.size() >= 2 ? PlayerId(std::atoi(context.args[1].c_str())) : LocalPlayer;
 
@@ -3889,6 +3948,24 @@ void GameApplication::registerDebugConsoleCommands()
                 {
                     actual = static_cast<long long>(pParty->members().size());
                 }
+                else if (field == "actions")
+                {
+                    // What this game's own character has begun in a network session (a swing, a shot, a cast, a
+                    // talent), as the other games' bodies of it show; the count starts again after 255.
+                    if (player != LocalPlayer || m_pCoopSession == nullptr)
+                    {
+                        return commandResult(false, "coop check counts actions for player 0, the game's own, only");
+                    }
+
+                    actual = static_cast<long long>(m_pCoopSession->ownAction().serial);
+                }
+                else if (field == "skill_points")
+                {
+                    for (const Character &member : pParty->members())
+                    {
+                        actual += static_cast<long long>(member.skillPoints);
+                    }
+                }
                 else if (field == "day")
                 {
                     // The calendar is everyone's: the day the game is on, counted from its start.
@@ -3909,6 +3986,14 @@ void GameApplication::registerDebugConsoleCommands()
                         actual += static_cast<long long>(member.inventory.size());
                     }
                 }
+                else if (field == "pouch_items")
+                {
+                    // The party's own pouches (the quest pouch is the world's: quest_items).
+                    for (const ItemPouch pouch : {ItemPouch::Crafting, ItemPouch::Alchemy, ItemPouch::Loot})
+                    {
+                        actual += static_cast<long long>(pParty->pouchItems(pouch).size());
+                    }
+                }
                 else if (field == "auras")
                 {
                     // The auras the ruleset keeps for the party (MAW).
@@ -3917,8 +4002,8 @@ void GameApplication::registerDebugConsoleCommands()
                 else
                 {
                     return commandResult(false,
-                        "coop check knows hp, max_hp, hp_lost, hurt, xp, gold, food, down, day, auras, quest_items and "
-                        "bag_items");
+                        "coop check knows hp, max_hp, hp_lost, hurt, xp, skill_points, actions, gold, food, down, day, "
+                        "auras, quest_items, bag_items and pouch_items");
                 }
 
                 const bool holds = op == "<" ? actual < expected
@@ -4000,6 +4085,8 @@ void GameApplication::registerDebugConsoleCommands()
                 Party *pParty = m_gameSession.partyOfPlayer(LocalPlayer);
                 IGameplayWorldRuntime *pWorldRuntime = m_gameSession.activeWorldRuntime();
                 size_t filled = 0;
+                // The kinds on the shelves (the items' equip stats, in name order): what the shop sells.
+                std::set<std::string> kinds;
 
                 for (const InventoryItem &item : HouseServiceRuntime::ensureStock(
                          *pParty, m_gameDataLoader.getItemTable(), m_gameDataLoader.getStandardItemEnchantTable(),
@@ -4007,10 +4094,22 @@ void GameApplication::registerDebugConsoleCommands()
                          pWorldRuntime != nullptr ? pWorldRuntime->gameMinutes() : 0.0f, *stockMode))
                 {
                     filled += item.objectDescriptionId != 0 ? 1 : 0;
+
+                    if (const ItemDefinition *pItem = m_gameDataLoader.getItemTable().get(item.objectDescriptionId))
+                    {
+                        kinds.insert(pItem->equipStat);
+                    }
+                }
+
+                std::string kindList;
+
+                for (const std::string &kind : kinds)
+                {
+                    kindList += (kindList.empty() ? "" : ", ") + kind;
                 }
 
                 return commandResult(true, "stock of " + pHouseEntry->name + ": " + std::to_string(filled)
-                    + " things, the party has " + std::to_string(pParty->gold()) + " gold");
+                    + " things, the party has " + std::to_string(pParty->gold()) + " gold, kinds: " + kindList + ".");
             }
 
             // The dialogue the host keeps open for another player: what it shows, a choice by its place, or closing it.
@@ -6721,6 +6820,41 @@ void GameApplication::registerDebugConsoleCommands()
         .readOnly = true});
 
     m_debugConsole.registerCommand({
+        .name = "entrances",
+        .description = "The map entrances of this outdoor map (the world's map_entrances) and which the party knows.",
+        .usage = "entrances",
+        .callback = [this, commandResult](const DebugConsole::CommandContext &)
+        {
+            const IGameplayWorldRuntime *pWorldRuntime = m_gameSession.activeWorldRuntime();
+            GameplayMinimapState minimapState = {};
+
+            if (pWorldRuntime == nullptr || pWorldRuntime->isIndoorMap()
+                || !pWorldRuntime->tryGetGameplayMinimapState(minimapState))
+            {
+                return commandResult(false, "Entrances are marked on outdoor maps only.");
+            }
+
+            const MapEntranceTable &table = m_gameSession.data().mapEntranceTable();
+            const std::string mapFileName = toLowerCopy(m_gameSession.currentMapFileName());
+            const std::vector<GameplayKnownMapEntrance> known = gameplayKnownMapEntrances(
+                table, mapFileName, minimapState, pWorldRuntime->journalMapFullyRevealedCells());
+            std::ostringstream out;
+            out << mapFileName << ":";
+
+            for (const size_t index : table.entranceIndicesOn(mapFileName))
+            {
+                const MapEntrance &entrance = table.entries()[index];
+                const bool isKnown = std::any_of(known.begin(), known.end(),
+                    [index](const GameplayKnownMapEntrance &entry) { return entry.index == index; });
+                out << " " << entrance.targetMapFileName << "=" << (isKnown ? "known" : "hidden") << " (\""
+                    << entrance.name << "\" at " << int(entrance.x) << " " << int(entrance.y) << ")";
+            }
+
+            return commandResult(true, out.str());
+        },
+        .readOnly = true});
+
+    m_debugConsole.registerCommand({
         .name = "talent",
         .description = "A MAW solo run's talents (devdocs/solo_action/TALENTS.md): set a rank, forget them, list them.",
         .usage = "talent <id> <rank> | talent learn <id> | talent reset | talent list | talent page | talent use <id>"
@@ -9041,7 +9175,8 @@ void GameApplication::registerDebugConsoleCommands()
         .name = "item",
         .description = "Search for or grant an item to the party, or drop one on the ground (reviewing item models).",
         .usage = "item search <text> | item give <id|text> [qty] [potion power] | item add <id> [qty] | item drop <id> [x y z]"
-            " | item read <id> | item roll <treasure level 1-6> [count] [drop level] [ground]",
+            " | item read <id> | item roll <treasure level 1-6> [count] [drop level] [ground]"
+            " | item sort <quest|alchemy|crafting|loot>",
         .callback = [this, activeParty, activeGameplayWorld, commandResult](const DebugConsole::CommandContext &context)
         {
             if (context.args.size() < 2)
@@ -9051,6 +9186,33 @@ void GameApplication::registerDebugConsoleCommands()
 
             const std::string action = toLowerCopy(context.args[0]);
             const ItemTable &itemTable = m_gameDataLoader.getItemTable();
+
+            if (action == "sort")
+            {
+                // A pouch's Sort button (InventoryBags::sortPouch), for tests: a pouch this game only shows refuses.
+                static constexpr std::array<std::pair<std::string_view, ItemPouch>, 4> Pouches = {{
+                    {"crafting", ItemPouch::Crafting}, {"alchemy", ItemPouch::Alchemy}, {"quest", ItemPouch::Quest},
+                    {"loot", ItemPouch::Loot}}};
+                Party *pParty = activeParty();
+                const std::string name = toLowerCopy(context.args[1]);
+                const auto pouch = std::find_if(Pouches.begin(), Pouches.end(),
+                    [&name](const std::pair<std::string_view, ItemPouch> &entry) { return entry.first == name; });
+
+                if (pParty == nullptr || pouch == Pouches.end())
+                {
+                    return commandResult(false, "Usage: item sort <quest|alchemy|crafting|loot>");
+                }
+
+                if (!InventoryBags::sortPouch(*pParty, pouch->second))
+                {
+                    return commandResult(false,
+                        InventoryBags::lookOnlyText(*pParty, InventoryBags::pouchBag(pouch->second))
+                            .value_or("The pouch was not sorted."));
+                }
+
+                return commandResult(true, "Sorted the " + name + " pouch: "
+                    + std::to_string(pParty->pouchItems(pouch->second).size()) + " item(s).");
+            }
 
             if (action == "drop")
             {
@@ -10121,7 +10283,7 @@ bool GameApplication::processPendingDebugMapJump()
 
     if (!isSameMapJump)
     {
-        executeCurrentMapOnLeaveEvents();
+        executeCurrentMapOnLeaveEvents(pTargetMap->fileName);
         onLeaveOutputs = pLeavingRuntimeState != nullptr
             ? consumePendingMapLeaveOutputs(*pLeavingRuntimeState)
             : PendingMapLeaveOutputs{};
@@ -13947,6 +14109,7 @@ bool GameApplication::presentWorldFrame(
     worldFx.syncCorpseSatchels(worldRuntime, worldDeltaSeconds);
     worldFx.syncShieldDomes(worldRuntime, worldDeltaSeconds);
     worldFx.syncBeams(worldRuntime, worldDeltaSeconds);
+    worldFx.syncWardLinks(worldRuntime);
     worldFx.syncScriptedActorEffects(worldRuntime, worldDeltaSeconds);
     if (EventRuntimeState *pEvents = worldRuntime.eventRuntimeState())
     {
@@ -15145,8 +15308,12 @@ SaveFoodCost GameApplication::saveFoodCost()
     const std::string &mapFileName = m_gameSession.currentMapFileName();
     // A BLV open to the sky (MM9's regions and cities) costs what an outdoor map does.
     const bool indoor = !pWorld->isOpenAirMap();
-    cost.food = party.rules().monsters.saveFoodCost(mapFileName, indoor, partyHasYellowAlert(*pWorld));
-    cost.foodWithEnemiesNear = party.rules().monsters.saveFoodCost(mapFileName, indoor, true);
+    MapKillProgress progress;
+    const bool nothingToClear =
+        pWorld->mapKillProgress(progress) && progress.countedMonsters == 0 && progress.hiddenMonsters == 0;
+    const MonsterRules &monsterRules = party.rules().monsters;
+    cost.food = monsterRules.saveFoodCost(mapFileName, indoor, partyHasYellowAlert(*pWorld), nothingToClear);
+    cost.foodWithEnemiesNear = monsterRules.saveFoodCost(mapFileName, indoor, true, nothingToClear);
     cost.carried = party.food();
     return cost;
 }
@@ -18004,7 +18171,7 @@ bool GameApplication::processPendingMapMove()
 
     EventRuntimeState *pLeavingRuntimeState =
         m_pMapSceneRuntime != nullptr ? m_pMapSceneRuntime->eventRuntimeState() : nullptr;
-    executeCurrentMapOnLeaveEvents();
+    executeCurrentMapOnLeaveEvents(pendingMapMove->mapName.value_or(std::string()));
     PendingMapLeaveOutputs onLeaveOutputs = pLeavingRuntimeState != nullptr
         ? consumePendingMapLeaveOutputs(*pLeavingRuntimeState)
         : PendingMapLeaveOutputs{};
@@ -18331,7 +18498,7 @@ void GameApplication::applyRulesMapLeave()
     }
 }
 
-bool GameApplication::executeCurrentMapOnLeaveEvents()
+bool GameApplication::executeCurrentMapOnLeaveEvents(const std::string &destinationMapName)
 {
     if (m_pMapSceneRuntime == nullptr)
     {
@@ -18349,12 +18516,20 @@ bool GameApplication::executeCurrentMapOnLeaveEvents()
     EventRuntime eventRuntime = {};
     eventRuntime.bindHouseTable(&m_gameDataLoader.getHouseTable());
     eventRuntime.bindNpcDialogTable(&m_gameDataLoader.getNpcDialogTable());
-    return eventRuntime.executeOnLeaveEvents(
+    // The events read where the party goes (a world's companion says goodbye only when it leaves the world).
+    EventRuntimeState::ActiveHookContext leaveContext = {};
+    leaveContext.kind = EventRuntimeHookKind::MapTransition;
+    leaveContext.destinationMapName = destinationMapName;
+    const std::optional<EventRuntimeState::ActiveHookContext> previousContext = pRuntimeState->activeHookContext;
+    pRuntimeState->activeHookContext = leaveContext;
+    const bool executed = eventRuntime.executeOnLeaveEvents(
         m_pMapSceneRuntime->localEventProgram(),
         m_pMapSceneRuntime->globalEventProgram(),
         *pRuntimeState,
         &m_pMapSceneRuntime->party(),
         m_pMapSceneRuntime->sceneEventContext());
+    pRuntimeState->activeHookContext = previousContext;
+    return executed;
 }
 
 bool GameApplication::processPendingCompletionCertificate()
@@ -19039,7 +19214,7 @@ bool GameApplication::respawnPartyAfterDefeat(bool initializeView)
 
     if (!sameMapFileName(previousMapFileName, *m_pendingPartyDefeatRespawnMapFileName))
     {
-        executeCurrentMapOnLeaveEvents();
+        executeCurrentMapOnLeaveEvents(*m_pendingPartyDefeatRespawnMapFileName);
     }
 
     captureCurrentSceneState();

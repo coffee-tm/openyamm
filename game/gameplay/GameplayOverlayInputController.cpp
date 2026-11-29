@@ -28,6 +28,7 @@
 #include "game/ui/GameplayTransportSchedule.h"
 #include "game/ui/KeyboardScreenLayout.h"
 #include "game/ui/GameplayJournalMapUi.h"
+#include "game/ui/GameplayMapEntrances.h"
 #include "game/ui/GameplayHouseShopLedgerRenderer.h"
 #include "game/ui/GameplayUiSkin.h"
 #include "game/ui/HouseShopLayout.h"
@@ -563,43 +564,25 @@ struct HudPointerState
     bool leftButtonPressed = false;
 };
 
-bool runtimeMapNoteMatchesCurrentMap(
-    const JournalMapNote &note,
-    const std::string &normalizedCurrentMapFileName)
-{
-    return !note.mapFileName.empty()
-        && gameplayJournalNormalizeMapFileName(note.mapFileName) == normalizedCurrentMapFileName;
-}
-
+// The pin under the pointer (a note or a known entrance, GameplayJournalMapPin), the nearest within reach; 0: none.
 uint32_t findJournalMapNoteAtPointer(
-    const Party *pParty,
-    const std::string &normalizedCurrentMapFileName,
+    const std::vector<GameplayJournalMapPin> &pins,
     const GameplayUiController::JournalScreenState &journalScreen,
     const GameplayScreenRuntime::ResolvedHudLayoutElement &mapViewport,
     float pointerX,
     float pointerY,
     const GameplayMinimapState *pMinimapState = nullptr)
 {
-    if (pParty == nullptr)
-    {
-        return 0;
-    }
-
     const float hitRadius = std::max(8.0f, GameplayJournalMapPinLogicalSize * mapViewport.scale * 0.6f);
     const float hitRadiusSquared = hitRadius * hitRadius;
     uint32_t bestNoteId = 0;
     float bestDistanceSquared = hitRadiusSquared;
 
-    for (const JournalMapNote &note : pParty->campaign().journalMapNotes())
+    for (const GameplayJournalMapPin &pin : pins)
     {
-        if (!runtimeMapNoteMatchesCurrentMap(note, normalizedCurrentMapFileName))
-        {
-            continue;
-        }
-
         const GameplayJournalMapPoint screenPoint = gameplayJournalWorldToScreen(
-            static_cast<float>(note.x),
-            static_cast<float>(note.y),
+            static_cast<float>(pin.x),
+            static_cast<float>(pin.y),
             mapViewport.x,
             mapViewport.y,
             mapViewport.width,
@@ -613,7 +596,7 @@ uint32_t findJournalMapNoteAtPointer(
         if (distanceSquared <= bestDistanceSquared)
         {
             bestDistanceSquared = distanceSquared;
-            bestNoteId = note.id;
+            bestNoteId = pin.id;
         }
     }
 
@@ -2791,6 +2774,12 @@ bool GameplayOverlayInputController::handleJournalOverlayInput(
     const Party *pJournalParty = view.partyReadOnly();
     const std::string normalizedCurrentMapFileName =
         gameplayJournalNormalizeMapFileName(view.currentMapFileName());
+    // The Map view's pins: the campaign's notes on this map and the entrances the party knows here.
+    const std::vector<GameplayJournalMapPin> journalMapPins =
+        journalScreen.view == GameplayUiController::JournalView::Map
+        ? gameplayJournalMapPins(pJournalParty != nullptr ? &pJournalParty->campaign() : nullptr,
+            normalizedCurrentMapFileName, view.knownMapEntrances())
+        : std::vector<GameplayJournalMapPin>();
 
     const auto resolveJournalTarget =
         [&view, screenWidth, screenHeight](
@@ -2840,8 +2829,7 @@ bool GameplayOverlayInputController::handleJournalOverlayInput(
             &resolveJournalTarget,
             screenWidth,
             screenHeight,
-            pJournalParty,
-            &normalizedCurrentMapFileName,
+            &journalMapPins,
             pJournalMinimapState
         ](float pointerX, float pointerY) -> GameplayJournalPointerTarget
         {
@@ -2976,8 +2964,7 @@ bool GameplayOverlayInputController::handleJournalOverlayInput(
                     if (mapViewport && view.isPointerInsideResolvedElement(*mapViewport, pointerX, pointerY))
                     {
                         const uint32_t noteId = findJournalMapNoteAtPointer(
-                            pJournalParty,
-                            normalizedCurrentMapFileName,
+                            journalMapPins,
                             journalScreen,
                             *mapViewport,
                             pointerX,
@@ -3099,8 +3086,7 @@ bool GameplayOverlayInputController::handleJournalOverlayInput(
             journalScreen.mapCursorWorldY = cursorWorld.y;
             journalScreen.mapCursorWorldValid = true;
             journalScreen.hoveredMapNoteId = findJournalMapNoteAtPointer(
-                pJournalParty,
-                normalizedCurrentMapFileName,
+                journalMapPins,
                 journalScreen,
                 *mapViewport,
                 journalPointerState.x,
@@ -3420,17 +3406,18 @@ bool GameplayOverlayInputController::handleJournalOverlayInput(
 
         if (pNotesParty != nullptr && overMap && input.rightMouseButton.pressed)
         {
-            const uint32_t noteId = findJournalMapNoteAtPointer(pNotesParty, normalizedCurrentMapFileName,
-                journalScreen, *mapViewport, journalPointerState.x, journalPointerState.y, pJournalMinimapState);
-            const JournalMapNote *pNote = noteId != 0
+            const uint32_t noteId = findJournalMapNoteAtPointer(journalMapPins, journalScreen, *mapViewport,
+                journalPointerState.x, journalPointerState.y, pJournalMinimapState);
+            const GameplayJournalMapPin *pPin = findGameplayJournalMapPin(journalMapPins, noteId);
+            const JournalMapNote *pNote = pPin != nullptr && pPin->personal
                 ? pNotesParty->campaign().findJournalMapNote(normalizedCurrentMapFileName, noteId)
                 : nullptr;
 
-            if (pNote != nullptr && pNote->personal)
+            if (pNote != nullptr)
             {
                 beginJournalMapNoteEdit(journalScreen, *pNote, false);
             }
-            else if (pNote != nullptr)
+            else if (pPin != nullptr)
             {
                 journalScreen.selectedMapNoteId = noteId;
             }
@@ -5035,6 +5022,11 @@ void GameplayOverlayInputController::handleLootOverlayInput(
                             heldItem))
                     {
                         setHeldItem(heldItem);
+                    }
+                    else if (const std::optional<std::string> refusal = InventoryBags::lookOnlyText(party, cell->bag))
+                    {
+                        // A pouch this game only shows says why its item stays.
+                        view.setStatusBarEvent(*refusal);
                     }
                 }
 

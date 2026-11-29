@@ -920,7 +920,7 @@ void GameplayPartyOverlayInputController::handleUtilitySpellOverlayInput(
                 const bool webTab = GameplayWebOfWorlds::hasPage(context);
                 const size_t continentCount = context.townPortalContinents().size() - (webTab ? 1 : 0);
 
-                if (webTab)
+                if (webTab && GameplayWebOfWorlds::unlocked(context))
                 {
                     const GameplayScreenRuntime::HudLayoutElement *pWebLayout =
                         context.findHudLayoutElement("TownPortalWebButton");
@@ -937,7 +937,7 @@ void GameplayPartyOverlayInputController::handleUtilitySpellOverlayInput(
 
                 for (size_t index = 0; (continentCount > 1 || webTab) && index < continentCount; ++index)
                 {
-                    const std::string buttonId = townPortalContinentButtonId(index, webTab);
+                    const std::string buttonId = townPortalContinentButtonId(index);
                     const GameplayScreenRuntime::HudLayoutElement *pButtonLayout =
                         context.findHudLayoutElement(buttonId);
 
@@ -2054,6 +2054,12 @@ void activateBagOverviewTarget(
 
     if (!InventoryBags::takeFromBag(party, memberIndex, target.bag, bagCount, target.gridX, target.gridY, item))
     {
+        // A pouch this game only shows says why its item stays.
+        if (const std::optional<std::string> refusal = InventoryBags::lookOnlyText(party, target.bag))
+        {
+            context.setStatusBarEvent(*refusal);
+        }
+
         return;
     }
 
@@ -4018,7 +4024,14 @@ void GameplayPartyOverlayInputController::handleCharacterOverlayInput(
                 if (const std::optional<ItemPouch> shownPouch =
                         GameplayHudOverlaySupport::inventoryPouchShown(context))
                 {
-                    InventoryBags::sortPouch(*pParty, *shownPouch);
+                    if (!InventoryBags::sortPouch(*pParty, *shownPouch))
+                    {
+                        context.setStatusBarEvent(
+                            InventoryBags::lookOnlyText(*pParty, InventoryBags::pouchBag(*shownPouch))
+                                .value_or(Engine::tr("Not enough room to sort.")));
+                        return;
+                    }
+
                     context.characterScreen().inventoryPouch.firstRow[size_t(*shownPouch)] = 0;
                     context.setStatusBarEvent(
                         *shownPouch == ItemPouch::Crafting  ? Engine::tr("Crafting materials sorted")

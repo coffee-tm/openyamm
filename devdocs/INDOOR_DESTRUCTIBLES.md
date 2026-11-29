@@ -23,6 +23,9 @@ destructibles:
     destroyed_event: 360    # a map event run when it breaks; 0: none
     damaged_event: 0        # a map event run on every hit that damages it; 0: none
     unbreakable: false      # hits run damaged_event but take no hp: a target, never broken
+    title: Ward Heart II    # right-click inspect: its name, description and hit points as a bar; none without it
+    description: "While it beats, the Ossuary Tyrant cannot be harmed."
+    ward_link: {group: 71, beam: openyamm:fx/ward_link}   # the actor group whose ward it holds up (beam optional)
 ```
 
 `game/indoor/IndoorMapData.h` `IndoorDestructible`; parsed by `game/maps/IndoorSceneYml.cpp` (an overlay's list
@@ -86,12 +89,25 @@ A party attack with no actor under the crosshair (or the cursor) used to go to t
 (`chooseFallbackRangedTarget`). A standing destructible face, BModel or prop under the crosshair now wins
 (`GameplayActionController::crosshairDestructibleOverridesFallback`): the bow, crossbow, thrown, blaster or wand shot
 flies at the crosshair's hit point and breaks it on impact, unless the fallback hostile is within blow reach (407
-units; then the member strikes it as before). A destructible under the crosshair within blow reach takes a blow
+units; then the member strikes it as before) and no ward holds it (2026-11-27: aiming at a Ward Heart beside its
+warded boss hits the Heart, `IGameplayWorldRuntime::actorWardSourceNames`). A destructible under the crosshair within blow reach takes a blow
 from a member who also carries a bow (2026-11-09; before, the bow fired because only an actor in reach counted). An
 attack spell or quick cast missile (Fire Bolt, Lightning Bolt ...)
 with no actor under the crosshair flies there too (`GameplaySpellService::resolveCursorDestructiblePoint`, which
 picks with `pickPartyAttackTarget`, through `standingDestructibleHitPoint`). Indoors and outdoors alike; a broken or
 damage-disabled destructible does not count. `tests/scenarios/mm9/destructibles/sturmford_chain_crosshair.yml`.
+
+## Inspect and ward sources
+
+(2026-11-27, lane TY.) A destructible with a `title` answers a right-click (indoors; `IndoorGameView::
+updateActorInspectOverlayState` picks with `pickPartyAttackTarget` where no actor is under the cursor): a popup with the
+title, the description and its hit points with a bar (`IGameplayWorldRuntime::worldObjectInspectState`, drawn by the
+buff popup's `renderTitledInspectPopup`). One with `ward_link: {group}` is a ward source: while it stands, a beam
+(default `openyamm:fx/ward_link`) runs from its centre to each living visible actor of that group, and their inspect
+panels say "Warded by <title>" (devdocs/ENERGY_SHIELDS_AND_RELATIONS.md "Ward links"). The ward itself drops by the
+boss's own rule (Hesper: the Heart's `destroyed_event` sets the Ward QBit, the boss's behaviour suspends its shield).
+Map Studio: objects.yml `destructibles` `title`, `description`, `wards: {group, beam}`. Hesper's three Ward Hearts
+(D05, D07, D10) carry them.
 
 ## Lua
 
@@ -149,6 +165,25 @@ CC0 sprites of the effect library, sized for a piece about 200 units across.
   `Exploding` one deals ExplodeDamage (fire) to the party within DamageRadius of its centre and damages the other
   exploding destructibles there (a chain); a Death/DamageTrigger `off` to a PerceptionBrush the shared hints placed
   turns that hint off (`HintOff<cog>`; the damaged event is 34000 + the index).
+
+## Co-op
+
+(2026-11-28; Discord: "Clients can not see breakable walls change after they break".) The host's world breaks
+destructibles; a guest's blow or shot reaches it as a world call (`ReplicaWorldCalls::meleeBModelDamage`,
+`meleeEntityDamage`, the missile the host flies). A guest's game gets:
+
+- the state (hp, broken) and a broken prop's hidden decoration with the map's event state
+  (`Coop::MapSection::EventState`);
+- a broken wall's hidden faces with the faces whose attributes changed (`Coop::MapSection::FaceAttributes`,
+  `IGameplayWorldRuntime::replicaFaceAttributes` / `applyReplicaFaceAttributes`): the map delta's face attributes are
+  no part of the event state, and before this a joined guest kept drawing and walking into the wall. The same
+  section carries every `evt.SetFacetBit`, indoors and outdoors. The guest keeps its own SeenByParty bit, and its
+  party falls when the floor it stands on went;
+- the break's sound (the world's sounds), and its debris, which the guest's game spawns itself for each destructible
+  the state newly calls broken (`showReplicaDestructibleBreaks`).
+
+A game that joins later loads the broken map whole. `tests/scenarios/coop/net_destructible_*.yml`; the runtime test
+"a co-op guest's map takes the faces the host's world hid".
 
 ## Not yet
 

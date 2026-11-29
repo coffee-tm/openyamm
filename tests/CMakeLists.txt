@@ -20,6 +20,7 @@ add_executable(openyamm_unit_tests
     ChestRegressionTests.cpp
     CompletionCertificateTests.cpp
     WebOfWorldsTests.cpp
+    MapEntranceTests.cpp
     ContentManifestTests.cpp
     WorldDecorationTests.cpp
     RulesetTests.cpp
@@ -79,6 +80,7 @@ add_executable(openyamm_unit_tests
     LootFilterTests.cpp
     WorldItemSpotterTests.cpp
     ../game/gameplay/WorldItemSpotter.cpp
+    ../game/gameplay/VoiceLineQueue.cpp
     MawMonsterLevelTests.cpp
     GameplayActorAiSystemTests.cpp
     GameplayActorHitFeedbackTests.cpp
@@ -132,6 +134,7 @@ add_executable(openyamm_unit_tests
     InventoryEquipRegressionTests.cpp
     LegacyLuaExportTests.cpp
     EventScriptingTests.cpp
+    VoiceLineQueueTests.cpp
     MapStatsRegressionTests.cpp
     MapDeltaDataTests.cpp
     MM7MechanicsRuntimeTests.cpp
@@ -400,6 +403,7 @@ add_executable(openyamm_unit_tests
     ../game/tables/MonsterProjectileTable.cpp
     ../game/tables/MergedBaseTables.cpp
     ../game/tables/WebOfWorldsTable.cpp
+    ../game/tables/MapEntranceTable.cpp
     ../game/tables/PotionEffectTable.cpp
     ../game/rules/CombatRules.cpp
     ../game/rules/CrowdControlDiminishing.cpp
@@ -481,6 +485,7 @@ add_executable(openyamm_unit_tests
     ../game/tables/TextureFrameTable.cpp
     ../game/ui/GameplayUiController.cpp
     ../game/ui/GameplayMapProgressText.cpp
+    ../game/ui/GameplayMapEntrances.cpp
     ../game/ui/CalendarText.cpp
     ../game/ui/HouseShopLayout.cpp
     ../game/ui/HouseShopLedger.cpp
@@ -574,6 +579,7 @@ add_executable(openyamm_runtime_tests
     GameplaySpellServiceTests.cpp
     IndoorActorDetectionRuntimeTests.cpp
     IndoorActorFlyingRuntimeTests.cpp
+    MonsterLootEventRuntimeTests.cpp
     IndoorMovingFloorRuntimeTests.cpp
     IndoorFacetBitRuntimeTests.cpp
     IndoorActorFactionRuntimeTests.cpp
