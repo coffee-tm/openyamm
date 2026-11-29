@@ -16,6 +16,7 @@ name: Switch NRO
 #     and bx has no __SWITCH__ platform probe. A CI-only compat shim plus a
 #     handful of source patches make the upstream sources build for libnx.
 # All source patches touch only the CI working copy; none are committed back.
+# Push trigger below is scoped to this file so a CI fix rebuilds on its own.
 
 on:
   workflow_dispatch:
