@@ -259,7 +259,7 @@ jobs:
           constexpr const char *WantedPackages[] = {"engine", "mm8"};
 
           // Bumped whenever this file changes so a log can be matched to an NRO build.
-          constexpr const char *BootstrapTag = "bootstrap-2026-11-29-a";
+          constexpr const char *BootstrapTag = "bootstrap-2026-11-29-b";
           // The download worker gets its own stack: std::thread inherits newlib's default,
           // which is far too small for curl + TLS + the JSON parse (a silent overflow).
           constexpr size_t WorkerStackSize = 512 * 1024;
@@ -317,8 +317,75 @@ jobs:
           }
 
 
-          constexpr int ScreenWidth = 640;
-          constexpr int ScreenHeight = 360;
+          // SDL3 only turns pad input into SDL_EVENT_GAMEPAD_* for handles opened with
+          // SDL_OpenGamepad(): SDL_GamepadEventWatcher walks the list of open gamepads, so
+          // SDL_InitSubSystem(SDL_INIT_GAMEPAD) on its own leaves the event source empty and
+          // every button press is silently dropped. Keep the handles for the whole run.
+          constexpr int MaxGamepads = 4;
+
+          struct GamepadSet
+          {
+              SDL_Gamepad *pPads[MaxGamepads] = {};
+          };
+
+          void openGamepad(GamepadSet &set, SDL_JoystickID id)
+          {
+              for (SDL_Gamepad *pPad : set.pPads)
+              {
+                  if (pPad != nullptr && SDL_GetGamepadID(pPad) == id)
+                  {
+                      return;
+                  }
+              }
+
+              for (SDL_Gamepad *&pSlot : set.pPads)
+              {
+                  if (pSlot != nullptr)
+                  {
+                      continue;
+                  }
+
+                  pSlot = SDL_OpenGamepad(id);
+
+                  if (pSlot == nullptr)
+                  {
+                      blog("cannot open gamepad %d: %s", int(id), SDL_GetError());
+                      return;
+                  }
+
+                  const char *pName = SDL_GetGamepadName(pSlot);
+                  blog("gamepad %d opened (%s)", int(id), pName != nullptr ? pName : "unknown");
+                  return;
+              }
+          }
+
+          void closeGamepad(GamepadSet &set, SDL_JoystickID id)
+          {
+              for (SDL_Gamepad *&pSlot : set.pPads)
+              {
+                  if (pSlot != nullptr && SDL_GetGamepadID(pSlot) == id)
+                  {
+                      SDL_CloseGamepad(pSlot);
+                      pSlot = nullptr;
+                      blog("gamepad %d removed", int(id));
+                      return;
+                  }
+              }
+          }
+
+          void closeGamepads(GamepadSet &set)
+          {
+              for (SDL_Gamepad *&pSlot : set.pPads)
+              {
+                  if (pSlot != nullptr)
+                  {
+                      SDL_CloseGamepad(pSlot);
+                      pSlot = nullptr;
+                  }
+              }
+          }
+
+          constexpr int ScreenWidth = 640;constexpr int ScreenHeight = 360;
           constexpr float Margin = 24.0f;
           constexpr float GlyphSize = float(SDL_DEBUG_TEXT_FONT_CHARACTER_SIZE);
 
@@ -956,6 +1023,7 @@ jobs:
                   return false;
               }
 
+              GamepadSet pads;
               bool uiReady = SDL_InitSubSystem(SDL_INIT_VIDEO);
               SDL_Window *pWindow = nullptr;
               SDL_Renderer *pRenderer = nullptr;
@@ -967,9 +1035,28 @@ jobs:
               else
               {
                   // The pad is only used to cancel; a failure here must not stop the download.
+                  // The subsystem alone is not enough: the pads have to be opened, or SDL
+                  // never converts their input into gamepad events.
                   if (!SDL_InitSubSystem(SDL_INIT_GAMEPAD))
                   {
                       blog("SDL_INIT_GAMEPAD failed: %s", SDL_GetError());
+                  }
+                  else
+                  {
+                      int count = 0;
+                      SDL_JoystickID *pIds = SDL_GetGamepads(&count);
+
+                      blog("%d gamepad(s) recognised", count);
+
+                      for (int i = 0; i < count; ++i)
+                      {
+                          openGamepad(pads, pIds[i]);
+                      }
+
+                      if (pIds != nullptr)
+                      {
+                          SDL_free(pIds);
+                      }
                   }
 
                   // SDL's Switch video driver refuses to create a window until its EGL is
@@ -1015,7 +1102,6 @@ jobs:
               // Without a window the content still has to arrive, so keep downloading headless.
               uint64_t finishedAt = 0;
               uint64_t loopCount = 0;
-              bool loggedFirstButton = false;
 
               // Do not rely on SDL's event stream alone: poll libnx directly as well, so a
               // cancel works even if the gamepad subsystem delivered nothing at all.
@@ -1030,30 +1116,22 @@ jobs:
 
                       while (SDL_PollEvent(&event))
                       {
-                          // SDL's Switch driver swaps the face buttons (the physical B at the
-                          // bottom is logical SOUTH, not EAST), so a test for EAST alone made
-                          // "press B to cancel" dead on arrival. Any button now cancels: there
-                          // is nothing else this screen can do.
+                          // SDL's Switch driver maps the face buttons by position, so the
+                          // physical B (bottom) arrives as the logical SOUTH; EAST is the
+                          // physical A. B cancels, nothing else does.
                           if (event.type == SDL_EVENT_GAMEPAD_BUTTON_DOWN
-                              || event.type == SDL_EVENT_JOYSTICK_BUTTON_DOWN
-                              || event.type == SDL_EVENT_FINGER_DOWN)
+                              && event.gbutton.button == SDL_GAMEPAD_BUTTON_SOUTH)
                           {
-                              if (!loggedFirstButton)
-                              {
-                                  loggedFirstButton = true;
-
-                                  if (event.type == SDL_EVENT_GAMEPAD_BUTTON_DOWN)
-                                  {
-                                      blog("first pad event: gamepad button %d", event.gbutton.button);
-                                  }
-                                  else
-                                  {
-                                      blog("first pad event: type 0x%08x", event.type);
-                                  }
-                              }
-
-                              blog("cancel requested by the player");
+                              blog("cancel requested by the player (B)");
                               state.cancel.store(true);
+                          }
+                          else if (event.type == SDL_EVENT_GAMEPAD_ADDED)
+                          {
+                              openGamepad(pads, event.gdevice.which);
+                          }
+                          else if (event.type == SDL_EVENT_GAMEPAD_REMOVED)
+                          {
+                              closeGamepad(pads, event.gdevice.which);
                           }
                           else if (event.type == SDL_EVENT_QUIT
                                    || (event.type == SDL_EVENT_KEY_DOWN && event.key.key == SDLK_ESCAPE))
@@ -1070,11 +1148,9 @@ jobs:
                   {
                       padUpdate(&pad);
 
-                      const u64 pressed = padGetButtonsDown(&pad);
-
-                      if (pressed != 0)
+                      if ((padGetButtonsDown(&pad) & HidNpadButton_B) != 0)
                       {
-                          blog("cancel requested by the player (pad 0x%llx)", (unsigned long long)pressed);
+                          blog("cancel requested by the player (B, libnx)");
                           state.cancel.store(true);
                       }
                   }
@@ -1188,6 +1264,8 @@ jobs:
 
               if (uiReady)
               {
+                  closeGamepads(pads);
+
                   SDL_DestroyRenderer(pRenderer);
                   SDL_DestroyWindow(pWindow);
                   SDL_QuitSubSystem(SDL_INIT_VIDEO | SDL_INIT_GAMEPAD);
