@@ -1487,7 +1487,7 @@ bool GameDataLoader::loadInternal(
         }
     }
 
-    if (!loadTrainerDirectory(assetFileSystem))
+    if (!loadMapEntranceTable(assetFileSystem) || !loadTrainerDirectory(assetFileSystem))
     {
         return false;
     }
@@ -1879,6 +1879,42 @@ const TrainerDirectory &GameDataLoader::getTrainerDirectory() const
     return m_trainerDirectory;
 }
 
+bool GameDataLoader::loadMapEntranceTable(const Engine::AssetFileSystem &assetFileSystem)
+{
+    m_mapEntranceTable = {};
+    const std::vector<WorldManifest> *pManifests = mountedWorldManifests(assetFileSystem);
+
+    if (pManifests == nullptr)
+    {
+        return false;
+    }
+
+    for (const WorldManifest &manifest : *pManifests)
+    {
+        for (const TableContributionDefinition &contribution : manifest.tableContributions)
+        {
+            if (contribution.table != "map_entrances")
+            {
+                continue;
+            }
+
+            const std::string path = "worlds/" + manifest.id + "/" + contribution.path;
+            std::vector<std::vector<std::string>> rows;
+            std::string error = contribution.mode != TableContributionMode::Append ? "must be mode append"
+                                                                                   : "cannot read " + path;
+
+            if (contribution.mode != TableContributionMode::Append || !loadTextTableRows(assetFileSystem, path, rows)
+                || !m_mapEntranceTable.appendRows(rows, manifest.id, m_mapStats, error))
+            {
+                std::cerr << "map_entrances contribution of world '" << manifest.id << "': " << error << '\n';
+                return false;
+            }
+        }
+    }
+
+    return true;
+}
+
 bool GameDataLoader::loadTrainerDirectory(const Engine::AssetFileSystem &assetFileSystem)
 {
     TrainerPlaceTable places;
@@ -2128,6 +2164,11 @@ const MergedDimensionDoorTable &GameDataLoader::getMergedDimensionDoorTable() co
 const WebOfWorldsTable &GameDataLoader::getWebOfWorldsTable() const
 {
     return m_webOfWorldsTable;
+}
+
+const MapEntranceTable &GameDataLoader::getMapEntranceTable() const
+{
+    return m_mapEntranceTable;
 }
 
 const MergedTransportIndexTable &GameDataLoader::getMergedTransportIndexTable() const
@@ -4108,6 +4149,7 @@ bool GameDataLoader::loadMergedBaseTables(const Engine::AssetFileSystem &assetFi
             "house_rules.txt",
             m_mergedHouseRuleTable,
             "House rules.txt")
+        && appendWorldHouseRuleRows(assetFileSystem)
         && loadBaseTable(
             "english/mm7_history.txt",
             m_mergedMm7HistoryTable,
@@ -5283,6 +5325,48 @@ bool GameDataLoader::appendWorldTableRows(
     }
 
     rows = std::move(composedRows);
+    return true;
+}
+
+bool GameDataLoader::appendWorldHouseRuleRows(const Engine::AssetFileSystem &assetFileSystem)
+{
+    const std::vector<WorldManifest> *pManifests = mountedWorldManifests(assetFileSystem);
+
+    if (pManifests == nullptr)
+    {
+        return false;
+    }
+
+    for (const WorldManifest &manifest : *pManifests)
+    {
+        for (const TableContributionDefinition &contribution : manifest.tableContributions)
+        {
+            if (contribution.table != "house_rules")
+            {
+                continue;
+            }
+
+            const ContentIdRangeDefinition *pIdRange = manifest.findIdRange(contribution.idDomain);
+            const std::string path = "worlds/" + manifest.id + "/" + contribution.path;
+            std::vector<std::vector<std::string>> rows;
+            std::string error = "must be mode append with a declared id range";
+
+            if (contribution.mode == TableContributionMode::Append && pIdRange != nullptr)
+            {
+                error = "cannot read " + path;
+
+                if (loadTextTableRows(assetFileSystem, path, rows)
+                    && m_mergedHouseRuleTable.appendWorldRows(rows, pIdRange->begin, pIdRange->end, error))
+                {
+                    continue;
+                }
+            }
+
+            std::cerr << "house_rules contribution of world '" << manifest.id << "': " << error << '\n';
+            return false;
+        }
+    }
+
     return true;
 }
 

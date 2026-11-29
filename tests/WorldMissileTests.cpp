@@ -159,13 +159,21 @@ TEST_CASE("MM's monster missiles load as before without a world add-on")
         GameDataLoader data;
         REQUIRE(data.loadForHeadlessGameplay(assets));
         const MonsterProjectileTable &missiles = data.getMonsterProjectileTable();
-        CHECK_EQ(missiles.entries().size(), 20);
+        // A mounted world's own missiles (Hesper's, objects 23000-23999, since it is in assets_dev) come after MM's
+        // 20 and leave them as they were.
+        size_t mmMissiles = 0;
         for (const MonsterProjectileEntry &entry : missiles.entries())
         {
             INFO(entry.token);
+            if (entry.objectId >= 23000 && entry.objectId <= 23999)
+            {
+                continue;
+            }
+            ++mmMissiles;
             CHECK_FALSE(entry.shieldTier.has_value());
             CHECK(entry.objectId < 21000);
         }
+        CHECK_EQ(mmMissiles, 20);
         CHECK_EQ(missiles.findByToken("Ener")->objectId, 555);
         CHECK_EQ(missiles.findByToken("Ener")->impactObjectId, 556);
         CHECK(data.getObjectTable().findByObjectId(21000) == nullptr);
@@ -184,11 +192,20 @@ TEST_CASE("projectile bindings by object name win over the recipe and its monste
     EffectLibrary library;
     REQUIRE(library.replace(*definitions, error));
 
-    // MM's file has no objects: lookups with an object name are what they were without one.
+    // The engine file's only object binding is Hesper's Blaster Cannon orb (lane CV, written by the Hesper project's
+    // build.py): it draws that object whatever its recipe, and MM's lookups with an object name are what they were
+    // without one.
     ProjectileEffectBindings engine;
     REQUIRE_MESSAGE(loadProjectileEffectBindings(assets, "engine/effects/projectiles.yml", library, engine, error),
         error);
-    CHECK(engine.objectNames().empty());
+    CHECK_EQ(engine.objectNames(), std::vector<std::string>{"hh cannon plasma orb"});
+    const ProjectileEffectBinding *pOrb = engine.find(ProjectileRecipe::Fireball, "", "HH cannon plasma orb");
+    REQUIRE(pOrb != nullptr);
+    CHECK_EQ(pOrb->flight, "openyamm:fx/projectile/plasma_orb");
+    CHECK_EQ(pOrb->impact, "openyamm:fx/impact/plasma_blast");
+    REQUIRE(pOrb->impactLight.has_value());
+    CHECK(pOrb->impactLight->radius == doctest::Approx(720.0f));
+    CHECK_NE(engine.find(ProjectileRecipe::Fireball, "", "Fireball")->flight, "openyamm:fx/projectile/plasma_orb");
     CHECK_EQ(engine.find(ProjectileRecipe::Blaster, "Robot A", "Laser"), engine.find(ProjectileRecipe::Blaster, "Robot A"));
     CHECK_EQ(engine.find(ProjectileRecipe::Blaster, "Crystal Dragon A", "Laser")->flight,
         "openyamm:fx/projectile/energy_breath");
@@ -255,6 +272,13 @@ TEST_CASE("the staged Hesper missiles resolve to their objects, tiers and effect
     if (!std::filesystem::exists(stage / "worlds/hesper/monster_projectiles.yml"))
     {
         MESSAGE("no Hesper stage with missiles; skipped");
+        return;
+    }
+    // Since 2026-11-27 Hesper is in assets_dev (its world package replaced the stage), which the stage would mount a
+    // second time: the release Hesper's missiles are checked by its own scenarios.
+    if (std::filesystem::exists(sourceRoot / "assets_dev/worlds/hesper/world.yml"))
+    {
+        MESSAGE("Hesper is in assets_dev; the old stage is not mounted beside it; skipped");
         return;
     }
     GameDataLoader data;

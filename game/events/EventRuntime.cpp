@@ -5506,6 +5506,53 @@ int luaKillMapActor(lua_State *pLuaState)
     return 1;
 }
 
+// evt.AddMonsterLoot(actorIndex, itemId[, {identified = true}]): the item joins a dead or dying actor's loot beside
+// what it already holds, to be looted with it (ISceneEventContext::addMapActorLootItem), where evt.SetMonsterItem's
+// items take the place of its rolled item. A kill hook's drop: nothing reaches the party or the cursor until it loots
+// the corpse. Returns whether the item went in (false for a living actor or none).
+int luaAddMonsterLoot(lua_State *pLuaState)
+{
+    LuaExecutionContext *pExecutionContext = executionContextFromLua(pLuaState);
+    ISceneEventContext *pSceneEventContext = pExecutionContext != nullptr && !pExecutionContext->readonly
+        ? pExecutionContext->pSceneEventContext
+        : nullptr;
+    const lua_Integer actorIndex = luaL_checkinteger(pLuaState, 1);
+    const uint32_t itemId = static_cast<uint32_t>(std::max<lua_Integer>(0, luaL_checkinteger(pLuaState, 2)));
+    std::optional<bool> identified;
+
+    if (lua_istable(pLuaState, 3))
+    {
+        lua_getfield(pLuaState, 3, "identified");
+
+        if (!lua_isnil(pLuaState, -1))
+        {
+            identified = luaEventBoolean(pLuaState, -1);
+        }
+
+        lua_pop(pLuaState, 1);
+    }
+
+    const Party *pParty = readableParty(pLuaState);
+    const ItemTable *pItemTable = pParty != nullptr ? pParty->itemTable() : nullptr;
+
+    if (pSceneEventContext == nullptr || actorIndex < 0 || itemId == 0 || pItemTable == nullptr
+        || pItemTable->get(itemId) == nullptr)
+    {
+        lua_pushboolean(pLuaState, 0);
+        return 1;
+    }
+
+    InventoryItem item = ItemGenerator::makeInventoryItem(itemId, *pItemTable, ItemGenerationMode::MonsterLoot);
+
+    if (identified)
+    {
+        item.identified = *identified;
+    }
+
+    lua_pushboolean(pLuaState, pSceneEventContext->addMapActorLootItem(size_t(actorIndex), item) ? 1 : 0);
+    return 1;
+}
+
 // evt.ReviveMapActor(actorIndex): the dead actor stands again at its placement (ISceneEventContext::reviveMapActor).
 // Returns whether it did.
 int luaReviveMapActor(lua_State *pLuaState)
@@ -6757,6 +6804,62 @@ int luaPlaySoundName(lua_State *pLuaState)
     const int32_t z = static_cast<int32_t>(luaL_optinteger(pLuaState, 4, 0));
     queuePendingSoundByName(*pRuntimeState, soundName, x, y, z, x != 0 || y != 0 || z != 0);
     return 0;
+}
+
+// evt.PlayVoiceLine(text, sound[, seconds[, delaySeconds[, follows]]]): a spoken line on the voice volume with its
+// subtitle, queued so that lines never overlap (EventRuntimeState::PendingVoiceLine). seconds is how long the line
+// holds the queue (its clip's length; 0: the text's reading time); delaySeconds its earliest start (a delayed line is
+// dropped if the party leaves the map first); follows: it starts right after the line queued before it. sound may be
+// "" (a line of text that waits its turn).
+int luaPlayVoiceLine(lua_State *pLuaState)
+{
+    EventRuntimeState *pRuntimeState = writableRuntimeState(pLuaState);
+    if (pRuntimeState == nullptr)
+    {
+        return 0;
+    }
+
+    EventRuntimeState::PendingVoiceLine line;
+    line.text = sanitizeEventString(luaL_optstring(pLuaState, 1, ""));
+    line.soundName = sanitizeEventString(luaL_optstring(pLuaState, 2, ""));
+    line.seconds = static_cast<float>(luaL_optnumber(pLuaState, 3, 0.0));
+    line.delaySeconds = static_cast<float>(luaL_optnumber(pLuaState, 4, 0.0));
+    line.follows = lua_toboolean(pLuaState, 5) != 0;
+    pRuntimeState->pendingVoiceLines.push_back(std::move(line));
+    return 0;
+}
+
+// evt.VoiceLinesStarted(): the voice lines started on this map so far, in order: {text, sound, start, seconds,
+// speech} (start on the queue's clock, in seconds).
+int luaVoiceLinesStarted(lua_State *pLuaState)
+{
+    const EventRuntimeState *pRuntimeState = readableRuntimeState(pLuaState);
+    lua_newtable(pLuaState);
+
+    if (pRuntimeState == nullptr)
+    {
+        return 1;
+    }
+
+    lua_Integer index = 1;
+
+    for (const EventRuntimeState::StartedVoiceLine &line : pRuntimeState->startedVoiceLines)
+    {
+        lua_newtable(pLuaState);
+        lua_pushstring(pLuaState, line.text.c_str());
+        lua_setfield(pLuaState, -2, "text");
+        lua_pushstring(pLuaState, line.soundName.c_str());
+        lua_setfield(pLuaState, -2, "sound");
+        lua_pushnumber(pLuaState, line.startSeconds);
+        lua_setfield(pLuaState, -2, "start");
+        lua_pushnumber(pLuaState, line.seconds);
+        lua_setfield(pLuaState, -2, "seconds");
+        lua_pushboolean(pLuaState, line.speech);
+        lua_setfield(pLuaState, -2, "speech");
+        lua_rawseti(pLuaState, -2, index++);
+    }
+
+    return 1;
 }
 
 int luaSpawnWorldEffect(lua_State *pLuaState)
@@ -10721,6 +10824,7 @@ void registerEventBindings(LuaSessionCache &session)
     registerLuaFunction(pLuaState, "GetEnemyDetectorState", luaGetEnemyDetectorState);
     registerLuaFunction(pLuaState, "SetMapActorPosition", luaSetMapActorPosition);
     registerLuaFunction(pLuaState, "KillMapActor", luaKillMapActor);
+    registerLuaFunction(pLuaState, "AddMonsterLoot", luaAddMonsterLoot);
     registerLuaFunction(pLuaState, "ReviveMapActor", luaReviveMapActor);
     registerLuaFunction(pLuaState, "GetMapActorHp", luaGetMapActorHp);
     registerLuaFunction(pLuaState, "CallMapHook", luaCallMapHook);
@@ -10791,6 +10895,8 @@ void registerEventBindings(LuaSessionCache &session)
     registerLuaFunction(pLuaState, "PlaySound", luaPlaySound);
     registerLuaFunction(pLuaState, "PlaySoundOnce", luaPlaySoundOnce);
     registerLuaFunction(pLuaState, "PlaySoundName", luaPlaySoundName);
+    registerLuaFunction(pLuaState, "PlayVoiceLine", luaPlayVoiceLine);
+    registerLuaFunction(pLuaState, "VoiceLinesStarted", luaVoiceLinesStarted);
     registerLuaFunction(pLuaState, "SpawnWorldEffect", luaSpawnWorldEffect);
     registerLuaFunction(pLuaState, "SpawnWorldModel", luaSpawnWorldModel);
     registerLuaFunction(pLuaState, "MoveToMap", luaMoveToMap);

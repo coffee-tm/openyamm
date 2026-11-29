@@ -131,7 +131,7 @@ TEST_CASE("energy shield table loads grades, sounds and monsters within the worl
         "schema: openyamm.shields.v1\nmonsters: {10010: {shield: 5, grade: Heavy}}\n", "hesper", 10000, 10999, error));
 }
 
-TEST_CASE("energy shield hits follow the grade rate table, lose overflow and expose the body to energy")
+TEST_CASE("energy shield hits follow the grade rate table, carry overflow to the body and expose it to energy")
 {
     const MonsterShieldTable table = loadShields();
     const MonsterShieldProfile &trooper = *table.find(10010);
@@ -157,10 +157,19 @@ TEST_CASE("energy shield hits follow the grade rate table, lose overflow and exp
     CHECK(resolveMonsterShieldHit(table, noble, 4000.0f, 300, ShieldAttackTier::KreeganEnergy).shieldDamage
         == doctest::Approx(300.0f));
 
-    // Breaking: what is beyond the remaining pool is lost, the body still takes nothing.
+    // Breaking: the shield takes what it holds and the rest of the hit goes on to the body, as to an exposed one
+    // (energy x1.5 here). A physical hit at half rate needs 80 for a 40-point shield; the other 420 reach the body.
     hit = resolveMonsterShieldHit(table, trooper, 40.0f, 500, ShieldAttackTier::KreeganEnergy);
     CHECK(hit.broke);
+    CHECK_FALSE(hit.absorbed);
     CHECK(hit.shieldDamage == doctest::Approx(40.0f));
+    CHECK(hit.bodyDamage == 690);
+    hit = resolveMonsterShieldHit(table, trooper, 40.0f, 500, ShieldAttackTier::Physical);
+    CHECK(hit.broke);
+    CHECK(hit.bodyDamage == 420);
+    // A hit that only just breaks it leaves nothing for the body.
+    hit = resolveMonsterShieldHit(table, trooper, 40.0f, 40, ShieldAttackTier::ClassicBlaster);
+    CHECK(hit.broke);
     CHECK(hit.bodyDamage == 0);
 
     // Down: energy x1.5 on the exposed body, physical and spells unchanged.
@@ -174,7 +183,46 @@ TEST_CASE("energy shield hits follow the grade rate table, lose overflow and exp
     CHECK(hit.bodyDamage == 41);
 }
 
-TEST_CASE("tech weapon perks: more damage to shields, more on exposed bodies, and a cleave through a breaking shield")
+TEST_CASE("flat energy shields: every tier at 1.0, the exposed body at 1.0, the shield an extra health pool")
+{
+    // Hesper's data since 2026-11-27: one rate for every tier, no exposed bonus; a Ward takes nothing.
+    MonsterShieldTable table;
+    std::string error;
+    REQUIRE_MESSAGE(table.loadWorldYaml(R"(schema: openyamm.shields.v1
+rules: {exposed_energy_multiplier: 1.0}
+grades:
+  Standard: {rates: {physical: 1.0, classic_blaster: 1.0, kreegan_energy: 1.0, spell: 1.0}}
+  Ward: {rates: {physical: 0.0, classic_blaster: 0.0, kreegan_energy: 0.0, spell: 0.0}}
+monsters:
+  10161: {shield: 900, grade: Standard}
+  10049: {shield: 874, grade: Ward}
+)", "hesper", 10000, 10999, error), error);
+    const MonsterShieldProfile &lancer = *table.find(10161);
+    for (const ShieldAttackTier tier : {ShieldAttackTier::Physical, ShieldAttackTier::ClassicBlaster,
+             ShieldAttackTier::KreeganEnergy, ShieldAttackTier::Spell})
+    {
+        CAPTURE(shieldAttackTierName(tier));
+        ShieldHitResolution hit = resolveMonsterShieldHit(table, lancer, 900.0f, 300, tier);
+        CHECK(hit.absorbed);
+        CHECK(hit.shieldDamage == doctest::Approx(300.0f));
+        CHECK(hit.bodyDamage == 0);
+        // 600 left: a 1000 hit takes them and 400 reach the body.
+        hit = resolveMonsterShieldHit(table, lancer, 600.0f, 1000, tier);
+        CHECK(hit.broke);
+        CHECK(hit.shieldDamage == doctest::Approx(600.0f));
+        CHECK(hit.bodyDamage == 400);
+        CHECK(resolveMonsterShieldHit(table, lancer, 0.0f, 250, tier).bodyDamage == 250);
+    }
+
+    // A Ward holds against everything until its mechanic drops it.
+    const ShieldHitResolution ward =
+        resolveMonsterShieldHit(table, *table.find(10049), 874.0f, 100000, ShieldAttackTier::Spell);
+    CHECK(ward.absorbed);
+    CHECK_FALSE(ward.broke);
+    CHECK(ward.bodyDamage == 0);
+}
+
+TEST_CASE("tech weapon perks: more damage to shields and more on exposed bodies")
 {
     const MonsterShieldTable table = loadShields();
     const MonsterShieldProfile &trooper = *table.find(10010);
@@ -186,6 +234,12 @@ TEST_CASE("tech weapon perks: more damage to shields, more on exposed bodies, an
         modifiers);
     CHECK(hit.shieldDamage == doctest::Approx(125.0f));
     CHECK(hit.bodyDamage == 0);
+    // Physical at half rate x2.5 takes 1.25 shield points per point of damage: 80 of a 100 hit break a 100-point
+    // shield and the other 20 reach the body.
+    modifiers.shieldDamageMultiplier = 2.5f;
+    hit = resolveMonsterShieldHit(table, trooper, 100.0f, 100, ShieldAttackTier::Physical, modifiers);
+    CHECK(hit.broke);
+    CHECK(hit.bodyDamage == 20);
 
     // +20 % on an exposed body: x1.5 x1.2.
     modifiers = {};
@@ -193,21 +247,6 @@ TEST_CASE("tech weapon perks: more damage to shields, more on exposed bodies, an
     CHECK(resolveMonsterShieldHit(table, trooper, 0.0f, 100, ShieldAttackTier::KreeganEnergy, modifiers).bodyDamage
         == 180);
     CHECK(resolveMonsterShieldHit(table, trooper, 0.0f, 100, ShieldAttackTier::Physical, modifiers).bodyDamage == 100);
-
-    // Cleave: a 500 Physical hit breaks a 40-point Light shield with 80 of it (half rate); half the other 420 reach the
-    // body, which reacts. Without breaking, or without cleave, nothing reaches it.
-    modifiers = {};
-    modifiers.cleave = true;
-    hit = resolveMonsterShieldHit(table, trooper, 40.0f, 500, ShieldAttackTier::Physical, modifiers);
-    CHECK(hit.broke);
-    CHECK(hit.cleaved);
-    CHECK_FALSE(hit.absorbed);
-    CHECK(hit.shieldDamage == doctest::Approx(40.0f));
-    CHECK(hit.bodyDamage == 210);
-    hit = resolveMonsterShieldHit(table, trooper, 1000.0f, 500, ShieldAttackTier::Physical, modifiers);
-    CHECK_FALSE(hit.cleaved);
-    CHECK(hit.bodyDamage == 0);
-    CHECK(resolveMonsterShieldHit(table, trooper, 40.0f, 500, ShieldAttackTier::Physical).bodyDamage == 0);
 }
 
 TEST_CASE("energy shield regeneration waits for its delay without damage, then fills at its rate")
@@ -257,10 +296,12 @@ TEST_CASE("actor energy shields absorb, break with a sound, stay down for the de
     CHECK(view.hits[0][3] == doctest::Approx(0.0f));
     CHECK(view.hits[0][0] == doctest::Approx(10.0f));
 
+    // 850 left: a 2000 energy hit breaks it and carries 1150 on to the body (x1.5 as exposed).
     hit = shields.applyHit(0, 10010, 2000, ShieldAttackTier::KreeganEnergy, &impact);
-    CHECK(hit.absorbed);
+    CHECK_FALSE(hit.absorbed);
     CHECK(hit.broke);
-    CHECK(hit.bodyDamage == 0);
+    CHECK(hit.shieldDamage == doctest::Approx(850.0f));
+    CHECK(hit.bodyDamage == 1725);
     shields.view(0, view);
     CHECK_FALSE(view.raised);
     CHECK(view.breakSerial == 1);
@@ -840,4 +881,116 @@ grades:
 monsters:
   10049: {shield: 900, shield_fraction: 0, grade: Ward}
 )", "hesper", 10000, 10999, error));
+}
+
+TEST_CASE("ward links: a beam from each living emitter to the raised requires_link shields it holds up")
+{
+    MonsterShieldTable table;
+    std::string error;
+    REQUIRE_MESSAGE(table.loadWorldYaml(R"(schema: openyamm.shields.v1
+grades:
+  Ward:
+    rates: {physical: 0.0, classic_blaster: 0.0, kreegan_energy: 0.0, spell: 0.0}
+monsters:
+  10184: {shield: 2000, grade: Ward, requires_link: true}
+  10201:
+    link: {radius: 6000, regen_multiplier: 2, drop_on_death: true, beam: openyamm:fx/ward_link}
+  10030:
+    link: {radius: 2560, regen_multiplier: 2}
+  10010: {shield: 500, grade: Ward}
+)", "hesper", 10000, 10999, error), error);
+    CHECK(table.hasLinkBeams());
+    CHECK(table.find(10201)->linkBeam == "openyamm:fx/ward_link");
+    CHECK(table.find(10030)->linkBeam.empty());
+
+    GameplayActorShields shields;
+    shields.bind(&table);
+    // The Hierarch, two Throne Conduits, an Overseer-like link without a beam, a Ward without a link.
+    std::array<GameplayActorShields::ActorFacts, 5> actors = {{
+        {10184, true, {0, 0, 100}, true},
+        {10201, true, {3000, 0, 200}, true},
+        {10201, true, {-3000, 0, 200}, true},
+        {10030, true, {100, 0, 0}, true},
+        {10010, true, {50, 0, 0}, true}}};
+    const auto step = [&](float seconds)
+    {
+        shields.update(seconds, actors.size(), [&](size_t index) { return actors[index]; });
+    };
+    step(0.1f);
+    std::vector<GameplayWardLink> links;
+    shields.appendWardLinks(links);
+    REQUIRE(links.size() == 2);
+    CHECK(links[0].key == ((uint64_t(1) << 32) | 0));
+    CHECK(links[0].effectId == "openyamm:fx/ward_link");
+    CHECK(links[0].from[0] == 3000.0f);
+    CHECK(links[0].to[2] == 100.0f);
+    // Every living link in reach holds it up, the one without a beam too; a Ward without requires_link has none.
+    std::vector<size_t> sources;
+    shields.wardSources(0, sources);
+    CHECK(sources == std::vector<size_t>{1, 2, 3});
+    shields.wardSources(4, sources);
+    CHECK(sources.empty());
+
+    // A conduit dies: its death pulse breaks the ward (no beam while it is down); the other conduit raises it again
+    // after the delay, and only its beam is drawn.
+    actors[1].alive = false;
+    step(0.1f);
+    links.clear();
+    shields.appendWardLinks(links);
+    CHECK(links.empty());
+    step(5.0f);
+    step(2.5f);
+    links.clear();
+    shields.appendWardLinks(links);
+    REQUIRE(links.size() == 1);
+    CHECK(links[0].key == ((uint64_t(2) << 32) | 0));
+
+    // The last links die: the ward drops and no beam is left.
+    actors[2].alive = false;
+    actors[3].alive = false;
+    step(0.1f);
+    links.clear();
+    shields.appendWardLinks(links);
+    CHECK(links.empty());
+    shields.wardSources(0, sources);
+    CHECK(sources.empty());
+}
+
+TEST_CASE("a hit an invulnerable actor ignores ripples its raised shield and leaves the points alone")
+{
+    MonsterShieldTable table;
+    std::string error;
+    REQUIRE_MESSAGE(table.loadWorldYaml(R"(schema: openyamm.shields.v1
+sounds:
+  ward_hit: {}
+grades:
+  Ward:
+    rates: {physical: 0.0, classic_blaster: 0.0, kreegan_energy: 0.0, spell: 0.0}
+    hit_sound: ward_hit
+monsters:
+  10149: {shield: 900, grade: Ward}
+)", "hesper", 10000, 10999, error), error);
+    CHECK_FALSE(table.hasLinkBeams());
+    GameplayActorShields shields;
+    shields.bind(&table);
+    std::array<GameplayActorShields::ActorFacts, 2> actors = {{{10149, true, {0, 0, 100}, true}, {10000, true}}};
+    shields.update(0.1f, actors.size(), [&](size_t index) { return actors[index]; });
+    std::vector<GameplayWardLink> links;
+    shields.appendWardLinks(links);
+    CHECK(links.empty());
+
+    GameplayActorShieldView before;
+    shields.view(0, before);
+    const std::array<float, 3> impact = {40, 0, 120};
+    CHECK(shields.rippleRaised(0, &impact));
+    GameplayActorShieldView after;
+    shields.view(0, after);
+    CHECK(after.hitSerial == before.hitSerial + 1);
+    CHECK(shields.shieldPoints(0) == 900.0f);
+    CHECK(shields.drainSounds().size() == 1);
+    CHECK_FALSE(shields.rippleRaised(1));
+
+    // Once its event suspends the shield (the Ward Heart broke), nothing ripples.
+    REQUIRE(shields.suspend(0, 10149, -1.0f));
+    CHECK_FALSE(shields.rippleRaised(0, &impact));
 }
