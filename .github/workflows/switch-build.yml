@@ -135,6 +135,49 @@ jobs:
           rm -rf "$SDL_SRC" "$SDL_BLD"
           git clone --depth 1 -b switch-sdl-3.4 https://github.com/devkitPro/SDL.git "$SDL_SRC" || {
             echo "::error::Failed to clone devkitPro/SDL switch-sdl-3.4"; exit 1; }
+
+          # Mesa's Switch WSI gives an NWindow exactly one EGL surface, and SDL's driver takes it inside
+          # SWITCH_CreateWindow even for a window that is not an OpenGL window ("Could not create GLES window
+          # surface" is what it reports when that fails). The engine instead renders through bgfx, which creates the
+          # surface itself and then gets EGL_NO_SURFACE from eglCreateWindowSurface because SDL already owns it.
+          # Let the app opt out; windows that do not set the hint (the bootstrap progress window) keep SDL's GL path.
+          python3 - "$SDL_SRC" <<'PY_PATCH_SDL_SWITCH'
+          import pathlib, re, sys
+
+          p = pathlib.Path(sys.argv[1]) / "src/video/switch/SDL_switchvideo.c"
+          s = p.read_text(encoding="utf-8")
+
+          include = '#include "SDL_switchvideo.h"\n'
+          if include not in s:
+              raise SystemExit("SDL_switchvideo.c: include block not found")
+          if "SDL3/SDL_hints.h" not in s:
+              s = s.replace(include, include + "#include <SDL3/SDL_hints.h>\n", 1)
+
+          pattern = re.compile(
+              r"(?P<i1>[ \t]*)window_data->egl_surface = SDL_EGL_CreateSurface\(_this, window, nWindow\);\n"
+              r"(?P<i2>[ \t]*)if \(window_data->egl_surface == EGL_NO_SURFACE\) \{\n"
+              r"(?P<i3>[ \t]*)return SDL_SetError\(\"Could not create GLES window surface\"\);\n"
+              r"(?P<i4>[ \t]*)\}\n"
+          )
+          m = pattern.search(s)
+          if m is None:
+              raise SystemExit("SDL_switchvideo.c: CreateWindow surface block not found")
+
+          i1 = m.group("i1")
+          step1 = i1 + "    "
+          step2 = i1 + "        "
+          replacement = (
+              i1 + 'if (!SDL_GetHintBoolean("SDL_SWITCH_NX_DEFER_WINDOW_SURFACE", false)) {\n'
+              + step1 + "window_data->egl_surface = SDL_EGL_CreateSurface(_this, window, nWindow);\n"
+              + step1 + "if (window_data->egl_surface == EGL_NO_SURFACE) {\n"
+              + step2 + 'return SDL_SetError("Could not create GLES window surface");\n'
+              + step1 + "}\n"
+              + i1 + "}\n"
+          )
+          p.write_text(s[:m.start()] + replacement + s[m.end():], encoding="utf-8")
+          print("OPENYAMM_PATCHED_SDL_SWITCH_WINDOW_SURFACE")
+          PY_PATCH_SDL_SWITCH
+
           cmake -S "$SDL_SRC" -B "$SDL_BLD" -G Ninja \
             -DCMAKE_TOOLCHAIN_FILE="$DEVKITPRO/cmake/Switch.cmake" \
             -DCMAKE_INSTALL_PREFIX="$DEVKITPRO/portlibs/switch" \

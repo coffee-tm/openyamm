@@ -1,71 +1,101 @@
+diff --git a/src/glcontext_egl.cpp b/src/glcontext_egl.cpp
+index b909fd7..8e1e098 100644
 --- a/src/glcontext_egl.cpp
 +++ b/src/glcontext_egl.cpp
-@@ -4,6 +4,7 @@
-  */
+@@ -5,6 +5,8 @@
  
  #include "bgfx_p.h"
-+#include <stdio.h>  // OpenYAMM: [egl] stage markers below
  
++#include <stdio.h> // OpenYAMM: [egl] stage markers, removed with OPENYAMM_SWITCH_TRACE
++
  #if (BGFX_CONFIG_RENDERER_OPENGLES || BGFX_CONFIG_RENDERER_OPENGL)
  #	include "renderer_gl.h"
-@@ -257,6 +258,8 @@
  
- 			EGLNativeDisplayType ndt = (EGLNativeDisplayType)g_platformData.ndt;
- 			EGLNativeWindowType  nwh = (EGLNativeWindowType )g_platformData.nwh;
-+			fprintf(stderr, "[egl] enter ndt=%p nwh=%p\n", (void*)g_platformData.ndt, (void*)g_platformData.nwh);
-+			fflush(stderr);
+@@ -241,6 +243,30 @@ WL_EGL_IMPORT
+ 	static EGL_DISPMANX_WINDOW_T s_dispmanWindow;
+ #	endif // BX_PLATFORM_RPI
  
- #	if BX_PLATFORM_WINDOWS
- 			if (NULL == g_platformData.ndt)
-@@ -266,12 +269,16 @@
++	// OpenYAMM: temporary Switch bring-up tracing. Every EGL step prints one "[egl] ..." line to stderr, which the
++	// engine log file captures, so a black screen names the call that failed instead of leaving it to guesswork.
++	static const char* openyammEglErrorName(EGLint _err)
++	{
++		switch (_err)
++		{
++		case EGL_SUCCESS:             return "EGL_SUCCESS";
++		case EGL_NOT_INITIALIZED:     return "EGL_NOT_INITIALIZED";
++		case EGL_BAD_ACCESS:          return "EGL_BAD_ACCESS";
++		case EGL_BAD_ALLOC:           return "EGL_BAD_ALLOC";
++		case EGL_BAD_ATTRIBUTE:       return "EGL_BAD_ATTRIBUTE";
++		case EGL_BAD_CONFIG:          return "EGL_BAD_CONFIG";
++		case EGL_BAD_CONTEXT:         return "EGL_BAD_CONTEXT";
++		case EGL_BAD_CURRENT_SURFACE: return "EGL_BAD_CURRENT_SURFACE";
++		case EGL_BAD_DISPLAY:         return "EGL_BAD_DISPLAY";
++		case EGL_BAD_MATCH:           return "EGL_BAD_MATCH";
++		case EGL_BAD_NATIVE_PIXMAP:   return "EGL_BAD_NATIVE_PIXMAP";
++		case EGL_BAD_NATIVE_WINDOW:   return "EGL_BAD_NATIVE_WINDOW";
++		case EGL_BAD_PARAMETER:       return "EGL_BAD_PARAMETER";
++		case EGL_BAD_SURFACE:         return "EGL_BAD_SURFACE";
++		default:                      return "EGL_?";
++		}
++	}
++
+ 	void GlContext::create(const Resolution& _resolution)
+ 	{
+ #	if BX_PLATFORM_RPI
+@@ -265,12 +291,17 @@ WL_EGL_IMPORT
+ 			}
  #	endif // BX_PLATFORM_WINDOWS
  
- 			m_display = eglGetDisplay(NULL == ndt ? EGL_DEFAULT_DISPLAY : ndt);
-+			fprintf(stderr, "[egl] display=%p\n", (void*)m_display);
++			fprintf(stderr, "[egl] enter ndt=%p nwh=%p\n", (void*)ndt, (void*)nwh);
 +			fflush(stderr);
++
+ 			m_display = eglGetDisplay(NULL == ndt ? EGL_DEFAULT_DISPLAY : ndt);
  			BGFX_FATAL(m_display != EGL_NO_DISPLAY, Fatal::UnableToInitialize, "Failed to create display %p", m_display);
  
  			EGLint major = 0;
  			EGLint minor = 0;
  			EGLBoolean success = eglInitialize(m_display, &major, &minor);
- 			BGFX_FATAL(success && major >= 1 && minor >= 3, Fatal::UnableToInitialize, "Failed to initialize %d.%d", major, minor);
-+			fprintf(stderr, "[egl] initialized %d.%d\n", int(major), int(minor));
++			fprintf(stderr, "[egl] display=%p initialized=%d version=%d.%d err=%s\n", (void*)m_display, int(success), int(major), int(minor), openyammEglErrorName(eglGetError()));
 +			fflush(stderr);
+ 			BGFX_FATAL(success && major >= 1 && minor >= 3, Fatal::UnableToInitialize, "Failed to initialize %d.%d", major, minor);
  
  			BX_TRACE("EGL info:");
- 			const char* clientApis = eglQueryString(m_display, EGL_CLIENT_APIS);
-@@ -540,7 +547,11 @@
+@@ -569,7 +600,30 @@ WL_EGL_IMPORT
  				}
  #	endif // BX_PLATFORM_LINUX
  
-+				fprintf(stderr, "[egl] createWindowSurface config=%p nwh=%p\n", (void*)m_config, (void*)nwh);
++				fprintf(stderr, "[egl] createWindowSurface config=%p nwh=%p size=%dx%d\n", (void*)m_config, (void*)nwh, int(_resolution.width), int(_resolution.height));
 +				fflush(stderr);
++
  				m_surface = eglCreateWindowSurface(m_display, m_config, nwh, NULL);
-+				fprintf(stderr, "[egl] surface=%p\n", (void*)m_surface);
-+				fflush(stderr);
++
++				if (EGL_NO_SURFACE == m_surface)
++				{
++					const EGLint eglErr = eglGetError();
++					EGLint cfgId = -1, visual = -1, surfBits = -1, rendBits = -1;
++					EGLint alphaBits = -1, depthBits = -1, stencilBits = -1, samples = -1;
++					eglGetConfigAttrib(m_display, m_config, EGL_CONFIG_ID, &cfgId);
++					eglGetConfigAttrib(m_display, m_config, EGL_NATIVE_VISUAL_ID, &visual);
++					eglGetConfigAttrib(m_display, m_config, EGL_SURFACE_TYPE, &surfBits);
++					eglGetConfigAttrib(m_display, m_config, EGL_RENDERABLE_TYPE, &rendBits);
++					eglGetConfigAttrib(m_display, m_config, EGL_ALPHA_SIZE, &alphaBits);
++					eglGetConfigAttrib(m_display, m_config, EGL_DEPTH_SIZE, &depthBits);
++					eglGetConfigAttrib(m_display, m_config, EGL_STENCIL_SIZE, &stencilBits);
++					eglGetConfigAttrib(m_display, m_config, EGL_SAMPLES, &samples);
++					fprintf(stderr, "[egl] createWindowSurface failed err=0x%x (%s) cfg=%d visual=%d surfaceBits=0x%x renderable=0x%x alpha=%d depth=%d stencil=%d samples=%d\n"
++							, int(eglErr), openyammEglErrorName(eglErr), int(cfgId), int(visual), unsigned(surfBits), unsigned(rendBits)
++							, int(alphaBits), int(depthBits), int(stencilBits), int(samples)
++							);
++					fflush(stderr);
++				}
  			}
  
  			BGFX_FATAL(m_surface != EGL_NO_SURFACE, Fatal::UnableToInitialize, "Failed to create surface.");
-@@ -597,7 +608,11 @@
- 
- 				bx::write(&writer, EGLint(EGL_NONE), bx::ErrorAssert{} );
- 
-+				fprintf(stderr, "[egl] createContext try=%u glVersion=%u\n", unsigned(ii), unsigned(glVersion));
-+				fflush(stderr);
- 				m_context = eglCreateContext(m_display, m_config, EGL_NO_CONTEXT, s_contextAttrs);
-+				fprintf(stderr, "[egl] context=%p\n", (void*)m_context);
-+				fflush(stderr);
- 				if (NULL != m_context)
- 				{
- 					break;
-@@ -608,14 +623,22 @@
- 
+@@ -638,13 +692,19 @@ WL_EGL_IMPORT
  			BGFX_FATAL(m_context != EGL_NO_CONTEXT, Fatal::UnableToInitialize, "Failed to create context.");
  
-+			fprintf(stderr, "[egl] makeCurrent surface=%p context=%p\n", (void*)m_surface, (void*)m_context);
-+			fflush(stderr);
  			success = eglMakeCurrent(m_display, m_surface, m_surface, m_context);
-+			fprintf(stderr, "[egl] makeCurrent ok=%d\n", int(success));
++			fprintf(stderr, "[egl] makeCurrent=%d surface=%p context=%p err=%s\n", int(success), (void*)m_surface, (void*)m_context, openyammEglErrorName(eglGetError()));
 +			fflush(stderr);
  			BGFX_FATAL(success, Fatal::UnableToInitialize, "Failed to set context.");
  			m_current = NULL;
@@ -76,7 +106,7 @@
 +		fprintf(stderr, "[egl] import GL entry points\n");
 +		fflush(stderr);
  		import();
-+		fprintf(stderr, "[egl] import done context=%p\n", (void*)m_context);
++		fprintf(stderr, "[egl] import done\n");
 +		fflush(stderr);
  
  		g_internalData.context = m_context;

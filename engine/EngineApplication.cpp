@@ -379,6 +379,12 @@ int EngineApplication::run() const
     }
 
 #if defined(OPENYAMM_SWITCH)
+    // A Switch NWindow carries exactly one EGL surface and mesa refuses to create a second one on it ("Failed to
+    // create surface." from bgfx's EGL context). SDL's driver takes that surface inside SWITCH_CreateWindow, before
+    // the engine has a chance to ask, so opt out: bgfx creates the surface the game renders into. SDL's own GL path
+    // still works for the windows that do not set this hint (the bootstrap progress window).
+    SDL_SetHint("SDL_SWITCH_NX_DEFER_WINDOW_SURFACE", "1");
+
     // SDL's Switch video driver refuses to create a window until its EGL is loaded (SWITCH_CreateWindow checks
     // _this->egl_data), and SDL only loads it for SDL_WINDOW_OPENGL windows. The engine renders through bgfx and never
     // asks for a GL context, so the window's precondition has to be met here.
