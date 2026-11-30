@@ -559,17 +559,25 @@ int EngineApplication::run() const
               << " fixed_delta=" << m_fixedFrameSeconds
               << std::endl;
 
-    const int switchTraceJoystickCount = SDL_GetNumJoysticks();
+    int switchTraceJoystickCount = 0;
+    SDL_JoystickID *pSwitchTraceJoysticks = SDL_GetJoysticks(&switchTraceJoystickCount);
+    int switchTraceTouchCount = 0;
+    SDL_TouchID *pSwitchTraceTouches = SDL_GetTouchDevices(&switchTraceTouchCount);
+
     std::cout << "[input] joysticks=" << switchTraceJoystickCount
-              << " touch_devices=" << SDL_GetNumTouchDevices()
+              << " touches=" << switchTraceTouchCount
               << std::endl;
 
     for (int joystickIndex = 0; joystickIndex < switchTraceJoystickCount; ++joystickIndex)
     {
-        const char *pJoystickName = SDL_GetJoystickNameForIndex(joystickIndex);
-        std::cout << "[input] joystick " << joystickIndex << ": "
+        const SDL_JoystickID joystickId = pSwitchTraceJoysticks[joystickIndex];
+        const char *pJoystickName = SDL_GetJoystickNameForID(joystickId);
+        std::cout << "[input] joystick id=" << joystickId << ": "
                   << (pJoystickName != nullptr ? pJoystickName : "null") << std::endl;
     }
+
+    SDL_free(pSwitchTraceJoysticks);
+    SDL_free(pSwitchTraceTouches);
 #endif
 
     bool isRunning = true;
