@@ -1,9 +1,11 @@
 #include "game/render/RuntimeShader.h"
 
 #include <SDL3/SDL.h>
+#include <filesystem>
 #include <fstream>
 #include <iostream>
 #include <iterator>
+#include <system_error>
 #include <vector>
 
 namespace OpenYAMM::Game
@@ -62,6 +64,30 @@ std::filesystem::path getShaderPath(bgfx::RendererType::Enum rendererType, const
         if (std::filesystem::exists(buildTreePath))
         {
             return buildTreePath;
+        }
+
+        // SDL_GetBasePath() is "romfs:/" on Switch, so an NRO without an embedded ROMFS never finds shaders beside the
+        // executable. Look in the working directory the Switch entry point enters (sdmc:/switch/openyamm) instead, both
+        // under the configured root and under the asset root, plus the bare shaders/ folder an early Switch package
+        // shipped them in. MenuScreenBase has always searched this way; the two must agree.
+        std::error_code workingDirectoryError;
+        const std::filesystem::path workingDirectory = std::filesystem::current_path(workingDirectoryError);
+
+        if (!workingDirectoryError)
+        {
+            const std::filesystem::path candidates[] = {
+                workingDirectory / configuredShaderRoot / shaderName,
+                workingDirectory / "assets" / configuredShaderRoot / shaderName,
+                workingDirectory / "shaders" / shaderName,
+            };
+
+            for (const std::filesystem::path &candidate : candidates)
+            {
+                if (std::filesystem::exists(candidate))
+                {
+                    return candidate;
+                }
+            }
         }
 
         return packagedPath;

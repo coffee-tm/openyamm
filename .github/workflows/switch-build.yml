@@ -1355,33 +1355,9 @@ jobs:
               p.write_text(s)
           print("hooked the content bootstrapper into game/CMakeLists.txt")
 
-          # 3. SDL's Switch video driver refuses to create a window until its EGL is
-          #    loaded (SWITCH_CreateWindow checks _this->egl_data), and SDL only loads
-          #    it for SDL_WINDOW_OPENGL windows. The engine renders through bgfx and
-          #    never asks for a GL context, so SDL_CreateWindow failed on hardware.
-          p = pathlib.Path("engine/EngineApplication.cpp")
-          if not p.exists():
-              sys.exit("ERROR: engine/EngineApplication.cpp not found")
-          s = p.read_text()
-          if "CI: Switch needs EGL" not in s:
-              anchor = "    const SdlSubsystemGuard sdlGuard(true);"
-              if anchor not in s:
-                  sys.exit("ERROR: EngineApplication SDL_Init anchor not found")
-              inject = (
-                  "#if defined(OPENYAMM_SWITCH)\n"
-                  "    // CI: Switch needs EGL loaded before SDL can create a window.\n"
-                  "    if (!SDL_GL_LoadLibrary(nullptr))\n"
-                  "    {\n"
-                  "        std::cerr << \"SDL_GL_LoadLibrary failed: \" << SDL_GetError() << '\\n';\n"
-                  "        return 1;\n"
-                  "    }\n"
-                  "#endif\n\n")
-              s = s.replace(anchor, inject + anchor, 1)
-              p.write_text(s)
-          print("patched EngineApplication.cpp (EGL for the Switch window)")
           PY
           grep -n 'SwitchContentBootstrap' game/CMakeLists.txt game/app/SwitchMain.cpp
-          grep -n 'CI: Switch needs EGL' engine/EngineApplication.cpp
+          grep -n 'SDL_GL_LoadLibrary(nullptr)' engine/EngineApplication.cpp
 
       - name: Build NRO
         run: |
@@ -1722,59 +1698,6 @@ jobs:
           else:
               print("imgui.cpp already patched")
 
-          # --- RuntimeShader: resolve shaders from the working directory ---
-          # Switch's SDL3 returns "romfs:/" from SDL_GetBasePath() unconditionally
-          # (src/filesystem/switch/SDL_sysfilesystem.c), so an NRO without an
-          # embedded ROMFS looks for romfs:/runtime/shaders/essl/*.bin, finds
-          # nothing, and fails to load every runtime program: the SD-card asset
-          # build would start with a black or broken scene. Add the working
-          # directory (assets/ first, then the bare root) to the search, which
-          # is the layout docs/BUILD_SWITCH.zh-CN.md section 5 documents.
-          p = pathlib.Path("game/render/RuntimeShader.cpp")
-          must(p.exists(), "RuntimeShader.cpp not found")
-          s = p.read_text()
-          if "CI: Switch SD-card shader fallback" not in s:
-              s = s.replace("#include <iterator>\n",
-                            "#include <iterator>\n#include <system_error>\n", 1)
-              anchor = ("        return packagedPath;\n"
-                        "    }\n"
-                        "\n"
-                        "    return configuredShaderRoot / shaderName;")
-              must(anchor in s, "RuntimeShader getShaderPath tail not found (source changed?)")
-              fallback = (
-                  "        // CI: Switch SD-card shader fallback. SDL_GetBasePath() is\n"
-                  "        // \"romfs:/\" on Switch, so an NRO without embedded ROMFS never\n"
-                  "        // finds shaders next to the executable; look in the working\n"
-                  "        // directory the Switch entry point enters (sdmc:/switch/openyamm).\n"
-                  "        std::error_code cwdError;\n"
-                  "        const std::filesystem::path workingDirectory =\n"
-                  "            std::filesystem::current_path(cwdError);\n"
-                  "\n"
-                  "        if (!cwdError)\n"
-                  "        {\n"
-                  "            const std::filesystem::path candidates[] = {\n"
-                  "                workingDirectory / configuredShaderRoot / shaderName,\n"
-                  "                workingDirectory / \"assets\" / configuredShaderRoot / shaderName,\n"
-                  "            };\n"
-                  "\n"
-                  "            for (const std::filesystem::path &candidate : candidates)\n"
-                  "            {\n"
-                  "                if (std::filesystem::exists(candidate))\n"
-                  "                {\n"
-                  "                    return candidate;\n"
-                  "                }\n"
-                  "            }\n"
-                  "        }\n"
-                  "\n"
-                  "        return packagedPath;\n"
-                  "    }\n"
-                  "\n"
-                  "    return configuredShaderRoot / shaderName;")
-              s = s.replace(anchor, fallback, 1)
-              p.write_text(s)
-              print("patched RuntimeShader.cpp (working-directory shader fallback)")
-          else:
-              print("RuntimeShader.cpp already patched")
           PY
           grep -nE 'BX_PLATFORM_NX 1|visionOS probe disabled' \
             build-switch/_deps/bx-src/include/bx/platform.h
@@ -1782,7 +1705,6 @@ jobs:
             build-switch/_deps/lua-src/src/luaconf.h
           grep -nE 'defined\(__SWITCH__\)' \
             build-switch/_deps/bgfx-src/3rdparty/khronos/EGL/eglplatform.h
-          grep -n 'CI: Switch SD-card shader fallback' game/render/RuntimeShader.cpp
           grep -n 'include <system_error>' game/render/RuntimeShader.cpp
 
           echo "==> [4/5] Compile ESSL shaders"
@@ -1886,7 +1808,16 @@ jobs:
             SD:/switch/openyamm/openyamm.log      (game)
 
           Downloads resume: start the game again and it continues with the .part files.
+
+          Shaders change only when game/shaders changes, not with every build. The
+          file runtime/shaders/shaders.sha256 lists every .bin, so from the folder
+          above run  sha256sum -c runtime/shaders/shaders.sha256  before copying a
+          new set over an old one, and replace it only when it reports a mismatch.
           EOR
+          # 146 hashes let a player tell a changed shader set from a rebuilt binary.
+          ( cd dist && find runtime/shaders -name '*.bin' -type f | sort \
+              | xargs sha256sum > runtime/shaders/shaders.sha256 )
+          echo "    $(wc -l < dist/runtime/shaders/shaders.sha256) shader hashes"
           cd dist && zip -r ../openyamm-switch.zip .
 
 
@@ -1895,5 +1826,13 @@ jobs:
         with:
           name: openyamm-switch
           path: openyamm-switch.zip
+          if-no-files-found: error
+          retention-days: 30
+
+      - name: Upload shader artifact
+        uses: actions/upload-artifact@v7
+        with:
+          name: openyamm-switch-shaders
+          path: dist/runtime/shaders
           if-no-files-found: error
           retention-days: 30

@@ -31,6 +31,7 @@ std::mutex g_screenshotMutex;
 constexpr size_t ScreenshotCaptureLimit = 8;
 std::vector<BgfxContext::ScreenshotCapture> g_screenshotCaptures;
 bool g_bgfxInitialized = false;
+BgfxContext::PlatformDataResolver g_platformDataResolver = nullptr;
 
 bgfx::RendererType::Enum selectRendererType(bool useNoopRenderer)
 {
@@ -39,7 +40,9 @@ bgfx::RendererType::Enum selectRendererType(bool useNoopRenderer)
         return bgfx::RendererType::Noop;
     }
 
-#if defined(__ANDROID__)
+#if defined(__ANDROID__) || defined(OPENYAMM_SWITCH)
+    // Both compile out bgfx's OpenGL backend and ship the ESSL 300 shaders (cmake/BgfxRuntime.cmake), so OpenGLES is
+    // the only renderer here: asking for OpenGL falls through to Noop and renders nothing.
     return bgfx::RendererType::OpenGLES;
 #elif defined(OPENYAMM_USE_VULKAN)
     return bgfx::RendererType::Vulkan;
@@ -61,6 +64,11 @@ void keepWaylandServerLoaded()
     dlopen("libwayland-server.so.0", RTLD_LAZY | RTLD_NODELETE);
 }
 #endif
+}
+
+void BgfxContext::setPlatformDataResolver(PlatformDataResolver resolver)
+{
+    g_platformDataResolver = resolver;
 }
 
 class BgfxContext::Callback final : public bgfx::CallbackI
@@ -363,6 +371,18 @@ bgfx::PlatformData BgfxContext::resolvePlatformData(SDL_Window *pWindow)
     if (pWindow == nullptr)
     {
         return platformData;
+    }
+
+    // Platforms SDL cannot describe through window properties answer first: bgfx treats a null nwh as headless, and a
+    // headless init with a non-zero resolution fails outright (the Switch's "bgfx::init failed." with no explanation).
+    if (g_platformDataResolver != nullptr)
+    {
+        g_platformDataResolver(pWindow, platformData);
+
+        if (platformData.nwh != nullptr)
+        {
+            return platformData;
+        }
     }
 
     const SDL_PropertiesID windowProperties = SDL_GetWindowProperties(pWindow);

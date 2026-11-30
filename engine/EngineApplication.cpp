@@ -378,6 +378,17 @@ int EngineApplication::run() const
         }
     }
 
+#if defined(OPENYAMM_SWITCH)
+    // SDL's Switch video driver refuses to create a window until its EGL is loaded (SWITCH_CreateWindow checks
+    // _this->egl_data), and SDL only loads it for SDL_WINDOW_OPENGL windows. The engine renders through bgfx and never
+    // asks for a GL context, so the window's precondition has to be met here.
+    if (!SDL_GL_LoadLibrary(nullptr))
+    {
+        std::cerr << "SDL_GL_LoadLibrary failed: " << SDL_GetError() << '\n';
+        return 1;
+    }
+#endif
+
     const SdlSubsystemGuard sdlGuard(true);
     SdlForegroundWatch foregroundWatch;
 
