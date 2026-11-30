@@ -270,6 +270,13 @@ bool BgfxContext::initialize(
     init.resolution.reset = bgfxResetFlags(verticalSync, maxAnisotropy);
     init.callback = m_pCallback.get();
 
+#if defined(OPENYAMM_SWITCH)
+    // SDL's Switch video driver only creates a window once its EGL is loaded, so it may already hold a GL context for
+    // the NWindow bgfx is about to draw into. Two EGL surfaces on one NWindow is not supported: report what is there.
+    std::cout << "Stage: SDL GL current context=" << SDL_GL_GetCurrentContext() << '\n';
+    std::cout.flush();
+#endif
+
     std::cout << "Stage: bgfx init type=" << bgfx::getRendererName(init.type)
               << " size=" << init.resolution.width << 'x' << init.resolution.height
               << " nwh=" << init.platformData.nwh << " ndt=" << init.platformData.ndt

@@ -1,0 +1,83 @@
+--- a/src/glcontext_egl.cpp
++++ b/src/glcontext_egl.cpp
+@@ -4,6 +4,7 @@
+  */
+ 
+ #include "bgfx_p.h"
++#include <stdio.h>  // OpenYAMM: [egl] stage markers below
+ 
+ #if (BGFX_CONFIG_RENDERER_OPENGLES || BGFX_CONFIG_RENDERER_OPENGL)
+ #	include "renderer_gl.h"
+@@ -257,6 +258,8 @@
+ 
+ 			EGLNativeDisplayType ndt = (EGLNativeDisplayType)g_platformData.ndt;
+ 			EGLNativeWindowType  nwh = (EGLNativeWindowType )g_platformData.nwh;
++			fprintf(stderr, "[egl] enter ndt=%p nwh=%p\n", (void*)g_platformData.ndt, (void*)g_platformData.nwh);
++			fflush(stderr);
+ 
+ #	if BX_PLATFORM_WINDOWS
+ 			if (NULL == g_platformData.ndt)
+@@ -266,12 +269,16 @@
+ #	endif // BX_PLATFORM_WINDOWS
+ 
+ 			m_display = eglGetDisplay(NULL == ndt ? EGL_DEFAULT_DISPLAY : ndt);
++			fprintf(stderr, "[egl] display=%p\n", (void*)m_display);
++			fflush(stderr);
+ 			BGFX_FATAL(m_display != EGL_NO_DISPLAY, Fatal::UnableToInitialize, "Failed to create display %p", m_display);
+ 
+ 			EGLint major = 0;
+ 			EGLint minor = 0;
+ 			EGLBoolean success = eglInitialize(m_display, &major, &minor);
+ 			BGFX_FATAL(success && major >= 1 && minor >= 3, Fatal::UnableToInitialize, "Failed to initialize %d.%d", major, minor);
++			fprintf(stderr, "[egl] initialized %d.%d\n", int(major), int(minor));
++			fflush(stderr);
+ 
+ 			BX_TRACE("EGL info:");
+ 			const char* clientApis = eglQueryString(m_display, EGL_CLIENT_APIS);
+@@ -540,7 +547,11 @@
+ 				}
+ #	endif // BX_PLATFORM_LINUX
+ 
++				fprintf(stderr, "[egl] createWindowSurface config=%p nwh=%p\n", (void*)m_config, (void*)nwh);
++				fflush(stderr);
+ 				m_surface = eglCreateWindowSurface(m_display, m_config, nwh, NULL);
++				fprintf(stderr, "[egl] surface=%p\n", (void*)m_surface);
++				fflush(stderr);
+ 			}
+ 
+ 			BGFX_FATAL(m_surface != EGL_NO_SURFACE, Fatal::UnableToInitialize, "Failed to create surface.");
+@@ -597,7 +608,11 @@
+ 
+ 				bx::write(&writer, EGLint(EGL_NONE), bx::ErrorAssert{} );
+ 
++				fprintf(stderr, "[egl] createContext try=%u glVersion=%u\n", unsigned(ii), unsigned(glVersion));
++				fflush(stderr);
+ 				m_context = eglCreateContext(m_display, m_config, EGL_NO_CONTEXT, s_contextAttrs);
++				fprintf(stderr, "[egl] context=%p\n", (void*)m_context);
++				fflush(stderr);
+ 				if (NULL != m_context)
+ 				{
+ 					break;
+@@ -608,14 +623,22 @@
+ 
+ 			BGFX_FATAL(m_context != EGL_NO_CONTEXT, Fatal::UnableToInitialize, "Failed to create context.");
+ 
++			fprintf(stderr, "[egl] makeCurrent surface=%p context=%p\n", (void*)m_surface, (void*)m_context);
++			fflush(stderr);
+ 			success = eglMakeCurrent(m_display, m_surface, m_surface, m_context);
++			fprintf(stderr, "[egl] makeCurrent ok=%d\n", int(success));
++			fflush(stderr);
+ 			BGFX_FATAL(success, Fatal::UnableToInitialize, "Failed to set context.");
+ 			m_current = NULL;
+ 
+ 			eglSwapInterval(m_display, 0);
+ 		}
+ 
++		fprintf(stderr, "[egl] import GL entry points\n");
++		fflush(stderr);
+ 		import();
++		fprintf(stderr, "[egl] import done context=%p\n", (void*)m_context);
++		fflush(stderr);
+ 
+ 		g_internalData.context = m_context;
+ 	}

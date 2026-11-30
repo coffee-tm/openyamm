@@ -1,6 +1,7 @@
 include_guard(GLOBAL)
 
 option(OPENYAMM_GL_UNIFORM_CACHE "Skip unchanged desktop OpenGL uniform uploads." ON)
+option(OPENYAMM_SWITCH_TRACE "Switch bring-up: build bgfx with its debug checks so a failing GL call prints file:line." ON)
 
 function(openyamm_bgfx_shader_platform outputVariable)
     if (ANDROID OR OPENYAMM_SWITCH)
@@ -261,6 +262,15 @@ function(openyamm_configure_bgfx_runtime)
             set(openyammBgfxOpenGlesVersion 0)
             set(openyammBgfxDebug "$<IF:$<CONFIG:Debug>,1,0>")
         endif()
+        # Switch bring-up: the console dies inside bgfx::init with no output at all, so bgfx's own checks are the only
+        # way to see which GL call fails. Turn them on for the console build until the renderer comes up, then drop
+        # this block (desktop keeps its Debug-config-only behaviour).
+        if (OPENYAMM_SWITCH AND OPENYAMM_SWITCH_TRACE)
+            set(openyammBgfxDebug 1)
+            target_compile_definitions(openyamm_bgfx PUBLIC OPENYAMM_BGFX_ABORT_ON_CHECK=1
+                PRIVATE BGFX_CONFIG_DEBUG_UNIFORM=0)
+        endif()
+
         # Diagnostic builds: bgfx checks every GL call and stops at the first GL error with the call and source line.
         if (OPENYAMM_BGFX_DEBUG)
             set(openyammBgfxDebug 1)

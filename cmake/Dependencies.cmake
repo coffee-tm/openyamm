@@ -470,6 +470,9 @@ function(openyamm_fetch_bgfx_stack)
     openyamm_patch_bgfx("${bgfxSourceDir}" bgfx-gles-occlusion-query-result)
     openyamm_patch_bgfx("${bgfxSourceDir}" bgfx-egl-opaque-window)
     openyamm_patch_bgfx("${bgfxSourceDir}" bgfx-metal-ios-depth-format)
+    # Switch bring-up only: prints one "[egl] ..." line per EGL step so the console's black screen can be traced to a
+    # single call. Remove together with the OPENYAMM_SWITCH_TRACE option once the renderer comes up.
+    openyamm_patch_bgfx("${bgfxSourceDir}" bgfx-egl-stage-trace)
 
     if (NOT TARGET openyamm_bgfx_headers)
         add_library(openyamm_bgfx_headers INTERFACE)
