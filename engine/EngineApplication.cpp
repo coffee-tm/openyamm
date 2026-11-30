@@ -481,6 +481,15 @@ int EngineApplication::run() const
     std::cout << "Stage: window created, drawable " << drawableWidth << 'x' << drawableHeight << '\n';
     std::cout.flush();
 
+#if defined(OPENYAMM_SWITCH)
+    std::cout << "[window] flags=0x" << std::hex << SDL_GetWindowFlags(pWindow.get()) << std::dec
+              << " driver=" << SDL_GetCurrentVideoDriver()
+              << " vsync_mode=" << static_cast<int>(m_config.verticalSync)
+              << " touch_mouse=" << (SDL_GetHint(SDL_HINT_TOUCH_MOUSE_EVENTS) != nullptr
+                      ? SDL_GetHint(SDL_HINT_TOUCH_MOUSE_EVENTS) : "unset")
+              << std::endl;
+#endif
+
     if (!bgfxContext.initialize(
             pWindow.get(), drawableWidth, drawableHeight, m_config.verticalSync, m_config.maxAnisotropy))
     {
@@ -527,6 +536,41 @@ int EngineApplication::run() const
     const bool hasDataDirectory = assetFileSystem.exists("Data");
     std::cout << "Data directory available: " << (hasDataDirectory ? "yes" : "no") << '\n';
     std::cout << "Close the window to exit.\n";
+
+#if defined(OPENYAMM_SWITCH)
+    // Switch bring-up: the renderer comes up but the console shows nothing and ignores every input, so record the
+    // loop, the buffer swap and the raw SDL events. If the log stops after "[swap] begin", the hang is inside
+    // bgfx::frame(); if events_total stays at zero, SDL is not delivering anything at all.
+    // Remove together with OPENYAMM_SWITCH_TRACE.
+    uint32_t switchTraceFrame = 0;
+    uint64_t switchTraceEventCount = 0;
+    uint64_t switchTraceGamepadButtonEvents = 0;
+    uint64_t switchTraceGamepadAxisEvents = 0;
+    uint64_t switchTraceJoystickButtonEvents = 0;
+    uint64_t switchTraceFingerEvents = 0;
+    uint64_t switchTraceKeyEvents = 0;
+    uint64_t switchTraceMouseEvents = 0;
+
+    uint32_t switchTraceSeenTypes[32] = {};
+    int switchTraceSeenTypeCount = 0;
+
+    std::cout << "[loop] render_callback=" << (m_renderFrameCallback ? "yes" : "no")
+              << " undrawn_callback=" << (m_undrawnFrameCallback ? "yes" : "no")
+              << " fixed_delta=" << m_fixedFrameSeconds
+              << std::endl;
+
+    const int switchTraceJoystickCount = SDL_GetNumJoysticks();
+    std::cout << "[input] joysticks=" << switchTraceJoystickCount
+              << " touch_devices=" << SDL_GetNumTouchDevices()
+              << std::endl;
+
+    for (int joystickIndex = 0; joystickIndex < switchTraceJoystickCount; ++joystickIndex)
+    {
+        const char *pJoystickName = SDL_GetJoystickNameForIndex(joystickIndex);
+        std::cout << "[input] joystick " << joystickIndex << ": "
+                  << (pJoystickName != nullptr ? pJoystickName : "null") << std::endl;
+    }
+#endif
 
     bool isRunning = true;
     bool refreshRenderWindow = false;
@@ -583,6 +627,26 @@ int EngineApplication::run() const
         }
 
         lastFrameTickCount = currentFrameTickCount;
+
+#if defined(OPENYAMM_SWITCH)
+        if (0 == (switchTraceFrame % 60))
+        {
+            const bgfx::Stats *pSwitchStats = bgfx::getStats();
+            std::cout << "[loop] frame=" << switchTraceFrame
+                      << " delta_ms=" << (static_cast<double>(frameDeltaNanoseconds) / 1000000.0)
+                      << " draw=" << (pSwitchStats != nullptr ? pSwitchStats->numDraw : 0)
+                      << " prims=" << (pSwitchStats != nullptr ? pSwitchStats->numPrims : 0)
+                      << " events=" << switchTraceEventCount
+                      << " gpbtn=" << switchTraceGamepadButtonEvents
+                      << " gpaxis=" << switchTraceGamepadAxisEvents
+                      << " joybtn=" << switchTraceJoystickButtonEvents
+                      << " finger=" << switchTraceFingerEvents
+                      << " key=" << switchTraceKeyEvents
+                      << " mouse=" << switchTraceMouseEvents
+                      << std::endl;
+        }
+#endif
+
         float mouseWheelDelta = 0.0f;
         SDL_Event event;
         const uint64_t eventBeginTickCount = collectFrameTimings ? SDL_GetTicksNS() : 0;
@@ -591,6 +655,117 @@ int EngineApplication::run() const
         while (SDL_PollEvent(&event))
         {
             ++frameEventCount;
+
+#if defined(OPENYAMM_SWITCH)
+            ++switchTraceEventCount;
+
+            // SDL only tells us about the types it actually produces, so record the distinct set: a Switch driver
+            // that emits raw joystick events instead of gamepad events looks exactly like "no input" otherwise.
+            {
+                bool typeSeen = false;
+
+                for (int seenIndex = 0; seenIndex < switchTraceSeenTypeCount; ++seenIndex)
+                {
+                    if (switchTraceSeenTypes[seenIndex] == event.type)
+                    {
+                        typeSeen = true;
+                        break;
+                    }
+                }
+
+                if (!typeSeen && switchTraceSeenTypeCount < 32)
+                {
+                    switchTraceSeenTypes[switchTraceSeenTypeCount++] = event.type;
+                    std::cout << "[event] new type=0x" << std::hex << event.type << std::dec
+                              << " first_frame=" << switchTraceFrame << std::endl;
+                }
+            }
+
+            switch (event.type)
+            {
+            case SDL_EVENT_GAMEPAD_ADDED:
+            case SDL_EVENT_GAMEPAD_REMOVED:
+                std::cout << "[event] gamepad " << (event.type == SDL_EVENT_GAMEPAD_ADDED ? "added" : "removed")
+                          << " id=" << static_cast<int>(event.gdevice.which) << std::endl;
+                break;
+
+            case SDL_EVENT_JOYSTICK_ADDED:
+            case SDL_EVENT_JOYSTICK_REMOVED:
+                std::cout << "[event] joystick " << (event.type == SDL_EVENT_JOYSTICK_ADDED ? "added" : "removed")
+                          << " id=" << static_cast<int>(event.jdevice.which) << std::endl;
+                break;
+
+            case SDL_EVENT_GAMEPAD_BUTTON_DOWN:
+            case SDL_EVENT_GAMEPAD_BUTTON_UP:
+                ++switchTraceGamepadButtonEvents;
+                std::cout << "[event] gamepad button "
+                          << (event.type == SDL_EVENT_GAMEPAD_BUTTON_DOWN ? "down" : "up")
+                          << " btn=" << static_cast<int>(event.gbutton.button)
+                          << " id=" << static_cast<int>(event.gbutton.which)
+                          << std::endl;
+                break;
+
+            case SDL_EVENT_GAMEPAD_AXIS_MOTION:
+                ++switchTraceGamepadAxisEvents;
+
+                if ((event.gaxis.value > 8000 || event.gaxis.value < -8000)
+                    && switchTraceGamepadAxisEvents < 200)
+                {
+                    std::cout << "[event] gamepad axis " << static_cast<int>(event.gaxis.axis)
+                              << " value=" << event.gaxis.value
+                              << " id=" << static_cast<int>(event.gaxis.which)
+                              << std::endl;
+                }
+                break;
+
+            case SDL_EVENT_JOYSTICK_BUTTON_DOWN:
+                ++switchTraceJoystickButtonEvents;
+                std::cout << "[event] joystick button down btn=" << static_cast<int>(event.jbutton.button)
+                          << " id=" << static_cast<int>(event.jbutton.which) << std::endl;
+                break;
+
+            case SDL_EVENT_FINGER_DOWN:
+            case SDL_EVENT_FINGER_MOTION:
+            case SDL_EVENT_FINGER_UP:
+                ++switchTraceFingerEvents;
+
+                if (event.type != SDL_EVENT_FINGER_MOTION || switchTraceFingerEvents < 120)
+                {
+                    std::cout << "[event] finger " << static_cast<int>(event.type) << " x=" << event.tfinger.x
+                              << " y=" << event.tfinger.y << std::endl;
+                }
+                break;
+
+            case SDL_EVENT_KEY_DOWN:
+            case SDL_EVENT_KEY_UP:
+                ++switchTraceKeyEvents;
+                std::cout << "[event] key " << (event.type == SDL_EVENT_KEY_DOWN ? "down" : "up")
+                          << " scancode=" << static_cast<int>(event.key.scancode) << std::endl;
+                break;
+
+            case SDL_EVENT_MOUSE_BUTTON_DOWN:
+            case SDL_EVENT_MOUSE_BUTTON_UP:
+                ++switchTraceMouseEvents;
+                std::cout << "[event] mouse button " << (event.type == SDL_EVENT_MOUSE_BUTTON_DOWN ? "down" : "up")
+                          << " btn=" << static_cast<int>(event.button.button)
+                          << " which=" << static_cast<int>(event.button.which)
+                          << " x=" << event.button.x << " y=" << event.button.y << std::endl;
+                break;
+
+            case SDL_EVENT_MOUSE_MOTION:
+                ++switchTraceMouseEvents;
+                break;
+
+            case SDL_EVENT_WINDOW_FOCUS_GAINED:
+            case SDL_EVENT_WINDOW_FOCUS_LOST:
+                std::cout << "[event] window focus "
+                          << (event.type == SDL_EVENT_WINDOW_FOCUS_GAINED ? "gained" : "lost") << std::endl;
+                break;
+
+            default:
+                break;
+            }
+#endif
 
             if (event.type == SDL_EVENT_QUIT)
             {
@@ -716,7 +891,26 @@ int EngineApplication::run() const
         }
 
         const uint64_t bgfxFrameBeginTickCount = collectFrameTimings ? SDL_GetTicksNS() : 0;
+
+#if defined(OPENYAMM_SWITCH)
+        if (switchTraceFrame < 120)
+        {
+            std::cout << "[swap] begin frame=" << switchTraceFrame << std::endl;
+        }
+#endif
+
         bgfx::frame();
+
+#if defined(OPENYAMM_SWITCH)
+        if (switchTraceFrame < 120)
+        {
+            std::cout << "[swap] end frame=" << switchTraceFrame
+                      << " ms=" << (static_cast<double>(SDL_GetTicksNS() - bgfxFrameBeginTickCount) / 1000000.0)
+                      << std::endl;
+        }
+
+        ++switchTraceFrame;
+#endif
 
         if (collectFrameTimings)
         {

@@ -7,6 +7,7 @@
 #include <algorithm>
 #include <cmath>
 #include <cstring>
+#include <iostream>
 #include <limits>
 #include <utility>
 
@@ -1058,6 +1059,46 @@ void GameInputSystem::updateFromEngineInput(
 
         const GamepadFrameResult gamepad =
             mapGamepadFrame(m_gamepadInput.state(), settings.gamepad, gamepadDeltaSeconds, gamepadCursorMode);
+
+#if defined(OPENYAMM_SWITCH)
+        // Switch bring-up trace: separates "SDL delivered no pad events" from "the pad state never changed" from
+        // "the game layer is not in cursor mode, so a menu cannot be walked with the stick". Remove together with
+        // OPENYAMM_SWITCH_TRACE.
+        {
+            static uint32_t switchTracePadFrame = 0;
+            static bool switchTracePadPreviousHeld = false;
+
+            const GamepadState &switchTracePadState = m_gamepadInput.state();
+            bool switchTracePadHeld = false;
+
+            for (bool held : switchTracePadState.buttons)
+            {
+                if (held)
+                {
+                    switchTracePadHeld = true;
+                    break;
+                }
+            }
+
+            if (0 == (switchTracePadFrame % 30) || switchTracePadHeld != switchTracePadPreviousHeld)
+            {
+                std::cout << "[pad] connected=" << switchTracePadState.connected
+                          << " enabled=" << settings.gamepad.enabled
+                          << " cursor_mode=" << gamepadCursorMode
+                          << " held=" << switchTracePadHeld
+                          << " lx=" << switchTracePadState.leftX
+                          << " ly=" << switchTracePadState.leftY
+                          << " rx=" << switchTracePadState.rightX
+                          << " ry=" << switchTracePadState.rightY
+                          << " ptr=" << m_frame.pointerX << "," << m_frame.pointerY
+                          << " escape=" << gamepad.escapeHeld
+                          << std::endl;
+            }
+
+            switchTracePadPreviousHeld = switchTracePadHeld;
+            ++switchTracePadFrame;
+        }
+#endif
 
         if (gamepadCursorMode)
         {
