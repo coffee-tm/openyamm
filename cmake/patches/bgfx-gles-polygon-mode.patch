@@ -1,0 +1,15 @@
+diff --git a/src/renderer_gl.cpp b/src/renderer_gl.cpp
+index d0b6dd9..4df5b9a 100644
+--- a/src/renderer_gl.cpp
++++ b/src/renderer_gl.cpp
+@@ -2882,7 +2882,10 @@ namespace bgfx { namespace gl
+ 					: 0
+ 					;
+ 
++				// OpenYAMM: mesa's EGL dispatcher hands out a glPolygonMode pointer even though OpenGL ES has no such
++				// entry point, so the NULL check below is not enough and the first submit dies in GL_INVALID_OPERATION.
+ 				if (BX_ENABLED(BX_PLATFORM_EMSCRIPTEN)
++				||  m_gles3
+ 				||  NULL == glPolygonMode)
+ 				{
+ 					glPolygonMode = stubPolygonMode;
