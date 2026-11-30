@@ -293,6 +293,14 @@ function(openyamm_configure_bgfx_runtime)
                 BGFX_CONFIG_RENDERER_OPENGLES=${openyammBgfxOpenGlesVersion}
         )
 
+        # Switch homebrew renders through mesa's OpenGL ES, but CI forces bx's NX platform (bx has no __SWITCH__
+        # probe), and bgfx's embedded_shader.h reads that as an NVN title: BGFX_PLATFORM_SUPPORTS_ESSL is false, so
+        # the built-in blit/debug-font shaders are compiled without their ESSL copies and createEmbeddedShader()
+        # hands back an invalid handle ("Failed to create embedded blit shaders"). Keep the ESSL table for the console.
+        if (OPENYAMM_SWITCH)
+            target_compile_definitions(openyamm_bgfx PUBLIC BGFX_PLATFORM_SUPPORTS_ESSL=1)
+        endif()
+
         if (NOT ANDROID AND NOT EMSCRIPTEN AND NOT OPENYAMM_SWITCH)
             target_compile_definitions(openyamm_bgfx PRIVATE
                 OPENYAMM_BGFX_GL_UNIFORM_CACHE=$<BOOL:${OPENYAMM_GL_UNIFORM_CACHE}>)
