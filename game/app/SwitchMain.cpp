@@ -1,6 +1,6 @@
 #include "game/app/OpenYammMain.h"
 
-#include "engine/BgfxContext.h"
+#include "engine/NativeWindowResolver.h"
 
 #include <SDL3/SDL.h>
 #include <switch.h>
@@ -21,12 +21,14 @@ namespace
 // bgfx needs the console's NWindow, and a null handle sends it down the headless path, which fails outright because the
 // resolution is not zero. SDL's Switch backend does not publish that handle as a window property, so supply it here: the
 // entry point is the only place that may include <switch.h> and link against libnx.
-void resolveSwitchPlatformData(SDL_Window *, bgfx::PlatformData &platformData)
+OpenYAMM::Engine::NativeWindowHandle resolveSwitchWindow(SDL_Window *)
 {
+    OpenYAMM::Engine::NativeWindowHandle handle;
+
     // switch-mesa opens EGL_DEFAULT_DISPLAY itself, which is what bgfx asks for when ndt is null.
-    platformData.ndt = nullptr;
-    platformData.nwh = nwindowGetDefault();
-    platformData.type = bgfx::NativeWindowHandleType::Default;
+    handle.display = nullptr;
+    handle.window = nwindowGetDefault();
+    return handle;
 }
 
 #if defined(OPENYAMM_SWITCH_ROMFS)
@@ -147,7 +149,7 @@ int main(int argc, char **argv)
 {
     SDL_SetAppMetadata("OpenYAMM", nullptr, "io.github.openyamm.OpenYAMM");
     // Before the engine touches bgfx: without a native window handle it takes the headless path and fails.
-    OpenYAMM::Engine::BgfxContext::setPlatformDataResolver(&resolveSwitchPlatformData);
+    OpenYAMM::Engine::setNativeWindowResolver(&resolveSwitchWindow);
     // SDL3 uses positional face buttons; setting the legacy SDL2 hint name as well keeps older SDL3 snapshots that
     // still honour it consistent. GamepadInput swaps that diamond to the console's A/B layout on Switch.
     SDL_SetHint("SDL_GAMECONTROLLER_USE_BUTTON_LABELS", "0");

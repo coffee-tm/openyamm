@@ -1,5 +1,7 @@
 #include "engine/BgfxContext.h"
 
+#include "engine/NativeWindowResolver.h"
+
 #include <SDL3/SDL.h>
 #include <SDL3/SDL_properties.h>
 #include <SDL3/SDL_video.h>
@@ -31,7 +33,7 @@ std::mutex g_screenshotMutex;
 constexpr size_t ScreenshotCaptureLimit = 8;
 std::vector<BgfxContext::ScreenshotCapture> g_screenshotCaptures;
 bool g_bgfxInitialized = false;
-BgfxContext::PlatformDataResolver g_platformDataResolver = nullptr;
+NativeWindowResolver g_nativeWindowResolver = nullptr;
 
 bgfx::RendererType::Enum selectRendererType(bool useNoopRenderer)
 {
@@ -66,9 +68,9 @@ void keepWaylandServerLoaded()
 #endif
 }
 
-void BgfxContext::setPlatformDataResolver(PlatformDataResolver resolver)
+void setNativeWindowResolver(NativeWindowResolver resolver)
 {
-    g_platformDataResolver = resolver;
+    g_nativeWindowResolver = resolver;
 }
 
 class BgfxContext::Callback final : public bgfx::CallbackI
@@ -375,12 +377,15 @@ bgfx::PlatformData BgfxContext::resolvePlatformData(SDL_Window *pWindow)
 
     // Platforms SDL cannot describe through window properties answer first: bgfx treats a null nwh as headless, and a
     // headless init with a non-zero resolution fails outright (the Switch's "bgfx::init failed." with no explanation).
-    if (g_platformDataResolver != nullptr)
+    if (g_nativeWindowResolver != nullptr)
     {
-        g_platformDataResolver(pWindow, platformData);
+        const NativeWindowHandle handle = g_nativeWindowResolver(pWindow);
 
-        if (platformData.nwh != nullptr)
+        if (handle.window != nullptr)
         {
+            platformData.ndt = handle.display;
+            platformData.nwh = handle.window;
+            platformData.type = bgfx::NativeWindowHandleType::Default;
             return platformData;
         }
     }

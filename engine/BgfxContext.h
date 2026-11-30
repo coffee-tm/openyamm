@@ -43,13 +43,6 @@ public:
     bool isInitialized() const;
     bgfx::RendererType::Enum getRendererType() const;
     static bool isBgfxInitialized();
-
-    // A platform whose native window handle SDL does not expose as a window property installs a resolver here before
-    // the first initialize(). It runs ahead of the SDL property probing; a non-null nwh ends the search. The Switch uses
-    // it for its NWindow, which only libnx can name and only the entry point may include.
-    using PlatformDataResolver = void (*)(SDL_Window *pWindow, bgfx::PlatformData &platformData);
-    static void setPlatformDataResolver(PlatformDataResolver resolver);
-
     static std::optional<ScreenshotCapture> consumeScreenshot(const std::string &token);
 
 private:
