@@ -2606,6 +2606,18 @@ std::optional<GameSettings> parseGameSettingsDocument(const IniDocument &documen
         }
     }
 
+#if defined(OPENYAMM_SWITCH)
+    // The console renders one 1280x720 surface and its packages carry the x2 texture tier only. A settings.ini copied
+    // from a desktop would ask for a 1600x900 surface with desktop effects, which the console cannot allocate: the
+    // renderer fails during startup and the screen stays black. Keep the console's own defaults for those.
+    settings.resolutionWidth = 1280;
+    settings.resolutionHeight = 720;
+    settings.assetScaleProfile = GameSettings::createDefault().assetScaleProfile;
+    settings.shadows = false;
+    settings.ambientOcclusion = false;
+    settings.antialiasing = 0;
+#endif
+
     error.clear();
     return settings;
 }
@@ -3011,6 +3023,36 @@ std::vector<SettingsEntry> settingsEntriesToSave(const GameSettings &settings)
     return selected;
 }
 
+// FatFs on the Switch (libnx) refuses to rename() onto an existing file (FR_EXIST -> EEXIST), where POSIX replaces it.
+// Removing the target first keeps the .tmp-then-replace pattern working on the SD card; if the rename still fails the
+// bytes are copied and the temporary file removed, so the caller ends up with either the new file or the old one.
+bool replaceFileWithTemporary(const std::filesystem::path &temporaryPath, const std::filesystem::path &path,
+                              std::error_code &error)
+{
+    std::error_code removeError;
+    std::filesystem::remove(path, removeError);
+    std::filesystem::rename(temporaryPath, path, error);
+
+    if (!error)
+    {
+        return true;
+    }
+
+    std::error_code copyError;
+    std::filesystem::copy_file(temporaryPath, path, std::filesystem::copy_options::overwrite_existing, copyError);
+
+    if (copyError)
+    {
+        error = copyError;
+        return false;
+    }
+
+    std::error_code cleanupError;
+    std::filesystem::remove(temporaryPath, cleanupError);
+    error.clear();
+    return true;
+}
+
 bool saveGameSettings(const std::filesystem::path &path, const GameSettings &settings, std::string &error)
 {
     std::ostringstream output;
@@ -3053,9 +3095,7 @@ bool saveGameSettings(const std::filesystem::path &path, const GameSettings &set
         std::filesystem::copy_file(path, backupPath, std::filesystem::copy_options::overwrite_existing, fileError);
     }
 
-    std::filesystem::rename(temporaryPath, path, fileError);
-
-    if (fileError)
+    if (!replaceFileWithTemporary(temporaryPath, path, fileError))
     {
         error = "Unable to replace settings file: " + fileError.message();
         return false;

@@ -389,6 +389,10 @@ int EngineApplication::run() const
     }
 #endif
 
+    std::cout << "Stage: SDL video driver " << (SDL_GetCurrentVideoDriver() != nullptr ? SDL_GetCurrentVideoDriver() : "?")
+              << '\n';
+    std::cout.flush();
+
     const SdlSubsystemGuard sdlGuard(true);
     SdlForegroundWatch foregroundWatch;
 
@@ -405,10 +409,20 @@ int EngineApplication::run() const
         return 1;
     }
 
+    std::cout << "Stage: loading game data\n";
+    std::cout.flush();
+
     if (m_startupCallback && !m_startupCallback(assetFileSystem))
     {
         return 1;
     }
+
+    std::cout << "Stage: game data loaded\n";
+    std::cout.flush();
+
+    std::cout << "Stage: creating window " << m_config.windowWidth << 'x' << m_config.windowHeight
+              << " mode=" << static_cast<int>(m_config.windowMode) << '\n';
+    std::cout.flush();
 
     SDL_Window *pRawWindow = createApplicationWindow(m_config);
 
@@ -458,6 +472,8 @@ int EngineApplication::run() const
     int drawableWidth = 0;
     int drawableHeight = 0;
     SDL_GetWindowSizeInPixels(pWindow.get(), &drawableWidth, &drawableHeight);
+    std::cout << "Stage: window created, drawable " << drawableWidth << 'x' << drawableHeight << '\n';
+    std::cout.flush();
 
     if (!bgfxContext.initialize(
             pWindow.get(), drawableWidth, drawableHeight, m_config.verticalSync, m_config.maxAnisotropy))

@@ -270,6 +270,12 @@ bool BgfxContext::initialize(
     init.resolution.reset = bgfxResetFlags(verticalSync, maxAnisotropy);
     init.callback = m_pCallback.get();
 
+    std::cout << "Stage: bgfx init type=" << bgfx::getRendererName(init.type)
+              << " size=" << init.resolution.width << 'x' << init.resolution.height
+              << " nwh=" << init.platformData.nwh << " ndt=" << init.platformData.ndt
+              << " handleType=" << static_cast<int>(init.platformData.type) << '\n';
+    std::cout.flush();
+
     if (!bgfx::init(init))
     {
         std::cerr << "bgfx::init failed.\n";
@@ -282,6 +288,8 @@ bool BgfxContext::initialize(
 
     g_bgfxInitialized = true;
     m_isInitialized = true;
+    std::cout << "Stage: bgfx init ok, renderer=" << bgfx::getRendererName(bgfx::getRendererType()) << '\n';
+    std::cout.flush();
     m_verticalSync = verticalSync;
     m_maxAnisotropy = maxAnisotropy;
     m_rendererType = bgfx::getRendererType();
