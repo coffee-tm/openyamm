@@ -58,7 +58,8 @@ public:
     ShutdownCallback m_shutdownCallback;
     TextInputActiveCallback m_textInputActiveCallback;
     // Switch: the console keyboard is open, or has been for this request. One prompt per request, not one per frame.
-    bool m_switchKeyboardOpen = false;
+    // Mutable because run() is const and the loop is what opens the keyboard.
+    mutable bool m_switchKeyboardOpen = false;
     UndrawnFrameCallback m_undrawnFrameCallback;
     float m_fixedFrameSeconds = 0.0f;
 };
