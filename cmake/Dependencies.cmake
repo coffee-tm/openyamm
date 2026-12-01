@@ -475,6 +475,10 @@ function(openyamm_fetch_bgfx_stack)
     # Switch bring-up only: prints one "[egl] ..." line per EGL step so the console's black screen can be traced to a
     # single call. Remove together with the OPENYAMM_SWITCH_TRACE option once the renderer comes up.
     openyamm_patch_bgfx("${bgfxSourceDir}" bgfx-egl-stage-trace)
+    # Switch: the renderer thread is where Mesa compiles every GL program, and bx creates it with the platform's
+    # default stack. Ask for one big enough for the GLSL frontend, and print a heartbeat from that thread so a crash
+    # can be attributed to it.
+    openyamm_patch_bgfx("${bgfxSourceDir}" bgfx-render-thread-stack)
 
     if (NOT TARGET openyamm_bgfx_headers)
         add_library(openyamm_bgfx_headers INTERFACE)

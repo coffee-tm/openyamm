@@ -2829,6 +2829,15 @@ bgfx::ShaderHandle OutdoorRenderer::loadShaderHandle(const char *pShaderName)
     }
 
     const bgfx::Memory *pShaderMemory = bgfx::copy(shaderBytes.data(), static_cast<uint32_t>(shaderBytes.size()));
+#if defined(OPENYAMM_SWITCH_MEMORY_PROBE)
+    // These programs are built on the way into the first world frame, and unlike the water program they printed
+    // nothing. On the Switch build the ESSL pair is GLSL text that Mesa compiles inside createShader/createProgram,
+    // which is the deepest call chain here, so the last line names the program whose compile did not come back.
+    {
+        std::cout << "[prog] " << pShaderName << ' ' << shaderBytes.size() << " B tid=0x" << std::hex
+                  << static_cast<uint64_t>(Engine::SwitchProbe::threadId()) << std::dec << std::endl;
+    }
+#endif
     return bgfx::createShader(pShaderMemory);
 }
 

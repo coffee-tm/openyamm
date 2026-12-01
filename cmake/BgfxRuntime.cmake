@@ -3,7 +3,11 @@ include_guard(GLOBAL)
 option(OPENYAMM_GL_UNIFORM_CACHE "Skip unchanged desktop OpenGL uniform uploads." ON)
 option(OPENYAMM_SWITCH_TRACE "Switch bring-up: build bgfx with its debug checks so a failing GL call prints file:line." ON)
 
-option(OPENYAMM_BGFX_SINGLE_THREADED "Switch: run bgfx's renderer on the calling thread instead of its own pthread." ON)
+# bgfx's renderer thread is where Mesa compiles every GL program here, and bx asks for the platform default stack
+# (size 0) when creating it. Mesa's GLSL frontend recurses over the shader source, so that default is the thing to
+# grow first; bgfx-render-thread-stack asks for 8 MB instead. Leave this OFF unless that turns out not to be the
+# problem: running the renderer on the calling thread only moves the work onto the game thread's stack.
+option(OPENYAMM_BGFX_SINGLE_THREADED "Switch: run bgfx's renderer on the calling thread instead of its own pthread." OFF)
 
 function(openyamm_bgfx_shader_platform outputVariable)
     if (ANDROID OR OPENYAMM_SWITCH)

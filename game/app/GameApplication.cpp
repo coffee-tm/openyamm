@@ -9985,9 +9985,18 @@ bool GameApplication::renderIndoorPortalDebugReadout(int width, int height)
     // This frame's timings into the running second; bgfx reports the previous frame's GPU and draw counts.
     const bgfx::Stats *pBgfxStats = bgfx::getStats();
     m_portalDebugSums.frames += 1;
-    const std::array<uint64_t, 8> cpu = {stats.cpuVisibilityNanoseconds, stats.cpuLightingNanoseconds,
-        stats.cpuFacesNanoseconds, stats.cpuDecorationsNanoseconds, stats.cpuActorsNanoseconds,
-        stats.cpuOpenSkyNanoseconds, stats.cpuTranslucentNanoseconds, stats.cpuTotalNanoseconds};
+    // Filled one at a time rather than with a braced initialiser: devkitA64's GCC hits an internal compiler error
+    // in build_ctor_subob_ref() on the braced form when the elements come from a reference's members. Same values,
+    // same order, and the compiler survives it.
+    std::array<uint64_t, 8> cpu{};
+    cpu[0] = stats.cpuVisibilityNanoseconds;
+    cpu[1] = stats.cpuLightingNanoseconds;
+    cpu[2] = stats.cpuFacesNanoseconds;
+    cpu[3] = stats.cpuDecorationsNanoseconds;
+    cpu[4] = stats.cpuActorsNanoseconds;
+    cpu[5] = stats.cpuOpenSkyNanoseconds;
+    cpu[6] = stats.cpuTranslucentNanoseconds;
+    cpu[7] = stats.cpuTotalNanoseconds;
     for (size_t index = 0; index < cpu.size(); ++index)
     {
         m_portalDebugSums.cpuNanoseconds[index] += cpu[index];

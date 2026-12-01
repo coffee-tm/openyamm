@@ -1,0 +1,65 @@
+diff --git a/src/bgfx.cpp b/src/bgfx.cpp
+--- a/src/bgfx.cpp
++++ b/src/bgfx.cpp
+@@ -25,9 +25,23 @@
+ #endif // BX_PLATFORM_*
+ 
+ BX_ERROR_RESULT(BGFX_ERROR_TEXTURE_VALIDATION,      BX_MAKEFOURCC('b', 'g', 0, 1) );
+ BX_ERROR_RESULT(BGFX_ERROR_FRAME_BUFFER_VALIDATION, BX_MAKEFOURCC('b', 'g', 0, 2) );
+ BX_ERROR_RESULT(BGFX_ERROR_IDENTIFIER_VALIDATION,   BX_MAKEFOURCC('b', 'g', 0, 3) );
++
++// OpenYAMM: the renderer thread is where every GL program is compiled and linked, and on this port the GL
++// implementation is Mesa, whose GLSL frontend walks the shader source with the parser and the optimiser recursing
++// over it. bx asks the platform for its default stack when the size is zero, and on this port that default is too
++// small for a 50 KB ESSL program: the pushes walk off the end of the block into unmapped memory, the saved link
++// register is never written, and the thread returns through a frame that does not exist - a jump to zero, which is
++// what the emulator reports as PC=4 with LR=0. Ask for a stack the shader compiler fits in.
++#if defined(__SWITCH__)
++#	include <cstdint>
++#	include <cstdio>
++#	define OPENYAMM_RENDER_THREAD_STACK (8u << 20)
++#else
++#	define OPENYAMM_RENDER_THREAD_STACK 0u
++#endif
+ 
+ namespace bgfx
+ {
+ #define BGFX_API_THREAD_MAGIC UINT32_C(0x78666762)
+@@ -2070,9 +2070,12 @@
+ 		}
+ 		else
+ 		{
+ 			BX_TRACE("Creating rendering thread.");
+-			m_thread.init(renderThread, this, 0, "bgfx - renderer backend thread");
++			m_thread.init(renderThread, this, OPENYAMM_RENDER_THREAD_STACK, "bgfx - renderer backend thread");
++#	if defined(__SWITCH__)
++			std::fprintf(stderr, "[bgfx] renderer thread stack requested=%u\n", unsigned(OPENYAMM_RENDER_THREAD_STACK) );
++#	endif
+ 			m_singleThreaded = false;
+ 		}
+ #else
+ 		BX_TRACE("Multithreaded renderer is disabled.");
+@@ -2579,8 +2579,23 @@
+ 
+ 	RenderFrame::Enum Context::renderFrame(int32_t _msecs)
+ 	{
+ 		BGFX_PROFILER_SCOPE("bgfx::renderFrame", kColorSubmit);
++
++#	if defined(__SWITCH__)
++		// OpenYAMM: one heartbeat from the renderer thread, so a crash on this thread and a crash on the game thread
++		// can be told apart by the numbers instead of by which log line came last.
++		if (!m_singleThreaded)
++		{
++			static uint32_t s_openyammRenderFrames = 0;
++			if (0 == (++s_openyammRenderFrames % 60) )
++			{
++				uintptr_t sp = 0;
++				__asm__ volatile ("mov %0, sp" : "=r"(sp) );
++				std::fprintf(stderr, "[rt] frames=%u sp=0x%llx\n", s_openyammRenderFrames, (unsigned long long)sp);
++			}
++		}
++#	endif
+ 
+ #if BX_PLATFORM_OSX || BX_PLATFORM_IOS || BX_PLATFORM_VISIONOS
+ 		NSAutoreleasePoolScope pool;
+ #endif // BX_PLATFORM_OSX || BX_PLATFORM_IOS || BX_PLATFORM_VISIONOS
