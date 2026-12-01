@@ -120,7 +120,9 @@ inline bool &passTraceEnabled()
 inline uintptr_t threadId()
 {
 #if defined(OPENYAMM_SWITCH_APPLET_KIND)
-    return static_cast<uintptr_t>(pthread_self());
+    // A C-style cast on purpose: which <pthread.h> wins depends on include order, and the two ports disagree on
+    // whether pthread_t is a struct pointer or an integer. static_cast compiles for only one of them.
+    return (uintptr_t)pthread_self();
 #else
     return 0;
 #endif
