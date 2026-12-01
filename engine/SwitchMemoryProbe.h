@@ -105,6 +105,14 @@ inline uintptr_t stackPointer()
 // One breadcrumb per load stage: memory in use, textures resident, and where the stack sits. The load of a map
 // happens inside a single frame, so when it dies there is no "[swap]" line to fall back on and the last breadcrumb
 // is the only thing that names the stage.
+// Per-pass breadcrumbs cost a line each, and the passes run every frame; a map load is the one frame worth
+// tracing. OutdoorGameView opens this for the frames it spends loading and the passes report only then.
+inline bool &passTraceEnabled()
+{
+    static bool enabled = false;
+    return enabled;
+}
+
 inline void reportStage(const char *pWhat)
 {
     const uint64_t total = processMemoryTotal();
@@ -135,6 +143,15 @@ inline const char *appletKind()
 #else
     return "unknown";
 #endif
+}
+
+// A pass breadcrumb that stays silent unless a load is in progress; see passTraceEnabled().
+inline void reportPassStage(const char *pWhat)
+{
+    if (passTraceEnabled())
+    {
+        reportStage(pWhat);
+    }
 }
 }
 

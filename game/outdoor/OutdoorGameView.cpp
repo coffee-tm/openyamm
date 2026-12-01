@@ -2731,6 +2731,21 @@ void OutdoorGameView::render(int width, int height, const GameplayInputFrame &in
     {
         Engine::SwitchProbe::reportStage(preparingResources ? "outdoor-render preparing" : "outdoor-render");
     }
+
+    // Pass breadcrumbs would be one line per pass per frame, so they follow the load: on for the loading frames and
+    // for the first two seconds after it, which covers a crash in the first world frame the load produces.
+    {
+        static int sPassTraceFramesLeft = 0;
+        if (preparingResources)
+        {
+            sPassTraceFramesLeft = 120;
+        }
+        else if (sPassTraceFramesLeft > 0)
+        {
+            --sPassTraceFramesLeft;
+        }
+        Engine::SwitchProbe::passTraceEnabled() = sPassTraceFramesLeft > 0;
+    }
 #endif
 
     // A playing cinematic draws the frame from its camera (devdocs/mm9_rework/MM9_CUTSCENES.md): its eye, angles and
@@ -3094,7 +3109,7 @@ void OutdoorGameView::render(int width, int height, const GameplayInputFrame &in
     }
 
 #if defined(OPENYAMM_SWITCH_MEMORY_PROBE)
-    Engine::SwitchProbe::reportStage("world-pass begin");
+    Engine::SwitchProbe::reportPassStage("world-pass begin");
 #endif
     OutdoorRenderer::renderWorldPasses(
         *this,
@@ -3111,7 +3126,7 @@ void OutdoorGameView::render(int width, int height, const GameplayInputFrame &in
         wireframeProjectionMatrix);
     captureFrameTimingStage(worldRenderStageNanoseconds);
 #if defined(OPENYAMM_SWITCH_MEMORY_PROBE)
-    Engine::SwitchProbe::reportStage("world-pass done");
+    Engine::SwitchProbe::reportPassStage("world-pass done");
 #endif
 
     if (captureSavePreviewThisFrame)
