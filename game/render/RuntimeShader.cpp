@@ -127,8 +127,17 @@ bgfx::ProgramHandle loadRuntimeProgram(const char *pVertexShaderName, const char
             std::cerr << "Failed to read shader: " << path << '\n';
             return BGFX_INVALID_HANDLE;
         }
+#if defined(OPENYAMM_SWITCH)
+        // Printed before the driver sees the source: on the Switch build the ESSL programs are GLSL text that the
+        // driver compiles at createShader, and that compiler is the deepest call chain in the load, so the last line
+        // here names the shader whose compilation did not come back.
+        std::cout << "[shader] " << pName << " " << bytes.size() << " B" << std::endl;
+#endif
         return bgfx::createShader(bgfx::copy(bytes.data(), uint32_t(bytes.size())));
     };
+#if defined(OPENYAMM_SWITCH)
+    std::cout << "[prog] " << pVertexShaderName << '+' << pFragmentShaderName << std::endl;
+#endif
     const bgfx::ShaderHandle vertex = loadShader(pVertexShaderName);
     const bgfx::ShaderHandle fragment = loadShader(pFragmentShaderName);
     if (!bgfx::isValid(vertex) || !bgfx::isValid(fragment))
@@ -143,6 +152,11 @@ bgfx::ProgramHandle loadRuntimeProgram(const char *pVertexShaderName, const char
         }
         return BGFX_INVALID_HANDLE;
     }
-    return bgfx::createProgram(vertex, fragment, true);
+    const bgfx::ProgramHandle program = bgfx::createProgram(vertex, fragment, true);
+#if defined(OPENYAMM_SWITCH)
+    std::cout << "[prog] ok " << pVertexShaderName << '+' << pFragmentShaderName
+              << " valid=" << (bgfx::isValid(program) ? 1 : 0) << std::endl;
+#endif
+    return program;
 }
 }

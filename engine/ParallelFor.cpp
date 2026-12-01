@@ -3,6 +3,7 @@
 #include <algorithm>
 #include <atomic>
 #include <exception>
+#include <iostream>
 #include <mutex>
 #include <thread>
 #include <vector>
@@ -12,7 +13,18 @@ namespace OpenYAMM::Engine
 void parallelFor(size_t count, const std::function<void(size_t)> &task)
 {
     const size_t hardwareThreads = std::max(1u, std::thread::hardware_concurrency());
+
+#if defined(OPENYAMM_SWITCH)
+    // libnx gives std::thread a small default stack, and this batch - decoding the outdoor model textures - is the
+    // first work in the Switch build heavy enough to run past it: the emulator reports the overflow as unmapped
+    // writes just below a worker's stack top and then a jump to a null return address. Keep the batch on the calling
+    // thread until the worker stack size is settled; it is a one-off load and finishing beats loading faster.
+    const size_t threads = 1;
+    std::cout << "[par] start count=" << count << " threads=" << threads
+              << " hardware=" << hardwareThreads << std::endl;
+#else
     const size_t threads = std::min({count, hardwareThreads, MaxParallelForThreads});
+#endif
 
     if (threads <= 1)
     {
@@ -20,6 +32,9 @@ void parallelFor(size_t count, const std::function<void(size_t)> &task)
         {
             task(index);
         }
+#if defined(OPENYAMM_SWITCH)
+        std::cout << "[par] done count=" << count << std::endl;
+#endif
         return;
     }
 
