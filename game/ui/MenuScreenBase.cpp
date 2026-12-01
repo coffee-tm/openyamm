@@ -345,6 +345,32 @@ void MenuScreenBase::renderFrame(
     bgfx::setViewTransform(m_renderViewId, nullptr, projectionMatrix);
 
     drawScreen(deltaSeconds);
+
+#if defined(OPENYAMM_SWITCH)
+    // The console has no system pointer, so a pad-driven cursor would move invisibly and the player could not tell
+    // where a press lands. Draw a small crosshair: white while hovering, amber while the button is held.
+    // Remove together with OPENYAMM_SWITCH_TRACE once the pad can be used to play.
+    {
+        constexpr float CursorArm = 10.0f;
+        constexpr float CursorThickness = 2.0f;
+        const uint32_t cursorShadow = 0xc0000000u;
+        const uint32_t cursorColor = m_leftMouseDown ? 0xff00a0ffu : 0xffffffffu;
+        const Rect cursorHorizontal{m_mouseX - CursorArm, m_mouseY - CursorThickness * 0.5f,
+            CursorArm * 2.0f, CursorThickness};
+        const Rect cursorVertical{m_mouseX - CursorThickness * 0.5f, m_mouseY - CursorArm,
+            CursorThickness, CursorArm * 2.0f};
+        const Rect cursorHorizontalShadow{cursorHorizontal.x - 1.0f, cursorHorizontal.y - 1.0f,
+            cursorHorizontal.width + 2.0f, cursorHorizontal.height + 2.0f};
+        const Rect cursorVerticalShadow{cursorVertical.x - 1.0f, cursorVertical.y - 1.0f,
+            cursorVertical.width + 2.0f, cursorVertical.height + 2.0f};
+
+        drawSolidRect(cursorHorizontalShadow, cursorShadow);
+        drawSolidRect(cursorVerticalShadow, cursorShadow);
+        drawSolidRect(cursorHorizontal, cursorColor);
+        drawSolidRect(cursorVertical, cursorColor);
+    }
+#endif
+
     m_leftMouseDownPrevious = m_leftMouseDown;
     m_rightMouseDownPrevious = m_rightMouseDown;
     m_pInputFrame = nullptr;

@@ -272,6 +272,10 @@ GamepadFrameResult mapGamepadFrame(
         // += keeps any D-pad step collected above.
         result.cursorDeltaX += rightX * cursorScale;
         result.cursorDeltaY += rightY * cursorScale;
+        // A menu is hit-tested through the pointer, so the left stick has to walk the cursor too: it is the stick a
+        // player reaches for first, and the movement actions it feeds mean nothing outside the game world.
+        result.cursorDeltaX += moveX * cursorScale;
+        result.cursorDeltaY += moveY * cursorScale;
     }
     else
     {

@@ -90,6 +90,10 @@ private:
     // (0, 0) every frame and any movement the pad applied would be lost before the next one.
     std::array<float, 2> m_gamepadCursorPosition = {0.0f, 0.0f};
     bool m_gamepadCursorReady = false;
+    // The touchscreen's finger, as the last finger event reported it (normalized), and whether it is down.
+    bool m_switchTouchActive = false;
+    float m_switchTouchX = 0.0f;
+    float m_switchTouchY = 0.0f;
 #endif
     std::optional<std::array<float, 2>> m_mobilePointerPosition;
     std::string m_pendingTextInput;

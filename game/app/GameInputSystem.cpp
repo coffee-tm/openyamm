@@ -75,6 +75,25 @@ void GameInputSystem::handleSdlEvent(const SDL_Event &event)
         return;
     }
 
+#if defined(OPENYAMM_SWITCH)
+    // The touchscreen is the second pointer next to the pad cursor: a finger puts the cursor where it lands and holds
+    // the left button until it lifts. It is handled here rather than through the mobile touch controls, which the
+    // console build leaves off (see the __ANDROID__/OPENYAMM_IOS block below).
+    if (event.type == SDL_EVENT_FINGER_DOWN || event.type == SDL_EVENT_FINGER_MOTION)
+    {
+        m_switchTouchActive = true;
+        m_switchTouchX = event.tfinger.x;
+        m_switchTouchY = event.tfinger.y;
+        return;
+    }
+
+    if (event.type == SDL_EVENT_FINGER_UP || event.type == SDL_EVENT_FINGER_CANCELED)
+    {
+        m_switchTouchActive = false;
+        return;
+    }
+#endif
+
 #if !defined(__ANDROID__) && !defined(OPENYAMM_IOS)
     if ((event.type == SDL_EVENT_MOUSE_BUTTON_DOWN || event.type == SDL_EVENT_MOUSE_BUTTON_UP)
         && event.button.button >= SDL_BUTTON_LEFT && event.button.button <= SDL_BUTTON_RIGHT)
@@ -357,6 +376,14 @@ void GameInputSystem::updateFromEngineInput(
         m_gamepadCursorReady = true;
     }
 
+    if (m_switchTouchActive && screenWidth > 0 && screenHeight > 0)
+    {
+        // A finger overrides the pad cursor: it is where the player just pointed.
+        m_gamepadCursorPosition = {m_switchTouchX * static_cast<float>(screenWidth),
+            m_switchTouchY * static_cast<float>(screenHeight)};
+        m_gamepadCursorReady = true;
+    }
+
     if (screenWidth > 0 && screenHeight > 0 && m_gamepadCursorReady)
     {
         m_gamepadCursorPosition[0] = std::clamp(m_gamepadCursorPosition[0], 0.0f, static_cast<float>(screenWidth - 1));
@@ -377,6 +404,10 @@ void GameInputSystem::updateFromEngineInput(
     const bool physicalRightMouseButtonHeld = (mouseButtons & SDL_BUTTON_RMASK) != 0;
     const bool physicalMiddleMouseButtonHeld = (mouseButtons & SDL_BUTTON_MMASK) != 0;
     bool leftMouseButtonHeld = !blockGameplayInput && physicalLeftMouseButtonHeld;
+#if defined(OPENYAMM_SWITCH)
+    // A finger on the panel is a press of the left button.
+    leftMouseButtonHeld = leftMouseButtonHeld || (m_switchTouchActive && !blockGameplayInput);
+#endif
     bool rightMouseButtonHeld = !blockGameplayInput && physicalRightMouseButtonHeld;
     bool middleMouseButtonHeld = !blockGameplayInput && physicalMiddleMouseButtonHeld;
 

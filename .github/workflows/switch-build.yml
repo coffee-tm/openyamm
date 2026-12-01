@@ -178,6 +178,40 @@ jobs:
           print("OPENYAMM_PATCHED_SDL_SWITCH_WINDOW_SURFACE")
           PY_PATCH_SDL_SWITCH
 
+          # SDL's Switch touch driver still speaks SDL2: it hands SDL_SendTouch() a bool where SDL3 takes the event
+          # type, and its "found this finger" flag is cleared on a match, which inverts both loops. A finger-down
+          # never registers and a finger that stays down reports an up every frame, so the panel does nothing.
+          python3 - "$SDL_SRC" <<'PY_PATCH_SDL_SWITCH_TOUCH'
+          import pathlib, sys
+
+          p = pathlib.Path(sys.argv[1]) / "src/video/switch/SDL_switchtouch.c"
+          s = p.read_text(encoding="utf-8")
+          before = s
+
+          # Finger down: SDL3 wants the event type, not SDL2's "down" boolean.
+          s = s.replace("window, false,\n", "window, SDL_EVENT_FINGER_DOWN,\n")
+
+          # Finger up: the same, with the up type.
+          s = s.replace(
+              "window,\n                              false,\n",
+              "window,\n                              SDL_EVENT_FINGER_UP,\n")
+
+          # "found this finger" was reset to false on a match, inverting both loops below.
+          s = s.replace(
+              "found = false;\n                        break;",
+              "found = true;\n                        break;")
+          s = s.replace(
+              "found = false;\n                    /* Finger moved */",
+              "found = true;\n                    /* Finger moved */")
+
+          if s == before:
+              raise SystemExit("SDL_switchtouch.c: nothing to patch")
+          if s.count("SDL_EVENT_FINGER_DOWN") != 1 or s.count("SDL_EVENT_FINGER_UP") != 1:
+              raise SystemExit("SDL_switchtouch.c: event types not applied")
+          p.write_text(s, encoding="utf-8")
+          print("OPENYAMM_PATCHED_SDL_SWITCH_TOUCH")
+          PY_PATCH_SDL_SWITCH_TOUCH
+
           cmake -S "$SDL_SRC" -B "$SDL_BLD" -G Ninja \
             -DCMAKE_TOOLCHAIN_FILE="$DEVKITPRO/cmake/Switch.cmake" \
             -DCMAKE_INSTALL_PREFIX="$DEVKITPRO/portlibs/switch" \

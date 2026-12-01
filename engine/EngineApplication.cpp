@@ -901,6 +901,8 @@ int EngineApplication::run() const
         const uint64_t bgfxFrameBeginTickCount = collectFrameTimings ? SDL_GetTicksNS() : 0;
 
 #if defined(OPENYAMM_SWITCH)
+        const uint64_t switchSwapBeginTickCount = SDL_GetTicksNS();
+
         if (switchTraceFrame < 120)
         {
             std::cout << "[swap] begin frame=" << switchTraceFrame << std::endl;
@@ -913,7 +915,7 @@ int EngineApplication::run() const
         if (switchTraceFrame < 120)
         {
             std::cout << "[swap] end frame=" << switchTraceFrame
-                      << " ms=" << (static_cast<double>(SDL_GetTicksNS() - bgfxFrameBeginTickCount) / 1000000.0)
+                      << " ms=" << (static_cast<double>(SDL_GetTicksNS() - switchSwapBeginTickCount) / 1000000.0)
                       << std::endl;
         }
 
