@@ -1,6 +1,7 @@
 #include "engine/Utf8Text.h"
 #include "engine/Localization.h"
 #include "engine/PlatformServices.h"
+#include "engine/SaveTrace.h"
 #include "game/gameplay/GameplayOverlayInputController.h"
 
 #include "engine/Utf8Text.h"
@@ -423,6 +424,9 @@ bool commitSaveGameEditAndSave(
         saveGameScreen.errorText.clear();
     }
 
+    // The button that ends the name prompt and asks for the save. If the log has nothing after this line, the save
+    // never started and the freeze is in the screen that called it.
+    Engine::SaveTrace::begin("confirm-clicked");
     return view.trySaveToSelectedGameSlot();
 }
 

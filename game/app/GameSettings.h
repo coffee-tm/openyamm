@@ -445,6 +445,14 @@ struct GameSettings
     bool saveListNewestFirst = false;
     // How many quicksaves a playthrough keeps (1 to 20): a new one pushes the earlier ones down, the oldest goes.
     int quickSaveSlots = 3;
+    // Whether a save grabs a screenshot of the frame for its slot's thumbnail. Off, the slot keeps its text and has no
+    // picture. The console build starts with it off: the readback is the one step of a save that talks to the GPU
+    // driver from inside the frame, and switch-mesa has never been shown to return from it.
+#if defined(OPENYAMM_SWITCH)
+    bool savePreview = false;
+#else
+    bool savePreview = true;
+#endif
     // Random loot (drops, chests, map treasure) on MM6-MM8 maps may roll MM9's equipment; off, those maps roll only
     // the merged MM6-MM8 base's, as their shops already sell (Party::mm9LootInOlderWorlds, devdocs/LOOT_POOL.md).
     bool mm9LootInOlderWorlds = false;

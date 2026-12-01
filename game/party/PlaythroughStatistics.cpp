@@ -1,5 +1,6 @@
 #include "game/party/PlaythroughStatistics.h"
 
+#include "engine/FileReplace.h"
 #include "game/party/Party.h"
 #include "game/party/PlaythroughSeal.h"
 #include "game/tables/MonsterTable.h"
@@ -1947,11 +1948,16 @@ void PlaythroughStatistics::writerLoop()
             file << text;
         }
 
-        std::filesystem::rename(temporaryPath, path, error);
+        // FatFs refuses a rename onto a name that already exists, and after the first write this one always does: the
+        // statistics went to a temporary that was never moved into place, and the log filled with "File exists".
+        Engine::replaceFile(temporaryPath, path, error);
 
         if (error)
         {
             std::cerr << "PlaythroughStatistics: cannot write " << path.string() << ": " << error.message() << '\n';
+
+            std::error_code cleanupError;
+            std::filesystem::remove(temporaryPath, cleanupError);
         }
 
         lock.lock();

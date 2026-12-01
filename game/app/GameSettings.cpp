@@ -1286,6 +1286,11 @@ std::optional<GameSettings> parseGameSettingsDocument(const IniDocument &documen
         parseBoolValue(*value, settings.partyPouches);
     }
 
+    if (const std::optional<std::string> value = getIniValue(document, "gameplay", "save_preview"))
+    {
+        parseBoolValue(*value, settings.savePreview);
+    }
+
     if (const std::optional<std::string> value = getIniValue(document, "gameplay", "loot_pouch"))
     {
         parseBoolValue(*value, settings.lootPouch);
@@ -2807,6 +2812,7 @@ std::vector<SettingsEntry> serializeGameSettings(const GameSettings &settings)
     serializer.add("indoor_minimap_arrow", settings.indoorMinimapArrow);
     serializer.add("save_list_order", settings.saveListNewestFirst ? "newest" : "name");
     serializer.add("quicksave_slots", std::clamp(settings.quickSaveSlots, 1, 20));
+    serializer.add("save_preview", boolValue(settings.savePreview));
     serializer.add("mm9_loot_in_older_worlds", boolValue(settings.mm9LootInOlderWorlds));
     serializer.add("party_pouches", boolValue(settings.partyPouches));
     serializer.add("loot_pouch", boolValue(settings.lootPouch));

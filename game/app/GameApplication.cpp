@@ -68,6 +68,7 @@
 #include "game/ui/screens/NewGameScreen.h"
 #include "game/ui/screens/WinGameScreen.h"
 #include "engine/BgfxContext.h"
+#include "engine/SaveTrace.h"
 #include "engine/Localization.h"
 #include "engine/Utf8Text.h"
 #include "engine/TextTable.h"
@@ -3028,7 +3029,8 @@ GameApplication::GameApplication(const Engine::ApplicationConfig &config)
               updateScreenshotCaptureFrame();
           },
           std::bind(&GameApplication::shutdownApplication, this),
-          std::bind(&GameApplication::applicationTextInputActive, this)
+          std::bind(&GameApplication::applicationTextInputActive, this),
+          [this](const std::string &text) { m_gameInputSystem.appendTextInput(text); }
       )
     , m_gameSession()
     , m_pCoopSession(std::make_unique<CoopSession>(*this))
@@ -10833,7 +10835,7 @@ bool GameApplication::handlePendingInputPromptSdlEvent(const SDL_Event &event)
 
 void GameApplication::clearPendingInputPromptUi(bool clearStatusBar)
 {
-#if !defined(__ANDROID__) && !defined(OPENYAMM_IOS)
+#if !defined(__ANDROID__) && !defined(OPENYAMM_IOS) && !defined(OPENYAMM_SWITCH)
     if (m_pendingInputTextActive)
     {
         SDL_Window *pWindow = SDL_GetKeyboardFocus();
@@ -10902,7 +10904,9 @@ void GameApplication::updatePendingInputPrompt()
 
     if (!m_pendingInputTextActive)
     {
-#if !defined(__ANDROID__) && !defined(OPENYAMM_IOS)
+        // Switch: the engine opens the console keyboard itself, on the same request that this flag answers, so the
+        // SDL text-input state (the one that stops the pad from being polled) is never entered.
+#if !defined(__ANDROID__) && !defined(OPENYAMM_IOS) && !defined(OPENYAMM_SWITCH)
         SDL_Window *pWindow = SDL_GetKeyboardFocus();
 
         if (pWindow != nullptr)
@@ -15244,30 +15248,39 @@ bool GameApplication::quickSaveToPath(
     }
 
     captureCurrentSceneState();
+    Engine::SaveTrace::step("scene-captured");
     std::optional<GameSaveData> saveData = m_gameSession.buildSaveData();
 
     if (!saveData)
     {
         refundFood();
+        Engine::SaveTrace::step("no-save-data");
         GAMEPLAY_DEBUG_TRACE("save_game_failed path=\"" + path.string() + "\" reason=no_save_data");
         reportQuickSaveStatus("Quick save unavailable");
         return false;
     }
 
+    Engine::SaveTrace::step("data-built");
+
     saveData->saveName = saveName;
     saveData->previewBmp = previewBmp;
+    Engine::SaveTrace::step("collect");
     saveData->requiredContentPackages = collectRequiredContentPackages(
         *saveData,
         m_gameDataLoader.getItemTable(),
         m_gameDataLoader.getHouseTable(),
         m_gameDataLoader.getLoadedContentPackageSchemas());
+    Engine::SaveTrace::step("collect-done");
 
     std::string error;
 
     // The newest quicksave pushes the playthrough's earlier ones down a slot.
+    Engine::SaveTrace::step("file-write-begin");
+
     if (!saveQuickSaveToPath(path, *saveData, m_settings.quickSaveSlots, error))
     {
         refundFood();
+        Engine::SaveTrace::stepText("file-write-failed", error.c_str());
         GAMEPLAY_DEBUG_TRACE(
             "save_game_failed path=\"" + path.string() + "\""
             + " map=\"" + saveData->mapFileName + "\""
@@ -15283,6 +15296,7 @@ bool GameApplication::quickSaveToPath(
     }
 
     m_gameSession.setCurrentSavePath(path);
+    Engine::SaveTrace::step("file-write-done");
     m_gameSession.playthroughStatistics().recordSave(
         isAutosavePath(path) ? StatSaveKind::Auto : isQuickSavePath(path) ? StatSaveKind::Quick : StatSaveKind::Named);
     m_gameSession.playthroughStatistics().requestWrite();

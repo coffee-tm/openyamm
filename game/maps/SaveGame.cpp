@@ -1,5 +1,7 @@
 #include "game/maps/SaveGame.h"
 
+#include "engine/FileReplace.h"
+#include "engine/SaveTrace.h"
 #include "game/events/EventRuntime.h"
 #include "game/events/EvtEnums.h"
 #include "game/maps/SaveSections.h"
@@ -6959,9 +6961,12 @@ bool decode(std::span<const uint8_t> bytes, GameplayCorpseViewState &value)
 
 bool saveGameDataToPath(const std::filesystem::path &path, const GameSaveData &data, std::string &error)
 {
+    Engine::SaveTrace::step("encode");
     const std::vector<uint8_t> bytes = encodeGameSaveData(data);
+    Engine::SaveTrace::stepCount("encoded-bytes", static_cast<long long>(bytes.size()));
 
     std::filesystem::create_directories(path.parent_path());
+    Engine::SaveTrace::stepText("open", path.generic_string().c_str());
     std::ofstream output(path, std::ios::binary);
 
     if (!output)
@@ -6971,6 +6976,9 @@ bool saveGameDataToPath(const std::filesystem::path &path, const GameSaveData &d
     }
 
     output.write(reinterpret_cast<const char *>(bytes.data()), static_cast<std::streamsize>(bytes.size()));
+    Engine::SaveTrace::step("bytes-written");
+    output.flush();
+    Engine::SaveTrace::step("flushed");
 
     if (!output.good())
     {
@@ -7132,7 +7140,8 @@ bool saveQuickSaveToPath(
 
     for (int slot = last; slot > 1; --slot)
     {
-        std::filesystem::rename(slotPath(slot - 1), slotPath(slot), fileError);
+        // The console's filesystem refuses a rename onto a name that exists, which every one of these is.
+        Engine::replaceFile(slotPath(slot - 1), slotPath(slot), fileError);
     }
 
     for (int slot = slotCount + 1; slot <= MaxQuickSaveSlotCount; ++slot)
@@ -7140,7 +7149,7 @@ bool saveQuickSaveToPath(
         std::filesystem::remove(slotPath(slot), fileError);
     }
 
-    std::filesystem::rename(written, path, fileError);
+    Engine::replaceFile(written, path, fileError);
 
     if (fileError)
     {

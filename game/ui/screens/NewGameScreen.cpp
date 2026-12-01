@@ -1100,7 +1100,9 @@ void NewGameScreen::beginNameEditing()
     resetNameBackspaceRepeat();
     m_state.nameEditing = true;
     m_state.nameEditBuffer = m_state.name;
-#if !defined(__ANDROID__) && !defined(OPENYAMM_IOS)
+    // Switch: the engine opens the console keyboard for this screen (see EngineApplication), and never turns SDL's
+    // text input on - that state is what stops the pad and the touch panel from being polled.
+#if !defined(__ANDROID__) && !defined(OPENYAMM_IOS) && !defined(OPENYAMM_SWITCH)
     SDL_Window *pWindow = SDL_GetKeyboardFocus();
 
     if (pWindow != nullptr)
@@ -1131,7 +1133,7 @@ void NewGameScreen::endNameEditing(bool commitEdit)
     }
 
     m_state.nameEditing = false;
-#if !defined(__ANDROID__) && !defined(OPENYAMM_IOS)
+#if !defined(__ANDROID__) && !defined(OPENYAMM_IOS) && !defined(OPENYAMM_SWITCH)
     SDL_Window *pWindow = SDL_GetKeyboardFocus();
 
     if (pWindow != nullptr)

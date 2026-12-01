@@ -6,6 +6,7 @@
 #include <SDL3/SDL.h>
 
 #include <functional>
+#include <string>
 
 namespace OpenYAMM::Engine
 {
@@ -19,6 +20,9 @@ public:
     using EventCallback = std::function<void(const SDL_Event &)>;
     using ShutdownCallback = std::function<void()>;
     using TextInputActiveCallback = std::function<bool()>;
+    // Text the engine obtained itself, delivered the way a SDL text event would have been (Switch, where the engine
+    // opens the console keyboard instead of letting SDL do it).
+    using TextInputCommitCallback = std::function<void(const std::string &)>;
     using UndrawnFrameCallback = std::function<void(float)>;
 
     EngineApplication(
@@ -28,7 +32,8 @@ public:
         EventCallback eventCallback,
         RenderFrameCallback renderFrameCallback,
         ShutdownCallback shutdownCallback = {},
-        TextInputActiveCallback textInputActiveCallback = {}
+        TextInputActiveCallback textInputActiveCallback = {},
+        TextInputCommitCallback textInputCommitCallback = {}
     );
 
     int run() const;
@@ -56,6 +61,9 @@ public:
     RenderFrameCallback m_renderFrameCallback;
     ShutdownCallback m_shutdownCallback;
     TextInputActiveCallback m_textInputActiveCallback;
+    TextInputCommitCallback m_textInputCommitCallback;
+    // Switch: the console keyboard is open, or has been for this request. One prompt per request, not one per frame.
+    bool m_switchKeyboardOpen = false;
     UndrawnFrameCallback m_undrawnFrameCallback;
     float m_fixedFrameSeconds = 0.0f;
 };

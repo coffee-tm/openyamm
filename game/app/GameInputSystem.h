@@ -20,6 +20,11 @@ class GameInputSystem
 public:
     void handleSdlEvent(const SDL_Event &event);
 
+    // Text that did not arrive as a SDL event: the console keyboard, which this build opens itself because SDL's own
+    // leaves its text-input state on and that state turns the pad and the touch panel off. Handed to the game exactly
+    // where a SDL text event would have gone.
+    void appendTextInput(const std::string &text);
+
     void updateFromEngineInput(
         int screenWidth,
         int screenHeight,
@@ -94,6 +99,13 @@ private:
     bool m_switchTouchActive = false;
     float m_switchTouchX = 0.0f;
     float m_switchTouchY = 0.0f;
+    // Where the finger landed and when, which decides whether it was a tap (a click) or a hold (a held button).
+    float m_switchTouchDownX = 0.0f;
+    float m_switchTouchDownY = 0.0f;
+    uint64_t m_switchTouchDownNanoseconds = 0;
+    bool m_switchTouchDragging = false;
+    // A tap's click: the left button is down for exactly one frame, at the point the finger lifted.
+    bool m_switchTouchClickPending = false;
 #endif
     std::optional<std::array<float, 2>> m_mobilePointerPosition;
     std::string m_pendingTextInput;

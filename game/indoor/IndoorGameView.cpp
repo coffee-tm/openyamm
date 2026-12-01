@@ -2,6 +2,7 @@
 #include "engine/Localization.h"
 
 #include "engine/BgfxContext.h"
+#include "engine/SaveTrace.h"
 #include "game/coop/CoopBodies.h"
 #include "game/debug/AiArena.h"
 #include "game/app/GameSession.h"
@@ -1061,41 +1062,67 @@ void IndoorGameView::render(int width, int height, const GameplayInputFrame &inp
         && m_gameSession.canSaveGameToPath())
     {
         const std::optional<Engine::BgfxContext::ScreenshotCapture> screenshot =
-            Engine::BgfxContext::consumeScreenshot(m_pendingSavePreviewCapture.requestId);
+            m_pendingSavePreviewCapture.previewSkipped
+            ? std::nullopt
+            : Engine::BgfxContext::consumeScreenshot(m_pendingSavePreviewCapture.requestId);
+        const bool captureTimedOut =
+            !m_pendingSavePreviewCapture.previewSkipped
+            && SDL_GetTicks() - m_pendingSavePreviewCapture.startedTicks > 3000u;
 
-        if (screenshot)
+        // A capture that never comes back used to drop the save without a word; the slot is still worth writing
+        // without its picture, and the save screen says so in the log.
+        if (screenshot || m_pendingSavePreviewCapture.previewSkipped || captureTimedOut)
         {
-            const std::vector<uint8_t> previewPixels =
-                SavePreviewImage::cropAndScaleBgraPreview(
-                    screenshot->bgraPixels,
-                    static_cast<int>(screenshot->width),
-                    static_cast<int>(screenshot->height),
-                    410,
-                    253);
-            const std::vector<uint8_t> previewBmp = SavePreviewImage::encodeBgraToBmp(410, 253, previewPixels);
-            std::string error;
+            std::vector<uint8_t> previewBmp;
 
-            if (!previewBmp.empty()
-                && m_gameSession.saveGameToPath(
+            if (screenshot)
+            {
+                Engine::SaveTrace::step("capture-arrived");
+                const std::vector<uint8_t> previewPixels =
+                    SavePreviewImage::cropAndScaleBgraPreview(
+                        screenshot->bgraPixels,
+                        static_cast<int>(screenshot->width),
+                        static_cast<int>(screenshot->height),
+                        410,
+                        253);
+                previewBmp = SavePreviewImage::encodeBgraToBmp(410, 253, previewPixels);
+            }
+            else if (m_pendingSavePreviewCapture.previewSkipped)
+            {
+                Engine::SaveTrace::step("capture-skipped");
+            }
+            else
+            {
+                Engine::SaveTrace::step("capture-timed-out");
+            }
+
+            std::string error;
+            Engine::SaveTrace::step("write-begin");
+
+            if (m_gameSession.saveGameToPath(
                     m_pendingSavePreviewCapture.savePath,
                     m_pendingSavePreviewCapture.saveName,
                     previewBmp,
                     error))
             {
+                Engine::SaveTrace::step("write-done");
                 GameplayScreenRuntime &screenRuntime = m_gameSession.gameplayScreenRuntime();
                 screenRuntime.refreshSaveGameOverlaySlots();
+                Engine::SaveTrace::step("slots-refreshed");
 
                 if (m_pendingSavePreviewCapture.closeUiOnSuccess)
                 {
                     screenRuntime.saveGameScreenState() = {};
                     screenRuntime.closeMenuOverlay();
+                    Engine::SaveTrace::step("ui-closed");
                 }
             }
+            else
+            {
+                Engine::SaveTrace::stepText("write-failed", error.c_str());
+            }
 
-            m_pendingSavePreviewCapture = {};
-        }
-        else if (SDL_GetTicks() - m_pendingSavePreviewCapture.startedTicks > 3000u)
-        {
+            Engine::SaveTrace::finish("done");
             m_pendingSavePreviewCapture = {};
         }
     }
@@ -1210,6 +1237,7 @@ void IndoorGameView::render(int width, int height, const GameplayInputFrame &inp
 
     if (captureSavePreviewThisFrame)
     {
+        Engine::SaveTrace::step("capture-requested");
         bgfx::requestScreenShot(BGFX_INVALID_HANDLE, m_pendingSavePreviewCapture.requestId.c_str());
         m_pendingSavePreviewCapture.screenshotRequested = true;
     }
@@ -1838,13 +1866,19 @@ bool IndoorGameView::beginSaveWithPreview(
 
     m_pendingSavePreviewCapture = {};
     m_pendingSavePreviewCapture.active = true;
-    m_pendingSavePreviewCapture.screenshotRequested = false;
     m_pendingSavePreviewCapture.savePath = path;
     m_pendingSavePreviewCapture.requestId =
         "save_preview_" + std::to_string(SDL_GetTicks()) + "_" + std::to_string(path.generic_string().size());
     m_pendingSavePreviewCapture.saveName = saveName;
     m_pendingSavePreviewCapture.closeUiOnSuccess = closeUiOnSuccess;
     m_pendingSavePreviewCapture.startedTicks = SDL_GetTicks();
+
+    // The slot's picture comes from reading the presented frame back, the one step of a save that talks to the GPU
+    // driver from inside the frame. Without it the save runs on the next frame and the slot keeps only its text.
+    m_pendingSavePreviewCapture.previewSkipped = !settingsSnapshot().savePreview;
+    m_pendingSavePreviewCapture.screenshotRequested = m_pendingSavePreviewCapture.previewSkipped;
+    Engine::SaveTrace::begin(m_pendingSavePreviewCapture.previewSkipped ? "begin-no-preview" : "begin");
+    Engine::SaveTrace::stepText("path", path.generic_string().c_str());
     return true;
 }
 

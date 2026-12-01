@@ -1,12 +1,15 @@
 #include "engine/BgfxContext.h"
 #include "engine/EngineApplication.h"
 #include "engine/ImageAssetLoader.h"
+#include "engine/SaveTrace.h"
 #include "engine/SwitchMemoryProbe.h"
+#include "engine/SwitchSoftwareKeyboard.h"
 
 #include <SDL3/SDL.h>
 
 #include <algorithm>
 #include <atomic>
+#include <chrono>
 #include <cstdlib>
 #include <filesystem>
 #include <cstdio>
@@ -15,6 +18,7 @@
 #include <optional>
 #include <string>
 #include <string_view>
+#include <thread>
 #include <vector>
 
 namespace OpenYAMM::Engine
@@ -42,6 +46,12 @@ constexpr Sint64 AndroidInputTypeTextFlagNoSuggestions = 0x00080000;
 
 #endif
 
+#if defined(OPENYAMM_SWITCH)
+// Long enough for a save name or an answer, short enough to stay inside the keyboard's own limit.
+constexpr size_t SwitchKeyboardMaximumLength = 64;
+#endif
+
+#if !defined(OPENYAMM_SWITCH)
 bool startManagedTextInput(SDL_Window *pWindow)
 {
 #if defined(__ANDROID__) || defined(OPENYAMM_IOS)
@@ -73,6 +83,7 @@ bool startManagedTextInput(SDL_Window *pWindow)
     return SDL_StartTextInput(pWindow);
 #endif
 }
+#endif // !OPENYAMM_SWITCH
 
 uint64_t averageNanoseconds(uint64_t totalNanoseconds, uint64_t count)
 {
@@ -346,7 +357,8 @@ EngineApplication::EngineApplication(
     EventCallback eventCallback,
     RenderFrameCallback renderFrameCallback,
     ShutdownCallback shutdownCallback,
-    TextInputActiveCallback textInputActiveCallback
+    TextInputActiveCallback textInputActiveCallback,
+    TextInputCommitCallback textInputCommitCallback
 )
     : m_config(config)
     , m_startupCallback(std::move(startupCallback))
@@ -355,6 +367,7 @@ EngineApplication::EngineApplication(
     , m_renderFrameCallback(std::move(renderFrameCallback))
     , m_shutdownCallback(std::move(shutdownCallback))
     , m_textInputActiveCallback(std::move(textInputActiveCallback))
+    , m_textInputCommitCallback(std::move(textInputCommitCallback))
 {
 }
 
@@ -625,6 +638,36 @@ int EngineApplication::run() const
             return;
         }
         const bool textInputRequested = m_textInputActiveCallback();
+
+#if defined(OPENYAMM_SWITCH)
+        // Never SDL's text input here: entering that state is what stops the backend polling the pad and the touch
+        // panel (SDL_switchvideo.c, SDL_sysjoystick.c), and leaving it is up to callbacks that do not run once the
+        // screen that asked for the text has gone. The first prompt worked and everything after it was dead.
+        if (textInputRequested && !m_switchKeyboardOpen)
+        {
+            m_switchKeyboardOpen = true;
+            std::cout << "[ime] open" << std::endl;
+
+            if (const std::optional<std::string> typed = showSwitchSoftwareKeyboard(nullptr, SwitchKeyboardMaximumLength))
+            {
+                std::cout << "[ime] closed length=" << typed->size() << std::endl;
+
+                if (m_textInputCommitCallback)
+                {
+                    m_textInputCommitCallback(*typed);
+                }
+            }
+            else
+            {
+                std::cout << "[ime] cancelled" << std::endl;
+            }
+        }
+        else if (!textInputRequested)
+        {
+            // One prompt per request: the flag clears when the screen stops asking, so the next field opens again.
+            m_switchKeyboardOpen = false;
+        }
+#else
         const bool textInputActive = SDL_TextInputActive(pWindow.get());
 
         if (textInputRequested && !textInputActive)
@@ -635,7 +678,49 @@ int EngineApplication::run() const
         {
             SDL_StopTextInput(pWindow.get());
         }
+#endif
     };
+
+#if defined(OPENYAMM_SWITCH)
+    // A save that stops moving leaves nothing behind: the game is inside one call and the console shows the frame it
+    // was drawing. This thread sits outside that call and prints the step the main thread has not come back from, so
+    // a hang names itself instead of costing a build and a run on the console.
+    std::atomic<bool> saveWatchdogStop{false};
+    std::thread saveWatchdog(
+        [&saveWatchdogStop]()
+        {
+            const char *pLastPhase = nullptr;
+            uint64_t phaseSinceMilliseconds = 0;
+            uint64_t lastReportMilliseconds = 0;
+
+            while (!saveWatchdogStop)
+            {
+                std::this_thread::sleep_for(std::chrono::milliseconds(500));
+
+                const char *pPhase = SaveTrace::phase();
+                const uint64_t nowMilliseconds = SaveTrace::nowMilliseconds();
+
+                if (pPhase != pLastPhase)
+                {
+                    pLastPhase = pPhase;
+                    phaseSinceMilliseconds = nowMilliseconds;
+                    lastReportMilliseconds = 0;
+                }
+
+                // Long enough that an ordinary save never reaches it: writing a save file is milliseconds, and the
+                // one step that can take real time is the frame readback.
+                if (pPhase != nullptr
+                    && nowMilliseconds - phaseSinceMilliseconds >= 6000
+                    && (lastReportMilliseconds == 0 || nowMilliseconds - lastReportMilliseconds >= 5000))
+                {
+                    lastReportMilliseconds = nowMilliseconds;
+                    std::cout << "[save] STUCK step=" << pPhase
+                              << " for=" << (nowMilliseconds - phaseSinceMilliseconds) << "ms"
+                              << std::endl;
+                }
+            }
+        });
+#endif
 
     while (isRunning)
     {
@@ -1095,6 +1180,16 @@ int EngineApplication::run() const
     {
         SDL_StopTextInput(pWindow.get());
     }
+
+#if defined(OPENYAMM_SWITCH)
+    saveWatchdogStop = true;
+    SaveTrace::clear();
+
+    if (saveWatchdog.joinable())
+    {
+        saveWatchdog.join();
+    }
+#endif
 
     invokeShutdownCallback(m_shutdownCallback);
 

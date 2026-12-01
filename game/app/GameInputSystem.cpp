@@ -30,6 +30,15 @@ constexpr float MobileDebugConsoleGestureMinDragNormalized = 0.14f;
 constexpr float MobileDebugConsoleGestureMaxHorizontalNormalized = 0.09f;
 constexpr uint64_t MobileLongPressInspectNanoseconds = 400'000'000ULL;
 
+#if defined(OPENYAMM_SWITCH)
+// A finger that lifts inside this window without straying further than the threshold is a tap, and a tap is a click.
+// Beyond it the finger was pressing and holding, which the game reads as a held left button; the threshold is in
+// screen pixels, so it means the same thing at both the handheld and the docked resolution.
+constexpr uint64_t SwitchTouchTapNanoseconds = 350'000'000ULL;
+constexpr uint64_t SwitchTouchHoldNanoseconds = 300'000'000ULL;
+constexpr float SwitchTouchDragThresholdPixels = 16.0f;
+#endif
+
 GameplayButtonInputState buildButtonState(bool held, bool previousHeld)
 {
     GameplayButtonInputState state = {};
@@ -67,6 +76,12 @@ void suppressButtonWhileHeld(bool physicalHeld, bool &logicalHeld, bool &suppres
 
 } // namespace
 
+void GameInputSystem::appendTextInput(const std::string &text)
+{
+    // The same buffer a SDL_EVENT_TEXT_INPUT fills below: whatever screen is collecting text reads it from the frame.
+    m_pendingTextInput.append(text);
+}
+
 void GameInputSystem::handleSdlEvent(const SDL_Event &event)
 {
     if (isGamepadSdlEvent(event))
@@ -76,20 +91,51 @@ void GameInputSystem::handleSdlEvent(const SDL_Event &event)
     }
 
 #if defined(OPENYAMM_SWITCH)
-    // The touchscreen is the second pointer next to the pad cursor: a finger puts the cursor where it lands and holds
-    // the left button until it lifts. It is handled here rather than through the mobile touch controls, which the
-    // console build leaves off (see the __ANDROID__/OPENYAMM_IOS block below).
-    if (event.type == SDL_EVENT_FINGER_DOWN || event.type == SDL_EVENT_FINGER_MOTION)
+    // The touchscreen is the second pointer next to the pad cursor: a finger puts the cursor where it lands. What it
+    // does with the left button is decided when it lifts, because a finger that is still down has not said yet whether
+    // it is a tap or a drag. Held for as long as the finger rested, it used to read as "the attack button is being
+    // held": every touch swung, and no icon in the HUD could be clicked, since a click needs a press edge.
+    if (event.type == SDL_EVENT_FINGER_DOWN)
     {
         m_switchTouchActive = true;
+        m_switchTouchDragging = false;
+        m_switchTouchClickPending = false;
+        m_switchTouchDownNanoseconds = SDL_GetTicksNS();
+        m_switchTouchDownX = event.tfinger.x;
+        m_switchTouchDownY = event.tfinger.y;
         m_switchTouchX = event.tfinger.x;
         m_switchTouchY = event.tfinger.y;
         return;
     }
 
+    if (event.type == SDL_EVENT_FINGER_MOTION)
+    {
+        if (m_switchTouchActive)
+        {
+            m_switchTouchX = event.tfinger.x;
+            m_switchTouchY = event.tfinger.y;
+        }
+        return;
+    }
+
     if (event.type == SDL_EVENT_FINGER_UP || event.type == SDL_EVENT_FINGER_CANCELED)
     {
+        const bool tap = m_switchTouchActive
+            && event.type == SDL_EVENT_FINGER_UP
+            && !m_switchTouchDragging
+            && SDL_GetTicksNS() - m_switchTouchDownNanoseconds <= SwitchTouchTapNanoseconds;
+
         m_switchTouchActive = false;
+
+        if (tap)
+        {
+            // One frame of the button at the point the finger lifted: a press and a release, in that order, which is
+            // what the screen and the world both read as a click.
+            m_switchTouchClickPending = true;
+            m_switchTouchX = event.tfinger.x;
+            m_switchTouchY = event.tfinger.y;
+        }
+
         return;
     }
 #endif
@@ -376,9 +422,10 @@ void GameInputSystem::updateFromEngineInput(
         m_gamepadCursorReady = true;
     }
 
-    if (m_switchTouchActive && screenWidth > 0 && screenHeight > 0)
+    if ((m_switchTouchActive || m_switchTouchClickPending) && screenWidth > 0 && screenHeight > 0)
     {
-        // A finger overrides the pad cursor: it is where the player just pointed.
+        // A finger overrides the pad cursor: it is where the player just pointed. A tap keeps the cursor there for
+        // its click frame too, since by then the finger has already lifted.
         m_gamepadCursorPosition = {m_switchTouchX * static_cast<float>(screenWidth),
             m_switchTouchY * static_cast<float>(screenHeight)};
         m_gamepadCursorReady = true;
@@ -400,13 +447,33 @@ void GameInputSystem::updateFromEngineInput(
     m_frame.pointerY = pointerY;
 #endif
 
+#if defined(OPENYAMM_SWITCH)
+    // A finger is not a held button: pressing means clicking. A tap turns into one frame of the left button at the
+    // point it landed (see handleSdlEvent), while a finger that stays down and moves, or simply stays down, holds the
+    // button so a list can still be dragged and a swing can still be held.
+    if (m_switchTouchActive)
+    {
+        const float movedX = (m_switchTouchX - m_switchTouchDownX) * static_cast<float>(screenWidth);
+        const float movedY = (m_switchTouchY - m_switchTouchDownY) * static_cast<float>(screenHeight);
+        const bool movedFar = movedX * movedX + movedY * movedY
+            > SwitchTouchDragThresholdPixels * SwitchTouchDragThresholdPixels;
+        const bool heldLong = SDL_GetTicksNS() - m_switchTouchDownNanoseconds > SwitchTouchHoldNanoseconds;
+
+        m_switchTouchDragging = m_switchTouchDragging || movedFar || heldLong;
+    }
+
+    const bool switchTouchHeld = m_switchTouchActive && m_switchTouchDragging;
+#endif
+
     const bool physicalLeftMouseButtonHeld = (mouseButtons & SDL_BUTTON_LMASK) != 0;
     const bool physicalRightMouseButtonHeld = (mouseButtons & SDL_BUTTON_RMASK) != 0;
     const bool physicalMiddleMouseButtonHeld = (mouseButtons & SDL_BUTTON_MMASK) != 0;
     bool leftMouseButtonHeld = !blockGameplayInput && physicalLeftMouseButtonHeld;
 #if defined(OPENYAMM_SWITCH)
-    // A finger on the panel is a press of the left button.
-    leftMouseButtonHeld = leftMouseButtonHeld || (m_switchTouchActive && !blockGameplayInput);
+    // A finger on the panel is a press of the left button: for the one frame a tap lasts, or for as long as a drag
+    // or a deliberate hold keeps it down.
+    leftMouseButtonHeld = leftMouseButtonHeld
+        || ((switchTouchHeld || m_switchTouchClickPending) && !blockGameplayInput);
 #endif
     bool rightMouseButtonHeld = !blockGameplayInput && physicalRightMouseButtonHeld;
     bool middleMouseButtonHeld = !blockGameplayInput && physicalMiddleMouseButtonHeld;
@@ -1216,6 +1283,12 @@ void GameInputSystem::updateFromEngineInput(
     m_previousLeftMouseButtonHeld = leftMouseButtonHeld;
     m_previousRightMouseButtonHeld = rightMouseButtonHeld;
     m_previousMiddleMouseButtonHeld = middleMouseButtonHeld;
+
+#if defined(OPENYAMM_SWITCH)
+    // A tap's click lasts exactly one frame: the UI sees a press edge, and the world sees one swing rather than a
+    // button that stays down for as long as the finger rests on the panel.
+    m_switchTouchClickPending = false;
+#endif
 }
 
 const GameplayInputFrame &GameInputSystem::frame() const

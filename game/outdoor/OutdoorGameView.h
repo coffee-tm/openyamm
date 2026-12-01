@@ -588,6 +588,9 @@ public:
     {
         bool active = false;
         bool screenshotRequested = false;
+        // The save asks for no picture (settings save_preview off): the frame is not read back and the save runs on the
+        // frame after the click instead of waiting for a capture that was never requested.
+        bool previewSkipped = false;
         std::filesystem::path savePath;
         std::string requestId;
         std::string saveName;
