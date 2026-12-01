@@ -10,6 +10,20 @@
 
 namespace OpenYAMM::Game
 {
+namespace
+{
+// std::filesystem::exists(path) throws when the call fails for any reason other than "not there", and one of the
+// roots below is "romfs:/" on Switch. An NRO with no embedded ROMFS - every build from this repository - and an
+// emulator that reports romfs:/ as SDL_GetBasePath() both have no romfs device at all, so the plain exists() fails
+// with ENODEV and takes the process down before the SD-card roots that do hold the shaders are ever tried.
+// Ask with an error code and read "cannot tell" as "not there".
+bool shaderExists(const std::filesystem::path &path)
+{
+    std::error_code error;
+    return std::filesystem::exists(path, error);
+}
+}
+
 std::filesystem::path getShaderPath(bgfx::RendererType::Enum rendererType, const char *pShaderName)
 {
     const std::filesystem::path configuredShaderRoot = OPENYAMM_BGFX_SHADER_DIR;
@@ -49,51 +63,55 @@ std::filesystem::path getShaderPath(bgfx::RendererType::Enum rendererType, const
         return configuredShaderRoot / shaderName;
     }
 
+    // The SD card comes first. On Switch the shaders sit beside the NRO as runtime/shaders, and the process working
+    // directory is the user data folder (sdmc:/switch/openyamm), so these roots are the ones that actually hold the
+    // files. SDL_GetBasePath() is "romfs:/" there, and an NRO without an embedded ROMFS has nothing under it - asking
+    // it first used to decide the whole lookup, so a shader that only lives in the base path is now the last resort.
+    std::vector<std::filesystem::path> candidates;
+
+    std::error_code workingDirectoryError;
+    const std::filesystem::path workingDirectory = std::filesystem::current_path(workingDirectoryError);
+
+    if (!workingDirectoryError)
+    {
+        candidates.push_back(workingDirectory / configuredShaderRoot / shaderName);
+        candidates.push_back(workingDirectory / "assets" / configuredShaderRoot / shaderName);
+        // An early Switch package shipped the shaders in a bare shaders/ folder.
+        candidates.push_back(workingDirectory / "shaders" / shaderName);
+    }
+
     if (const char *pBasePath = SDL_GetBasePath())
     {
         const std::filesystem::path executableRoot = pBasePath;
-        const std::filesystem::path packagedPath = executableRoot / configuredShaderRoot / shaderName;
-
-        if (std::filesystem::exists(packagedPath))
-        {
-            return packagedPath;
-        }
-
-        const std::filesystem::path buildTreePath = executableRoot / ".." / configuredShaderRoot / shaderName;
-
-        if (std::filesystem::exists(buildTreePath))
-        {
-            return buildTreePath;
-        }
-
-        // SDL_GetBasePath() is "romfs:/" on Switch, so an NRO without an embedded ROMFS never finds shaders beside the
-        // executable. Look in the working directory the Switch entry point enters (sdmc:/switch/openyamm) instead, both
-        // under the configured root and under the asset root, plus the bare shaders/ folder an early Switch package
-        // shipped them in. MenuScreenBase has always searched this way; the two must agree.
-        std::error_code workingDirectoryError;
-        const std::filesystem::path workingDirectory = std::filesystem::current_path(workingDirectoryError);
-
-        if (!workingDirectoryError)
-        {
-            const std::filesystem::path candidates[] = {
-                workingDirectory / configuredShaderRoot / shaderName,
-                workingDirectory / "assets" / configuredShaderRoot / shaderName,
-                workingDirectory / "shaders" / shaderName,
-            };
-
-            for (const std::filesystem::path &candidate : candidates)
-            {
-                if (std::filesystem::exists(candidate))
-                {
-                    return candidate;
-                }
-            }
-        }
-
-        return packagedPath;
+        candidates.push_back(executableRoot / configuredShaderRoot / shaderName);
+        candidates.push_back(executableRoot / ".." / configuredShaderRoot / shaderName);
     }
 
-    return configuredShaderRoot / shaderName;
+    for (const std::filesystem::path &candidate : candidates)
+    {
+        if (shaderExists(candidate))
+        {
+            // Once is enough: the root a build resolves from is the first thing to check when a shader set is suspect.
+            static bool reportedRoot = false;
+            if (!reportedRoot)
+            {
+                reportedRoot = true;
+                std::cout << "[shader] " << pShaderName << " -> " << candidate << std::endl;
+            }
+            return candidate;
+        }
+    }
+
+    // Nothing matched: name every root once. "Failed to read shader: romfs:/runtime/shaders/essl/..." on its own does
+    // not say whether the file is missing from the package or whether the root was never right for this build.
+    std::cerr << "Shader " << pShaderName << " not found, looked in:";
+    for (const std::filesystem::path &candidate : candidates)
+    {
+        std::cerr << "\n  " << candidate;
+    }
+    std::cerr << std::endl;
+
+    return candidates.empty() ? configuredShaderRoot / shaderName : candidates.front();
 }
 
 
