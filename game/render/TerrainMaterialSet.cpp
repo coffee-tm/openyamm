@@ -1,6 +1,7 @@
 #include "game/render/TerrainMaterialSet.h"
 
 #include "engine/ImageAssetLoader.h"
+#include "engine/SwitchMemoryProbe.h"
 #include "game/render/TextureFiltering.h"
 
 #include <yaml-cpp/yaml.h>
@@ -8,6 +9,7 @@
 #include <algorithm>
 #include <chrono>
 #include <cmath>
+#include <iostream>
 #include <stdexcept>
 #include <utility>
 
@@ -413,6 +415,13 @@ bool TerrainMaterialSet::createMaterialArrays(const TerrainMaterialSources &sour
             return false;
         }
         m_gpuBytes += bytes;
+
+#if defined(OPENYAMM_SWITCH_MEMORY_PROBE)
+        Engine::SwitchProbe::noteTextureUpload(bytes);
+        std::cout << "[tex] terrain-materials kind=" << kind << ' ' << first.width << 'x' << first.height
+                  << " layers=" << layers.size() << " bytes=" << bytes
+                  << " texbytes=" << Engine::SwitchProbe::uploadedTextureBytes() << std::endl;
+#endif
     }
     return true;
 }

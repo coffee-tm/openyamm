@@ -1,6 +1,7 @@
 #include "engine/BgfxContext.h"
 #include "engine/EngineApplication.h"
 #include "engine/ImageAssetLoader.h"
+#include "engine/SwitchMemoryProbe.h"
 
 #include <SDL3/SDL.h>
 
@@ -559,6 +560,12 @@ int EngineApplication::run() const
               << " fixed_delta=" << m_fixedFrameSeconds
               << std::endl;
 
+#if defined(OPENYAMM_SWITCH_MEMORY_PROBE)
+    // The applet kind is the memory ceiling: hbmenu started from the album runs as a library applet and gets a few
+    // hundred megabytes, a title takeover gets the console's several gigabytes.
+    std::cout << "[mem] applet=" << SwitchProbe::appletKind() << std::endl;
+#endif
+
     int switchTraceJoystickCount = 0;
     SDL_JoystickID *pSwitchTraceJoysticks = SDL_GetJoysticks(&switchTraceJoystickCount);
     int switchTraceTouchCount = 0;
@@ -640,6 +647,13 @@ int EngineApplication::run() const
         if (0 == (switchTraceFrame % 60))
         {
             const bgfx::Stats *pSwitchStats = bgfx::getStats();
+            std::string switchTextureTrace;
+
+#if defined(OPENYAMM_SWITCH_MEMORY_PROBE)
+            switchTextureTrace = " texcount=" + std::to_string(SwitchProbe::uploadedTextureCount())
+                + " texbytes=" + std::to_string(SwitchProbe::uploadedTextureBytes());
+#endif
+
             std::cout << "[loop] frame=" << switchTraceFrame
                       << " delta_ms=" << (static_cast<double>(frameDeltaNanoseconds) / 1000000.0)
                       << " draw=" << (pSwitchStats != nullptr ? pSwitchStats->numDraw : 0)
@@ -651,6 +665,7 @@ int EngineApplication::run() const
                       << " finger=" << switchTraceFingerEvents
                       << " key=" << switchTraceKeyEvents
                       << " mouse=" << switchTraceMouseEvents
+                      << switchTextureTrace
                       << std::endl;
         }
 #endif

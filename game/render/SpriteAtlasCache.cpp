@@ -1,6 +1,7 @@
 #include "game/render/SpriteAtlasCache.h"
 
 #include "engine/ImageAssetLoader.h"
+#include "engine/SwitchMemoryProbe.h"
 #include "game/render/TextureFiltering.h"
 #include "game/render/SpriteAtlasMipmaps.h"
 #include "game/tables/SpriteTables.h"
@@ -76,6 +77,10 @@ void SpriteAtlasCache::trim(size_t incomingBytes)
 {
 #if defined(__ANDROID__)
     constexpr size_t budget = 256 * 1024 * 1024;
+#elif defined(OPENYAMM_SWITCH)
+    // The console has no swap and the driver's textures come out of the same pool as the heap. A library-applet
+    // launch has a few hundred megabytes for everything, so the desktop retention figure would starve the map.
+    constexpr size_t budget = 128 * 1024 * 1024;
 #else
     constexpr size_t budget = 768 * 1024 * 1024;
 #endif
@@ -312,6 +317,13 @@ void SpriteAtlasCache::publishPage(Package &package, int index, PreparedSpriteAt
     }
     page.rectangles = std::move(prepared.rectangles);
     page.opacity = std::move(prepared.opacity);
+
+#if defined(OPENYAMM_SWITCH_MEMORY_PROBE)
+    Engine::SwitchProbe::noteTextureUpload(gpuBytes);
+    std::cout << "[tex] sprite-atlas " << page.size[0] << 'x' << page.size[1]
+              << " bytes=" << gpuBytes
+              << " texbytes=" << Engine::SwitchProbe::uploadedTextureBytes() << std::endl;
+#endif
     package.gpuBytes += gpuBytes;
     m_residentBytes += gpuBytes;
     ++m_statistics.uploadedPages;

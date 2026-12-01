@@ -5,12 +5,14 @@
 #include "engine/ImageAssetLoader.h"
 #include "engine/ImageMipmaps.h"
 #include "engine/ParallelFor.h"
+#include "engine/SwitchMemoryProbe.h"
 #include "engine/render/CookedTexture.h"
 
 #include <algorithm>
 #include <chrono>
 #include <cmath>
 #include <cstdint>
+#include <iostream>
 #include <limits>
 #include <optional>
 #include <stdexcept>
@@ -251,6 +253,41 @@ PreparedModelTexture prepareTexture(const ModelImage &image, ImageMipSemantic se
 
 bgfx::TextureHandle uploadTexture(const PreparedModelTexture &prepared)
 {
+#if defined(OPENYAMM_SWITCH_MEMORY_PROBE)
+    // bgfx's GL renderer aborts on GL_OUT_OF_MEMORY naming only the GL call, so record the allocation itself: the
+    // last line before the abort names the texture that did not fit and how much was already uploaded.
+    {
+        int width = 0;
+        int height = 0;
+        int levels = 0;
+        uint64_t bytes = 0;
+
+        if (prepared.cooked)
+        {
+            width = prepared.cooked->width;
+            height = prepared.cooked->height;
+            levels = prepared.cooked->levels;
+            bytes = prepared.cooked->blocks.size();
+        }
+        else if (!prepared.levels.empty())
+        {
+            width = prepared.levels.front().width;
+            height = prepared.levels.front().height;
+            levels = static_cast<int>(prepared.levels.size());
+
+            for (const BgraMipLevel &level : prepared.levels)
+            {
+                bytes += level.pixels.size();
+            }
+        }
+
+        SwitchProbe::noteTextureUpload(bytes);
+        std::cout << "[tex] " << prepared.sourcePath << ' ' << width << 'x' << height
+                  << " levels=" << levels << " bytes=" << bytes
+                  << " texbytes=" << SwitchProbe::uploadedTextureBytes() << std::endl;
+    }
+#endif
+
     bgfx::TextureHandle texture = BGFX_INVALID_HANDLE;
     if (prepared.cooked)
     {
