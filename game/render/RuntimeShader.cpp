@@ -1,5 +1,7 @@
 #include "game/render/RuntimeShader.h"
 
+#include "engine/SwitchTrace.h"
+
 #include <SDL3/SDL.h>
 #include <filesystem>
 #include <fstream>
@@ -91,6 +93,7 @@ std::filesystem::path getShaderPath(bgfx::RendererType::Enum rendererType, const
     {
         if (shaderExists(candidate))
         {
+#if OPENYAMM_SWITCH_TRACE
             // Once is enough: the root a build resolves from is the first thing to check when a shader set is suspect.
             static bool reportedRoot = false;
             if (!reportedRoot)
@@ -98,6 +101,7 @@ std::filesystem::path getShaderPath(bgfx::RendererType::Enum rendererType, const
                 reportedRoot = true;
                 std::cout << "[shader] " << pShaderName << " -> " << candidate << std::endl;
             }
+#endif
             return candidate;
         }
     }
@@ -127,7 +131,7 @@ bgfx::ProgramHandle loadRuntimeProgram(const char *pVertexShaderName, const char
             std::cerr << "Failed to read shader: " << path << '\n';
             return BGFX_INVALID_HANDLE;
         }
-#if defined(OPENYAMM_SWITCH)
+#if defined(OPENYAMM_SWITCH) && OPENYAMM_SWITCH_TRACE
         // Printed before the driver sees the source: on the Switch build the ESSL programs are GLSL text that the
         // driver compiles at createShader, and that compiler is the deepest call chain in the load, so the last line
         // here names the shader whose compilation did not come back.
@@ -135,7 +139,7 @@ bgfx::ProgramHandle loadRuntimeProgram(const char *pVertexShaderName, const char
 #endif
         return bgfx::createShader(bgfx::copy(bytes.data(), uint32_t(bytes.size())));
     };
-#if defined(OPENYAMM_SWITCH)
+#if defined(OPENYAMM_SWITCH) && OPENYAMM_SWITCH_TRACE
     std::cout << "[prog] " << pVertexShaderName << '+' << pFragmentShaderName << std::endl;
 #endif
     const bgfx::ShaderHandle vertex = loadShader(pVertexShaderName);
@@ -153,7 +157,7 @@ bgfx::ProgramHandle loadRuntimeProgram(const char *pVertexShaderName, const char
         return BGFX_INVALID_HANDLE;
     }
     const bgfx::ProgramHandle program = bgfx::createProgram(vertex, fragment, true);
-#if defined(OPENYAMM_SWITCH)
+#if defined(OPENYAMM_SWITCH) && OPENYAMM_SWITCH_TRACE
     std::cout << "[prog] ok " << pVertexShaderName << '+' << pFragmentShaderName
               << " valid=" << (bgfx::isValid(program) ? 1 : 0) << std::endl;
 #endif

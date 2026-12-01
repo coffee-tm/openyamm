@@ -1,5 +1,7 @@
 #pragma once
 
+#include "engine/SwitchTrace.h"
+
 // Diagnostics for the save path.
 //
 // A save that stops moving has nothing to report: the game is inside one call and the console shows the frame it was
@@ -8,11 +10,16 @@
 // the watchdog (EngineApplication) are for: the watchdog sits on another thread, reads the phase, and prints it while
 // the main thread is still inside it.
 //
-// Cheap enough to leave in: a save runs a handful of these, and only when the player saves.
+// Off in a shipping build: the save that these were written for completes (the file system's rename does not overwrite
+// and the console keyboard no longer leaves SDL's text-input state behind), and a save is the one place a player will
+// notice an extra flush per step. See SwitchTrace.h.
 
 #include <atomic>
 #include <chrono>
 #include <cstdint>
+
+#if OPENYAMM_SWITCH_TRACE
+
 #include <iostream>
 
 namespace OpenYAMM::Engine::SaveTrace
@@ -106,3 +113,19 @@ inline void clear()
     phaseStartedMilliseconds() = 0;
 }
 } // namespace OpenYAMM::Engine::SaveTrace
+
+#else
+
+// Compiled out: the call sites stay, so turning the trace back on is one define and no edits. Marked unused rather than
+// removed, because a caller that passes std::string::c_str() still has to be a caller that compiles.
+namespace OpenYAMM::Engine::SaveTrace
+{
+[[maybe_unused]] inline void begin(const char *) {}
+[[maybe_unused]] inline void step(const char *) {}
+[[maybe_unused]] inline void stepCount(const char *, long long) {}
+[[maybe_unused]] inline void stepText(const char *, const char *) {}
+[[maybe_unused]] inline void finish(const char *) {}
+[[maybe_unused]] inline void clear() {}
+} // namespace OpenYAMM::Engine::SaveTrace
+
+#endif

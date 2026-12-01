@@ -1,5 +1,7 @@
 #include "engine/ParallelFor.h"
 
+#include "engine/SwitchTrace.h"
+
 #include <algorithm>
 #include <atomic>
 #include <exception>
@@ -20,8 +22,10 @@ void parallelFor(size_t count, const std::function<void(size_t)> &task)
     // writes just below a worker's stack top and then a jump to a null return address. Keep the batch on the calling
     // thread until the worker stack size is settled; it is a one-off load and finishing beats loading faster.
     const size_t threads = 1;
+#if OPENYAMM_SWITCH_TRACE
     std::cout << "[par] start count=" << count << " threads=" << threads
               << " hardware=" << hardwareThreads << std::endl;
+#endif
 #else
     const size_t threads = std::min({count, hardwareThreads, MaxParallelForThreads});
 #endif
@@ -32,7 +36,7 @@ void parallelFor(size_t count, const std::function<void(size_t)> &task)
         {
             task(index);
         }
-#if defined(OPENYAMM_SWITCH)
+#if OPENYAMM_SWITCH_TRACE
         std::cout << "[par] done count=" << count << std::endl;
 #endif
         return;

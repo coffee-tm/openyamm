@@ -1,5 +1,7 @@
 #pragma once
 
+#include "engine/SwitchTrace.h"
+
 // Switch bring-up diagnostics. Remove together with OPENYAMM_SWITCH_TRACE.
 //
 // The console has no swap file and the driver hands out one shared pool of RAM for both the CPU heap and every
@@ -8,10 +10,11 @@
 // library applet (hbmenu started from the album) gets a few hundred megabytes, a title-takeover launch gets several
 // gigabytes.
 //
-// Everything here is behind OPENYAMM_SWITCH, which the build sets for the whole tree. Only the applet query needs
-// libnx, and it is optional: the counters must report even if <switch.h> is unreachable from this translation unit.
+// Everything here is behind OPENYAMM_SWITCH, which the build sets for the whole tree, and behind OPENYAMM_SWITCH_TRACE,
+// which is off in a shipping build (see SwitchTrace.h). Only the applet query needs libnx, and it is optional: the
+// counters must report even if <switch.h> is unreachable from this translation unit.
 
-#if defined(OPENYAMM_SWITCH)
+#if defined(OPENYAMM_SWITCH) && OPENYAMM_SWITCH_TRACE
 
 #define OPENYAMM_SWITCH_MEMORY_PROBE 1
 

@@ -4,6 +4,7 @@
 #include "engine/SaveTrace.h"
 #include "engine/SwitchMemoryProbe.h"
 #include "engine/SwitchSoftwareKeyboard.h"
+#include "engine/SwitchTrace.h"
 
 #include <SDL3/SDL.h>
 
@@ -502,7 +503,7 @@ int EngineApplication::run() const
     std::cout << "Stage: window created, drawable " << drawableWidth << 'x' << drawableHeight << '\n';
     std::cout.flush();
 
-#if defined(OPENYAMM_SWITCH)
+#if defined(OPENYAMM_SWITCH) && OPENYAMM_SWITCH_TRACE
     std::cout << "[window] flags=0x" << std::hex << SDL_GetWindowFlags(pWindow.get()) << std::dec
               << " driver=" << SDL_GetCurrentVideoDriver()
               << " vsync_mode=" << static_cast<int>(m_config.verticalSync)
@@ -558,11 +559,10 @@ int EngineApplication::run() const
     std::cout << "Data directory available: " << (hasDataDirectory ? "yes" : "no") << '\n';
     std::cout << "Close the window to exit.\n";
 
-#if defined(OPENYAMM_SWITCH)
+#if defined(OPENYAMM_SWITCH) && OPENYAMM_SWITCH_TRACE
     // Switch bring-up: the renderer comes up but the console shows nothing and ignores every input, so record the
     // loop, the buffer swap and the raw SDL events. If the log stops after "[swap] begin", the hang is inside
     // bgfx::frame(); if events_total stays at zero, SDL is not delivering anything at all.
-    // Remove together with OPENYAMM_SWITCH_TRACE.
     uint32_t switchTraceFrame = 0;
     uint64_t switchTraceEventCount = 0;
     uint64_t switchTraceGamepadButtonEvents = 0;
@@ -644,11 +644,12 @@ int EngineApplication::run() const
         if (textInputRequested && !m_switchKeyboardOpen)
         {
             m_switchKeyboardOpen = true;
-            std::cout << "[ime] open" << std::endl;
 
             if (const std::optional<std::string> typed = showSwitchSoftwareKeyboard(nullptr, SwitchKeyboardMaximumLength))
             {
+#if OPENYAMM_SWITCH_TRACE
                 std::cout << "[ime] closed length=" << typed->size() << std::endl;
+#endif
 
                 if (!typed->empty())
                 {
@@ -673,7 +674,9 @@ int EngineApplication::run() const
             }
             else
             {
+#if OPENYAMM_SWITCH_TRACE
                 std::cout << "[ime] cancelled" << std::endl;
+#endif
             }
         }
         else if (!textInputRequested)
@@ -695,7 +698,7 @@ int EngineApplication::run() const
 #endif
     };
 
-#if defined(OPENYAMM_SWITCH)
+#if defined(OPENYAMM_SWITCH) && OPENYAMM_SWITCH_TRACE
     // A save that stops moving leaves nothing behind: the game is inside one call and the console shows the frame it
     // was drawing. This thread sits outside that call and prints the step the main thread has not come back from, so
     // a hang names itself instead of costing a build and a run on the console.
@@ -751,7 +754,7 @@ int EngineApplication::run() const
 
         lastFrameTickCount = currentFrameTickCount;
 
-#if defined(OPENYAMM_SWITCH)
+#if defined(OPENYAMM_SWITCH) && OPENYAMM_SWITCH_TRACE
         if (0 == (switchTraceFrame % 60))
         {
             const bgfx::Stats *pSwitchStats = bgfx::getStats();
@@ -792,7 +795,7 @@ int EngineApplication::run() const
         {
             ++frameEventCount;
 
-#if defined(OPENYAMM_SWITCH)
+#if defined(OPENYAMM_SWITCH) && OPENYAMM_SWITCH_TRACE
             ++switchTraceEventCount;
 
             // SDL only tells us about the types it actually produces, so record the distinct set: a Switch driver
@@ -1028,7 +1031,7 @@ int EngineApplication::run() const
 
         const uint64_t bgfxFrameBeginTickCount = collectFrameTimings ? SDL_GetTicksNS() : 0;
 
-#if defined(OPENYAMM_SWITCH)
+#if defined(OPENYAMM_SWITCH) && OPENYAMM_SWITCH_TRACE
         const uint64_t switchSwapBeginTickCount = SDL_GetTicksNS();
 
         // Every frame for the first two seconds, then every 60: a map load blocks inside one frame, so the frame
@@ -1050,7 +1053,7 @@ int EngineApplication::run() const
 
         bgfx::frame();
 
-#if defined(OPENYAMM_SWITCH)
+#if defined(OPENYAMM_SWITCH) && OPENYAMM_SWITCH_TRACE
         // Every frame for the first two seconds, then every 60: a map load blocks inside one frame, so the frame
         // number that stops advancing is what tells a stall apart from a crash inside bgfx::frame().
         if (switchTraceSwap)
@@ -1195,7 +1198,7 @@ int EngineApplication::run() const
         SDL_StopTextInput(pWindow.get());
     }
 
-#if defined(OPENYAMM_SWITCH)
+#if defined(OPENYAMM_SWITCH) && OPENYAMM_SWITCH_TRACE
     saveWatchdogStop = true;
     SaveTrace::clear();
 

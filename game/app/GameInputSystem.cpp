@@ -2,6 +2,8 @@
 
 #include "game/app/MobileJoystickDirection.h"
 
+#include "engine/SwitchTrace.h"
+
 #include <SDL3/SDL.h>
 
 #include <algorithm>
@@ -1152,10 +1154,9 @@ void GameInputSystem::updateFromEngineInput(
         const GamepadFrameResult gamepad =
             mapGamepadFrame(m_gamepadInput.state(), settings.gamepad, gamepadDeltaSeconds, gamepadCursorMode);
 
-#if defined(OPENYAMM_SWITCH)
+#if defined(OPENYAMM_SWITCH) && OPENYAMM_SWITCH_TRACE
         // Switch bring-up trace: separates "SDL delivered no pad events" from "the pad state never changed" from
-        // "the game layer is not in cursor mode, so a menu cannot be walked with the stick". Remove together with
-        // OPENYAMM_SWITCH_TRACE.
+        // "the game layer is not in cursor mode, so a menu cannot be walked with the stick".
         {
             static uint32_t switchTracePadFrame = 0;
             static bool switchTracePadPreviousHeld = false;

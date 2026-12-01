@@ -349,7 +349,6 @@ void MenuScreenBase::renderFrame(
 #if defined(OPENYAMM_SWITCH)
     // The console has no system pointer, so a pad-driven cursor would move invisibly and the player could not tell
     // where a press lands. Draw a small crosshair: white while hovering, amber while the button is held.
-    // Remove together with OPENYAMM_SWITCH_TRACE once the pad can be used to play.
     {
         constexpr float CursorArm = 10.0f;
         constexpr float CursorThickness = 2.0f;
