@@ -281,10 +281,8 @@ bgfx::TextureHandle uploadTexture(const PreparedModelTexture &prepared)
             }
         }
 
-        SwitchProbe::noteTextureUpload(bytes);
-        std::cout << "[tex] " << prepared.sourcePath << ' ' << width << 'x' << height
-                  << " levels=" << levels << " bytes=" << bytes
-                  << " texbytes=" << SwitchProbe::uploadedTextureBytes() << std::endl;
+        SwitchProbe::reportTexture(prepared.sourcePath.c_str(), uint64_t(width), uint64_t(height),
+                                   uint64_t(levels), bytes);
     }
 #endif
 

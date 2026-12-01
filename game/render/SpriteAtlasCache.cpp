@@ -319,10 +319,8 @@ void SpriteAtlasCache::publishPage(Package &package, int index, PreparedSpriteAt
     page.opacity = std::move(prepared.opacity);
 
 #if defined(OPENYAMM_SWITCH_MEMORY_PROBE)
-    Engine::SwitchProbe::noteTextureUpload(gpuBytes);
-    std::cout << "[tex] sprite-atlas " << page.size[0] << 'x' << page.size[1]
-              << " bytes=" << gpuBytes
-              << " texbytes=" << Engine::SwitchProbe::uploadedTextureBytes() << std::endl;
+    Engine::SwitchProbe::reportTexture("sprite-atlas", uint64_t(page.size[0]), uint64_t(page.size[1]), 0,
+                                       gpuBytes);
 #endif
     package.gpuBytes += gpuBytes;
     m_residentBytes += gpuBytes;

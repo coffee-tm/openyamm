@@ -417,10 +417,8 @@ bool TerrainMaterialSet::createMaterialArrays(const TerrainMaterialSources &sour
         m_gpuBytes += bytes;
 
 #if defined(OPENYAMM_SWITCH_MEMORY_PROBE)
-        Engine::SwitchProbe::noteTextureUpload(bytes);
-        std::cout << "[tex] terrain-materials kind=" << kind << ' ' << first.width << 'x' << first.height
-                  << " layers=" << layers.size() << " bytes=" << bytes
-                  << " texbytes=" << Engine::SwitchProbe::uploadedTextureBytes() << std::endl;
+        Engine::SwitchProbe::reportTexture("terrain-materials", uint64_t(first.width), uint64_t(first.height),
+                                           uint64_t(layers.size()), bytes);
 #endif
     }
     return true;

@@ -7,13 +7,18 @@
 // asks the driver to hold and report which applet the game is running in, because that decides the ceiling: a
 // library applet (hbmenu started from the album) gets a few hundred megabytes, a title-takeover launch gets several
 // gigabytes.
+//
+// Everything here is behind OPENYAMM_SWITCH, which the build sets for the whole tree. Only the applet query needs
+// libnx, and it is optional: the counters must report even if <switch.h> is unreachable from this translation unit.
 
 #if defined(OPENYAMM_SWITCH)
+
+#define OPENYAMM_SWITCH_MEMORY_PROBE 1
 
 #if defined(__has_include)
 #if __has_include(<switch.h>)
 #include <switch.h>
-#define OPENYAMM_SWITCH_MEMORY_PROBE 1
+#define OPENYAMM_SWITCH_APPLET_KIND 1
 #endif
 #endif
 
@@ -22,6 +27,7 @@
 #if defined(OPENYAMM_SWITCH_MEMORY_PROBE)
 
 #include <cstdint>
+#include <iostream>
 
 namespace OpenYAMM::Engine::SwitchProbe
 {
@@ -45,8 +51,19 @@ inline void noteTextureUpload(uint64_t bytes)
     ++uploadedTextureCount();
 }
 
+// One line per upload, so the last line before a GL_OUT_OF_MEMORY abort names the texture that did not fit and how
+// much was already resident. Printing lives here rather than at the call sites: they do not all include <iostream>.
+inline void reportTexture(const char *pWhat, uint64_t width, uint64_t height, uint64_t levels, uint64_t bytes)
+{
+    noteTextureUpload(bytes);
+    std::cout << "[tex] " << pWhat << ' ' << width << 'x' << height
+              << " levels=" << levels << " bytes=" << bytes
+              << " texbytes=" << uploadedTextureBytes() << std::endl;
+}
+
 inline const char *appletKind()
 {
+#if defined(OPENYAMM_SWITCH_APPLET_KIND)
     switch (appletGetAppletType())
     {
     case AppletType_Application: return "application";
@@ -56,6 +73,9 @@ inline const char *appletKind()
     case AppletType_OverlayApplet: return "overlay-applet";
     default: return "other";
     }
+#else
+    return "unknown";
+#endif
 }
 }
 
