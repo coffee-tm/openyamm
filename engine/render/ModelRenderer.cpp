@@ -2407,10 +2407,27 @@ void ModelRenderer::preload(const ModelInstanceSystem &instances)
         assets.push_back(instances.sharedAsset(handle));
     }
     PreparedTextures prepared = prepareTextures(assets);
+#if defined(OPENYAMM_SWITCH_MEMORY_PROBE)
+    SwitchProbe::reportStage("model-preload decoded");
+#endif
+#if defined(OPENYAMM_SWITCH_MEMORY_PROBE)
+    size_t preparedIndex = 0;
+#endif
     for (const std::shared_ptr<const ModelAsset> &asset : assets)
     {
         prepare(asset, &prepared);
+#if defined(OPENYAMM_SWITCH_MEMORY_PROBE)
+        // The textures print one line each, but a mesh that builds into a vertex buffer prints nothing: this says
+        // how far into the asset list a load that stops without a message got.
+        if (0 == (++preparedIndex % 10))
+        {
+            std::cout << "[stage] model-prepare " << preparedIndex << '/' << assets.size() << std::endl;
+        }
+#endif
     }
+#if defined(OPENYAMM_SWITCH_MEMORY_PROBE)
+    SwitchProbe::reportStage("model-preload done");
+#endif
 }
 
 void ModelRenderer::beginFrame()

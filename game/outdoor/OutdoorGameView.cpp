@@ -8,6 +8,7 @@
 #include "game/app/GameSession.h"
 #include "game/content/WorldDecorations.h"
 #include "engine/BgfxContext.h"
+#include "engine/SwitchMemoryProbe.h"
 #include "game/debug/GameplayDebugTrace.h"
 #include "game/FaceEnums.h"
 #include "game/gameplay/GenericActorDialog.h"
@@ -2723,6 +2724,15 @@ void OutdoorGameView::render(int width, int height, const GameplayInputFrame &in
         return;
     }
 
+#if defined(OPENYAMM_SWITCH_MEMORY_PROBE)
+    // The map load runs inside one frame, so the frame number that never advances and the last stage printed are
+    // what separate "stuck uploading textures" from "stuck drawing the world".
+    if (preparingResources || 0 == (m_renderFrameIndex % 60))
+    {
+        Engine::SwitchProbe::reportStage(preparingResources ? "outdoor-render preparing" : "outdoor-render");
+    }
+#endif
+
     // A playing cinematic draws the frame from its camera (devdocs/mm9_rework/MM9_CUTSCENES.md): its eye, angles and
     // field of view stand in for the party's for this render and are put back at its end; the party keeps its own.
     const CinematicRuntime &cinematic = m_gameSession.cinematicRuntime();
@@ -3069,11 +3079,23 @@ void OutdoorGameView::render(int width, int height, const GameplayInputFrame &in
 
     if (preparingResources && m_pAssetFileSystem != nullptr)
     {
+#if defined(OPENYAMM_SWITCH_MEMORY_PROBE)
+        Engine::SwitchProbe::reportStage("fx-preload models begin");
+#endif
         m_modelRenderer.preload(m_worldFxSystem.models());
+#if defined(OPENYAMM_SWITCH_MEMORY_PROBE)
+        Engine::SwitchProbe::reportStage("fx-preload models done");
+#endif
         m_effectRenderer.preload(m_worldFxSystem.namedEffects(), m_worldFxSystem.namedEffectResources(),
             *m_pAssetFileSystem, m_worldFxSystem.projectileEffectSpriteResources());
+#if defined(OPENYAMM_SWITCH_MEMORY_PROBE)
+        Engine::SwitchProbe::reportStage("fx-preload effects done");
+#endif
     }
 
+#if defined(OPENYAMM_SWITCH_MEMORY_PROBE)
+    Engine::SwitchProbe::reportStage("world-pass begin");
+#endif
     OutdoorRenderer::renderWorldPasses(
         *this,
         viewWidth,
@@ -3088,6 +3110,9 @@ void OutdoorGameView::render(int width, int height, const GameplayInputFrame &in
         wireframeViewMatrix,
         wireframeProjectionMatrix);
     captureFrameTimingStage(worldRenderStageNanoseconds);
+#if defined(OPENYAMM_SWITCH_MEMORY_PROBE)
+    Engine::SwitchProbe::reportStage("world-pass done");
+#endif
 
     if (captureSavePreviewThisFrame)
     {

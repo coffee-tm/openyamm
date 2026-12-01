@@ -594,6 +594,14 @@ if (OPENYAMM_BUILD_DESKTOP_EXECUTABLE)
 endif()
 
 if (OPENYAMM_SWITCH)
+    # libnx headers for the libraries, not just the executable: the memory probe reads the applet type and the
+    # memory the console charges this process, and both live in <switch.h>. Without this include path every
+    # translation unit outside app/SwitchMain.cpp sees no switch.h and the probe silently reports nothing.
+    if (EXISTS "${DEVKITPRO}/libnx/include/switch.h")
+        target_include_directories(openyamm_engine PUBLIC "${DEVKITPRO}/libnx/include")
+        target_include_directories(openyamm_game PUBLIC "${DEVKITPRO}/libnx/include")
+    endif()
+
     find_program(OPENYAMM_NACPTOOL nacptool REQUIRED PATHS "${DEVKITPRO}/tools/bin")
     find_program(OPENYAMM_ELF2NRO elf2nro REQUIRED PATHS "${DEVKITPRO}/tools/bin")
 

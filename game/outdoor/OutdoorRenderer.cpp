@@ -6,6 +6,7 @@
 #include "game/render/WaterGeometry.h"
 
 #include "game/app/GameSession.h"
+#include "engine/SwitchMemoryProbe.h"
 #include "game/events/EventRuntime.h"
 #include "game/events/EvtEnums.h"
 #include "game/gameplay/GameMechanics.h"
@@ -4839,6 +4840,11 @@ void OutdoorRenderer::renderWorldPasses(OutdoorGameView &view, uint16_t viewWidt
                                         const bx::Vec3 &cameraRight, const bx::Vec3 &cameraUp, const float *pViewMatrix,
                                         const float *pProjectionMatrix)
 {
+#if defined(OPENYAMM_SWITCH_MEMORY_PROBE)
+    // One line per world pass: the frame that never finishes loading dies inside one of them, and this is the only
+    // place that says which.
+    Engine::SwitchProbe::reportStage("pass enter");
+#endif
     if (view.m_pPostProcessing != nullptr)
     {
         view.m_pPostProcessing->prepareWorldView(pViewMatrix, pProjectionMatrix);
@@ -4850,6 +4856,9 @@ void OutdoorRenderer::renderWorldPasses(OutdoorGameView &view, uint16_t viewWidt
     view.m_skyCameraPosition = {cameraPosition.x, cameraPosition.y, cameraPosition.z};
     updateWeather(view, pAtmosphereState);
     updateEnhancedSky(view, pAtmosphereState);
+#if defined(OPENYAMM_SWITCH_MEMORY_PROBE)
+    Engine::SwitchProbe::reportStage("pass atmosphere");
+#endif
     const uint16_t transparentView = view.m_pPostProcessing != nullptr
         ? view.m_pPostProcessing->transparentView(MainViewId) : MainViewId;
     const bool alphaToCoverage = ensureAlphaToCoveragePrograms(view);
@@ -4883,6 +4892,9 @@ void OutdoorRenderer::renderWorldPasses(OutdoorGameView &view, uint16_t viewWidt
     updateTerrainBushes(view, pLightingData, pAtmosphereState, {cameraPosition.x, cameraPosition.y, cameraPosition.z});
     view.m_terrainDecorations.setCameraAltitude(cameraPosition.z
         - sampleOutdoorRenderedTerrainHeight(*view.m_pOutdoorMapData, cameraPosition.x, cameraPosition.y));
+#if defined(OPENYAMM_SWITCH_MEMORY_PROBE)
+    Engine::SwitchProbe::reportStage("pass decorations");
+#endif
     // The cascades split the view frustum: the camera's axis and field of view from its (right-handed) matrices.
     Engine::ModelSunShadowCamera shadowCamera;
     shadowCamera.position = {cameraPosition.x, cameraPosition.y, cameraPosition.z};
@@ -5030,6 +5042,9 @@ void OutdoorRenderer::renderWorldPasses(OutdoorGameView &view, uint16_t viewWidt
         && view.enhancedSkyFrame()->drawSky;
 
     const bool advancedWater = view.m_showFilledTerrain && view.m_waterRenderer.isReady() && pAtmosphereState != nullptr;
+#if defined(OPENYAMM_SWITCH_MEMORY_PROBE)
+    Engine::SwitchProbe::reportStage(advancedWater ? "pass water begin" : "pass water skipped");
+#endif
     if (advancedWater)
     {
         if (view.m_showBModels && view.m_resolvedBModelDrawGroupRevision != outdoorSurfaceVisualRevision(
@@ -5046,6 +5061,9 @@ void OutdoorRenderer::renderWorldPasses(OutdoorGameView &view, uint16_t viewWidt
         renderWaterReflections(view, pProjectionMatrix, cameraPosition, cameraForward, cameraRight, cameraUp,
             farClipDistance, bModelLightingRuntime, globalBModelLights, useLocalBModelFxLighting);
     }
+#if defined(OPENYAMM_SWITCH_MEMORY_PROBE)
+    Engine::SwitchProbe::reportStage("pass water done");
+#endif
 
     // MainView is sequential. Establish shared surface state on the first
     // actual surface draw, including when terrain or buildings are hidden.
@@ -5088,7 +5106,13 @@ void OutdoorRenderer::renderWorldPasses(OutdoorGameView &view, uint16_t viewWidt
         {
             materialsTerrainPending = false;
             ensureWorldSurfaceUniforms(MainViewId);
+#if defined(OPENYAMM_SWITCH_MEMORY_PROBE)
+            Engine::SwitchProbe::reportStage("pass terrain submit begin");
+#endif
             submitTerrainMaterials(view, MainViewId, frustum, cameraPosition, !advancedWater, meshShadows, false);
+#if defined(OPENYAMM_SWITCH_MEMORY_PROBE)
+            Engine::SwitchProbe::reportStage("pass terrain submit done");
+#endif
         }
         if (skyPending)
         {
@@ -5762,8 +5786,10 @@ void OutdoorRenderer::renderWorldPasses(OutdoorGameView &view, uint16_t viewWidt
         }
     }
 
-    renderBloodSplats(view, transparentView, cameraPosition, farClipDistance, useLocalFxLighting);
-    renderContextActionGeometryHighlight(view, transparentView);
+#if defined(OPENYAMM_SWITCH_MEMORY_PROBE)
+    Engine::SwitchProbe::reportStage("pass translucent begin");
+#endif
+    renderBloodSplats(view, transparentView, cameraPosition, farClipDistance, useLocalFxLighting);    renderContextActionGeometryHighlight(view, transparentView);
 
     if (view.m_gameSettings.shadows && (view.m_showSpriteObjects || view.m_showActors))
     {
@@ -5908,12 +5934,18 @@ void OutdoorRenderer::renderWorldPasses(OutdoorGameView &view, uint16_t viewWidt
     }
 
     renderWeather(view, transparentView, pAtmosphereState, cameraPosition, pProjectionMatrix, viewHeight);
+#if defined(OPENYAMM_SWITCH_MEMORY_PROBE)
+    Engine::SwitchProbe::reportStage("pass weather done");
+#endif
 
     if (pAtmosphereState != nullptr && pAtmosphereState->gameplayOverlayAlpha > 0.001f)
     {
         renderOutdoorGameplayOverlay(
             view, transparentView, pAtmosphereState->gameplayOverlayAlpha, pAtmosphereState->gameplayOverlayColorAbgr);
     }
+#if defined(OPENYAMM_SWITCH_MEMORY_PROBE)
+    Engine::SwitchProbe::reportStage("pass end");
+#endif
 }
 
 void OutdoorRenderer::renderPendingSpellAreaPreview(

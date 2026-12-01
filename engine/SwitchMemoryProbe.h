@@ -61,6 +61,65 @@ inline void reportTexture(const char *pWhat, uint64_t width, uint64_t height, ui
               << " texbytes=" << uploadedTextureBytes() << std::endl;
 }
 
+// What the console charges this process right now, and the ceiling it was given. Texture data handed to bgfx counts
+// against the same pool as the CPU heap, so reading this at each load stage says whether the map is brushing the
+// ceiling or has room to spare.
+inline uint64_t processMemoryUsed()
+{
+#if defined(OPENYAMM_SWITCH_APPLET_KIND)
+    uint64_t value = 0;
+    if (R_SUCCEEDED(svcGetInfo(&value, InfoType_UsedMemorySize, CUR_PROCESS_HANDLE, 0)))
+    {
+        return value;
+    }
+#endif
+    return 0;
+}
+
+inline uint64_t processMemoryTotal()
+{
+#if defined(OPENYAMM_SWITCH_APPLET_KIND)
+    uint64_t value = 0;
+    if (R_SUCCEEDED(svcGetInfo(&value, InfoType_TotalMemorySize, CUR_PROCESS_HANDLE, 0)))
+    {
+        return value;
+    }
+#endif
+    return 0;
+}
+
+// The stack pointer, so a stage that reports "before" and "after" also shows how deep the call chain already sat. A
+// stack that has run into its guard page jumps to zero; a 0x4 program counter with nothing mapped around SP is the
+// same failure, and only the number says which of the two it was.
+inline uintptr_t stackPointer()
+{
+#if defined(__aarch64__)
+    uintptr_t pointer = 0;
+    __asm__ volatile("mov %0, sp" : "=r"(pointer));
+    return pointer;
+#else
+    return 0;
+#endif
+}
+
+// One breadcrumb per load stage: memory in use, textures resident, and where the stack sits. The load of a map
+// happens inside a single frame, so when it dies there is no "[swap]" line to fall back on and the last breadcrumb
+// is the only thing that names the stage.
+inline void reportStage(const char *pWhat)
+{
+    const uint64_t total = processMemoryTotal();
+    std::cout << "[stage] " << pWhat;
+    if (total != 0)
+    {
+        std::cout << " used_mb=" << (processMemoryUsed() / (1024 * 1024))
+                  << " total_mb=" << (total / (1024 * 1024));
+    }
+    std::cout << " texcount=" << uploadedTextureCount()
+              << " texbytes=" << uploadedTextureBytes()
+              << " sp=0x" << std::hex << static_cast<uint64_t>(stackPointer()) << std::dec
+              << std::endl;
+}
+
 inline const char *appletKind()
 {
 #if defined(OPENYAMM_SWITCH_APPLET_KIND)

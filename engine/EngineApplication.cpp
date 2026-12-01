@@ -650,8 +650,13 @@ int EngineApplication::run() const
             std::string switchTextureTrace;
 
 #if defined(OPENYAMM_SWITCH_MEMORY_PROBE)
+            const uint64_t switchDriverTextureBytes = pSwitchStats != nullptr
+                ? static_cast<uint64_t>(pSwitchStats->textureMemoryUsed) : 0;
             switchTextureTrace = " texcount=" + std::to_string(SwitchProbe::uploadedTextureCount())
-                + " texbytes=" + std::to_string(SwitchProbe::uploadedTextureBytes());
+                + " texbytes=" + std::to_string(SwitchProbe::uploadedTextureBytes())
+                + " driver_texmb=" + std::to_string(switchDriverTextureBytes / (1024 * 1024))
+                + " used_mb=" + std::to_string(SwitchProbe::processMemoryUsed() / (1024 * 1024))
+                + " total_mb=" + std::to_string(SwitchProbe::processMemoryTotal() / (1024 * 1024));
 #endif
 
             std::cout << "[loop] frame=" << switchTraceFrame
@@ -918,7 +923,9 @@ int EngineApplication::run() const
 #if defined(OPENYAMM_SWITCH)
         const uint64_t switchSwapBeginTickCount = SDL_GetTicksNS();
 
-        if (switchTraceFrame < 120)
+        // Every frame for the first two seconds, then every 60: a map load blocks inside one frame, so the frame
+        // number that stops advancing is what tells a stall apart from a crash inside bgfx::frame().
+        if (switchTraceFrame < 120 || 0 == (switchTraceFrame % 60))
         {
             std::cout << "[swap] begin frame=" << switchTraceFrame << std::endl;
         }
@@ -927,7 +934,9 @@ int EngineApplication::run() const
         bgfx::frame();
 
 #if defined(OPENYAMM_SWITCH)
-        if (switchTraceFrame < 120)
+        // Every frame for the first two seconds, then every 60: a map load blocks inside one frame, so the frame
+        // number that stops advancing is what tells a stall apart from a crash inside bgfx::frame().
+        if (switchTraceFrame < 120 || 0 == (switchTraceFrame % 60))
         {
             std::cout << "[swap] end frame=" << switchTraceFrame
                       << " ms=" << (static_cast<double>(SDL_GetTicksNS() - switchSwapBeginTickCount) / 1000000.0)
