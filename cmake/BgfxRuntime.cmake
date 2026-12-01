@@ -318,6 +318,10 @@ function(openyamm_configure_bgfx_runtime)
         # hands back an invalid handle ("Failed to create embedded blit shaders"). Keep the ESSL table for the console.
         if (OPENYAMM_SWITCH)
             target_compile_definitions(openyamm_bgfx PUBLIC BGFX_PLATFORM_SUPPORTS_ESSL=1)
+            # Mesa's GLSL frontend runs on the renderer thread; see bgfx-render-thread-stack.patch. This is a compile
+            # definition rather than #if defined(__SWITCH__) because devkitPro only defines that macro from its own
+            # makefile, so the CMake build never had it and the patch was asking for a stack of 0.
+            target_compile_definitions(openyamm_bgfx PRIVATE OPENYAMM_RENDER_THREAD_STACK_SIZE=8388608)
 
             # bgfx runs its renderer on a pthread it creates itself, with whatever stack the pthread default gives it.
             # This port has no way to ask for more, and the map load dies on a stack that is NOT the one the game's own
