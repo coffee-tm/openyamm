@@ -357,8 +357,7 @@ EngineApplication::EngineApplication(
     EventCallback eventCallback,
     RenderFrameCallback renderFrameCallback,
     ShutdownCallback shutdownCallback,
-    TextInputActiveCallback textInputActiveCallback,
-    TextInputCommitCallback textInputCommitCallback
+    TextInputActiveCallback textInputActiveCallback
 )
     : m_config(config)
     , m_startupCallback(std::move(startupCallback))
@@ -367,7 +366,6 @@ EngineApplication::EngineApplication(
     , m_renderFrameCallback(std::move(renderFrameCallback))
     , m_shutdownCallback(std::move(shutdownCallback))
     , m_textInputActiveCallback(std::move(textInputActiveCallback))
-    , m_textInputCommitCallback(std::move(textInputCommitCallback))
 {
 }
 
@@ -652,9 +650,25 @@ int EngineApplication::run() const
             {
                 std::cout << "[ime] closed length=" << typed->size() << std::endl;
 
-                if (m_textInputCommitCallback)
+                if (!typed->empty())
                 {
-                    m_textInputCommitCallback(*typed);
+                    // Handed over as the event SDL would have posted, so screens that read text events directly (a
+                    // character's name, a save list, the chat line) and the gameplay input frame both see it.
+                    SDL_Event textInputEvent = {};
+                    textInputEvent.type = SDL_EVENT_TEXT_INPUT;
+                    textInputEvent.text.timestamp = SDL_GetTicksNS();
+                    textInputEvent.text.windowID = SDL_GetWindowID(pWindow.get());
+                    textInputEvent.text.text = SDL_strdup(typed->c_str());
+
+                    if (textInputEvent.text.text == nullptr || !SDL_PushEvent(&textInputEvent))
+                    {
+                        std::cout << "[ime] push failed" << std::endl;
+
+                        if (textInputEvent.text.text != nullptr)
+                        {
+                            SDL_free(const_cast<char *>(textInputEvent.text.text));
+                        }
+                    }
                 }
             }
             else

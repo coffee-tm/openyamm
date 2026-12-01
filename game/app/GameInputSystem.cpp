@@ -76,12 +76,6 @@ void suppressButtonWhileHeld(bool physicalHeld, bool &logicalHeld, bool &suppres
 
 } // namespace
 
-void GameInputSystem::appendTextInput(const std::string &text)
-{
-    // The same buffer a SDL_EVENT_TEXT_INPUT fills below: whatever screen is collecting text reads it from the frame.
-    m_pendingTextInput.append(text);
-}
-
 void GameInputSystem::handleSdlEvent(const SDL_Event &event)
 {
     if (isGamepadSdlEvent(event))

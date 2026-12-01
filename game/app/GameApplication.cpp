@@ -3029,8 +3029,7 @@ GameApplication::GameApplication(const Engine::ApplicationConfig &config)
               updateScreenshotCaptureFrame();
           },
           std::bind(&GameApplication::shutdownApplication, this),
-          std::bind(&GameApplication::applicationTextInputActive, this),
-          [this](const std::string &text) { m_gameInputSystem.appendTextInput(text); }
+          std::bind(&GameApplication::applicationTextInputActive, this)
       )
     , m_gameSession()
     , m_pCoopSession(std::make_unique<CoopSession>(*this))
