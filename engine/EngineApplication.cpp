@@ -933,8 +933,17 @@ int EngineApplication::run() const
         const uint64_t switchSwapBeginTickCount = SDL_GetTicksNS();
 
         // Every frame for the first two seconds, then every 60: a map load blocks inside one frame, so the frame
-        // number that stops advancing is what tells a stall apart from a crash inside bgfx::frame().
-        if (switchTraceFrame < 120 || 0 == (switchTraceFrame % 60))
+        // number that stops advancing is what tells a stall apart from a crash inside bgfx::frame(). A window opened
+        // by the outdoor view also traces every frame, because the crash sits in one of the frames right after it.
+        bool switchTraceSwap = switchTraceFrame < 120 || 0 == (switchTraceFrame % 60);
+#if defined(OPENYAMM_SWITCH_MEMORY_PROBE)
+        if (SwitchProbe::frameTraceFramesLeft() > 0)
+        {
+            switchTraceSwap = true;
+            --SwitchProbe::frameTraceFramesLeft();
+        }
+#endif
+        if (switchTraceSwap)
         {
             std::cout << "[swap] begin frame=" << switchTraceFrame << std::endl;
         }
@@ -945,7 +954,7 @@ int EngineApplication::run() const
 #if defined(OPENYAMM_SWITCH)
         // Every frame for the first two seconds, then every 60: a map load blocks inside one frame, so the frame
         // number that stops advancing is what tells a stall apart from a crash inside bgfx::frame().
-        if (switchTraceFrame < 120 || 0 == (switchTraceFrame % 60))
+        if (switchTraceSwap)
         {
             std::cout << "[swap] end frame=" << switchTraceFrame
                       << " ms=" << (static_cast<double>(SDL_GetTicksNS() - switchSwapBeginTickCount) / 1000000.0)

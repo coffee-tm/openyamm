@@ -2719,6 +2719,10 @@ bool OutdoorGameView::initialize(
     timingLogger.stage("outdoor view initialize complete");
 #if defined(OPENYAMM_SWITCH_MEMORY_PROBE)
     Engine::SwitchProbe::reportStage("outdoor-view initialize: complete");
+    // The crash is after this point, so keep the per-frame swap trace open until it happens: the frame that never
+    // prints its "[swap] end" is the frame that died, and whether it died on this thread or another decides where to
+    // look next.
+    Engine::SwitchProbe::frameTraceFramesLeft() = 16;
 #endif
     return true;
 }
@@ -2736,7 +2740,7 @@ void OutdoorGameView::render(int width, int height, const GameplayInputFrame &in
 #if defined(OPENYAMM_SWITCH_MEMORY_PROBE)
     // The map load runs inside one frame, so the frame number that never advances and the last stage printed are
     // what separate "stuck uploading textures" from "stuck drawing the world".
-    if (preparingResources || 0 == (m_renderFrameIndex % 60))
+    if (preparingResources || m_renderFrameIndex < 3 || 0 == (m_renderFrameIndex % 60))
     {
         Engine::SwitchProbe::reportStage(preparingResources ? "outdoor-render preparing" : "outdoor-render");
     }

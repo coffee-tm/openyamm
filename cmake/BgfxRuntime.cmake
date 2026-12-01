@@ -3,6 +3,8 @@ include_guard(GLOBAL)
 option(OPENYAMM_GL_UNIFORM_CACHE "Skip unchanged desktop OpenGL uniform uploads." ON)
 option(OPENYAMM_SWITCH_TRACE "Switch bring-up: build bgfx with its debug checks so a failing GL call prints file:line." ON)
 
+option(OPENYAMM_BGFX_SINGLE_THREADED "Switch: run bgfx's renderer on the calling thread instead of its own pthread." ON)
+
 function(openyamm_bgfx_shader_platform outputVariable)
     if (ANDROID OR OPENYAMM_SWITCH)
         set(shaderPlatform "android")
@@ -299,6 +301,14 @@ function(openyamm_configure_bgfx_runtime)
         # hands back an invalid handle ("Failed to create embedded blit shaders"). Keep the ESSL table for the console.
         if (OPENYAMM_SWITCH)
             target_compile_definitions(openyamm_bgfx PUBLIC BGFX_PLATFORM_SUPPORTS_ESSL=1)
+
+            # bgfx runs its renderer on a pthread it creates itself, with whatever stack the pthread default gives it.
+            # This port has no way to ask for more, and the map load dies on a stack that is NOT the one the game's own
+            # breadcrumbs print: sp=0x10852c1020 in the log, 0x108D883BF0 at the fault. Running the renderer on the
+            # calling thread removes that stack from the picture and puts the GL work where the trace can see it.
+            if (OPENYAMM_BGFX_SINGLE_THREADED)
+                target_compile_definitions(openyamm_bgfx PRIVATE BGFX_CONFIG_MULTITHREADED=0)
+            endif()
         endif()
 
         if (NOT ANDROID AND NOT EMSCRIPTEN AND NOT OPENYAMM_SWITCH)

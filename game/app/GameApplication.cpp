@@ -1,5 +1,7 @@
 #include "game/app/GameApplication.h"
 
+#include "engine/SwitchMemoryProbe.h"
+
 #include "game/coop/CoopBodies.h"
 #include "game/coop/CoopLobbyBrowser.h"
 #include "game/coop/CoopSession.h"
@@ -12381,13 +12383,22 @@ bool GameApplication::buildSelectedMapRuntime(bool initializeView)
 
         if (initialized && bgfx::getRendererType() != bgfx::RendererType::Noop)
         {
+#if defined(OPENYAMM_SWITCH_MEMORY_PROBE)
+            Engine::SwitchProbe::reportStage("map load: release render source pixels begin");
+#endif
             m_gameDataLoader.releaseSelectedMapRenderSourcePixels();
+#if defined(OPENYAMM_SWITCH_MEMORY_PROBE)
+            Engine::SwitchProbe::reportStage("map load: release render source pixels done");
+#endif
         }
 
         if (initialized)
         {
             releaseUnusedHeapPages();
         }
+#if defined(OPENYAMM_SWITCH_MEMORY_PROBE)
+        Engine::SwitchProbe::reportStage("map load: outdoor branch returning");
+#endif
 
         return initialized;
     }

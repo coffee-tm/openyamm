@@ -18,6 +18,7 @@
 #if defined(__has_include)
 #if __has_include(<switch.h>)
 #include <switch.h>
+#include <pthread.h>
 #define OPENYAMM_SWITCH_APPLET_KIND 1
 #endif
 #endif
@@ -113,6 +114,26 @@ inline bool &passTraceEnabled()
     return enabled;
 }
 
+// A crash whose stack pointer is nowhere near the one the breadcrumbs printed happened on another thread, and that is
+// the difference between "the game's own call chain is too deep" and "a helper thread died while the game waited on
+// it". The id is printed with every stage so the two can be compared.
+inline uintptr_t threadId()
+{
+#if defined(OPENYAMM_SWITCH_APPLET_KIND)
+    return static_cast<uintptr_t>(pthread_self());
+#else
+    return 0;
+#endif
+}
+
+// Frames to keep the "[swap] begin/end" trace open for. Set when the outdoor view finishes initializing: the crash
+// comes after that point, so the frame that never prints its "end" is the frame that died.
+inline int &frameTraceFramesLeft()
+{
+    static int frames = 0;
+    return frames;
+}
+
 inline void reportStage(const char *pWhat)
 {
     const uint64_t total = processMemoryTotal();
@@ -124,7 +145,8 @@ inline void reportStage(const char *pWhat)
     }
     std::cout << " texcount=" << uploadedTextureCount()
               << " texbytes=" << uploadedTextureBytes()
-              << " sp=0x" << std::hex << static_cast<uint64_t>(stackPointer()) << std::dec
+              << " sp=0x" << std::hex << static_cast<uint64_t>(stackPointer())
+              << " tid=0x" << threadId() << std::dec
               << std::endl;
 }
 
