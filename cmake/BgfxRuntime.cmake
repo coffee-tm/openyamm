@@ -3,6 +3,12 @@ include_guard(GLOBAL)
 option(OPENYAMM_GL_UNIFORM_CACHE "Skip unchanged desktop OpenGL uniform uploads." ON)
 option(OPENYAMM_SWITCH_TRACE "Switch bring-up: build bgfx with its debug checks so a failing GL call prints file:line." ON)
 
+# The checks above report every failed GL call. Whether the process then stops is a separate decision: on the console
+# one unsupported call (glBeginQuery(GL_SAMPLES_PASSED) on a GLES 3.0 context) aborted the renderer thread and the
+# whole session looked like a hang whose last log line was the error. Default: log it and carry on, so a single wrong
+# call cannot end a play session before the next one is found.
+option(OPENYAMM_SWITCH_TRACE_ABORT "Switch bring-up: abort at the first failed bgfx/GL check instead of logging and continuing." OFF)
+
 # bgfx's renderer thread is where Mesa compiles every GL program here, and bx asks for the platform default stack
 # (size 0) when creating it. Mesa's GLSL frontend recurses over the shader source, so that default is the thing to
 # grow first; bgfx-render-thread-stack asks for 8 MB instead. Leave this OFF unless that turns out not to be the
@@ -273,8 +279,15 @@ function(openyamm_configure_bgfx_runtime)
         # this block (desktop keeps its Debug-config-only behaviour).
         if (OPENYAMM_SWITCH AND OPENYAMM_SWITCH_TRACE)
             set(openyammBgfxDebug 1)
-            target_compile_definitions(openyamm_bgfx PUBLIC OPENYAMM_BGFX_ABORT_ON_CHECK=1
-                PRIVATE BGFX_CONFIG_DEBUG_UNIFORM=0)
+            target_compile_definitions(openyamm_bgfx PRIVATE BGFX_CONFIG_DEBUG_UNIFORM=0)
+            # A failed GL check arrives at BgfxContext::Callback::fatal as bgfx::Fatal::DebugCheck, which only aborts
+            # when OPENYAMM_BGFX_ABORT_ON_CHECK is defined. Leaving it undefined is the useful default here: the call
+            # and its file:line are printed and the frame carries on, instead of the renderer thread dying mid-frame.
+            if (OPENYAMM_SWITCH_TRACE_ABORT)
+                target_compile_definitions(openyamm_bgfx PUBLIC OPENYAMM_BGFX_ABORT_ON_CHECK=1)
+            else()
+                target_compile_definitions(openyamm_bgfx PRIVATE OPENYAMM_BGFX_GL_ERRORS_ARE_WARNINGS=1)
+            endif()
         endif()
 
         # Diagnostic builds: bgfx checks every GL call and stops at the first GL error with the call and source line.

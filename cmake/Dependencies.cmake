@@ -468,6 +468,10 @@ function(openyamm_fetch_bgfx_stack)
     openyamm_patch_bgfx("${bgfxSourceDir}" bgfx-anisotropy-level)
     openyamm_patch_bgfx("${bgfxSourceDir}" bgfx-gl-msaa-depth-resolve)
     openyamm_patch_bgfx("${bgfxSourceDir}" bgfx-gles-occlusion-query-result)
+    # GLES 3.0 has no GL_SAMPLES_PASSED: glBeginQuery only accepts GL_ANY_SAMPLES_PASSED there.
+    openyamm_patch_bgfx("${bgfxSourceDir}" bgfx-gles-occlusion-query-target)
+    # Switch bring-up: GL_CHECK reports a failed call as a warning instead of asserting (assert → bgfx::fatal → abort).
+    openyamm_patch_bgfx("${bgfxSourceDir}" bgfx-gl-error-warning)
     # GLES: mesa hands out a glPolygonMode pointer inside an ES context, where calling it is GL_INVALID_OPERATION.
     openyamm_patch_bgfx("${bgfxSourceDir}" bgfx-gles-polygon-mode)
     openyamm_patch_bgfx("${bgfxSourceDir}" bgfx-egl-opaque-window)

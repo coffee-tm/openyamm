@@ -1,0 +1,35 @@
+diff --git a/src/renderer_gl.cpp b/src/renderer_gl.cpp
+--- a/src/renderer_gl.cpp
++++ b/src/renderer_gl.cpp
+@@ -7350,6 +7350,15 @@
+ 		}
+ 	}
+ 
++	// GLES 3.0 has no GL_SAMPLES_PASSED (0x8914): glBeginQuery rejects it with GL_INVALID_ENUM, which the debug GL
++	// checks turn into a "bgfx fatal" and an abort inside the renderer thread. The ES spelling of a boolean occlusion
++	// query is GL_ANY_SAMPLES_PASSED (0x8C2F), and its result is 0 or 1, which is exactly what getResult() consumes.
++#if BGFX_CONFIG_RENDERER_OPENGLES
++#	define OPENYAMM_GL_OCCLUSION_QUERY_TARGET GL_ANY_SAMPLES_PASSED
++#else
++#	define OPENYAMM_GL_OCCLUSION_QUERY_TARGET GL_SAMPLES_PASSED
++#endif
++
+ 	void OcclusionQueryGL::begin(Frame* _render, OcclusionQueryHandle _handle)
+ 	{
+ 		while (0 == m_control.reserve(1) )
+@@ -7358,13 +7367,13 @@
+ 		}
+ 
+ 		Query& query = m_query[m_control.m_current];
+-		GL_CHECK(glBeginQuery(GL_SAMPLES_PASSED, query.m_id) );
++		GL_CHECK(glBeginQuery(OPENYAMM_GL_OCCLUSION_QUERY_TARGET, query.m_id) );
+ 		query.m_handle = _handle;
+ 	}
+ 
+ 	void OcclusionQueryGL::end()
+ 	{
+-		GL_CHECK(glEndQuery(GL_SAMPLES_PASSED) );
++		GL_CHECK(glEndQuery(OPENYAMM_GL_OCCLUSION_QUERY_TARGET) );
+ 		m_control.commit(1);
+ 	}
+ 

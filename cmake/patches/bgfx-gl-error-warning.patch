@@ -1,0 +1,19 @@
+diff --git a/src/renderer_gl.h b/src/renderer_gl.h
+--- a/src/renderer_gl.h
++++ b/src/renderer_gl.h
+@@ -1195,7 +1195,14 @@
+ #define IGNORE_GL_ERROR_CHECK(...) BX_NOOP()
+ 
+ #if BGFX_CONFIG_DEBUG
+-#	define GL_CHECK(_call)   _GL_CHECK(BX_ASSERT, _call)
++// Switch bring-up: an unsupported GL call used to end the session. BX_ASSERT routes through bx::assertFunction and
++// bgfx::fatal, and the only thing between that and a dead renderer thread is the abort in the callback. Reporting the
++// call as a warning instead keeps the frame (and the session) alive, so one wrong enum cannot hide everything after it.
++#	if defined(OPENYAMM_BGFX_GL_ERRORS_ARE_WARNINGS)
++#		define GL_CHECK(_call)   _GL_CHECK(BX_WARN, _call)
++#	else
++#		define GL_CHECK(_call)   _GL_CHECK(BX_ASSERT, _call)
++#	endif
+ #	define GL_CHECK_I(_call) _GL_CHECK(IGNORE_GL_ERROR_CHECK, _call)
+ #else
+ #	define GL_CHECK(_call)   _call
