@@ -3322,6 +3322,9 @@ void OutdoorRenderer::ensureDecorationModels(OutdoorGameView &view)
         return;
     }
     view.m_decorationModelsInitializationAttempted = true;
+#if defined(OPENYAMM_SWITCH_MEMORY_PROBE)
+    Engine::SwitchProbe::reportStage("decoration-models: load begin");
+#endif
     std::string error;
     if (!view.m_decorationModels.load(*view.m_pAssetFileSystem, view.m_pOutdoorMapData->worldId,
             view.m_pOutdoorMapData->fileName, *view.m_outdoorDecorationBillboardSet, error))
@@ -3332,7 +3335,13 @@ void OutdoorRenderer::ensureDecorationModels(OutdoorGameView &view)
     }
     if (view.m_isRenderable)
     {
+#if defined(OPENYAMM_SWITCH_MEMORY_PROBE)
+        Engine::SwitchProbe::reportStage("decoration-models: loaded, preloading static groups");
+#endif
         view.m_modelRenderer.preloadStatic(view.m_decorationModels.groups());
+#if defined(OPENYAMM_SWITCH_MEMORY_PROBE)
+        Engine::SwitchProbe::reportStage("decoration-models: static groups preloaded");
+#endif
     }
 }
 

@@ -9,6 +9,7 @@
 #include <atomic>
 #include <cstdlib>
 #include <filesystem>
+#include <cstdio>
 #include <iostream>
 #include <memory>
 #include <optional>
@@ -359,6 +360,14 @@ EngineApplication::EngineApplication(
 
 int EngineApplication::run() const
 {
+#if defined(OPENYAMM_SWITCH)
+    // A crash that takes the process down never flushes stdio: whatever sat in the last buffer is exactly the output
+    // that names the faulting stage, and it is the output that gets lost. Unbuffered costs a write per line and buys
+    // the last line before the fault.
+    std::setvbuf(stdout, nullptr, _IONBF, 0);
+    std::setvbuf(stderr, nullptr, _IONBF, 0);
+#endif
+
     if (!validateConfiguration())
     {
         return 1;

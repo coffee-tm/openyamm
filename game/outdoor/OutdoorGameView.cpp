@@ -2707,10 +2707,19 @@ bool OutdoorGameView::initialize(
     // The decoration models load with the map, before anything asks whether a model draws a decoration: the touch
     // controls' context action target is picked from the first gameplay frame, before its world passes.
     m_isRenderable = true;
+#if defined(OPENYAMM_SWITCH_MEMORY_PROBE)
+    Engine::SwitchProbe::reportStage("outdoor-view initialize: decoration models begin");
+#endif
     OutdoorRenderer::ensureDecorationModels(*this);
+#if defined(OPENYAMM_SWITCH_MEMORY_PROBE)
+    Engine::SwitchProbe::reportStage("outdoor-view initialize: decoration models done");
+#endif
     m_renderableStartTickNanoseconds = SDL_GetTicksNS();
     m_renderFrameIndex = 0;
     timingLogger.stage("outdoor view initialize complete");
+#if defined(OPENYAMM_SWITCH_MEMORY_PROBE)
+    Engine::SwitchProbe::reportStage("outdoor-view initialize: complete");
+#endif
     return true;
 }
 

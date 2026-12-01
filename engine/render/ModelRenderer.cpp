@@ -2213,10 +2213,28 @@ void ModelRenderer::preloadStatic(const std::vector<ModelStaticGroup> &groups)
         assets.push_back(group.asset);
     }
     PreparedTextures prepared = prepareTextures(assets);
+#if defined(OPENYAMM_SWITCH_MEMORY_PROBE)
+    SwitchProbe::reportStage("static-preload decoded");
+    std::cout << "[stage] static-preload prepare 0/" << assets.size() << std::endl;
+#endif
+    size_t preparedIndex = 0;
     for (const std::shared_ptr<const ModelAsset> &asset : assets)
     {
+#if defined(OPENYAMM_SWITCH_MEMORY_PROBE)
+        // One line per asset, named: a decoration set that dies inside prepare() never reaches the next line, so the
+        // asset named last is the one to look at. sp shows whether the failure is depth (sp walking down asset by
+        // asset) or a single call (sp flat, one asset's line the last one printed).
+        std::cout << "[stage] static-prepare " << (preparedIndex + 1) << '/' << assets.size() << ' '
+                  << (asset ? asset->sourcePath : std::string("<null>"))
+                  << " sp=0x" << std::hex << static_cast<uint64_t>(SwitchProbe::stackPointer()) << std::dec
+                  << std::endl;
+#endif
         prepare(asset, &prepared);
+        ++preparedIndex;
     }
+#if defined(OPENYAMM_SWITCH_MEMORY_PROBE)
+    SwitchProbe::reportStage("static-preload done");
+#endif
 }
 
 void ModelRenderer::shutdown(bool destroyGpu)
