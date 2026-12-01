@@ -7,6 +7,7 @@
 
 #if defined(OPENYAMM_SWITCH)
 #include <cstdio>
+#include <fcntl.h>
 #include <unistd.h>
 #endif
 
@@ -79,8 +80,9 @@ private:
         if (m_sink.file.is_open())
         {
             // The C stdio descriptors write to this same file through their own offset, so every
-            // stream write has to start at the end or the two would overwrite each other.
-            m_sink.file.seekp(0, std::ios::end);
+            // stream write has to start at the end or the two would overwrite each other. seekp()
+            // belongs to the stream, not to the buffer this sink owns, hence pubseekoff().
+            m_sink.file.pubseekoff(0, std::ios::end, std::ios::out);
             m_sink.file.sputn(pText, count);
 
             // Flushed line by line, so the file holds everything written before a crash.
@@ -149,13 +151,29 @@ bool LogFile::open(const std::filesystem::path &path)
         // the only reason a crash report from a handheld with no terminal is worth anything.
         std::fflush(stdout);
         std::fflush(stderr);
-        if (std::FILE *pShared = std::fopen(path.string().c_str(), "a"))
+
+        // POSIX open() rather than fopen(): fileno() is a POSIX function that newlib keeps out of the
+        // global namespace under -std=c++20, and the descriptors are all this needs anyway.
+        const int logDescriptor = ::open(path.string().c_str(), O_WRONLY | O_CREAT, 0644);
+        if (logDescriptor >= 0)
         {
-            m_pOutputBuffer->setConsole(nullptr);
-            m_pErrorBuffer->setConsole(nullptr);
-            ::dup2(::fileno(pShared), ::fileno(stdout));
-            ::dup2(::fileno(pShared), ::fileno(stderr));
-            std::fclose(pShared);
+            // Appending by hand: whether the devoptab honours O_APPEND is not something to rely on,
+            // and a wrong guess would rewrite the header of a log that is about to be the only witness.
+            ::lseek(logDescriptor, 0, SEEK_END);
+
+            // Only drop the console copies once the descriptors really moved; a failed dup2 must not
+            // cost the device its output as well as the file.
+            const bool redirected = ::dup2(logDescriptor, 1) == 1 && ::dup2(logDescriptor, 2) == 2;
+            if (logDescriptor > 2)
+            {
+                ::close(logDescriptor);
+            }
+
+            if (redirected)
+            {
+                m_pOutputBuffer->setConsole(nullptr);
+                m_pErrorBuffer->setConsole(nullptr);
+            }
         }
 #endif
     }
