@@ -468,11 +468,23 @@ jobs:
               return text.substr(begin, end - begin + 1);
           }
 
+          // The game rewrites settings.ini from its own schema, so a key it does not know about can
+          // disappear between runs. A marker file next to it is what a player can leave on the card
+          // and be sure it stays; the settings key is the convenience path on top of that.
+          constexpr const char *PreviewMarkerFile = "preview_worlds.on";
+
           // settings.ini is written by the game with one [gameplay] section. The key is looked for
           // there, and anywhere else as a fallback so a hand-edited file still counts.
-          bool previewWorldsEnabled(const std::filesystem::path &settingsPath)
+          bool previewWorldsEnabled(const std::filesystem::path &userDataRoot)
           {
-              std::ifstream input(settingsPath);
+              std::error_code markerError;
+
+              if (std::filesystem::exists(userDataRoot / PreviewMarkerFile, markerError))
+              {
+                  return true;
+              }
+
+              std::ifstream input(userDataRoot / "settings.ini");
 
               if (!input)
               {
@@ -1227,7 +1239,7 @@ jobs:
               blog("");
               blog("=== %s === asset root %s", BootstrapTag, assetRoot.string().c_str());
 
-              const bool includePreview = previewWorldsEnabled(assetRoot.parent_path() / "settings.ini");
+              const bool includePreview = previewWorldsEnabled(assetRoot.parent_path());
               blog("preview worlds (mm9): %s", includePreview ? "requested" : "not requested");
 
               // Five packs short of a second game is not a reason to sit on a download screen: the
