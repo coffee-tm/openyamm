@@ -124,29 +124,100 @@ jobs:
           . /opt/devkitpro/devkita64.sh
           PCPATH="$DEVKITPRO/portlibs/switch/bin/aarch64-none-elf-pkg-config"
           [ -x "$PCPATH" ] || PCPATH="$(command -v aarch64-none-elf-pkg-config)"
-          have_sdl3() { "$PCPATH" --exists sdl3 2>/dev/null; }
 
-          if have_sdl3; then
-            echo "sdl3 already present"; "$PCPATH" --modversion sdl3; exit 0
-          fi
+          # This step always builds SDL from source. It deliberately has no "already
+          # installed, use it" shortcut: the image's switch-sdl3 (or a pacman upgrade) is
+          # plain upstream, and plain upstream cannot run this game.
+          #
+          #  1. Mesa's Switch WSI gives an NWindow exactly one EGL surface, and SDL takes it
+          #     inside SWITCH_CreateWindow even for a window that is not an OpenGL window
+          #     ("Could not create GLES window surface" is what it reports when that fails).
+          #     The engine renders through bgfx, which creates the surface itself and then
+          #     gets EGL_NO_SURFACE -> "bgfx fatal [glcontext_egl.cpp] Failed to create
+          #     surface." Build #81 shipped that way: the crash is this missing patch, not
+          #     the content bootstrapper.
+          #  2. SDL's Switch touch driver still speaks SDL2: it hands SDL_SendTouch() a bool
+          #     where SDL3 takes the event type, and its "found this finger" flag is cleared
+          #     on a match, which inverts both loops. A finger-down never registers and a
+          #     finger held down reports an up every frame, so the touch panel does nothing.
+          #
+          # Both are source patches, so a prebuilt portlib can never satisfy them.
 
-          echo "=== Route A: devkitPro pacman repo (may be blocked) ==="
-          : > /tmp/pacman-sdl3.log
-          if timeout 150 dkp-pacman -Sy --noconfirm >>/tmp/pacman-sdl3.log 2>&1; then
-            timeout 240 dkp-pacman -S --noconfirm switch-sdl3 >>/tmp/pacman-sdl3.log 2>&1 || true
-          fi
-          tail -n 20 /tmp/pacman-sdl3.log || true
-          if have_sdl3; then
-            echo "ROUTE_A_OK"; "$PCPATH" --modversion sdl3; exit 0
-          fi
-          echo "Route A unavailable. Cross-compiling SDL3 from GitHub."
-
-          echo "=== Route B: devkitPro/SDL @ switch-sdl-3.4 ==="
+          echo "=== Cross-compiling SDL3 from devkitPro/SDL @ switch-sdl-3.4 (patched) ==="
           SDL_SRC="$RUNNER_TEMP/SDL"
           SDL_BLD="$RUNNER_TEMP/SDL-build"
           rm -rf "$SDL_SRC" "$SDL_BLD"
           git clone --depth 1 -b switch-sdl-3.4 https://github.com/devkitPro/SDL.git "$SDL_SRC" || {
             echo "::error::Failed to clone devkitPro/SDL switch-sdl-3.4"; exit 1; }
+
+          python3 - "$SDL_SRC" <<'PY_PATCH_SDL_SWITCH'
+          import pathlib, re, sys
+
+          p = pathlib.Path(sys.argv[1]) / "src/video/switch/SDL_switchvideo.c"
+          s = p.read_text(encoding="utf-8")
+
+          include = '#include "SDL_switchvideo.h"\n'
+          if include not in s:
+              raise SystemExit("SDL_switchvideo.c: include block not found")
+          if "SDL3/SDL_hints.h" not in s:
+              s = s.replace(include, include + "#include <SDL3/SDL_hints.h>\n", 1)
+
+          pattern = re.compile(
+              r"(?P<i1>[ \t]*)window_data->egl_surface = SDL_EGL_CreateSurface\(_this, window, nWindow\);\n"
+              r"(?P<i2>[ \t]*)if \(window_data->egl_surface == EGL_NO_SURFACE\) \{\n"
+              r"(?P<i3>[ \t]*)return SDL_SetError\(\"Could not create GLES window surface\"\);\n"
+              r"(?P<i4>[ \t]*)\}\n"
+          )
+          m = pattern.search(s)
+          if m is None:
+              raise SystemExit("SDL_switchvideo.c: CreateWindow surface block not found")
+
+          i1 = m.group("i1")
+          step1 = i1 + "    "
+          step2 = i1 + "        "
+          replacement = (
+              i1 + 'if (!SDL_GetHintBoolean("SDL_SWITCH_NX_DEFER_WINDOW_SURFACE", false)) {\n'
+              + step1 + "window_data->egl_surface = SDL_EGL_CreateSurface(_this, window, nWindow);\n"
+              + step1 + "if (window_data->egl_surface == EGL_NO_SURFACE) {\n"
+              + step2 + 'return SDL_SetError("Could not create GLES window surface");\n'
+              + step1 + "}\n"
+              + i1 + "}\n"
+          )
+          p.write_text(s[:m.start()] + replacement + s[m.end():], encoding="utf-8")
+          print("OPENYAMM_PATCHED_SDL_SWITCH_WINDOW_SURFACE")
+          PY_PATCH_SDL_SWITCH
+
+          python3 - "$SDL_SRC" <<'PY_PATCH_SDL_SWITCH_TOUCH'
+          import pathlib, sys
+
+          p = pathlib.Path(sys.argv[1]) / "src/video/switch/SDL_switchtouch.c"
+          s = p.read_text(encoding="utf-8")
+          before = s
+
+          # Finger down: SDL3 wants the event type, not SDL2's "down" boolean.
+          s = s.replace("window, false,\n", "window, SDL_EVENT_FINGER_DOWN,\n")
+
+          # Finger up: the same, with the up type.
+          s = s.replace(
+              "window,\n                              false,\n",
+              "window,\n                              SDL_EVENT_FINGER_UP,\n")
+
+          # "found this finger" was reset to false on a match, inverting both loops below.
+          s = s.replace(
+              "found = false;\n                        break;",
+              "found = true;\n                        break;")
+          s = s.replace(
+              "found = false;\n                    /* Finger moved */",
+              "found = true;\n                    /* Finger moved */")
+
+          if s == before:
+              raise SystemExit("SDL_switchtouch.c: nothing to patch")
+          if s.count("SDL_EVENT_FINGER_DOWN") != 1 or s.count("SDL_EVENT_FINGER_UP") != 1:
+              raise SystemExit("SDL_switchtouch.c: event types not applied")
+          p.write_text(s, encoding="utf-8")
+          print("OPENYAMM_PATCHED_SDL_SWITCH_TOUCH")
+          PY_PATCH_SDL_SWITCH_TOUCH
+
           cmake -S "$SDL_SRC" -B "$SDL_BLD" -G Ninja \
             -DCMAKE_TOOLCHAIN_FILE="$DEVKITPRO/cmake/Switch.cmake" \
             -DCMAKE_INSTALL_PREFIX="$DEVKITPRO/portlibs/switch" \
@@ -158,11 +229,15 @@ jobs:
             -DSDL_X11=OFF -DSDL_WAYLAND=OFF 2>&1 | tail -n 30
           cmake --build "$SDL_BLD" --parallel 4 2>&1 | tail -n 30
           cmake --install "$SDL_BLD" 2>&1 | tail -n 20
-          if have_sdl3; then
-            echo "ROUTE_B_OK"; "$PCPATH" --modversion sdl3; exit 0
-          fi
-          echo "::error::Could not obtain sdl3 portlib"; exit 1
 
+          # The hint string only exists in a patched libSDL3.a; an unpatched one silently
+          # compiles and then crashes on the console, so fail here instead.
+          SDL_LIB="$DEVKITPRO/portlibs/switch/lib/libSDL3.a"
+          if ! grep -q "SDL_SWITCH_NX_DEFER_WINDOW_SURFACE" "$SDL_LIB"; then
+            echo "::error::$SDL_LIB has no SDL_SWITCH_NX_DEFER_WINDOW_SURFACE; the window-surface patch did not reach the library"
+            exit 1
+          fi
+          echo "ROUTE_B_OK patched: $("$PCPATH" --modversion sdl3)"
       - name: Ensure switch-curl portlib
         run: |
           . /opt/devkitpro/devkita64.sh
