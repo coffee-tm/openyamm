@@ -482,7 +482,7 @@ std::string buildMergedIndexJson(const Engine::AssetPackIndex &installed,
     return text;
 }
 
-bool writeIndex(OpenYAMM::Engine::AssetPackIndex &installed, const std::filesystem::path &assetRoot,
+bool writeIndex(const OpenYAMM::Engine::AssetPackIndex &installed, const std::filesystem::path &assetRoot,
                 const std::vector<Engine::AssetPackRecord> &languagePacks, std::string &error)
 {
     const std::string text = buildMergedIndexJson(installed, languagePacks);
