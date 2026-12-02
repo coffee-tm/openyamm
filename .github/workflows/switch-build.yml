@@ -510,12 +510,29 @@ jobs:
               return false;
           }
 
+          const Engine::AssetPackRecord *findInstalledPack(const Engine::AssetPackIndex *pInstalled, const std::string &id)
+          {
+              if (pInstalled == nullptr)
+              {
+                  return nullptr;
+              }
+
+              for (const Engine::AssetPackRecord &pack : pInstalled->packs)
+              {
+                  if (pack.id == id)
+                  {
+                      return &pack;
+                  }
+              }
+
+              return nullptr;
+          }
+
           // A package only counts as installed through one of its own packs: a language pack reuses
           // the package name (lang-de.mm6.audio.0 has package "mm6"), so a German voice pack must
           // not be mistaken for the MM6 world.
           bool packageInstalled(const Engine::AssetPackIndex &index, const std::filesystem::path &storeRoot,
-                                const std::string &package)
-          {
+                                const std::string &package){
               std::error_code fileError;
 
               for (const Engine::AssetPackRecord &pack : index.packs)
@@ -1048,7 +1065,20 @@ jobs:
                   const std::filesystem::path target = storeRoot / pack.file;
                   const uintmax_t size = std::filesystem::file_size(target, fileError);
 
+                  bool upToDate = false;
+
                   if (!fileError && size == pack.size)
+                  {
+                      const Engine::AssetPackRecord *pOld = findInstalledPack(installed ? &*installed : nullptr, pack.id);
+
+                      // A pack the index never listed (the other games on a card installed before they
+                      // were wanted) is trusted by its size: hashing gigabytes at every start is not an
+                      // option. One the index did list has its digest recorded, so a same-size file with
+                      // a different digest still means the release replaced the content.
+                      upToDate = pOld == nullptr || pOld->sha256 == pack.sha256;
+                  }
+
+                  if (upToDate)
                   {
                       ++pState->donePacks;
                       continue;
