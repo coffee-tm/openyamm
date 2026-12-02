@@ -190,6 +190,15 @@ GameplayMouseLookPolicyResult GameplayInputController::updateGameplayMouseLookPo
     result.cursorModeActive = cursorModeActive;
     result.mouseLookActive = mouseLookActive;
     result.allowGameplayPointerInput = !config.mouseLookAllowed || cursorModeActive;
+#if defined(OPENYAMM_SWITCH)
+    // With a mouse, mouse look hides the pointer and moves the view instead, so the pointer input stays off until
+    // the right button frees it. The console has no mouse: the pointer is the pad cursor and the finger, it never
+    // moves the view (the right stick does, through relative motion). Leaving it off here meant a tap on a HUD icon
+    // was never tested against the icon - it fell through to the world and read as a swing, and no icon could be
+    // pressed at all. Touch and the cursor are always allowed to land on the interface; a press that lands on it
+    // sets the HUD latch, which is what keeps the same press out of the world.
+    result.allowGameplayPointerInput = true;
+#endif
     return result;
 }
 
