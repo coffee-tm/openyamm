@@ -1,4 +1,5 @@
 #include "game/app/OpenYammMain.h"
+#include "game/app/SwitchLanguageContent.h"
 
 #include "engine/NativeWindowResolver.h"
 
@@ -141,6 +142,17 @@ int runWithSwitchArguments(int argc, char **argv)
     arguments.push_back(assetRootValue.data());
 
     std::printf("Switch asset root: %s\n", assetRootValue.c_str());
+
+    // A language picked in Settings has packs nobody fetches: the content bootstrap only runs when the content
+    // itself is missing. This asks the channel for that language's packs and installs them, with its own progress
+    // window, before the game starts - which is also where the choice in Settings takes effect.
+    if (assetRootValue.rfind("sdmc:", 0) == 0)
+    {
+        const std::filesystem::path userDataRoot{OPENYAMM_SWITCH_USER_DATA_DIR};
+        OpenYAMM::Game::switchEnsureLanguageContent(std::filesystem::path{assetRootValue},
+                                                    OpenYAMM::Game::switchConfiguredLanguage(userDataRoot));
+    }
+
     return OpenYAMM::Game::runApplication(static_cast<int>(arguments.size()), arguments.data());
 }
 } // namespace

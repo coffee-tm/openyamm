@@ -607,6 +607,9 @@ if (OPENYAMM_SWITCH)
 
     add_executable(openyamm_switch
         app/SwitchMain.cpp
+        # The chosen language's packs are fetched here, before the game starts; it is the only place in the Switch
+        # build that talks to the content channel outside the injected bootstrap, and it needs that target's curl.
+        app/SwitchLanguageContent.cpp
     )
 
     target_link_libraries(openyamm_switch
