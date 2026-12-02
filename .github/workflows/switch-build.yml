@@ -212,8 +212,9 @@ jobs:
         # worktree as heredocs: 1360 lines of C++ in a YAML string, invisible to
         # review and silently lost whenever the recipe changed. It is a real source
         # file on the branch now; the build only checks that it is there.
+        # This image has no bash: every step runs as `sh -e` (dash), so no pipefail.
         run: |
-          set -euo pipefail
+          set -eu
           for file in game/app/SwitchContentBootstrap.h game/app/SwitchContentBootstrap.cpp; do
             if [ ! -f "$file" ]; then
               echo "ERROR: $file is missing from the checked-out branch" >&2
@@ -222,7 +223,10 @@ jobs:
             fi
           done
           grep -n "BootstrapTag = " game/app/SwitchContentBootstrap.cpp
-          grep -c "switchBootstrapContent" game/app/SwitchContentBootstrap.h
+          if ! grep -q "switchBootstrapContent" game/app/SwitchContentBootstrap.h; then
+            echo "ERROR: SwitchContentBootstrap.h no longer declares switchBootstrapContent" >&2
+            exit 1
+          fi
       - name: Hook the bootstrapper into the game
         run: |
           python3 - <<'PY'
