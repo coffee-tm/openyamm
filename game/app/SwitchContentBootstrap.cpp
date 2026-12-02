@@ -58,7 +58,7 @@ constexpr const char *PreviewPackages[] = {"hesper"};
 constexpr const char *PreviewSetting = "include_preview_worlds";
 
 // Bumped whenever this file changes so a log can be matched to an NRO build.
-constexpr const char *BootstrapTag = "bootstrap-2026-12-02-d";
+constexpr const char *BootstrapTag = "bootstrap-2026-12-02-e";
 // The download worker gets its own stack: std::thread inherits newlib's default,
 // which is far too small for curl + TLS + the JSON parse (a silent overflow).
 constexpr size_t WorkerStackSize = 512 * 1024;
@@ -306,6 +306,19 @@ bool previewWorldsEnabled(const std::filesystem::path &userDataRoot)
     }
 
     return false;
+}
+
+// Installing the other worlds is a one to two gigabyte download. It used to open on every
+// start, which turned "play the game" into "wait for the download, or cancel it" - on a
+// card that already plays. It is opt-in now: drop this file next to settings.ini and the
+// next start offers the missing worlds. Same reasoning as PreviewMarkerFile: a marker
+// survives the game rewriting settings.ini, and its absence is the default.
+constexpr const char *TopUpMarkerFile = "topup_content.on";
+
+bool topUpRequested(const std::filesystem::path &userDataRoot)
+{
+    std::error_code markerError;
+    return std::filesystem::exists(userDataRoot / TopUpMarkerFile, markerError);
 }
 
 const Engine::AssetPackRecord *findInstalledPack(const Engine::AssetPackIndex *pInstalled, const std::string &id)
@@ -1029,20 +1042,29 @@ bool switchBootstrapContent(const std::filesystem::path &assetRoot)
     const bool includePreview = previewWorldsEnabled(assetRoot.parent_path());
     blog("preview world (hesper): %s", includePreview ? "requested" : "not requested");
 
-    // A card that is short of a world it could still play from is not a reason to sit on a
-    // download screen: the installed content starts on its own. Only a card that cannot
-    // start at all waits here.
+    // A card that can already start goes straight into the game. Waiting on a download
+    // screen on every boot is a worse failure than a missing world: the player launched the
+    // game, not an installer. Only a card that cannot start at all, or one where the player
+    // asked for the rest (topup_content.on), waits here.
     const bool bootable = contentReady(assetRoot);
+    const bool wantsTopUp = topUpRequested(assetRoot.parent_path());
 
     if (contentCoversGames(assetRoot, includePreview))
     {
-        blog("every wanted game is installed; nothing to do");
+        blog("every wanted world is installed; nothing to do");
+        return true;
+    }
+
+    if (bootable && !wantsTopUp)
+    {
+        blog("the installed content starts; missing worlds stay uninstalled until %s exists",
+             TopUpMarkerFile);
         return true;
     }
 
     if (bootable)
     {
-        blog("the installed content starts, but some worlds are missing; offering the rest");
+        blog("top-up requested by %s; offering the worlds that are missing", TopUpMarkerFile);
     }
     else
     {
@@ -1319,19 +1341,38 @@ bool switchBootstrapContent(const std::filesystem::path &assetRoot)
     }
 
     state.cancel.store(true);
+
+    // The window closes before the worker is necessarily done (a pack can be mid-write).
+    // Every step is logged: "pressed B and it died" needs a breadcrumb to tell a stalled
+    // join from a teardown that pulled the ground out from under the renderer.
+    blog("cancelling: waiting for the download thread");
+    for (int tenths = 0; tenths < 300 && !state.finished.load(); ++tenths)
+    {
+        svcSleepThread(100000000ull);
+    }
+    blog("download thread finished=%d; joining", state.finished.load() ? 1 : 0);
+
     threadWaitForExit(&workerThread);
+    blog("joined; closing the thread");
     threadClose(&workerThread);
+    blog("thread closed");
 
     if (uiReady)
     {
+        blog("closing gamepads");
         closeGamepads(pads);
 
+        blog("destroying the progress window");
         SDL_DestroyRenderer(pRenderer);
         SDL_DestroyWindow(pWindow);
+        blog("quitting the video and gamepad subsystems");
         SDL_QuitSubSystem(SDL_INIT_VIDEO | SDL_INIT_GAMEPAD);
+        blog("subsystems quit");
     }
 
+    blog("cleaning up curl");
     curl_global_cleanup();
+    blog("curl cleaned up");
 
     {
         std::lock_guard<std::mutex> lock(state.messageMutex);
