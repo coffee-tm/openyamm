@@ -222,6 +222,7 @@ jobs:
           #include "engine/update/ReleaseManifest.h"
           #include "engine/update/Sha256.h"
 
+          #include <algorithm>
           #include <atomic>
           #include <cstdarg>
           #include <cstdint>
@@ -256,10 +257,22 @@ jobs:
           constexpr const char *ManifestRelativePath = "channels/stable/android-arm64.json";
           constexpr const char *ManifestPlatform = "android-arm64";
           constexpr const char *StoreDirectoryName = "packs";
-          constexpr const char *WantedPackages[] = {"engine", "mm8"};
+
+          // Every game the release ships, not just the starting world. The main menu offers one
+          // continent per mounted /worlds/<id>, so installing only mm8 leaves two of the three
+          // games on the card unreachable. The engine mounts whatever the index lists; nothing
+          // else has to change for the other continents to appear.
+          constexpr const char *WantedPackages[] = {"engine", "mm6", "mm7", "mm8"};
+
+          // Worlds the release does not stand behind yet. MM9 is a rebuild in progress, and its
+          // packs are in the Android channel; a menu entry for an unfinished continent is worse
+          // than a missing one, so it stays behind settings.ini [gameplay] include_preview_worlds=on.
+          // (Hesper and Xeen only exist in the desktop profile, so they are not listed here.)
+          constexpr const char *PreviewPackages[] = {"mm9"};
+          constexpr const char *PreviewSetting = "include_preview_worlds";
 
           // Bumped whenever this file changes so a log can be matched to an NRO build.
-          constexpr const char *BootstrapTag = "bootstrap-2026-11-29-b";
+          constexpr const char *BootstrapTag = "bootstrap-2026-12-02-c";
           // The download worker gets its own stack: std::thread inherits newlib's default,
           // which is far too small for curl + TLS + the JSON parse (a silent overflow).
           constexpr size_t WorkerStackSize = 512 * 1024;
@@ -442,6 +455,125 @@ jobs:
               return index && Engine::validateAssetPackFiles(*index, assetRoot / index->store, error);
           }
 
+          std::string trimSetting(const std::string &text)
+          {
+              const size_t begin = text.find_first_not_of(" \t\r\n");
+
+              if (begin == std::string::npos)
+              {
+                  return {};
+              }
+
+              const size_t end = text.find_last_not_of(" \t\r\n");
+              return text.substr(begin, end - begin + 1);
+          }
+
+          // settings.ini is written by the game with one [gameplay] section. The key is looked for
+          // there, and anywhere else as a fallback so a hand-edited file still counts.
+          bool previewWorldsEnabled(const std::filesystem::path &settingsPath)
+          {
+              std::ifstream input(settingsPath);
+
+              if (!input)
+              {
+                  return false;
+              }
+
+              std::string line;
+
+              while (std::getline(input, line))
+              {
+                  const std::string text = trimSetting(line);
+
+                  if (text.empty() || text[0] == ';' || text[0] == '#')
+                  {
+                      continue;
+                  }
+
+                  if (text.front() == '[' && text.back() == ']')
+                  {
+                      continue;
+                  }
+
+                  const size_t separator = text.find('=');
+
+                  if (separator == std::string::npos
+                      || trimSetting(text.substr(0, separator)) != PreviewSetting)
+                  {
+                      continue;
+                  }
+
+                  const std::string value = trimSetting(text.substr(separator + 1));
+                  return value == "on" || value == "true" || value == "1" || value == "yes";
+              }
+
+              return false;
+          }
+
+          // A package only counts as installed through one of its own packs: a language pack reuses
+          // the package name (lang-de.mm6.audio.0 has package "mm6"), so a German voice pack must
+          // not be mistaken for the MM6 world.
+          bool packageInstalled(const Engine::AssetPackIndex &index, const std::filesystem::path &storeRoot,
+                                const std::string &package)
+          {
+              std::error_code fileError;
+
+              for (const Engine::AssetPackRecord &pack : index.packs)
+              {
+                  if (pack.package != package || !pack.language.empty())
+                  {
+                      continue;
+                  }
+
+                  const uintmax_t size = std::filesystem::file_size(storeRoot / pack.file, fileError);
+
+                  if (!fileError && size == pack.size)
+                  {
+                      return true;
+                  }
+              }
+
+              return false;
+          }
+
+          // The index may exist and start the game while only one world is on the card: that is the
+          // state a 2.2 GB MM8-only install is in. Everything the release ships has to be there
+          // before the updater can report that there is nothing to do.
+          bool contentCoversGames(const std::filesystem::path &assetRoot, bool includePreview)
+          {
+              std::string error;
+              const std::optional<Engine::AssetPackIndex> index =
+                  Engine::loadAssetPackIndex(assetRoot / Engine::AssetPackIndexFileName, error);
+
+              if (!index)
+              {
+                  return false;
+              }
+
+              const std::filesystem::path storeRoot = assetRoot / index->store;
+
+              for (const char *pName : WantedPackages)
+              {
+                  if (!packageInstalled(*index, storeRoot, pName))
+                  {
+                      return false;
+                  }
+              }
+
+              if (includePreview)
+              {
+                  for (const char *pName : PreviewPackages)
+                  {
+                      if (!packageInstalled(*index, storeRoot, pName))
+                      {
+                          return false;
+                      }
+                  }
+              }
+
+              return true;
+          }
+
           size_t writeToMemory(char *pData, size_t elementSize, size_t elementCount, void *pUserData)
           {
               const size_t bytes = elementSize * elementCount;
@@ -483,7 +615,9 @@ jobs:
           {
               curl_easy_setopt(pCurl, CURLOPT_FOLLOWLOCATION, 1L);
               curl_easy_setopt(pCurl, CURLOPT_MAXREDIRS, 5L);
-              curl_easy_setopt(pCurl, CURLOPT_CONNECTTIMEOUT, 30L);
+              // A card that already plays must not sit on a dead connection before it starts; this
+              // window is only a top-up, and the download itself has its own low-speed timeout.
+              curl_easy_setopt(pCurl, CURLOPT_CONNECTTIMEOUT, 10L);
               curl_easy_setopt(pCurl, CURLOPT_LOW_SPEED_LIMIT, 1024L);
               curl_easy_setopt(pCurl, CURLOPT_LOW_SPEED_TIME, 120L);
               curl_easy_setopt(pCurl, CURLOPT_SSL_VERIFYPEER, 0L);
@@ -591,13 +725,24 @@ jobs:
               return true;
           }
 
-          bool wantsPackage(const std::string &package)
+          bool wantsPackage(const std::string &package, bool includePreview)
           {
               for (const char *pName : WantedPackages)
               {
                   if (package == pName)
                   {
                       return true;
+                  }
+              }
+
+              if (includePreview)
+              {
+                  for (const char *pName : PreviewPackages)
+                  {
+                      if (package == pName)
+                      {
+                          return true;
+                      }
                   }
               }
 
@@ -622,7 +767,23 @@ jobs:
               return escaped;
           }
 
-          std::string buildIndexJson(const Engine::ReleaseManifest &manifest, const std::vector<size_t> &selected)
+          void appendPackJson(std::string &text, const Engine::AssetPackRecord &pack)
+          {
+              text += "  {\"id\": \"" + escapeJson(pack.id) + "\", \"package\": \"" + escapeJson(pack.package)
+                  + "\", \"mount\": \"" + escapeJson(pack.mount) + "\", \"file\": \"" + escapeJson(pack.file)
+                  + "\", \"size\": " + std::to_string(pack.size) + ", \"content_id\": \"" + escapeJson(pack.contentId)
+                  + "\", \"sha256\": \"" + escapeJson(pack.sha256) + "\"";
+
+              if (!pack.language.empty())
+              {
+                  text += ", \"language\": \"" + escapeJson(pack.language) + "\"";
+              }
+
+              text += "}";
+          }
+
+          std::string buildIndexJson(const Engine::ReleaseManifest &manifest, const std::vector<size_t> &selected,
+                                     const Engine::AssetPackIndex *pInstalled)
           {
               std::string text;
               text += "{\n";
@@ -636,11 +797,7 @@ jobs:
 
               for (size_t position = 0; position < selected.size(); ++position)
               {
-                  const Engine::AssetPackRecord &pack = manifest.packs[selected[position]];
-                  text += "  {\"id\": \"" + escapeJson(pack.id) + "\", \"package\": \"" + escapeJson(pack.package)
-                      + "\", \"mount\": \"" + escapeJson(pack.mount) + "\", \"file\": \"" + escapeJson(pack.file)
-                      + "\", \"size\": " + std::to_string(pack.size) + ", \"content_id\": \"" + escapeJson(pack.contentId)
-                      + "\", \"sha256\": \"" + escapeJson(pack.sha256) + "\"}";
+                  appendPackJson(text, manifest.packs[selected[position]]);
 
                   if (position + 1 < selected.size())
                   {
@@ -650,7 +807,44 @@ jobs:
                   text += "\n";
               }
 
-              text += " ]\n}\n";
+              // The language installer owns these records; this file has no list for them. Keeping
+              // whatever the installed index already had means a content update never drops the
+              // chosen language's fonts - which would turn every Chinese character into a "?".
+              text += " ],\n \"language_packs\": [\n";
+
+              bool firstLanguage = true;
+
+              if (pInstalled != nullptr)
+              {
+                  for (const Engine::AssetPackRecord &pack : pInstalled->packs)
+                  {
+                      if (pack.language.empty())
+                      {
+                          continue;
+                      }
+
+                      const bool inRelease = std::any_of(selected.begin(), selected.end(),
+                          [&manifest, &pack](size_t index)
+                          {
+                              return manifest.packs[index].id == pack.id;
+                          });
+
+                      if (inRelease)
+                      {
+                          continue;
+                      }
+
+                      if (!firstLanguage)
+                      {
+                          text += ",\n";
+                      }
+
+                      appendPackJson(text, pack);
+                      firstLanguage = false;
+                  }
+              }
+
+              text += "\n ]\n}\n";
               return text;
           }
 
@@ -724,7 +918,7 @@ jobs:
               return false;
           }
 
-          void runDownload(std::filesystem::path assetRoot, DownloadState *pState)
+          void runDownload(std::filesystem::path assetRoot, DownloadState *pState, bool includePreview)
           {
               std::string error;
 
@@ -808,7 +1002,7 @@ jobs:
               {
                   const Engine::AssetPackRecord &pack = manifest->packs[index];
 
-                  if (!pack.language.empty() || !wantsPackage(pack.package))
+                  if (!pack.language.empty() || !wantsPackage(pack.package, includePreview))
                   {
                       continue;
                   }
@@ -820,6 +1014,19 @@ jobs:
               {
                   fail(*pState, "The published release has no content for this build.");
                   return;
+              }
+
+              blog("games requested: %s", includePreview ? "mm6, mm7, mm8 and mm9 (preview)" : "mm6, mm7, mm8");
+
+              // The records of the chosen language are appended to this index by the language
+              // installer; they are carried over into the rebuilt one.
+              std::string indexError;
+              const std::optional<Engine::AssetPackIndex> installed =
+                  Engine::loadAssetPackIndex(assetRoot / Engine::AssetPackIndexFileName, indexError);
+
+              if (!installed)
+              {
+                  blog("no installed index to carry language packs over: %s", indexError.c_str());
               }
 
               std::error_code fileError;
@@ -905,7 +1112,7 @@ jobs:
 
               setMessage(*pState, "Finishing the installation...");
               blog("all packs downloaded, writing %s", Engine::AssetPackIndexFileName);
-              const std::string indexText = buildIndexJson(*manifest, selected);
+              const std::string indexText = buildIndexJson(*manifest, selected, installed ? &*installed : nullptr);
               const std::filesystem::path indexTemporary = assetRoot / "index.json.tmp";
               {
                   std::ofstream output(indexTemporary, std::ios::binary | std::ios::trunc);
@@ -971,10 +1178,17 @@ jobs:
           }
           }
 
+          struct DownloadRequest
+          {
+              std::filesystem::path assetRoot;
+              DownloadState *pState = nullptr;
+              bool includePreview = false;
+          };
+
           void runDownloadEntry(void *pArgument)
           {
-              auto *pRequest = static_cast<std::pair<std::filesystem::path, DownloadState *> *>(pArgument);
-              runDownload(pRequest->first, pRequest->second);
+              auto *pRequest = static_cast<DownloadRequest *>(pArgument);
+              runDownload(pRequest->assetRoot, pRequest->pState, pRequest->includePreview);
           }
 
           bool switchBootstrapContent(const std::filesystem::path &assetRoot)
@@ -983,10 +1197,26 @@ jobs:
               blog("");
               blog("=== %s === asset root %s", BootstrapTag, assetRoot.string().c_str());
 
-              if (contentReady(assetRoot))
+              const bool includePreview = previewWorldsEnabled(assetRoot.parent_path() / "settings.ini");
+              blog("preview worlds (mm9): %s", includePreview ? "requested" : "not requested");
+
+              // Five packs short of a second game is not a reason to sit on a download screen: the
+              // installed content starts on its own. Only a card that cannot start waits here.
+              const bool bootable = contentReady(assetRoot);
+
+              if (contentCoversGames(assetRoot, includePreview))
               {
-                  blog("content already installed; nothing to do");
+                  blog("every wanted game is installed; nothing to do");
                   return true;
+              }
+
+              if (bootable)
+              {
+                  blog("the installed content starts, but some games are missing; offering the rest");
+              }
+              else
+              {
+                  blog("no playable content yet; this is a first install");
               }
 
               std::error_code directoryError;
@@ -999,7 +1229,7 @@ jobs:
               }
 
               DownloadState state;
-              std::pair<std::filesystem::path, DownloadState *> request{assetRoot, &state};
+              DownloadRequest request{assetRoot, &state, includePreview};
 
               // A raw libnx thread so the stack size is ours: newlib's default is too small
               // for curl's TLS handshake plus the manifest parse.
@@ -1011,7 +1241,7 @@ jobs:
 
               if (R_FAILED(threadResult))
               {
-                  return false;
+                  return bootable;
               }
 
               threadResult = threadStart(&workerThread);
@@ -1020,7 +1250,7 @@ jobs:
               if (R_FAILED(threadResult))
               {
                   threadClose(&workerThread);
-                  return false;
+                  return bootable;
               }
 
               GamepadSet pads;
@@ -1283,7 +1513,17 @@ jobs:
               }
 
               const bool ready = !state.failed.load() && contentReady(assetRoot);
-              blog("bootstrap finished: ready=%d failed=%d", ready ? 1 : 0, state.failed.load() ? 1 : 0);
+              blog("bootstrap finished: ready=%d failed=%d cancelled=%d", ready ? 1 : 0, state.failed.load() ? 1 : 0,
+                   state.cancel.load() ? 1 : 0);
+
+              // A cancelled or failed top-up must not take a card that already plays away from the
+              // player: the index was left untouched, so the installed continents still mount.
+              if (!ready && bootable)
+              {
+                  blog("starting with the content that was already installed");
+                  return true;
+              }
+
               return ready;
           }
           }
