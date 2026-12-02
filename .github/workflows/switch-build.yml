@@ -31,6 +31,10 @@ on:
   # Rebuild when the build recipe itself changes, so a CI fix can be verified
   # without clicking Run workflow by hand.
   push:
+    # scoped to branches as well as the path: GitHub does not evaluate path filters
+    # for tag pushes, so a tag rebuilt the whole NRO three times over.
+    branches:
+      - main
     paths:
       - '.github/workflows/switch-build.yml'
 
