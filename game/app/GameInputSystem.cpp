@@ -1154,6 +1154,10 @@ void GameInputSystem::updateFromEngineInput(
         const GamepadFrameResult gamepad =
             mapGamepadFrame(m_gamepadInput.state(), settings.gamepad, gamepadDeltaSeconds, gamepadCursorMode);
 
+        // A connected pad in cursor mode is the only thing moving the pointer: nothing else draws it, and on the
+        // console there is no system pointer to show where it went.
+        m_frame.pointerDrivenByGamepad = gamepadCursorMode && m_gamepadInput.state().connected;
+
 #if defined(OPENYAMM_SWITCH) && OPENYAMM_SWITCH_TRACE
         // Switch bring-up trace: separates "SDL delivered no pad events" from "the pad state never changed" from
         // "the game layer is not in cursor mode, so a menu cannot be walked with the stick".

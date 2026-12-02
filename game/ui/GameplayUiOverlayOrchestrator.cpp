@@ -263,6 +263,14 @@ void GameplayUiOverlayOrchestrator::renderStandardOverlays(
             config.renderGameplayMouseLookOverlay);
         recordStage(&GameplayUiOverlayFramePerformanceDiagnostics::mouseLookNanoseconds);
 
+        // Last, so it sits above every panel the pointer can be aimed at.
+        const GameplayInputFrame *pPointerFrame = overlayContext.currentGameplayInputFrame();
+        GameplayHudOverlaySupport::renderPointerOverlay(
+            overlayContext,
+            width,
+            height,
+            pPointerFrame != nullptr && pPointerFrame->pointerDrivenByGamepad);
+
         finishDiagnostics();
         return;
     }

@@ -233,5 +233,13 @@ public:
         int width,
         int height,
         bool active);
+
+    // Where the pad's pointer is, drawn over a screen that hit-tests it. The console has no system cursor, so a
+    // spellbook cell or an inventory slot would otherwise be selected blind.
+    static void renderPointerOverlay(
+        GameplayScreenRuntime &context,
+        int width,
+        int height,
+        bool active);
 };
 } // namespace OpenYAMM::Game

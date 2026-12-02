@@ -51,6 +51,9 @@ struct GameplayInputFrame
     bool mobileTouchDragReleased = false;
     float mobileTouchDragStartX = 0.0f;
     float mobileTouchDragStartY = 0.0f;
+    // The pad moves the pointer this frame (a console, an open screen): the interface the pointer is aimed at has to
+    // show where it is, or the player picks menu rows and inventory cells blind.
+    bool pointerDrivenByGamepad = false;
     GameplayButtonInputState leftMouseButton = {};
     GameplayButtonInputState rightMouseButton = {};
     GameplayButtonInputState middleMouseButton = {};

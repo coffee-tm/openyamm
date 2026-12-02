@@ -1905,6 +1905,80 @@ void GameplayHudOverlaySupport::renderGameplayMouseLookOverlay(
     }
 }
 
+void GameplayHudOverlaySupport::renderPointerOverlay(
+    GameplayScreenRuntime &context,
+    int width,
+    int height,
+    bool active)
+{
+    if (!active || width <= 0 || height <= 0)
+    {
+        return;
+    }
+
+    const GameplayInputFrame *pInput = context.currentGameplayInputFrame();
+
+    if (pInput == nullptr)
+    {
+        return;
+    }
+
+    float projectionMatrix[16] = {};
+    bx::mtxOrtho(
+        projectionMatrix,
+        0.0f,
+        static_cast<float>(width),
+        static_cast<float>(height),
+        0.0f,
+        0.0f,
+        1000.0f,
+        0.0f,
+        bgfx::getCaps()->homogeneousDepth);
+    bgfx::setViewRect(HudViewId, 0, 0, static_cast<uint16_t>(width), static_cast<uint16_t>(height));
+    bgfx::setViewTransform(HudViewId, nullptr, projectionMatrix);
+    bgfx::touch(HudViewId);
+
+    const GameplayUiViewportRect uiViewport = GameplayHudCommon::computeUiViewportRect(width, height);
+    const float baseScale = std::min(uiViewport.width / HudReferenceWidth, uiViewport.height / HudReferenceHeight);
+    const float overlayScale = std::clamp(baseScale, 0.75f, MaxUiScale);
+    // A cross, not an arrow: it marks a point, and the point is what a menu row, a spellbook cell or an inventory
+    // slot is hit-tested against.
+    const float centerX = std::round(pInput->pointerX);
+    const float centerY = std::round(pInput->pointerY);
+    const float armLength = std::round(7.0f * overlayScale);
+    const float gap = std::round(2.0f * overlayScale);
+    const float stroke = std::max(1.0f, std::round(1.0f * overlayScale));
+    const float outline = 1.0f;
+    const uint32_t armColor = packHudColorAbgr(255, 255, 255);
+    const uint32_t edgeColor = packHudColorAbgr(16, 20, 17);
+    const std::optional<GameplayHudPaletteColor> armTexel =
+        context.gameplayUiRuntime().ensureHudPaletteColor(armColor);
+    const std::optional<GameplayHudPaletteColor> edgeTexel =
+        context.gameplayUiRuntime().ensureHudPaletteColor(edgeColor);
+
+    if (!armTexel || !edgeTexel)
+    {
+        return;
+    }
+
+    const float outlineArm = armLength + outline * 2.0f;
+    const float outlineStroke = stroke + outline * 2.0f;
+    const std::vector<GameplayHudBatchQuad> quads = {
+        gameplayHudPaletteQuad(*edgeTexel, centerX - outlineStroke * 0.5f, centerY - gap - outlineArm,
+            outlineStroke, outlineArm),
+        gameplayHudPaletteQuad(*edgeTexel, centerX - outlineStroke * 0.5f, centerY + gap - outline,
+            outlineStroke, outlineArm),
+        gameplayHudPaletteQuad(*edgeTexel, centerX - gap - outlineArm, centerY - outlineStroke * 0.5f,
+            outlineArm, outlineStroke),
+        gameplayHudPaletteQuad(*edgeTexel, centerX + gap - outline, centerY - outlineStroke * 0.5f,
+            outlineArm, outlineStroke),
+        gameplayHudPaletteQuad(*armTexel, centerX - stroke * 0.5f, centerY - gap - armLength, stroke, armLength),
+        gameplayHudPaletteQuad(*armTexel, centerX - stroke * 0.5f, centerY + gap, stroke, armLength),
+        gameplayHudPaletteQuad(*armTexel, centerX - gap - armLength, centerY - stroke * 0.5f, armLength, stroke),
+        gameplayHudPaletteQuad(*armTexel, centerX + gap, centerY - stroke * 0.5f, armLength, stroke)};
+    context.submitHudQuadBatch(quads);
+}
+
 bool GameplayHudOverlaySupport::showsCraftPreview(GameplayScreenRuntime &context)
 {
     const std::string &mode = context.settingsSnapshot().craftPreview;
