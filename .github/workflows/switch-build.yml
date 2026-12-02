@@ -243,11 +243,11 @@ jobs:
           // carries the x2 surface textures the Switch profile asks for, into the packaged
           // layout AssetFileSystem mounts (assets/index.json + assets/packs/*.zip).
           //
-          // Only engine and the starting world are fetched first; the other continents can
-          // be added later by the same mechanism. TLS verification is left off because
-          // libnx's ssl service cannot be handed a CA bundle here; the manifest is checked
-          // against the Ed25519 key compiled into the game, and every pack against the
-          // SHA-256 the signed manifest lists.
+          // The install carries every world the release ships - Xeen (IV+V), VI, VII, VIII and
+          // IX - and tops up the ones a card is missing on the next start. TLS verification is
+          // left off because libnx's ssl service cannot be handed a CA bundle here; the
+          // manifest is checked against the Ed25519 key compiled into the game, and every pack
+          // against the SHA-256 the signed manifest lists.
 
           namespace OpenYAMM::Game
           {
@@ -258,21 +258,20 @@ jobs:
           constexpr const char *ManifestPlatform = "android-arm64";
           constexpr const char *StoreDirectoryName = "packs";
 
-          // Every game the release ships, not just the starting world. The main menu offers one
-          // continent per mounted /worlds/<id>, so installing only mm8 leaves two of the three
-          // games on the card unreachable. The engine mounts whatever the index lists; nothing
-          // else has to change for the other continents to appear.
-          constexpr const char *WantedPackages[] = {"engine", "mm6", "mm7", "mm8"};
+          // Every world the release ships: Might and Magic IV and V share the Xeen package and one
+          // menu entry, then VI, VII, VIII and IX. That is six worlds behind five continents, and
+          // the main menu offers one entry per mounted /worlds/<id>; installing only mm8 left four
+          // of them unreachable even when their packs were already on the card. The engine mounts
+          // whatever the index lists, so nothing else has to change for the entries to appear.
+          constexpr const char *WantedPackages[] = {"engine", "xeen", "mm6", "mm7", "mm8", "mm9"};
 
-          // Worlds the release does not stand behind yet. MM9 is a rebuild in progress, and its
-          // packs are in the Android channel; a menu entry for an unfinished continent is worse
-          // than a missing one, so it stays behind settings.ini [gameplay] include_preview_worlds=on.
-          // (Hesper and Xeen only exist in the desktop profile, so they are not listed here.)
-          constexpr const char *PreviewPackages[] = {"mm9"};
+          // Hesper is a world of its own in the channel, but not one of the six the release
+          // documents; keep it opt-in rather than adding a menu entry nobody asked for.
+          constexpr const char *PreviewPackages[] = {"hesper"};
           constexpr const char *PreviewSetting = "include_preview_worlds";
 
           // Bumped whenever this file changes so a log can be matched to an NRO build.
-          constexpr const char *BootstrapTag = "bootstrap-2026-12-02-c";
+          constexpr const char *BootstrapTag = "bootstrap-2026-12-02-d";
           // The download worker gets its own stack: std::thread inherits newlib's default,
           // which is far too small for curl + TLS + the JSON parse (a silent overflow).
           constexpr size_t WorkerStackSize = 512 * 1024;
@@ -1045,7 +1044,8 @@ jobs:
                   return;
               }
 
-              blog("games requested: %s", includePreview ? "mm6, mm7, mm8 and mm9 (preview)" : "mm6, mm7, mm8");
+              blog("worlds requested: %s", includePreview ? "xeen, mm6, mm7, mm8, mm9 and hesper"
+                                                               : "xeen, mm6, mm7, mm8, mm9");
 
               // The records of the chosen language are appended to this index by the language
               // installer; they are carried over into the rebuilt one.
@@ -1240,10 +1240,11 @@ jobs:
               blog("=== %s === asset root %s", BootstrapTag, assetRoot.string().c_str());
 
               const bool includePreview = previewWorldsEnabled(assetRoot.parent_path());
-              blog("preview worlds (mm9): %s", includePreview ? "requested" : "not requested");
+              blog("preview world (hesper): %s", includePreview ? "requested" : "not requested");
 
-              // Five packs short of a second game is not a reason to sit on a download screen: the
-              // installed content starts on its own. Only a card that cannot start waits here.
+              // A card that is short of a world it could still play from is not a reason to sit on a
+              // download screen: the installed content starts on its own. Only a card that cannot
+              // start at all waits here.
               const bool bootable = contentReady(assetRoot);
 
               if (contentCoversGames(assetRoot, includePreview))
@@ -1254,7 +1255,7 @@ jobs:
 
               if (bootable)
               {
-                  blog("the installed content starts, but some games are missing; offering the rest");
+                  blog("the installed content starts, but some worlds are missing; offering the rest");
               }
               else
               {
@@ -2004,59 +2005,6 @@ jobs:
           else:
               print("imgui.cpp already patched")
 
-          # --- RuntimeShader: resolve shaders from the working directory ---
-          # Switch's SDL3 returns "romfs:/" from SDL_GetBasePath() unconditionally
-          # (src/filesystem/switch/SDL_sysfilesystem.c), so an NRO without an
-          # embedded ROMFS looks for romfs:/runtime/shaders/essl/*.bin, finds
-          # nothing, and fails to load every runtime program: the SD-card asset
-          # build would start with a black or broken scene. Add the working
-          # directory (assets/ first, then the bare root) to the search, which
-          # is the layout docs/BUILD_SWITCH.zh-CN.md section 5 documents.
-          p = pathlib.Path("game/render/RuntimeShader.cpp")
-          must(p.exists(), "RuntimeShader.cpp not found")
-          s = p.read_text()
-          if "CI: Switch SD-card shader fallback" not in s:
-              s = s.replace("#include <iterator>\n",
-                            "#include <iterator>\n#include <system_error>\n", 1)
-              anchor = ("        return packagedPath;\n"
-                        "    }\n"
-                        "\n"
-                        "    return configuredShaderRoot / shaderName;")
-              must(anchor in s, "RuntimeShader getShaderPath tail not found (source changed?)")
-              fallback = (
-                  "        // CI: Switch SD-card shader fallback. SDL_GetBasePath() is\n"
-                  "        // \"romfs:/\" on Switch, so an NRO without embedded ROMFS never\n"
-                  "        // finds shaders next to the executable; look in the working\n"
-                  "        // directory the Switch entry point enters (sdmc:/switch/openyamm).\n"
-                  "        std::error_code cwdError;\n"
-                  "        const std::filesystem::path workingDirectory =\n"
-                  "            std::filesystem::current_path(cwdError);\n"
-                  "\n"
-                  "        if (!cwdError)\n"
-                  "        {\n"
-                  "            const std::filesystem::path candidates[] = {\n"
-                  "                workingDirectory / configuredShaderRoot / shaderName,\n"
-                  "                workingDirectory / \"assets\" / configuredShaderRoot / shaderName,\n"
-                  "            };\n"
-                  "\n"
-                  "            for (const std::filesystem::path &candidate : candidates)\n"
-                  "            {\n"
-                  "                if (std::filesystem::exists(candidate))\n"
-                  "                {\n"
-                  "                    return candidate;\n"
-                  "                }\n"
-                  "            }\n"
-                  "        }\n"
-                  "\n"
-                  "        return packagedPath;\n"
-                  "    }\n"
-                  "\n"
-                  "    return configuredShaderRoot / shaderName;")
-              s = s.replace(anchor, fallback, 1)
-              p.write_text(s)
-              print("patched RuntimeShader.cpp (working-directory shader fallback)")
-          else:
-              print("RuntimeShader.cpp already patched")
           PY
           grep -nE 'BX_PLATFORM_NX 1|visionOS probe disabled' \
             build-switch/_deps/bx-src/include/bx/platform.h
@@ -2064,8 +2012,6 @@ jobs:
             build-switch/_deps/lua-src/src/luaconf.h
           grep -nE 'defined\(__SWITCH__\)' \
             build-switch/_deps/bgfx-src/3rdparty/khronos/EGL/eglplatform.h
-          grep -n 'CI: Switch SD-card shader fallback' game/render/RuntimeShader.cpp
-          grep -n 'include <system_error>' game/render/RuntimeShader.cpp
 
           echo "==> [4/5] Compile ESSL shaders"
           rc=0
