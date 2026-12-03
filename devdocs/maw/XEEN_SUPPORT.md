@@ -108,6 +108,23 @@ D-8.1) is one of MAW's arenas (`mawArenaMap`): band [1, 1, 1], madness level 1, 
 Madness. **Completion**: Xeen's octopods (D4's lake trap, P4's sea) and X2's lake dragons (row 11640, the leashed
 trap) never count toward a map's clearing (`completion_exclude`), MM9's rule for monsters that guard water.
 
+**Resets** (2026-11-30, DEVIATIONS 209; a player's pin in the Troll Warren: "if you reset this dungeon, no monsters
+respawn"): two dungeons' own load events hide every hostile monster once their quest is done, the Troll Warren after
+it is burnt (`q-c15.lair_burnt` 112301) and the Ninja Pagoda once the clan is at peace (`q-c4.done` 112082). A refill
+there brings nothing back ("Cleared 0 / 0"), so MAW offers no reset of them: `balance.yml` `story_empty: [quest bits]`
+on the map, read by `MawMapLevels::storyEmptied`. `xeen_balance.py --check` derives the list from the installed map
+Lua and scenes (load events with a plain quest-bit condition that hide every hostile actor group) and fails when the
+file and the maps disagree, so a new burnt-lair stage cannot be forgotten. DD-13's two forts are not such a map (25
+hostile, 7 stay after both forts burn). Whether a reset should instead bring the monsters back there was settled by
+D-223: no reset, and the player is told why (the entrance window and the Journal's Progress tab say "No foe will come
+back here after what happened. This dungeon cannot be reset.", `MonsterRules::mapResetRefusal`).
+
+**The party's own blasts** (2026-11-30, D-222, DEVIATIONS 175; a player's pin in the Troll Warren: "the higher the
+dungen, the selfharm gets from eg Firball"): the own-blast rule has no map term. A party Fireball that catches its
+caster costs the same on XD-01, XD-23 and FD-04: the caster's dice, falling off to nothing 512 from the blast,
+mitigated at the caster's own level; no band, banked level, reset or difficulty enters it
+(`tests/scenarios/xeen/own_blast_every_map_maw.yml`).
+
 **Hell's ranged attack** (2026-11-23): from Hell up Xeen's walking melee monsters outdoors gain MAW's Arrow attack 2
 (10/20/30 % by tier) everywhere but Vertigo, the starting map (`balance.yml` `ranged_free`, as MAW's six MM6-MM8 maps
 and MM9's Bootcamp and Isle of Ashes; a player asked for it on Discord: "maybe Vertigo might be enough"). They are
@@ -219,6 +236,8 @@ as a fifth world, Supreme from any four"; scenario `tests/scenarios/xeen/maw_new
   5.375), with its own dice, MAW's mean armour of its slot at that rung and the slot's reference armour, at strength
   1.10, 1.15 for the Diamond Plate (MM9's figures): `[4.75, 3, 0, 0, 0, 1.1]`, `[5.375, 0, 0, 25, 30, 1.1]`,
   `[5.375, 3, 1, 0, 0, 1.1]`, `[6, 0, 0, 59, 60, 1.15]` (`GEM_GEAR` in `xeen_balance.py`, `item_bases.yml`).
+- **The armour ladder** (Xeen U-20, 2026-12-01; 12600-12699): each piece has the slot, skill and AC of its `like`
+  engine item and takes that item's MAW base unchanged (`xeen_balance.py` reads `source/items.yml` `armour`).
 - **Artifacts and relics** keep their table values and fixed effects, as MAW's own and MM9's; the Slayer Sword (value
   0, NoDrop) is untouched.
 - **Shops**: Xeen's houses are MM6-MM8 house types (`house_data` rows 4001+), so MAW's shop rules apply as on MM6-MM8;

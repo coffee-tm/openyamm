@@ -45,7 +45,16 @@ python3 level_generation/projects/mm9r_common/dungeon/lighting.py level_generati
    point light of `light_size` radius (soft shadows) whose emission follows the runtime's window with no inverse-square
    falloff: `Light Falloff.Constant * (1 - (d/r)^2)^2` (calibrated: Cycles' light-only DIFFUSE response of a constant
    falloff point light of power P is `P cos / (4 pi^2)`). So an unshadowed texel facing a light carries the runtime's
-   own static light, `1.35 * alpha * colour * (1 - d^2/r^2)^2`, times its cosine. `--extra-lights` adds bake-only
+   own static light, `1.35 * alpha * colour * (1 - d^2/r^2)^2`, times its cosine. Each light's power (what Cycles'
+   light tree picks lights by, power over squared distance; the tree does not see the falloff node) is
+   `alpha * mean colour * radius^2` and the node divides it out (`light_importance`, 2026-12-02): at power 1 for every
+   light the tree almost never picked a wide light far away, and on Xeen's big lamps the clamp to `max_lighting` turned
+   that noise into dark patches. Against 2048-sample references at the profiles' 128 samples: `xeen_dd12` texels with
+   no direct light 1.2 % -> 0.07 %, final lighting RMSE 0.075 -> 0.035; `xeen_xd22` 0.049 -> 0.040; the mean light is
+   unchanged (the two weightings' references agree to 0.001 %). Denoising the passes with Open Image Denoise (Blender's
+   compositor node, a flat feature per chart so it stays within charts) was tried on both maps after this fix and
+   dropped: worse than the raw direct pass (0.040-0.054 against 0.027), no better than the blur on the bounce and
+   1-1.6 % darker. `--extra-lights` adds bake-only
    point lights of the same model (below). Two passes per page: direct, and indirect (`bounces` diffuse bounces); a
    map with `emitters` bakes two more, `sky_direct` and `sky_indirect`, with the point lights off and the emitters on
    (the lamp passes have the emitters off).
@@ -73,6 +82,14 @@ with no baked surface), default white. MM9's WorldInfo `AmbientLight` is coloure
 no light reaches: Connecting Tunnels' 15/25/35 gives its unlit tunnels a blue cast (B/R 1.3-1.7), which a grey floor
 cannot match; normalise the colour to luminance 1 and keep `ambient_scale` for the level.
 
+**Ambient floor (scene `ambient_floor`, 2026-12-02).** A sector's darkness level `L` (0-31, the BLV's
+`minAmbientLightLevel` or an event's `evt.SetSectorAmbient`) is room ambient `(248 - 8 L) / 255`, never under a floor
+of 0.18: MM6-MM8's darkest rooms. A scene (or an overlay, which replaces it) may set `ambient_floor: <0..1>` for a
+lower floor, so unlit pockets of a dark map stay dark (`IndoorMapData::ambientFloor`). It applies everywhere the room
+ambient does: vertex-lit faces, actors and decorations, a daylight map's night floor, and the sector ambient the bake
+scene export hands the baker (a baked map takes it in its floor through `ambient_scale`; re-bake after changing it).
+No shipped map sets it. Keep Torch Light in mind: a map dark enough to need it everywhere is a design choice.
+
 **Rendered limit (`rendered_limit`, 2026-11-22).** `{mean, clip, ceiling}`: `ceiling` first caps each texel's light,
 per channel, so its texture's mean colour times it stays at or under the ceiling (a lamp pool on a bright texture
 stops short of white; dark textures keep `max_lighting`). Then, after composing, the bake is measured as the
@@ -85,9 +102,12 @@ on dark textures (MM9's average about 0.15 albedo), and Cycles' bounce grows wit
 three bounces; on the Xeen Sphinx's sandstone (texture luma 146 of 255) the bounce came out at 3.2 times the direct
 light, nearly every texel sat at `max_lighting` 1.5, and the map drew at a mean of 202 with 69 % clipped before the
 Torch Light added its 0.76 x texture (the user's F23). The brightest MM6-MM8 interiors measure about 110 in screenshots
-(MM7's Grand Temple of the Sun) and their dungeons 30-45, so every Xeen profile carries `{"mean": 90}` (decision D-100
-of the Xeen world) and `"ceiling": 0.85`: about the brightest original interior in screenshots, no texel drawn white
-before the torch. `clip` is better left out: the scale is uniform, so a few hot texels by a lamp would darken the whole
+(MM7's Grand Temple of the Sun) and their dungeons 30-45, so every Xeen profile carries a `mean` of at most 90
+(decision D-100 of the Xeen world: 90 is the world's cap) and `"ceiling": 0.85`: about the brightest original interior
+in screenshots, no texel drawn white before the torch. A profile goes under 90 only when
+`tools/xeen/check_bake_glare.py` or a player's pin shows a room on the ceiling and the generator's lights are already
+sized to their rooms (D-236; today FD-02 and XD-15, the two Sphinx maps, at 80); lowering every profile would change
+nothing on the maps already under it and dim ones no gate or player faults. `clip` is better left out: the scale is uniform, so a few hot texels by a lamp would darken the whole
 map (the ceiling handles them). The Torch Light still adds its 0.76 x texture on top (the same as in MM6-MM8): on
 the Sphinx's sandstone the torch views measure about what MM7's Grand Temple of the Sun measures under the torch.
 

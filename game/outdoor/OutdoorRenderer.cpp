@@ -68,6 +68,9 @@ constexpr float SurfaceReflectionStrength = 1.0f;
 // Strength of the terrain's sun and point-light highlights (video.terrain_specular; lighting plan, phase 6).
 constexpr float TerrainSpecularStrength = 3.0f;
 constexpr float OutdoorLightGridFarDistance = 8192.0f;
+// The sampler stages of s_texBakedLocal in the baked bmodel and terrain shaders.
+constexpr uint8_t BModelLocalLightStage = 4;
+constexpr uint8_t TerrainLocalLightStage = 7;
 constexpr float SkyProjectionPitchOffsetRadians = Pi / 64.0f;
 constexpr float SkyFogHorizonPixels = 39.0f;
 constexpr int32_t MapWeatherFoggy = 1;
@@ -105,6 +108,23 @@ bool sameWorldFxLightEmitters(const std::vector<WorldFxLightEmitter> &left,
 
     return true;
 }
+
+// The point light at a static model placement's centre. The lights change with the spatial effects' refresh (60 times
+// a second at most) and a placement rarely moves, so most frames reuse the last sample.
+template <typename PlacementPointLight>
+std::array<float, 3> placementPointLight(const OutdoorLightingRuntime &lighting, PlacementPointLight &cached,
+    const std::array<float, 3> &center)
+{
+    if (cached.lightingRevision != lighting.revision() || cached.center != center)
+    {
+        cached.lightingRevision = lighting.revision();
+        cached.center = center;
+        cached.light = lighting.sampleLightingRgb({center[0], center[1], center[2]});
+    }
+
+    return cached.light;
+}
+
 constexpr float OutdoorUnderwaterTintOpacity = 0.28f;
 constexpr uint8_t UnderwaterFogRed = 33;
 constexpr uint8_t UnderwaterFogGreen = 142;
@@ -1035,6 +1055,76 @@ void OutdoorRenderer::destroySunReceiverResources(OutdoorGameView &view)
     view.m_directSunTextureHandles.clear();
 }
 
+void OutdoorRenderer::destroyLocalLightResources(OutdoorGameView &view)
+{
+    for (const bgfx::TextureHandle texture : view.m_localLightTextureHandles)
+    {
+        if (bgfx::isValid(texture))
+        {
+            bgfx::destroy(texture);
+        }
+    }
+    view.m_localLightTextureHandles.clear();
+    if (bgfx::isValid(view.m_localLightBlackTextureHandle))
+    {
+        bgfx::destroy(view.m_localLightBlackTextureHandle);
+        view.m_localLightBlackTextureHandle = BGFX_INVALID_HANDLE;
+    }
+}
+
+void OutdoorRenderer::bindBakedLocalLight(OutdoorGameView &view, uint32_t sunPageIndex, uint8_t stage)
+{
+    // Two layers: the lamps' light and its direction.
+    const auto createPage = [](uint16_t width, uint16_t height, const std::vector<uint32_t> &light,
+        const std::vector<uint32_t> &direction)
+    {
+        const bgfx::TextureHandle handle = bgfx::createTexture2D(width, height, false, 2,
+            bgfx::TextureFormat::BGRA8, BGFX_SAMPLER_U_CLAMP | BGFX_SAMPLER_V_CLAMP);
+        if (!bgfx::isValid(handle))
+        {
+            throw std::runtime_error("Cannot allocate baked local light page");
+        }
+        bgfx::updateTexture2D(handle, 0, 0, 0, 0, width, height,
+            bgfx::copy(light.data(), uint32_t(light.size() * sizeof(uint32_t))));
+        bgfx::updateTexture2D(handle, 1, 0, 0, 0, width, height,
+            bgfx::copy(direction.data(), uint32_t(direction.size() * sizeof(uint32_t))));
+        return handle;
+    };
+    const OutdoorLightingData &lighting = *view.m_pOutdoorMapData->lightingData;
+    const size_t page = sunPageIndex / 2;
+    bgfx::TextureHandle handle = BGFX_INVALID_HANDLE;
+    if (view.m_bakedLampsShown && page < lighting.localLightPages.size() && lighting.localLightPages[page].width != 0)
+    {
+        if (view.m_localLightTextureHandles.empty())
+        {
+            const bgfx::TextureHandle invalid = BGFX_INVALID_HANDLE;
+            view.m_localLightTextureHandles.resize(lighting.localLightPages.size(), invalid);
+        }
+        bgfx::TextureHandle &pageHandle = view.m_localLightTextureHandles[page];
+        if (!bgfx::isValid(pageHandle))
+        {
+            std::vector<uint32_t> light;
+            std::vector<uint32_t> direction;
+            if (!lighting.decodeLocalLightPage(sunPageIndex, light, direction))
+            {
+                throw std::runtime_error("Invalid baked local light page");
+            }
+            const OutdoorLightingData::LocalLightPage &source = lighting.localLightPages[page];
+            pageHandle = createPage(uint16_t(source.width), uint16_t(source.height), light, direction);
+        }
+        handle = pageHandle;
+    }
+    else
+    {
+        if (!bgfx::isValid(view.m_localLightBlackTextureHandle))
+        {
+            view.m_localLightBlackTextureHandle = createPage(1, 1, {0}, {0});
+        }
+        handle = view.m_localLightBlackTextureHandle;
+    }
+    bindTexture(stage, view.m_bakedLocalSamplerHandle, handle, TextureFilterProfile::Lightmap);
+}
+
 void OutdoorRenderer::bindBakedSunShadows(OutdoorGameView &view, uint32_t sunPageIndex)
 {
     if (!view.m_modelRenderer.hasSunShadows())
@@ -1080,6 +1170,65 @@ bgfx::TextureHandle OutdoorRenderer::bakedSunDirectTexture(OutdoorGameView &view
         }
     }
     return handle;
+}
+
+void OutdoorRenderer::syncLandShadePages(OutdoorGameView &view)
+{
+    if (view.m_pOutdoorWorldRuntime != nullptr)
+    {
+        view.m_pOutdoorWorldRuntime->updateLandShade();
+    }
+
+    if (view.m_pOutdoorMapData == nullptr || !view.m_pOutdoorMapData->lightingData
+        || view.m_landShadeRevision == view.m_pOutdoorMapData->lightingData->landShadeRevision)
+    {
+        return;
+    }
+
+    const OutdoorLightingData &lighting = *view.m_pOutdoorMapData->lightingData;
+    view.m_landShadeRevision = lighting.landShadeRevision;
+    view.m_bakedProbeCache.clear();
+    view.m_modelProbeCache.clear();
+    view.m_pDecorationModelProbeSource = nullptr;
+    view.m_pEyeProbeData = nullptr;
+    view.m_terrainBushes.probeSource() = nullptr;
+    const uint32_t page = lighting.terrainPageIndex;
+    std::vector<uint32_t> sun;
+    std::vector<uint32_t> sky;
+    std::vector<uint32_t> direct;
+
+    if (page + 1 >= view.m_bmodelLightmapTextureHandles.size() || !lighting.composeLandShadePages(sun, sky, direct))
+    {
+        return;
+    }
+
+    const OutdoorLightmapAtlasPage &atlasPage = lighting.atlasPages[page];
+    const auto replace = [&](bgfx::TextureHandle &handle, const std::vector<uint32_t> &pixels)
+    {
+        if (bgfx::isValid(handle))
+        {
+            bgfx::destroy(handle);
+        }
+        handle = createBgraTexture2D(uint16_t(atlasPage.width), uint16_t(atlasPage.height),
+            reinterpret_cast<const uint8_t *>(pixels.data()), uint32_t(pixels.size() * sizeof(uint32_t)),
+            TextureFilterProfile::Lightmap, BGFX_SAMPLER_U_CLAMP | BGFX_SAMPLER_V_CLAMP);
+        if (!bgfx::isValid(handle))
+        {
+            throw std::runtime_error("Cannot allocate a land-shade terrain page");
+        }
+    };
+    replace(view.m_bmodelLightmapTextureHandles[page], sun);
+    replace(view.m_bmodelLightmapTextureHandles[page + 1], sky);
+
+    if (!direct.empty())
+    {
+        if (view.m_directSunTextureHandles.empty())
+        {
+            const bgfx::TextureHandle invalid = BGFX_INVALID_HANDLE;
+            view.m_directSunTextureHandles.resize(lighting.directSunPagesRle.size(), invalid);
+        }
+        replace(view.m_directSunTextureHandles.at(page / 2), direct);
+    }
 }
 
 void OutdoorRenderer::ensureSunShadowPrograms(OutdoorGameView &view)
@@ -1158,6 +1307,7 @@ void OutdoorRenderer::updateWeather(OutdoorGameView &view, const OutdoorWorldRun
     target.storm = atmosphere.storm;
     target.dryLightning = atmosphere.dryLightning;
     target.wetness = atmosphere.wetness;
+    view.m_weatherPresentation.setLightningLook(view.m_pOutdoorWorldRuntime->lightningLook());
     view.m_weatherPresentation.update(view.m_pOutdoorWorldRuntime->weatherRules(), target, deltaSeconds);
     const float rainLevel = view.m_weatherPresentation.rainLevel();
     const bool rings = view.m_gameSettings.rainRipples && !atmosphere.underwater;
@@ -1225,9 +1375,10 @@ void OutdoorRenderer::renderWeather(OutdoorGameView &view, uint16_t viewId,
 
     const float cloudDimming = 1.0f - 0.25f * weather.cloudCover();
 
-    for (float &channel : light)
+    for (size_t channel = 0; channel < light.size(); ++channel)
     {
-        channel = channel * cloudDimming + 0.9f * weather.lightningFlash();
+        light[channel] = light[channel] * cloudDimming
+            + 0.9f * weather.lightningFlash() * weather.lightningColor()[channel];
     }
 
     WeatherDrawFrame frame;
@@ -1314,6 +1465,7 @@ void OutdoorRenderer::updateEnhancedSky(
     inputs.snowing = !inputs.raining && weather.snowLevel() > ShownPrecipitationThreshold;
     inputs.precipitation = std::max(weather.rainLevel(), weather.snowLevel());
     inputs.lightningFlash = weather.lightningFlash();
+    inputs.lightningColor = weather.lightningColor();
     inputs.forcedPreset = view.m_debugSkyPreset;
     inputs.mapFileName = view.m_map ? view.m_map->fileName : std::string();
     inputs.forcedTheme = view.m_debugSkyTheme;
@@ -1385,6 +1537,12 @@ void OutdoorRenderer::applyOutdoorSurfaceUniforms(OutdoorGameView &view)
         const OutdoorWorldRuntime::AtmosphereState &atmosphere = view.m_pOutdoorWorldRuntime->atmosphereState();
         const std::array<std::array<float, 4>, 2> colors = view.bakedLightingColors(atmosphere);
         bgfx::setUniform(view.m_bakedLightingUniformHandle, colors.data(), 2);
+        // The lamps fade out where they did as dynamic lights of the light grid (a light by its nearest point): the
+        // same band for the ground at a lamp's centre, so a far view keeps its look.
+        const Engine::LightGridConfig grid = Engine::LightGridConfig::high(OutdoorLightGridFarDistance);
+        const std::array<float, 4> localLight = {view.m_bakedLampsShown ? 1.0f : 0.0f,
+            grid.fadeStartDistance() + lighting.bakedLampRadius, grid.farDistance + lighting.bakedLampRadius, 0.0f};
+        bgfx::setUniform(view.m_bakedLocalUniformHandle, localLight.data());
         std::array<float, 4> bounds = lighting.terrainBounds;
         const OutdoorLightmapAtlasPage &page = lighting.atlasPages[lighting.terrainPageIndex];
         const float texelX = bounds[2] / std::max(float(page.width) - 1.0f, 1.0f);
@@ -3109,10 +3267,12 @@ void OutdoorRenderer::createBModelTextureBatches(
     }
 
     uint32_t faceId = 0;
+    view.m_texturedBModelBatchRanges.assign(outdoorMapData.bmodels.size(), {0, 0});
 
     for (size_t bModelIndex = 0; bModelIndex < outdoorMapData.bmodels.size(); ++bModelIndex)
     {
         const OutdoorBModel &bmodel = outdoorMapData.bmodels[bModelIndex];
+        view.m_texturedBModelBatchRanges[bModelIndex].first = view.m_texturedBModelBatches.size();
 
         for (size_t localFaceIndex = 0; localFaceIndex < bmodel.faces.size(); ++localFaceIndex, ++faceId)
         {
@@ -3183,9 +3343,15 @@ void OutdoorRenderer::createBModelTextureBatches(
                 batch.defaultAnimationIndex = animationIndexIterator->second;
             }
 
-            view.m_hasTranslucentBModelBatches = view.m_hasTranslucentBModelBatches || batch.translucent;
+            if (batch.translucent)
+            {
+                view.m_translucentBModelBatches.push_back(view.m_texturedBModelBatches.size());
+            }
             view.m_texturedBModelBatches.push_back(std::move(batch));
         }
+
+        view.m_texturedBModelBatchRanges[bModelIndex].second =
+            view.m_texturedBModelBatches.size() - view.m_texturedBModelBatchRanges[bModelIndex].first;
     }
 }
 
@@ -3377,8 +3543,11 @@ void OutdoorRenderer::updateTerrainBushes(OutdoorGameView &view, const OutdoorLi
     const std::array<std::array<float, 4>, 2> colors = baked
         ? view.bakedLightingColors(*pAtmosphereState) : std::array<std::array<float, 4>, 2>{};
     std::vector<Engine::ModelStaticGroup> &groups = bushes.groups();
+    view.m_terrainBushPointLights.resize(groups.size());
     for (size_t group = 0; group < groups.size(); ++group)
     {
+        std::vector<OutdoorGameView::PlacementPointLight> &pointLights = view.m_terrainBushPointLights[group];
+        pointLights.resize(groups[group].placements.size());
         for (size_t index = 0; index < groups[group].placements.size(); ++index)
         {
             Engine::ModelStaticPlacement &placement = groups[group].placements[index];
@@ -3389,9 +3558,7 @@ void OutdoorRenderer::updateTerrainBushes(OutdoorGameView &view, const OutdoorLi
             const Engine::ModelBounds &bounds = groups[group].bounds[index];
             const std::array<float, 3> center = {(bounds.min[0] + bounds.max[0]) * 0.5f,
                 (bounds.min[1] + bounds.max[1]) * 0.5f, (bounds.min[2] + bounds.max[2]) * 0.5f};
-            const std::array<float, 3> sample =
-                view.m_outdoorLightingRuntime.sampleLightingRgb({center[0], center[1], center[2]});
-            placement.pointLight = {sample[0], sample[1], sample[2]};
+            placement.pointLight = placementPointLight(view.m_outdoorLightingRuntime, pointLights[index], center);
             if (!baked)
             {
                 placement.light = {1.0f, 1.0f, 1.0f, 1.0f};
@@ -3494,10 +3661,13 @@ void OutdoorRenderer::updateDecorationModels(OutdoorGameView &view, const Outdoo
         ? view.bakedLightingColors(*pAtmosphereState) : std::array<std::array<float, 4>, 2>{};
     std::vector<Engine::ModelStaticGroup> &groups = models.groups();
     const std::optional<std::pair<size_t, uint32_t>> highlighted = OutdoorBillboardRenderer::highlightedDecoration(view);
+    view.m_decorationModelPointLights.resize(groups.size());
     for (size_t group = 0; group < groups.size(); ++group)
     {
         Engine::ModelStaticGroup &placements = groups[group];
         const std::vector<size_t> &billboardIndices = models.billboardIndices(group);
+        std::vector<OutdoorGameView::PlacementPointLight> &pointLights = view.m_decorationModelPointLights[group];
+        pointLights.resize(placements.placements.size());
         for (size_t index = 0; index < placements.placements.size(); ++index)
         {
             Engine::ModelStaticPlacement &placement = placements.placements[index];
@@ -3510,9 +3680,7 @@ void OutdoorRenderer::updateDecorationModels(OutdoorGameView &view, const Outdoo
             const Engine::ModelBounds &bounds = placements.bounds[index];
             const std::array<float, 3> center = {(bounds.min[0] + bounds.max[0]) * 0.5f,
                 (bounds.min[1] + bounds.max[1]) * 0.5f, (bounds.min[2] + bounds.max[2]) * 0.5f};
-            const std::array<float, 3> sample =
-                view.m_outdoorLightingRuntime.sampleLightingRgb({center[0], center[1], center[2]});
-            placement.pointLight = {sample[0], sample[1], sample[2]};
+            placement.pointLight = placementPointLight(view.m_outdoorLightingRuntime, pointLights[index], center);
             if (!baked)
             {
                 placement.light = {1.0f, 1.0f, 1.0f, 1.0f};
@@ -3777,6 +3945,8 @@ bool OutdoorRenderer::initializeWorldRenderResources(
             }
             view.m_bmodelLightmapTextureHandles.push_back(textureHandle);
         }
+        // The pages as baked: the land-shade states, if any, follow at the next frame (syncLandShadePages).
+        view.m_landShadeRevision = 0;
 
         constexpr uint32_t WhitePixel = 0xffffffff;
         view.m_bmodelWhiteLightmapTextureHandle = createBgraTexture2D(
@@ -4307,6 +4477,7 @@ void OutdoorRenderer::submitResolvedBModelDrawGroup(OutdoorGameView &view,
             bindTexture(3, view.m_bakedSkySamplerHandle,
                 view.m_bmodelLightmapTextureHandles[group.lightmapPageIndex + 1],
                 TextureFilterProfile::Lightmap);
+            bindBakedLocalLight(view, group.lightmapPageIndex, BModelLocalLightStage);
         }
     }
     bgfx::setState(BGFX_STATE_WRITE_RGB | BGFX_STATE_WRITE_A | BGFX_STATE_WRITE_Z | BGFX_STATE_DEPTH_TEST_LEQUAL
@@ -4645,6 +4816,12 @@ void OutdoorRenderer::submitTerrainMaterials(OutdoorGameView &view, uint16_t vie
             bgfx::submit(viewId, depthProgram);
         }
     }
+    // A reflection of ground whose lightmap holds the bake's lamps takes the other lights alone.
+    const bool reflectedLampsBaked = reflection && baked && view.m_bakedLampsShown
+        && view.m_outdoorBModelLightsSeparate;
+    const OutdoorSelectedFxLights reflectedUnbakedLights = reflectedLampsBaked
+        ? view.m_outdoorBModelLightingRuntime.selectForBounds(cameraPosition, OutdoorLightSelectionBounds{})
+        : OutdoorSelectedFxLights{};
     for (const OutdoorTerrainMaterials::Chunk &chunk : view.m_terrainMaterials.chunks())
     {
         // Open water draws through the water renderer when it is active.
@@ -4656,7 +4833,13 @@ void OutdoorRenderer::submitTerrainMaterials(OutdoorGameView &view, uint16_t vie
         bgfx::setVertexBuffer(0, chunk.vertices);
         view.m_waterRenderer.bindCoverage(4);
         // The main view's dynamic lights come from the light grid; a reflection takes the shared uniform list.
-        if (reflection)
+        if (reflectedLampsBaked)
+        {
+            applySelectedOutdoorFxLightUniforms(view.m_outdoorFxLightPositionsUniformHandle,
+                view.m_outdoorFxLightColorsUniformHandle, view.m_outdoorFxLightParamsUniformHandle,
+                reflectedUnbakedLights);
+        }
+        else if (reflection)
         {
             applyOutdoorFxLightUniforms(view, cameraPosition);
         }
@@ -4675,6 +4858,7 @@ void OutdoorRenderer::submitTerrainMaterials(OutdoorGameView &view, uint16_t vie
                 TextureFilterProfile::Lightmap);
             bindTexture(3, view.m_bakedSkySamplerHandle, view.m_bmodelLightmapTextureHandles[page + 1],
                 TextureFilterProfile::Lightmap);
+            bindBakedLocalLight(view, page, TerrainLocalLightStage);
             const bgfx::TextureHandle direct = bakedSunDirectTexture(view, page);
             directSun = bgfx::isValid(direct);
             bindTexture(5, view.m_bakedSunDirectSamplerHandle,
@@ -4872,6 +5056,7 @@ void OutdoorRenderer::renderWorldPasses(OutdoorGameView &view, uint16_t viewWidt
     view.m_modelRenderer.setGlowView(glowView);
     view.m_worldFxRenderResources.setGlowView(glowView);
     view.m_skyCameraPosition = {cameraPosition.x, cameraPosition.y, cameraPosition.z};
+    syncLandShadePages(view);
     updateWeather(view, pAtmosphereState);
     updateEnhancedSky(view, pAtmosphereState);
 #if defined(OPENYAMM_SWITCH_MEMORY_PROBE)
@@ -4990,13 +5175,10 @@ void OutdoorRenderer::renderWorldPasses(OutdoorGameView &view, uint16_t viewWidt
     {
         view.m_cachedOutdoorDynamicLightEmitters = dynamicLightEmitters;
         view.m_pCachedOutdoorLightingData = pLightingData;
-        view.m_outdoorBModelLightingRuntime.build(dynamicLightEmitters, fxClusterThreshold);
+        std::vector<WorldFxLightEmitter> authoredObjectLights;
 
         if (pLightingData != nullptr)
         {
-            std::vector<WorldFxLightEmitter> objectLightEmitters = dynamicLightEmitters;
-            objectLightEmitters.reserve(objectLightEmitters.size() + pLightingData->authoredLights.size());
-
             for (const OutdoorAuthoredLight &source : pLightingData->authoredLights)
             {
                 if (!source.lightsObjects() || source.globalObjectLight() || source.radius <= 1.0f)
@@ -5012,13 +5194,40 @@ void OutdoorRenderer::renderWorldPasses(OutdoorGameView &view, uint16_t viewWidt
                 emitter.colorAbgr = source.effectiveColorAbgr;
                 emitter.kind = RenderLightKind::Static;
                 emitter.stableId = 0x90000000u ^ source.sourceObjectIndex;
-                objectLightEmitters.push_back(emitter);
+                authoredObjectLights.push_back(emitter);
+            }
+        }
+
+        // The lightmaps already hold the bake's authored lights and its lamps (decoration lights emitted as static
+        // ones, OutdoorSpatialFxRuntime), so with any of those the buildings keep a list of the other lights alone;
+        // without, the one list serves both.
+        const bool bakedLamps = std::any_of(dynamicLightEmitters.begin(), dynamicLightEmitters.end(),
+            [](const WorldFxLightEmitter &emitter) { return emitter.kind == RenderLightKind::Static; });
+        view.m_outdoorBModelLightsSeparate = !authoredObjectLights.empty() || bakedLamps;
+
+        if (view.m_outdoorBModelLightsSeparate)
+        {
+            if (bakedLamps)
+            {
+                std::vector<WorldFxLightEmitter> unbakedLights;
+                unbakedLights.reserve(dynamicLightEmitters.size());
+                std::copy_if(dynamicLightEmitters.begin(), dynamicLightEmitters.end(),
+                    std::back_inserter(unbakedLights),
+                    [](const WorldFxLightEmitter &emitter) { return emitter.kind != RenderLightKind::Static; });
+                view.m_outdoorBModelLightingRuntime.build(unbakedLights, fxClusterThreshold);
+            }
+            else
+            {
+                view.m_outdoorBModelLightingRuntime.build(dynamicLightEmitters, fxClusterThreshold);
             }
 
-            view.m_outdoorLightingRuntime.build(objectLightEmitters, fxClusterThreshold);
+            authoredObjectLights.insert(authoredObjectLights.begin(), dynamicLightEmitters.begin(),
+                dynamicLightEmitters.end());
+            view.m_outdoorLightingRuntime.build(authoredObjectLights, fxClusterThreshold);
         }
         else
         {
+            view.m_outdoorBModelLightingRuntime.reset();
             view.m_outdoorLightingRuntime.build(dynamicLightEmitters, fxClusterThreshold);
         }
 
@@ -5031,15 +5240,16 @@ void OutdoorRenderer::renderWorldPasses(OutdoorGameView &view, uint16_t viewWidt
         const Engine::LightGridConfig gridConfig = view.m_gameSettings.lightGrid == LightGridQuality::Low
             ? Engine::LightGridConfig::low(OutdoorLightGridFarDistance)
             : Engine::LightGridConfig::high(OutdoorLightGridFarDistance);
+        static const std::vector<Engine::LightGridLight> NoGridLights;
         view.m_lightGrid.upload(Engine::buildLightGrid(gridConfig, view.m_gameSettings.lightGridEnabled
-                ? view.m_outdoorLightingRuntime.gridLights() : std::vector<Engine::LightGridLight>{},
+                ? view.m_outdoorLightingRuntime.gridLights() : NoGridLights,
             pViewMatrix, pProjectionMatrix, {cameraPosition.x, cameraPosition.y, cameraPosition.z}));
     }
     const bool useLocalFxLighting =
         (pLightingData != nullptr && !pLightingData->hasBakedSources()) ||
         view.m_outdoorLightingRuntime.outputClusterLightCount() > OutdoorSelectedFxLights::MaxLights;
-    const OutdoorLightingRuntime &bModelLightingRuntime =
-        pLightingData != nullptr ? view.m_outdoorBModelLightingRuntime : view.m_outdoorLightingRuntime;
+    const OutdoorLightingRuntime &bModelLightingRuntime = view.m_outdoorBModelLightsSeparate
+        ? view.m_outdoorBModelLightingRuntime : view.m_outdoorLightingRuntime;
     // Water reflections light buildings from uniform lists: the 8 strongest, or per building with more lights.
     const bool useLocalBModelFxLighting =
         bModelLightingRuntime.outputClusterLightCount() > OutdoorSelectedFxLights::MaxLights;
@@ -5273,7 +5483,7 @@ void OutdoorRenderer::renderWorldPasses(OutdoorGameView &view, uint16_t viewWidt
                 bgfx::isValid(view.m_secretPulseParamsUniformHandle))
             {
                 // A classic map draws a second pass only for the scene's translucent faces.
-                const size_t bmodelRenderPassCount = bmodelWorld || view.m_hasTranslucentBModelBatches ? 2 : 1;
+                const size_t bmodelRenderPassCount = bmodelWorld || !view.m_translucentBModelBatches.empty() ? 2 : 1;
                 for (size_t renderPass = 0; renderPass < bmodelRenderPassCount; ++renderPass)
                 {
                     const bool translucentPass = renderPass == 1;
@@ -5375,6 +5585,7 @@ void OutdoorRenderer::renderWorldPasses(OutdoorGameView &view, uint16_t viewWidt
                                         bindTexture(3, view.m_bakedSkySamplerHandle,
                                             view.m_bmodelLightmapTextureHandles[group.lightmapPageIndex + 1],
                                             TextureFilterProfile::Lightmap);
+                                        bindBakedLocalLight(view, group.lightmapPageIndex, BModelLocalLightStage);
                                     }
                                 }
 
@@ -5431,16 +5642,34 @@ void OutdoorRenderer::renderWorldPasses(OutdoorGameView &view, uint16_t viewWidt
                         }
                     }
 
-                    // A classic map's translucent faces: back to front by the distance from the eye to their
-                    // centre (the transparent view draws in order), as indoors.
+                    // Of the batches (one per face: tens of thousands on a large map) a frame draws few here: the
+                    // faces of a moving or destructible bmodel in the opaque pass and the translucent ones in the
+                    // second, a classic map's back to front by the distance from the eye to their centre (the
+                    // transparent view draws in order), as indoors.
                     std::vector<size_t> batchOrder;
-                    batchOrder.reserve(view.m_texturedBModelBatches.size());
 
-                    for (size_t batchIndex = 0; batchIndex < view.m_texturedBModelBatches.size(); ++batchIndex)
+                    if (translucentPass)
                     {
-                        if (!translucentPass || bmodelWorld || view.m_texturedBModelBatches[batchIndex].translucent)
+                        batchOrder = view.m_translucentBModelBatches;
+                    }
+                    else
+                    {
+                        for (size_t bModelIndex = 0; bModelIndex < view.m_texturedBModelBatchRanges.size();
+                             ++bModelIndex)
                         {
-                            batchOrder.push_back(batchIndex);
+                            const std::pair<size_t, size_t> &range = view.m_texturedBModelBatchRanges[bModelIndex];
+
+                            if (range.second == 0 || !outdoorBModelUsesRuntimeDraw(
+                                    pEventRuntimeState, view.m_pOutdoorWorldRuntime, bModelIndex))
+                            {
+                                continue;
+                            }
+
+                            for (size_t batchIndex = range.first; batchIndex < range.first + range.second;
+                                 ++batchIndex)
+                            {
+                                batchOrder.push_back(batchIndex);
+                            }
                         }
                     }
 
@@ -5703,6 +5932,7 @@ void OutdoorRenderer::renderWorldPasses(OutdoorGameView &view, uint16_t viewWidt
                                 bindTexture(3, view.m_bakedSkySamplerHandle,
                                     view.m_bmodelLightmapTextureHandles[batch.lightmapPageIndex + 1],
                                     TextureFilterProfile::Lightmap);
+                                bindBakedLocalLight(view, batch.lightmapPageIndex, BModelLocalLightStage);
                             }
                         }
 

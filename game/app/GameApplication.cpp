@@ -4002,11 +4002,16 @@ void GameApplication::registerDebugConsoleCommands()
                     // The auras the ruleset keeps for the party (MAW).
                     actual = static_cast<long long>(pParty->rulesetState().auraHolders.size());
                 }
+                else if (field == "followers")
+                {
+                    // The NPCs following the party (rescued dwarves, Loren Steel, hirelings).
+                    actual = static_cast<long long>(pParty->hiredNpcFollowerCount());
+                }
                 else
                 {
                     return commandResult(false,
                         "coop check knows hp, max_hp, hp_lost, hurt, xp, skill_points, actions, gold, food, down, day, "
-                        "auras, quest_items, bag_items and pouch_items");
+                        "auras, followers, quest_items, bag_items and pouch_items");
                 }
 
                 const bool holds = op == "<" ? actual < expected
@@ -6468,6 +6473,8 @@ void GameApplication::registerDebugConsoleCommands()
                 << " shown_ash=" << shown.ashLevel()
                 << " cloud_cover=" << atmosphere.cloudCover << " storm=" << (atmosphere.storm ? 1 : 0)
                 << " wetness=" << atmosphere.wetness << " wind=" << windSpeed << "@" << windDegrees << "deg"
+                << " dry_lightning=" << (atmosphere.dryLightning ? 1 : 0)
+                << " event_lightning=" << m_gameSession.lightningFlashCount()
                 << " quality=" << weatherQualityValue(m_settings.weatherQuality)
                 << (overrides.precipitation || overrides.wind || overrides.storm ? " (debug override)" : "");
             return commandResult(true, out.str());
@@ -6639,6 +6646,7 @@ void GameApplication::registerDebugConsoleCommands()
                 {"ao", &m_settings.ambientOcclusion}, {"grading", &m_settings.cinematicGrading},
                 {"model_lods", &m_settings.modelLods}, {"lightmaps", &m_settings.lightmaps},
                 {"creature_outlines", &m_settings.creatureOutlines}, {"light_grid", &m_settings.lightGridEnabled},
+                {"baked_lamps", &m_settings.bakedLampsEnabled},
                 {"surface_materials", &m_settings.surfaceMaterials}, {"surface_parallax", &m_settings.surfaceParallax},
                 {"surface_reflections", &m_settings.surfaceReflections},
                 {"freeze", &m_renderFreezeWorld}, {"hud", &m_renderHud}, {"undrawn", &m_renderUndrawnFrames}};
@@ -11203,7 +11211,11 @@ void GameApplication::renderFirstPersonViewModel(IGameplayWorldRuntime &world, i
     const std::string viewModelPath = packagedArms
         ? FirstPersonViewModel::packagedModelPath(dragon ? FirstPersonViewModel::dragonKit() : FirstPersonViewModel::Kit{})
         : m_settings.viewModelPath;
-    if (!screenRuntime.soloHud() || m_pMapSceneRuntime == nullptr || width <= 0 || height <= 0
+    // A cinematic that takes the view draws the frame from its own camera: no arms in its picture
+    // (GameplayScreenRuntime::firstPersonArmsShown).
+    const bool armsShown = screenRuntime.firstPersonArmsShown();
+
+    if (!armsShown || m_pMapSceneRuntime == nullptr || width <= 0 || height <= 0
         || (packagedArms && m_pAssetFileSystem == nullptr)
         || !viewModel.ensureLoaded(viewModelPath, packagedArms ? m_pAssetFileSystem : nullptr))
     {
@@ -11211,17 +11223,20 @@ void GameApplication::renderFirstPersonViewModel(IGameplayWorldRuntime &world, i
         link.castHandScreen.reset();
         // A swing still waiting when the arms go away lands now rather than holding the attack key.
         link.blowReleased = link.blowReleased || link.swingWaiting;
+        m_viewModelHeldBack = screenRuntime.soloHud() && !armsShown;
         return;
     }
-    // The arms and the forelegs change places (another member, a loaded game): a swing still waiting on the other
-    // lands now, and this one starts afresh.
-    if (m_dragonViewModelShown && *m_dragonViewModelShown != dragon)
+    // The arms and the forelegs change places (another member, a loaded game), or the arms come back after a
+    // cinematic (the party may stand elsewhere now): a swing still waiting on the other lands now, and this one
+    // starts afresh.
+    if ((m_dragonViewModelShown && *m_dragonViewModelShown != dragon) || m_viewModelHeldBack)
     {
         link.blowReleased = link.blowReleased || link.swingWaiting;
         link.castHandScreen.reset();
         viewModel.resume();
     }
     m_dragonViewModelShown = dragon;
+    m_viewModelHeldBack = false;
     const ItemTable *pItemTable = screenRuntime.itemTable();
 
     // The active member's main-hand weapon and shield decide the arms' kit; a dragon holds nothing.
@@ -18449,8 +18464,9 @@ bool GameApplication::processPendingArcomageGame()
     const Character *pActiveMember = pParty->activeMember();
     const std::string playerName =
         (pActiveMember != nullptr && !pActiveMember->name.empty()) ? pActiveMember->name : Engine::tr("Party");
-    const std::string opponentName =
-        Engine::localize(!pHouseEntry->proprietorName.empty() ? pHouseEntry->proprietorName : pHouseEntry->name);
+    const std::string opponentName = !pHouseEntry->proprietorName.empty()
+        ? Engine::localize(pHouseEntry->proprietorName)
+        : Engine::localize(pHouseEntry->name, "house");
     int winGoldReward = 0;
 
     if (!pParty->campaign().hasArcomageWinAt(pendingArcomageGame->houseId))

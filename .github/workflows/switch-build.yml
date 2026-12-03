@@ -20,9 +20,21 @@ name: Switch NRO
 
 on:
   workflow_dispatch:
+    inputs:
+      ref:
+        # Pass a branch here to build a merge candidate before it lands. With no
+        # input the recipe builds switch/homebrew, as it always has.
+        description: 'Branch or tag to build'
+        required: false
+        default: switch/homebrew
+        type: string
   # Rebuild when the build recipe itself changes, so a CI fix can be verified
   # without clicking Run workflow by hand.
   push:
+    # scoped to branches as well as the path: GitHub does not evaluate path filters
+    # for tag pushes, so a tag rebuilt the whole NRO three times over.
+    branches:
+      - main
     paths:
       - '.github/workflows/switch-build.yml'
 
@@ -40,7 +52,7 @@ jobs:
       - name: Check out switch/homebrew
         uses: actions/checkout@v7
         with:
-          ref: switch/homebrew
+          ref: ${{ github.event.inputs.ref || 'switch/homebrew' }}
           fetch-depth: 1
           persist-credentials: false
           # The repo carries ~20 GB of game assets (assets_dev). A full checkout
@@ -112,35 +124,32 @@ jobs:
           . /opt/devkitpro/devkita64.sh
           PCPATH="$DEVKITPRO/portlibs/switch/bin/aarch64-none-elf-pkg-config"
           [ -x "$PCPATH" ] || PCPATH="$(command -v aarch64-none-elf-pkg-config)"
-          have_sdl3() { "$PCPATH" --exists sdl3 2>/dev/null; }
 
-          if have_sdl3; then
-            echo "sdl3 already present"; "$PCPATH" --modversion sdl3; exit 0
-          fi
+          # This step always builds SDL from source. It deliberately has no "already
+          # installed, use it" shortcut: the image's switch-sdl3 (or a pacman upgrade) is
+          # plain upstream, and plain upstream cannot run this game.
+          #
+          #  1. Mesa's Switch WSI gives an NWindow exactly one EGL surface, and SDL takes it
+          #     inside SWITCH_CreateWindow even for a window that is not an OpenGL window
+          #     ("Could not create GLES window surface" is what it reports when that fails).
+          #     The engine renders through bgfx, which creates the surface itself and then
+          #     gets EGL_NO_SURFACE -> "bgfx fatal [glcontext_egl.cpp] Failed to create
+          #     surface." Build #81 shipped that way: the crash is this missing patch, not
+          #     the content bootstrapper.
+          #  2. SDL's Switch touch driver still speaks SDL2: it hands SDL_SendTouch() a bool
+          #     where SDL3 takes the event type, and its "found this finger" flag is cleared
+          #     on a match, which inverts both loops. A finger-down never registers and a
+          #     finger held down reports an up every frame, so the touch panel does nothing.
+          #
+          # Both are source patches, so a prebuilt portlib can never satisfy them.
 
-          echo "=== Route A: devkitPro pacman repo (may be blocked) ==="
-          : > /tmp/pacman-sdl3.log
-          if timeout 150 dkp-pacman -Sy --noconfirm >>/tmp/pacman-sdl3.log 2>&1; then
-            timeout 240 dkp-pacman -S --noconfirm switch-sdl3 >>/tmp/pacman-sdl3.log 2>&1 || true
-          fi
-          tail -n 20 /tmp/pacman-sdl3.log || true
-          if have_sdl3; then
-            echo "ROUTE_A_OK"; "$PCPATH" --modversion sdl3; exit 0
-          fi
-          echo "Route A unavailable. Cross-compiling SDL3 from GitHub."
-
-          echo "=== Route B: devkitPro/SDL @ switch-sdl-3.4 ==="
+          echo "=== Cross-compiling SDL3 from devkitPro/SDL @ switch-sdl-3.4 (patched) ==="
           SDL_SRC="$RUNNER_TEMP/SDL"
           SDL_BLD="$RUNNER_TEMP/SDL-build"
           rm -rf "$SDL_SRC" "$SDL_BLD"
           git clone --depth 1 -b switch-sdl-3.4 https://github.com/devkitPro/SDL.git "$SDL_SRC" || {
             echo "::error::Failed to clone devkitPro/SDL switch-sdl-3.4"; exit 1; }
 
-          # Mesa's Switch WSI gives an NWindow exactly one EGL surface, and SDL's driver takes it inside
-          # SWITCH_CreateWindow even for a window that is not an OpenGL window ("Could not create GLES window
-          # surface" is what it reports when that fails). The engine instead renders through bgfx, which creates the
-          # surface itself and then gets EGL_NO_SURFACE from eglCreateWindowSurface because SDL already owns it.
-          # Let the app opt out; windows that do not set the hint (the bootstrap progress window) keep SDL's GL path.
           python3 - "$SDL_SRC" <<'PY_PATCH_SDL_SWITCH'
           import pathlib, re, sys
 
@@ -178,9 +187,6 @@ jobs:
           print("OPENYAMM_PATCHED_SDL_SWITCH_WINDOW_SURFACE")
           PY_PATCH_SDL_SWITCH
 
-          # SDL's Switch touch driver still speaks SDL2: it hands SDL_SendTouch() a bool where SDL3 takes the event
-          # type, and its "found this finger" flag is cleared on a match, which inverts both loops. A finger-down
-          # never registers and a finger that stays down reports an up every frame, so the panel does nothing.
           python3 - "$SDL_SRC" <<'PY_PATCH_SDL_SWITCH_TOUCH'
           import pathlib, sys
 
@@ -223,11 +229,15 @@ jobs:
             -DSDL_X11=OFF -DSDL_WAYLAND=OFF 2>&1 | tail -n 30
           cmake --build "$SDL_BLD" --parallel 4 2>&1 | tail -n 30
           cmake --install "$SDL_BLD" 2>&1 | tail -n 20
-          if have_sdl3; then
-            echo "ROUTE_B_OK"; "$PCPATH" --modversion sdl3; exit 0
-          fi
-          echo "::error::Could not obtain sdl3 portlib"; exit 1
 
+          # The hint string only exists in a patched libSDL3.a; an unpatched one silently
+          # compiles and then crashes on the console, so fail here instead.
+          SDL_LIB="$DEVKITPRO/portlibs/switch/lib/libSDL3.a"
+          if ! grep -q "SDL_SWITCH_NX_DEFER_WINDOW_SURFACE" "$SDL_LIB"; then
+            echo "::error::$SDL_LIB has no SDL_SWITCH_NX_DEFER_WINDOW_SURFACE; the window-surface patch did not reach the library"
+            exit 1
+          fi
+          echo "ROUTE_B_OK patched: $("$PCPATH" --modversion sdl3)"
       - name: Ensure switch-curl portlib
         run: |
           . /opt/devkitpro/devkita64.sh
@@ -269,1103 +279,29 @@ jobs:
           test -x build-switch-host/openyamm_shaderc
 
       # The console build has no self-updater, so a fresh SD card has no content and
-      # the engine refuses to start. This adds a first-start bootstrap that downloads
-      # the Android content profile (ASTC/x2, which the Tegra GPU reads) into the
-      # packaged layout AssetFileSystem mounts: assets/index.json + assets/packs/*.zip.
-      - name: Add Switch content bootstrapper
+      # the engine refuses to start. game/app/SwitchContentBootstrap.cpp, in the
+      # branch, downloads the Android content profile - ASTC/x2, which the Tegra GPU
+      # reads - into the layout AssetFileSystem mounts: assets/index.json + packs/*.zip.
+      - name: Check the content bootstrapper is in the branch
+        # This step used to write game/app/SwitchContentBootstrap.{h,cpp} into the
+        # worktree as heredocs: 1360 lines of C++ in a YAML string, invisible to
+        # review and silently lost whenever the recipe changed. It is a real source
+        # file on the branch now; the build only checks that it is there.
+        # This image has no bash: every step runs as `sh -e` (dash), so no pipefail.
         run: |
-          cat > game/app/SwitchContentBootstrap.h <<'EOH'
-          #pragma once
-
-          #include <filesystem>
-
-          namespace OpenYAMM::Game
-          {
-          // Makes sure the game content is installed below assetRoot (sdmc:/switch/openyamm/assets).
-          // Returns true when the content is ready: either it was already complete, or the
-          // bootstrap downloaded it. Shows its own progress window; needs no game assets.
-          bool switchBootstrapContent(const std::filesystem::path &assetRoot);
-          }
-          EOH
-          cat > game/app/SwitchContentBootstrap.cpp <<'EOC'
-          #include "game/app/SwitchContentBootstrap.h"
-
-          #include <switch.h>
-
-          #include <curl/curl.h>
-          #include <SDL3/SDL.h>
-
-          #include "engine/AssetPackIndex.h"
-          #include "engine/update/ReleaseManifest.h"
-          #include "engine/update/Sha256.h"
-
-          #include <atomic>
-          #include <cstdarg>
-          #include <cstdint>
-          #include <cstdio>
-          #include <ctime>
-          #include <filesystem>
-          #include <fstream>
-          #include <mutex>
-          #include <optional>
-          #include <string>
-          #include <system_error>
-          #include <utility>
-          #include <vector>
-
-          // The Switch build has no self-updater (game/app/ContentSetup.cpp returns Quit on
-          // OPENYAMM_SWITCH), so a fresh installation has no way to get the game content.
-          // This bootstrap fills that gap: it downloads the Android content profile, which
-          // carries the x2 surface textures the Switch profile asks for, into the packaged
-          // layout AssetFileSystem mounts (assets/index.json + assets/packs/*.zip).
-          //
-          // Only engine and the starting world are fetched first; the other continents can
-          // be added later by the same mechanism. TLS verification is left off because
-          // libnx's ssl service cannot be handed a CA bundle here; the manifest is checked
-          // against the Ed25519 key compiled into the game, and every pack against the
-          // SHA-256 the signed manifest lists.
-
-          namespace OpenYAMM::Game
-          {
-          namespace
-          {
-          constexpr const char *UpdateBaseUrl = "https://jasicek.net/openyamm/updates/";
-          constexpr const char *ManifestRelativePath = "channels/stable/android-arm64.json";
-          constexpr const char *ManifestPlatform = "android-arm64";
-          constexpr const char *StoreDirectoryName = "packs";
-          constexpr const char *WantedPackages[] = {"engine", "mm8"};
-
-          // Bumped whenever this file changes so a log can be matched to an NRO build.
-          constexpr const char *BootstrapTag = "bootstrap-2026-11-29-b";
-          // The download worker gets its own stack: std::thread inherits newlib's default,
-          // which is far too small for curl + TLS + the JSON parse (a silent overflow).
-          constexpr size_t WorkerStackSize = 512 * 1024;
-
-          // The engine's own log only opens once the content is in place, so a bootstrap
-          // that fails or crashes leaves no trace at all. Everything below therefore goes
-          // to its own unbuffered file, written next to the assets folder.
-          std::mutex gLogMutex;
-          std::FILE *gLog = nullptr;
-
-          void openBootstrapLog(const std::filesystem::path &userDataRoot)
-          {
-              std::lock_guard<std::mutex> lock(gLogMutex);
-
-              if (gLog != nullptr)
-              {
-                  return;
-              }
-
-              std::error_code error;
-              std::filesystem::create_directories(userDataRoot, error);
-              gLog = std::fopen((userDataRoot / "bootstrap.log").string().c_str(), "a");
-
-              if (gLog != nullptr)
-              {
-                  // Unbuffered: whatever is written survives a crash later in this run.
-                  std::setvbuf(gLog, nullptr, _IONBF, 0);
-              }
-          }
-
-          void blog(const char *pFormat, ...)
-          {
-              std::lock_guard<std::mutex> lock(gLogMutex);
-
-              if (gLog == nullptr)
-              {
-                  return;
-              }
-
-              const std::time_t now = std::time(nullptr);
-              std::tm local = {};
-              // localtime, not localtime_r: devkitPro's newlib does not declare the POSIX variant.
-              if (const std::tm *pLocal = std::localtime(&now))
-              {
-                  local = *pLocal;
-              }
-              std::fprintf(gLog, "[%02d:%02d:%02d] ", local.tm_hour, local.tm_min, local.tm_sec);
-
-              va_list arguments;
-              va_start(arguments, pFormat);
-              std::vfprintf(gLog, pFormat, arguments);
-              va_end(arguments);
-
-              std::fputc('\n', gLog);
-          }
-
-
-          // SDL3 only turns pad input into SDL_EVENT_GAMEPAD_* for handles opened with
-          // SDL_OpenGamepad(): SDL_GamepadEventWatcher walks the list of open gamepads, so
-          // SDL_InitSubSystem(SDL_INIT_GAMEPAD) on its own leaves the event source empty and
-          // every button press is silently dropped. Keep the handles for the whole run.
-          constexpr int MaxGamepads = 4;
-
-          struct GamepadSet
-          {
-              SDL_Gamepad *pPads[MaxGamepads] = {};
-          };
-
-          void openGamepad(GamepadSet &set, SDL_JoystickID id)
-          {
-              for (SDL_Gamepad *pPad : set.pPads)
-              {
-                  if (pPad != nullptr && SDL_GetGamepadID(pPad) == id)
-                  {
-                      return;
-                  }
-              }
-
-              for (SDL_Gamepad *&pSlot : set.pPads)
-              {
-                  if (pSlot != nullptr)
-                  {
-                      continue;
-                  }
-
-                  pSlot = SDL_OpenGamepad(id);
-
-                  if (pSlot == nullptr)
-                  {
-                      blog("cannot open gamepad %d: %s", int(id), SDL_GetError());
-                      return;
-                  }
-
-                  const char *pName = SDL_GetGamepadName(pSlot);
-                  blog("gamepad %d opened (%s)", int(id), pName != nullptr ? pName : "unknown");
-                  return;
-              }
-          }
-
-          void closeGamepad(GamepadSet &set, SDL_JoystickID id)
-          {
-              for (SDL_Gamepad *&pSlot : set.pPads)
-              {
-                  if (pSlot != nullptr && SDL_GetGamepadID(pSlot) == id)
-                  {
-                      SDL_CloseGamepad(pSlot);
-                      pSlot = nullptr;
-                      blog("gamepad %d removed", int(id));
-                      return;
-                  }
-              }
-          }
-
-          void closeGamepads(GamepadSet &set)
-          {
-              for (SDL_Gamepad *&pSlot : set.pPads)
-              {
-                  if (pSlot != nullptr)
-                  {
-                      SDL_CloseGamepad(pSlot);
-                      pSlot = nullptr;
-                  }
-              }
-          }
-
-          constexpr int ScreenWidth = 640;constexpr int ScreenHeight = 360;
-          constexpr float Margin = 24.0f;
-          constexpr float GlyphSize = float(SDL_DEBUG_TEXT_FONT_CHARACTER_SIZE);
-
-          struct DownloadState
-          {
-              std::atomic<uint64_t> doneBytes{0};
-              std::atomic<uint64_t> totalBytes{0};
-              std::atomic<int> donePacks{0};
-              std::atomic<int> totalPacks{0};
-              std::atomic<bool> cancel{false};
-              std::atomic<bool> finished{false};
-              std::atomic<bool> failed{false};
-              std::mutex messageMutex;
-              std::string message = "Checking the content server...";
-              std::string detail;
-          };
-
-          void setMessage(DownloadState &state, const std::string &message, const std::string &detail = {})
-          {
-              std::lock_guard<std::mutex> lock(state.messageMutex);
-              state.message = message;
-              state.detail = detail;
-          }
-
-          void fail(DownloadState &state, const std::string &message, const std::string &detail = {})
-          {
-              setMessage(state, message, detail);
-              state.failed.store(true);
-              state.finished.store(true);
-          }
-
-          std::string amountText(uint64_t bytes)
-          {
-              char buffer[32] = {};
-
-              if (bytes >= 1024ull * 1024ull * 1024ull)
-              {
-                  std::snprintf(buffer, sizeof(buffer), "%.2f GB", double(bytes) / (1024.0 * 1024.0 * 1024.0));
-              }
-              else
-              {
-                  std::snprintf(buffer, sizeof(buffer), "%.0f MB", double(bytes) / (1024.0 * 1024.0));
-              }
-
-              return buffer;
-          }
-
-          bool contentReady(const std::filesystem::path &assetRoot)
-          {
-              std::string error;
-              const std::optional<Engine::AssetPackIndex> index =
-                  Engine::loadAssetPackIndex(assetRoot / Engine::AssetPackIndexFileName, error);
-
-              return index && Engine::validateAssetPackFiles(*index, assetRoot / index->store, error);
-          }
-
-          size_t writeToMemory(char *pData, size_t elementSize, size_t elementCount, void *pUserData)
-          {
-              const size_t bytes = elementSize * elementCount;
-              static_cast<std::string *>(pUserData)->append(pData, bytes);
-              return bytes;
-          }
-
-          struct FileSink
-          {
-              std::FILE *pFile = nullptr;
-              DownloadState *pState = nullptr;
-          };
-
-          size_t writeToFile(char *pData, size_t elementSize, size_t elementCount, void *pUserData)
-          {
-              auto *pSink = static_cast<FileSink *>(pUserData);
-              const size_t bytes = elementSize * elementCount;
-
-              if (pSink->pState->cancel.load())
-              {
-                  return 0;
-              }
-
-              if (std::fwrite(pData, 1, bytes, pSink->pFile) != bytes)
-              {
-                  return 0;
-              }
-
-              pSink->pState->doneBytes.fetch_add(bytes);
-              return bytes;
-          }
-
-          int checkCancel(void *pUserData, curl_off_t, curl_off_t, curl_off_t, curl_off_t)
-          {
-              return static_cast<DownloadState *>(pUserData)->cancel.load() ? 1 : 0;
-          }
-
-          void configureCommon(CURL *pCurl)
-          {
-              curl_easy_setopt(pCurl, CURLOPT_FOLLOWLOCATION, 1L);
-              curl_easy_setopt(pCurl, CURLOPT_MAXREDIRS, 5L);
-              curl_easy_setopt(pCurl, CURLOPT_CONNECTTIMEOUT, 30L);
-              curl_easy_setopt(pCurl, CURLOPT_LOW_SPEED_LIMIT, 1024L);
-              curl_easy_setopt(pCurl, CURLOPT_LOW_SPEED_TIME, 120L);
-              curl_easy_setopt(pCurl, CURLOPT_SSL_VERIFYPEER, 0L);
-              curl_easy_setopt(pCurl, CURLOPT_SSL_VERIFYHOST, 0L);
-              curl_easy_setopt(pCurl, CURLOPT_USERAGENT, "OpenYAMM-Switch/1.0");
-              curl_easy_setopt(pCurl, CURLOPT_NOSIGNAL, 1L);
-          }
-
-          bool httpGetText(const std::string &url, std::string &text, std::string &error)
-          {
-              CURL *pCurl = curl_easy_init();
-
-              if (pCurl == nullptr)
-              {
-                  error = "cannot create an HTTP request";
-                  return false;
-              }
-
-              text.clear();
-              configureCommon(pCurl);
-              curl_easy_setopt(pCurl, CURLOPT_URL, url.c_str());
-              curl_easy_setopt(pCurl, CURLOPT_WRITEFUNCTION, writeToMemory);
-              curl_easy_setopt(pCurl, CURLOPT_WRITEDATA, &text);
-
-              const CURLcode result = curl_easy_perform(pCurl);
-              long status = 0;
-              curl_easy_getinfo(pCurl, CURLINFO_RESPONSE_CODE, &status);
-              curl_easy_cleanup(pCurl);
-
-              if (result != CURLE_OK)
-              {
-                  error = std::string(curl_easy_strerror(result)) + " for " + url;
-                  return false;
-              }
-
-              if (status != 200)
-              {
-                  error = "HTTP " + std::to_string(int(status)) + " for " + url;
-                  return false;
-              }
-
-              return true;
-          }
-
-          bool httpDownload(const std::string &url, const std::filesystem::path &part, uint64_t offset,
-                            DownloadState *pState, std::string &error)
-          {
-              std::FILE *pFile = std::fopen(part.string().c_str(), offset > 0 ? "ab" : "wb");
-
-              if (pFile == nullptr)
-              {
-                  error = "cannot write " + part.string();
-                  return false;
-              }
-
-              CURL *pCurl = curl_easy_init();
-
-              if (pCurl == nullptr)
-              {
-                  std::fclose(pFile);
-                  error = "cannot start an HTTP transfer";
-                  return false;
-              }
-
-              FileSink sink{pFile, pState};
-              configureCommon(pCurl);
-              curl_easy_setopt(pCurl, CURLOPT_URL, url.c_str());
-              curl_easy_setopt(pCurl, CURLOPT_WRITEFUNCTION, writeToFile);
-              curl_easy_setopt(pCurl, CURLOPT_WRITEDATA, &sink);
-              curl_easy_setopt(pCurl, CURLOPT_NOPROGRESS, 0L);
-              curl_easy_setopt(pCurl, CURLOPT_XFERINFOFUNCTION, checkCancel);
-              curl_easy_setopt(pCurl, CURLOPT_XFERINFODATA, pState);
-
-              if (offset > 0)
-              {
-                  curl_easy_setopt(pCurl, CURLOPT_RESUME_FROM_LARGE, static_cast<curl_off_t>(offset));
-              }
-
-              const CURLcode result = curl_easy_perform(pCurl);
-              long status = 0;
-              curl_easy_getinfo(pCurl, CURLINFO_RESPONSE_CODE, &status);
-              curl_easy_cleanup(pCurl);
-              std::fclose(pFile);
-
-              if (result != CURLE_OK)
-              {
-                  error = std::string(curl_easy_strerror(result)) + " for " + url;
-                  return false;
-              }
-
-              if (status != 200 && status != 206)
-              {
-                  error = "HTTP " + std::to_string(int(status)) + " for " + url;
-                  return false;
-              }
-
-              // A server that ignores Range sends the whole file: the partial data on disk
-              // would be glued in front of it.
-              if (offset > 0 && status == 200)
-              {
-                  error = "the server ignored the resume request";
-                  return false;
-              }
-
-              return true;
-          }
-
-          bool wantsPackage(const std::string &package)
-          {
-              for (const char *pName : WantedPackages)
-              {
-                  if (package == pName)
-                  {
-                      return true;
-                  }
-              }
-
-              return false;
-          }
-
-          std::string escapeJson(const std::string &text)
-          {
-              std::string escaped;
-              escaped.reserve(text.size() + 8);
-
-              for (const char character : text)
-              {
-                  if (character == '"' || character == '\\')
-                  {
-                      escaped.push_back('\\');
-                  }
-
-                  escaped.push_back(character);
-              }
-
-              return escaped;
-          }
-
-          std::string buildIndexJson(const Engine::ReleaseManifest &manifest, const std::vector<size_t> &selected)
-          {
-              std::string text;
-              text += "{\n";
-              text += " \"schema\": 1,\n";
-              text += " \"release\": \"" + escapeJson(manifest.release) + "\",\n";
-              text += " \"build\": \"" + escapeJson(manifest.build) + "\",\n";
-              text += " \"profile\": \"" + std::string(ManifestPlatform) + "\",\n";
-              text += " \"content_format\": " + std::to_string(manifest.contentFormat) + ",\n";
-              text += " \"store\": \"" + std::string(StoreDirectoryName) + "\",\n";
-              text += " \"packs\": [\n";
-
-              for (size_t position = 0; position < selected.size(); ++position)
-              {
-                  const Engine::AssetPackRecord &pack = manifest.packs[selected[position]];
-                  text += "  {\"id\": \"" + escapeJson(pack.id) + "\", \"package\": \"" + escapeJson(pack.package)
-                      + "\", \"mount\": \"" + escapeJson(pack.mount) + "\", \"file\": \"" + escapeJson(pack.file)
-                      + "\", \"size\": " + std::to_string(pack.size) + ", \"content_id\": \"" + escapeJson(pack.contentId)
-                      + "\", \"sha256\": \"" + escapeJson(pack.sha256) + "\"}";
-
-                  if (position + 1 < selected.size())
-                  {
-                      text += ",";
-                  }
-
-                  text += "\n";
-              }
-
-              text += " ]\n}\n";
-              return text;
-          }
-
-          bool downloadPack(const std::string &url, const std::filesystem::path &target,
-                            const Engine::AssetPackRecord &pack, DownloadState *pState, std::string &error)
-          {
-              const std::filesystem::path part(target.string() + ".part");
-
-              for (int attempt = 0; attempt < 2; ++attempt)
-              {
-                  std::error_code fileError;
-                  uint64_t offset = 0;
-                  const uintmax_t existing = std::filesystem::file_size(part, fileError);
-
-                  if (!fileError && existing <= pack.size)
-                  {
-                      offset = existing;
-                  }
-                  else
-                  {
-                      std::filesystem::remove(part, fileError);
-                  }
-
-                  const uint64_t doneBefore = pState->doneBytes.load();
-
-                  if (!httpDownload(url, part, offset, pState, error))
-                  {
-                      pState->doneBytes.store(doneBefore);
-
-                      if (pState->cancel.load())
-                      {
-                          return false;
-                      }
-
-                      std::filesystem::remove(part, fileError);
-                      continue;
-                  }
-
-                  const uintmax_t size = std::filesystem::file_size(part, fileError);
-
-                  if (fileError || size != pack.size)
-                  {
-                      pState->doneBytes.store(doneBefore);
-                      std::filesystem::remove(part, fileError);
-                      error = "the pack " + pack.file + " has the wrong size";
-                      continue;
-                  }
-
-                  const std::optional<std::string> digest = Engine::sha256File(part);
-
-                  if (!digest || *digest != pack.sha256)
-                  {
-                      pState->doneBytes.store(doneBefore);
-                      std::filesystem::remove(part, fileError);
-                      error = "the pack " + pack.file + " failed its checksum";
-                      continue;
-                  }
-
-                  std::filesystem::remove(target, fileError);
-                  std::filesystem::rename(part, target, fileError);
-
-                  if (fileError)
-                  {
-                      error = "cannot move " + part.string() + " into place";
-                      return false;
-                  }
-
-                  return true;
-              }
-
-              return false;
-          }
-
-          void runDownload(std::filesystem::path assetRoot, DownloadState *pState)
-          {
-              std::string error;
-
-              setMessage(*pState, "Checking the content server...");
-
-              // Networking is brought up here, not before the window: a failure has to be
-              // readable on screen instead of closing the game with no explanation.
-              const Result socketResult = socketInitializeDefault();
-              blog("socketInitializeDefault: %08x", socketResult);
-
-              if (R_FAILED(socketResult))
-              {
-                  fail(*pState, "The console network services did not start.", "socketInitializeDefault failed");
-                  return;
-              }
-
-              if (curl_global_init(CURL_GLOBAL_DEFAULT) != CURLE_OK)
-              {
-                  blog("curl_global_init failed");
-                  fail(*pState, "The downloader did not start.", "curl_global_init failed");
-                  return;
-              }
-
-              blog("curl %s", curl_version());
-
-              const std::string manifestUrl = std::string(UpdateBaseUrl) + ManifestRelativePath;
-              std::string manifestText;
-              std::string signatureText;
-
-              blog("fetching %s", manifestUrl.c_str());
-
-              if (!httpGetText(manifestUrl, manifestText, error) || !httpGetText(manifestUrl + ".sig", signatureText, error))
-              {
-                  blog("manifest download failed: %s", error.c_str());
-                  fail(*pState, "Cannot reach the content server. Connect the console to the internet and start again.",
-                       error);
-                  return;
-              }
-
-              blog("manifest downloaded (%zu bytes) + signature (%zu bytes)", manifestText.size(), signatureText.size());
-
-              if (!Engine::verifyManifestSignature(manifestText, signatureText, Engine::releaseManifestPublicKeys(), error))
-              {
-                  blog("manifest signature rejected: %s", error.c_str());
-                  fail(*pState, "The content list did not verify; the download was stopped.", error);
-                  return;
-              }
-
-              blog("manifest signature verified");
-
-              std::optional<Engine::ReleaseManifest> manifest = Engine::parseReleaseManifest(manifestText, error);
-
-              if (!manifest || manifest->platform != ManifestPlatform)
-              {
-                  blog("unexpected manifest: %s", manifest ? manifest->platform.c_str() : error.c_str());
-                  fail(*pState, "The content server sent an unexpected release.", manifest ? manifest->platform : error);
-                  return;
-              }
-
-              blog("manifest release %s build %s, %zu packs, content format %u", manifest->release.c_str(),
-                   manifest->build.c_str(), manifest->packs.size(), manifest->contentFormat);
-
-              if (manifest->contentFormat != Engine::SupportedContentFormat)
-              {
-                  blog("content format %u is not supported", manifest->contentFormat);
-                  fail(*pState, "This build cannot read the published content format.",
-                       std::to_string(manifest->contentFormat));
-                  return;
-              }
-
-              if (manifest->packUrls.size() != manifest->packs.size())
-              {
-                  fail(*pState, "The content list is malformed; the download was stopped.",
-                       "pack url count mismatch");
-                  return;
-              }
-
-              std::vector<size_t> selected;
-
-              for (size_t index = 0; index < manifest->packs.size(); ++index)
-              {
-                  const Engine::AssetPackRecord &pack = manifest->packs[index];
-
-                  if (!pack.language.empty() || !wantsPackage(pack.package))
-                  {
-                      continue;
-                  }
-
-                  selected.push_back(index);
-              }
-
-              if (selected.empty())
-              {
-                  fail(*pState, "The published release has no content for this build.");
-                  return;
-              }
-
-              std::error_code fileError;
-              const std::filesystem::path storeRoot = assetRoot / StoreDirectoryName;
-              std::filesystem::create_directories(storeRoot, fileError);
-
-              struct Job
-              {
-                  size_t packIndex = 0;
-                  uint64_t offset = 0;
-              };
-
-              std::vector<Job> jobs;
-              uint64_t totalBytes = 0;
-
-              for (const size_t index : selected)
-              {
-                  const Engine::AssetPackRecord &pack = manifest->packs[index];
-                  const std::filesystem::path target = storeRoot / pack.file;
-                  const uintmax_t size = std::filesystem::file_size(target, fileError);
-
-                  if (!fileError && size == pack.size)
-                  {
-                      ++pState->donePacks;
-                      continue;
-                  }
-
-                  const std::filesystem::path part(target.string() + ".part");
-                  const uintmax_t partSize = std::filesystem::file_size(part, fileError);
-                  uint64_t offset = 0;
-
-                  if (!fileError && partSize <= pack.size)
-                  {
-                      offset = partSize;
-                  }
-
-                  jobs.push_back(Job{index, offset});
-                  totalBytes += pack.size - offset;
-              }
-
-              pState->totalBytes.store(totalBytes);
-              pState->totalPacks.store(int(jobs.size()));
-              pState->donePacks.store(int(selected.size() - jobs.size()));
-              blog("%zu of %zu packs selected, %llu bytes to download, %zu already present", jobs.size(), selected.size(),
-                   static_cast<unsigned long long>(totalBytes), selected.size() - jobs.size());
-
-              for (size_t position = 0; position < jobs.size(); ++position)
-              {
-                  if (pState->cancel.load())
-                  {
-                      pState->finished.store(true);
-                      return;
-                  }
-
-                  const Job &job = jobs[position];
-                  const Engine::AssetPackRecord &pack = manifest->packs[job.packIndex];
-                  const std::filesystem::path target = storeRoot / pack.file;
-
-                  setMessage(*pState, "Downloading the game content",
-                             "Pack " + std::to_string(position + 1) + " of " + std::to_string(jobs.size()) + ": "
-                                 + pack.package);
-
-                  if (!downloadPack(std::string(UpdateBaseUrl) + manifest->packUrls[job.packIndex], target, pack, pState,
-                                    error))
-                  {
-                      if (pState->cancel.load())
-                      {
-                          blog("download cancelled after %d packs", pState->donePacks.load());
-                          pState->finished.store(true);
-                          return;
-                      }
-
-                      blog("pack %s failed: %s", pack.file.c_str(), error.c_str());
-                      fail(*pState, "The download stopped. Check the connection and start the game again; finished packs are "
-                                    "kept.", error);
-                      return;
-                  }
-
-                  pState->donePacks.fetch_add(1);
-                  blog("pack %d/%zu done: %s (%s)", pState->donePacks.load(), jobs.size(), pack.file.c_str(),
-                       pack.package.c_str());
-              }
-
-              setMessage(*pState, "Finishing the installation...");
-              blog("all packs downloaded, writing %s", Engine::AssetPackIndexFileName);
-              const std::string indexText = buildIndexJson(*manifest, selected);
-              const std::filesystem::path indexTemporary = assetRoot / "index.json.tmp";
-              {
-                  std::ofstream output(indexTemporary, std::ios::binary | std::ios::trunc);
-                  output.write(indexText.data(), std::streamsize(indexText.size()));
-                  output.flush();
-
-                  if (!output)
-                  {
-                      fail(*pState, "Cannot write the content index to the SD card.");
-                      return;
-                  }
-              }
-
-              std::filesystem::remove(assetRoot / Engine::AssetPackIndexFileName, fileError);
-              std::filesystem::rename(indexTemporary, assetRoot / Engine::AssetPackIndexFileName, fileError);
-
-              if (fileError)
-              {
-                  blog("cannot rename the index: %s", fileError.message().c_str());
-                  fail(*pState, "Cannot write the content index to the SD card.");
-                  return;
-              }
-
-              blog("content installed under %s", assetRoot.string().c_str());
-              pState->finished.store(true);
-          }
-
-          std::vector<std::string> wrapText(const std::string &text, size_t columns)
-          {
-              std::vector<std::string> lines;
-              std::string line;
-              size_t start = 0;
-
-              while (start < text.size())
-              {
-                  size_t end = text.find(' ', start);
-                  end = end == std::string::npos ? text.size() : end;
-                  const std::string word = text.substr(start, end - start);
-
-                  if (!line.empty() && line.size() + 1 + word.size() > columns)
-                  {
-                      lines.push_back(line);
-                      line.clear();
-                  }
-
-                  line += (line.empty() ? "" : " ") + word;
-                  start = end + 1;
-              }
-
-              if (!line.empty())
-              {
-                  lines.push_back(line);
-              }
-
-              return lines;
-          }
-
-          void drawLine(SDL_Renderer *pRenderer, float x, float y, float scale, const std::string &text)
-          {
-              SDL_SetRenderScale(pRenderer, scale, scale);
-              SDL_RenderDebugText(pRenderer, x / scale, y / scale, text.c_str());
-              SDL_SetRenderScale(pRenderer, 1.0f, 1.0f);
-          }
-          }
-
-          void runDownloadEntry(void *pArgument)
-          {
-              auto *pRequest = static_cast<std::pair<std::filesystem::path, DownloadState *> *>(pArgument);
-              runDownload(pRequest->first, pRequest->second);
-          }
-
-          bool switchBootstrapContent(const std::filesystem::path &assetRoot)
-          {
-              openBootstrapLog(assetRoot.parent_path());
-              blog("");
-              blog("=== %s === asset root %s", BootstrapTag, assetRoot.string().c_str());
-
-              if (contentReady(assetRoot))
-              {
-                  blog("content already installed; nothing to do");
-                  return true;
-              }
-
-              std::error_code directoryError;
-              std::filesystem::create_directories(assetRoot, directoryError);
-
-              if (directoryError)
-              {
-                  blog("cannot create %s: %s", assetRoot.string().c_str(), directoryError.message().c_str());
-                  return false;
-              }
-
-              DownloadState state;
-              std::pair<std::filesystem::path, DownloadState *> request{assetRoot, &state};
-
-              // A raw libnx thread so the stack size is ours: newlib's default is too small
-              // for curl's TLS handshake plus the manifest parse.
-              static Thread workerThread;
-              static unsigned char workerStack[WorkerStackSize] __attribute__((aligned(0x1000)));
-              Result threadResult = threadCreate(&workerThread, runDownloadEntry, &request, workerStack,
-                                                 sizeof(workerStack), 0x2C, -2);
-              blog("threadCreate: %08x", threadResult);
-
-              if (R_FAILED(threadResult))
-              {
-                  return false;
-              }
-
-              threadResult = threadStart(&workerThread);
-              blog("threadStart: %08x", threadResult);
-
-              if (R_FAILED(threadResult))
-              {
-                  threadClose(&workerThread);
-                  return false;
-              }
-
-              GamepadSet pads;
-              bool uiReady = SDL_InitSubSystem(SDL_INIT_VIDEO);
-              SDL_Window *pWindow = nullptr;
-              SDL_Renderer *pRenderer = nullptr;
-
-              if (!uiReady)
-              {
-                  blog("SDL_INIT_VIDEO failed: %s", SDL_GetError());
-              }
-              else
-              {
-                  // The pad is only used to cancel; a failure here must not stop the download.
-                  // The subsystem alone is not enough: the pads have to be opened, or SDL
-                  // never converts their input into gamepad events.
-                  if (!SDL_InitSubSystem(SDL_INIT_GAMEPAD))
-                  {
-                      blog("SDL_INIT_GAMEPAD failed: %s", SDL_GetError());
-                  }
-                  else
-                  {
-                      int count = 0;
-                      SDL_JoystickID *pIds = SDL_GetGamepads(&count);
-
-                      blog("%d gamepad(s) recognised", count);
-
-                      for (int i = 0; i < count; ++i)
-                      {
-                          openGamepad(pads, pIds[i]);
-                      }
-
-                      if (pIds != nullptr)
-                      {
-                          SDL_free(pIds);
-                      }
-                  }
-
-                  // SDL's Switch video driver refuses to create a window until its EGL is
-                  // loaded (SWITCH_CreateWindow checks _this->egl_data) and SDL only loads it
-                  // for SDL_WINDOW_OPENGL windows, which this one is not.
-                  if (!SDL_GL_LoadLibrary(nullptr))
-                  {
-                      blog("SDL_GL_LoadLibrary failed: %s", SDL_GetError());
-                  }
-
-                  pWindow = SDL_CreateWindow("OpenYAMM", ScreenWidth * 2, ScreenHeight * 2, 0);
-
-                  if (pWindow == nullptr)
-                  {
-                      blog("SDL_CreateWindow failed: %s", SDL_GetError());
-                  }
-                  else
-                  {
-                      pRenderer = SDL_CreateRenderer(pWindow, "opengles2");
-
-                      if (pRenderer == nullptr)
-                      {
-                          blog("the opengles2 renderer failed (%s); trying the default one", SDL_GetError());
-                          pRenderer = SDL_CreateRenderer(pWindow, nullptr);
-                      }
-                  }
-
-                  uiReady = (pRenderer != nullptr);
-
-                  if (!uiReady)
-                  {
-                      blog("no progress renderer available: %s", SDL_GetError());
-                  }
-                  else
-                  {
-                      const char *pRendererName = SDL_GetRendererName(pRenderer);
-                      SDL_SetRenderLogicalPresentation(pRenderer, ScreenWidth, ScreenHeight,
-                                                       SDL_LOGICAL_PRESENTATION_LETTERBOX);
-                      blog("progress window ready (%s)", pRendererName != nullptr ? pRendererName : "?");
-                  }
-              }
-
-              // Without a window the content still has to arrive, so keep downloading headless.
-              uint64_t finishedAt = 0;
-              uint64_t loopCount = 0;
-
-              // Do not rely on SDL's event stream alone: poll libnx directly as well, so a
-              // cancel works even if the gamepad subsystem delivered nothing at all.
-              PadState pad;
-              padInitializeDefault(&pad);
-
-              while (true)
-              {
-                  if (uiReady)
-                  {
-                      SDL_Event event;
-
-                      while (SDL_PollEvent(&event))
-                      {
-                          // SDL's Switch driver maps the face buttons by position, so the
-                          // physical B (bottom) arrives as the logical SOUTH; EAST is the
-                          // physical A. B cancels, nothing else does.
-                          if (event.type == SDL_EVENT_GAMEPAD_BUTTON_DOWN
-                              && event.gbutton.button == SDL_GAMEPAD_BUTTON_SOUTH)
-                          {
-                              blog("cancel requested by the player (B)");
-                              state.cancel.store(true);
-                          }
-                          else if (event.type == SDL_EVENT_GAMEPAD_ADDED)
-                          {
-                              openGamepad(pads, event.gdevice.which);
-                          }
-                          else if (event.type == SDL_EVENT_GAMEPAD_REMOVED)
-                          {
-                              closeGamepad(pads, event.gdevice.which);
-                          }
-                          else if (event.type == SDL_EVENT_QUIT
-                                   || (event.type == SDL_EVENT_KEY_DOWN && event.key.key == SDLK_ESCAPE))
-                          {
-                              blog("cancel requested by the player");
-                              state.cancel.store(true);
-                          }
-                      }
-                  }
-
-                  // libnx fallback, and also covers the headless case (no window, no events).
-                  // The first second is ignored so a button held during launch cannot cancel.
-                  if (loopCount > 20)
-                  {
-                      padUpdate(&pad);
-
-                      if ((padGetButtonsDown(&pad) & HidNpadButton_B) != 0)
-                      {
-                          blog("cancel requested by the player (B, libnx)");
-                          state.cancel.store(true);
-                      }
-                  }
-
-                  const bool finished = state.finished.load();
-
-                  if (finished && !state.failed.load())
-                  {
-                      break;
-                  }
-
-                  // Even with no window there is a record: bootstrap.log grows every five
-                  // seconds (a UI frame is 50 ms, a headless poll 200 ms).
-                  const uint64_t logEvery = uiReady ? 100u : 25u;
-
-                  if (state.totalBytes.load() > 0 && loopCount % logEvery == 0)
-                  {
-                      blog("progress %s / %s, pack %d / %d", amountText(state.doneBytes.load()).c_str(),
-                           amountText(state.totalBytes.load()).c_str(), state.donePacks.load(), state.totalPacks.load());
-                  }
-
-                  ++loopCount;
-
-                  if (!uiReady)
-                  {
-                      if (finished)
-                      {
-                          break;
-                      }
-
-                      svcSleepThread(200000000ull);
-                      continue;
-                  }
-
-                  if (finished && finishedAt == 0)
-                  {
-                      finishedAt = SDL_GetTicks();
-                  }
-
-                  std::string message;
-                  std::string detail;
-                  {
-                      std::lock_guard<std::mutex> lock(state.messageMutex);
-                      message = state.message;
-                      detail = state.detail;
-                  }
-
-                  SDL_SetRenderDrawColor(pRenderer, 10, 10, 13, 255);
-                  SDL_RenderClear(pRenderer);
-                  SDL_SetRenderDrawColor(pRenderer, 214, 178, 106, 255);
-                  drawLine(pRenderer, Margin, Margin, 2.0f, "OpenYAMM content setup");
-
-                  SDL_SetRenderDrawColor(pRenderer, 232, 226, 210, 255);
-                  float y = Margin + 40.0f;
-
-                  for (const std::string &line : wrapText(message, 70))
-                  {
-                      drawLine(pRenderer, Margin, y, 1.0f, line);
-                      y += GlyphSize + 6.0f;
-                  }
-
-                  y += GlyphSize;
-
-                  if (!detail.empty())
-                  {
-                      SDL_SetRenderDrawColor(pRenderer, 170, 166, 158, 255);
-
-                      for (const std::string &line : wrapText(detail, 70))
-                      {
-                          drawLine(pRenderer, Margin, y, 1.0f, line);
-                          y += GlyphSize + 6.0f;
-                      }
-                  }
-
-                  const uint64_t total = state.totalBytes.load();
-                  const uint64_t done = state.doneBytes.load();
-
-                  if (total > 0)
-                  {
-                      const SDL_FRect frame = {Margin, 200.0f, float(ScreenWidth) - 2.0f * Margin, 18.0f};
-                      const float fraction = float(double(done) / double(total));
-                      const SDL_FRect bar = {frame.x + 2.0f, frame.y + 2.0f, (frame.w - 4.0f) * fraction, frame.h - 4.0f};
-                      SDL_SetRenderDrawColor(pRenderer, 120, 98, 58, 255);
-                      SDL_RenderRect(pRenderer, &frame);
-                      SDL_SetRenderDrawColor(pRenderer, 214, 178, 106, 255);
-                      SDL_RenderFillRect(pRenderer, &bar);
-
-                      SDL_SetRenderDrawColor(pRenderer, 232, 226, 210, 255);
-                      drawLine(pRenderer, Margin, 228.0f, 1.0f,
-                               amountText(done) + " of " + amountText(total) + "   -   pack "
-                                   + std::to_string(state.donePacks.load()) + " / " + std::to_string(state.totalPacks.load()));
-                  }
-
-                  SDL_SetRenderDrawColor(pRenderer, 170, 166, 158, 255);
-                  drawLine(pRenderer, Margin, float(ScreenHeight) - Margin - GlyphSize, 1.0f,
-                           state.failed.load() ? "Press B to close" : "Keep the console on. Press B to cancel.");
-
-                  SDL_RenderPresent(pRenderer);
-
-                  if (finishedAt != 0 && SDL_GetTicks() - finishedAt > 20000)
-                  {
-                      break;
-                  }
-
-                  SDL_Delay(50);
-              }
-
-              state.cancel.store(true);
-              threadWaitForExit(&workerThread);
-              threadClose(&workerThread);
-
-              if (uiReady)
-              {
-                  closeGamepads(pads);
-
-                  SDL_DestroyRenderer(pRenderer);
-                  SDL_DestroyWindow(pWindow);
-                  SDL_QuitSubSystem(SDL_INIT_VIDEO | SDL_INIT_GAMEPAD);
-              }
-
-              curl_global_cleanup();
-
-              {
-                  std::lock_guard<std::mutex> lock(state.messageMutex);
-
-                  if (!state.message.empty() && state.failed.load())
-                  {
-                      blog("last message: %s (%s)", state.message.c_str(), state.detail.c_str());
-                  }
-              }
-
-              const bool ready = !state.failed.load() && contentReady(assetRoot);
-              blog("bootstrap finished: ready=%d failed=%d", ready ? 1 : 0, state.failed.load() ? 1 : 0);
-              return ready;
-          }
-          }
-          EOC
-          grep -n "switchBootstrapContent" game/app/SwitchContentBootstrap.h game/app/SwitchContentBootstrap.cpp
+          set -eu
+          for file in game/app/SwitchContentBootstrap.h game/app/SwitchContentBootstrap.cpp; do
+            if [ ! -f "$file" ]; then
+              echo "ERROR: $file is missing from the checked-out branch" >&2
+              echo "The content bootstrapper lives in the branch as source; do not delete it." >&2
+              exit 1
+            fi
+          done
+          grep -n "BootstrapTag = " game/app/SwitchContentBootstrap.cpp
+          if ! grep -q "switchBootstrapContent" game/app/SwitchContentBootstrap.h; then
+            echo "ERROR: SwitchContentBootstrap.h no longer declares switchBootstrapContent" >&2
+            exit 1
+          fi
       - name: Hook the bootstrapper into the game
         run: |
           python3 - <<'PY'
@@ -1432,9 +368,33 @@ jobs:
               p.write_text(s)
           print("hooked the content bootstrapper into game/CMakeLists.txt")
 
+          # 3. SDL's Switch video driver refuses to create a window until its EGL is
+          #    loaded (SWITCH_CreateWindow checks _this->egl_data), and SDL only loads
+          #    it for SDL_WINDOW_OPENGL windows. The engine renders through bgfx and
+          #    never asks for a GL context, so SDL_CreateWindow failed on hardware.
+          p = pathlib.Path("engine/EngineApplication.cpp")
+          if not p.exists():
+              sys.exit("ERROR: engine/EngineApplication.cpp not found")
+          s = p.read_text()
+          if "CI: Switch needs EGL" not in s:
+              anchor = "    const SdlSubsystemGuard sdlGuard(true);"
+              if anchor not in s:
+                  sys.exit("ERROR: EngineApplication SDL_Init anchor not found")
+              inject = (
+                  "#if defined(OPENYAMM_SWITCH)\n"
+                  "    // CI: Switch needs EGL loaded before SDL can create a window.\n"
+                  "    if (!SDL_GL_LoadLibrary(nullptr))\n"
+                  "    {\n"
+                  "        std::cerr << \"SDL_GL_LoadLibrary failed: \" << SDL_GetError() << '\\n';\n"
+                  "        return 1;\n"
+                  "    }\n"
+                  "#endif\n\n")
+              s = s.replace(anchor, inject + anchor, 1)
+              p.write_text(s)
+          print("patched EngineApplication.cpp (EGL for the Switch window)")
           PY
           grep -n 'SwitchContentBootstrap' game/CMakeLists.txt game/app/SwitchMain.cpp
-          grep -n 'SDL_GL_LoadLibrary(nullptr)' engine/EngineApplication.cpp
+          grep -n 'CI: Switch needs EGL' engine/EngineApplication.cpp
 
       - name: Build NRO
         run: |
@@ -1782,7 +742,6 @@ jobs:
             build-switch/_deps/lua-src/src/luaconf.h
           grep -nE 'defined\(__SWITCH__\)' \
             build-switch/_deps/bgfx-src/3rdparty/khronos/EGL/eglplatform.h
-          grep -n 'include <system_error>' game/render/RuntimeShader.cpp
 
           echo "==> [4/5] Compile ESSL shaders"
           rc=0
@@ -1885,16 +844,7 @@ jobs:
             SD:/switch/openyamm/openyamm.log      (game)
 
           Downloads resume: start the game again and it continues with the .part files.
-
-          Shaders change only when game/shaders changes, not with every build. The
-          file runtime/shaders/shaders.sha256 lists every .bin, so from the folder
-          above run  sha256sum -c runtime/shaders/shaders.sha256  before copying a
-          new set over an old one, and replace it only when it reports a mismatch.
           EOR
-          # 146 hashes let a player tell a changed shader set from a rebuilt binary.
-          ( cd dist && find runtime/shaders -name '*.bin' -type f | sort \
-              | xargs sha256sum > runtime/shaders/shaders.sha256 )
-          echo "    $(wc -l < dist/runtime/shaders/shaders.sha256) shader hashes"
           cd dist && zip -r ../openyamm-switch.zip .
 
 
@@ -1903,13 +853,5 @@ jobs:
         with:
           name: openyamm-switch
           path: openyamm-switch.zip
-          if-no-files-found: error
-          retention-days: 30
-
-      - name: Upload shader artifact
-        uses: actions/upload-artifact@v7
-        with:
-          name: openyamm-switch-shaders
-          path: dist/runtime/shaders
           if-no-files-found: error
           retention-days: 30

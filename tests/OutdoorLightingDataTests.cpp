@@ -503,3 +503,357 @@ TEST_CASE("outdoor lighting v5 validates direct-only pages and decodes them only
         CHECK_FALSE(loader.loadFromBytes(bytes, geometry, mapData, error));
     }
 }
+
+TEST_CASE("outdoor lamps lie over the pages of the bake they were made for")
+{
+    const std::vector<uint8_t> geometry = {1, 2, 3};
+    const OpenYAMM::Game::OutdoorMapData mapData = makeMapData();
+    OpenYAMM::Game::OutdoorLightingDataLoader loader;
+    std::string error;
+    std::vector<uint8_t> bytes = makeBakedLightingBytes(geometry);
+    std::optional<OpenYAMM::Game::OutdoorLightingData> data = loader.loadFromBytes(bytes, geometry, mapData, error);
+    REQUIRE_MESSAGE(data, error);
+
+    // The bake's one sun/sky pair: a light texel and a direction texel; two lamps; one source.
+    const std::array<uint8_t, 8> magic = {'O', 'Y', 'M', 'L', 'M', 'P', '1', 0};
+    std::vector<uint8_t> lamps(magic.begin(), magic.end());
+    appendU32(lamps, 1);
+    appendU32(lamps, 40);
+    appendU64(lamps, fnv1a64(geometry));
+    appendU64(lamps, bytes.size());
+    appendU32(lamps, 1);
+    appendU32(lamps, 2);
+    const size_t pageOffset = lamps.size();
+    appendU32(lamps, 1);
+    appendU32(lamps, 1);
+    appendU32(lamps, 5);
+    appendU32(lamps, 5);
+    lamps.push_back(0x80);
+    appendU32(lamps, 0x80402010);
+    lamps.push_back(0x00);
+    appendU32(lamps, 0xc0ff8080);
+    const size_t lampsOffset = lamps.size();
+    for (uint32_t entity : {7u, 9u})
+    {
+        appendU32(lamps, entity);
+        for (float value : {100.0f, 200.0f, 300.0f, float(entity) * 1000.0f, 1.2f, 0.4f, 0.1f})
+        {
+            appendFloat(lamps, value);
+        }
+    }
+    const size_t dependenciesOffset = lamps.size();
+    const std::string source = "worlds/mm6/maps/fixture.lighting";
+    appendU32(lamps, 1);
+    appendU32(lamps, uint32_t(source.size()));
+    appendU64(lamps, 42);
+    lamps.insert(lamps.end(), source.begin(), source.end());
+
+    REQUIRE_MESSAGE(loader.loadLamps(lamps, bytes.size(), *data, error), error);
+    REQUIRE(data->localLightPages.size() == 1);
+    REQUIRE(data->bakedLamps.size() == 2);
+    CHECK(data->bakedLamps[1].decorationEntity == 9);
+    CHECK(data->bakedLamps[1].position[2] == doctest::Approx(300.0f));
+    CHECK(data->bakedLamps[1].radius == doctest::Approx(9000.0f));
+    CHECK(data->bakedLamps[1].light[0] == doctest::Approx(1.2f));
+    CHECK(data->bakedLampRadius == doctest::Approx(8000.0f));
+    std::vector<uint32_t> light;
+    std::vector<uint32_t> direction;
+    REQUIRE(data->decodeLocalLightPage(0, light, direction));
+    CHECK(light == std::vector<uint32_t>{0x80402010});
+    CHECK(direction == std::vector<uint32_t>{0xc0ff8080});
+    CHECK_FALSE(data->decodeLocalLightPage(1, light, direction));
+    CHECK_FALSE(data->decodeLocalLightPage(2, light, direction));
+
+    const auto rejected = [&](const std::vector<uint8_t> &changed)
+    {
+        // A file that is not used leaves the bake without lamps.
+        return !loader.loadLamps(changed, bytes.size(), *data, error) && data->bakedLamps.empty()
+            && data->localLightPages.empty();
+    };
+    SUBCASE("a pair no lamp reaches has no page")
+    {
+        lamps.erase(lamps.begin() + pageOffset, lamps.begin() + lampsOffset);
+        std::vector<uint8_t> none(16, 0);
+        lamps.insert(lamps.begin() + pageOffset, none.begin(), none.end());
+        REQUIRE_MESSAGE(loader.loadLamps(lamps, bytes.size(), *data, error), error);
+        CHECK(data->localLightPages[0].width == 0);
+        CHECK_FALSE(data->decodeLocalLightPage(0, light, direction));
+        CHECK(data->bakedLamps.size() == 2);
+    }
+    SUBCASE("lamps of a bake of another length are not used")
+    {
+        CHECK_FALSE(loader.loadLamps(lamps, bytes.size() + 1, *data, error));
+        CHECK(error.find("other lighting") != std::string::npos);
+        CHECK(data->bakedLamps.empty());
+    }
+    SUBCASE("lamps of other geometry are not used")
+    {
+        setU32(lamps, 16, 0);
+        CHECK(rejected(lamps));
+    }
+    SUBCASE("the pairs must be the bake's")
+    {
+        setU32(lamps, 32, 2);
+        CHECK(rejected(lamps));
+    }
+    SUBCASE("a lamp page is no larger than its sun page")
+    {
+        setU32(lamps, pageOffset, 2);
+        CHECK(rejected(lamps));
+    }
+    SUBCASE("compressed spans cannot exceed the declared page")
+    {
+        lamps[pageOffset + 16] = 0x81;
+        CHECK(rejected(lamps));
+    }
+    SUBCASE("a lamp count beyond the file is rejected")
+    {
+        setU32(lamps, 36, 300);
+        CHECK(rejected(lamps));
+    }
+    SUBCASE("a lamp without a radius is rejected")
+    {
+        setU32(lamps, lampsOffset + 16, 0);
+        CHECK(rejected(lamps));
+    }
+    SUBCASE("a source path cannot escape a package")
+    {
+        lamps[dependenciesOffset + 16 + 7] = '.';
+        lamps[dependenciesOffset + 16 + 8] = '.';
+        CHECK(rejected(lamps));
+    }
+    SUBCASE("unexpected trailing payload is rejected")
+    {
+        lamps.push_back(0);
+        CHECK(rejected(lamps));
+    }
+    SUBCASE("a later version is not read as this one")
+    {
+        setU32(lamps, 8, 2);
+        CHECK(rejected(lamps));
+    }
+}
+
+namespace
+{
+// A run of `count` copies of one BGRM texel, as the bake codes it.
+std::vector<uint8_t> repeatedTexels(uint32_t texel, uint32_t count)
+{
+    std::vector<uint8_t> bytes;
+    bytes.push_back(uint8_t(0x80 | (count - 1)));
+    appendU32(bytes, texel);
+    return bytes;
+}
+
+OpenYAMM::Game::OutdoorLightingData::LandShadeState landShadeState(std::vector<uint32_t> groups,
+    std::array<uint32_t, 4> rect, uint32_t texel)
+{
+    OpenYAMM::Game::OutdoorLightingData::LandShadeState state;
+    state.groups = std::move(groups);
+    state.x = rect[0];
+    state.y = rect[1];
+    state.width = rect[2];
+    state.height = rect[3];
+    state.sunRle = repeatedTexels(texel, rect[2] * rect[3]);
+    state.skyRle = repeatedTexels(texel + 1, rect[2] * rect[3]);
+    state.directRle = repeatedTexels(texel + 2, rect[2] * rect[3]);
+    return state;
+}
+}
+
+TEST_CASE("D-241: land-shade states lie over the base while their groups are hidden, overlapping ones as one")
+{
+    using OpenYAMM::Game::OutdoorLightingData;
+    OutdoorLightingData data;
+    data.bakedSourcePages = true;
+    data.atlasPages.resize(2);
+    for (OpenYAMM::Game::OutdoorLightmapAtlasPage &page : data.atlasPages)
+    {
+        page.width = 4;
+        page.height = 4;
+    }
+    data.directSunPagesRle = {repeatedTexels(0x30, 16)};
+    data.landShadeBaseSun.assign(16, 0x10);
+    data.landShadeBaseSky.assign(16, 0x20);
+    data.probes.resize(3);
+    for (OutdoorLightingData::Probe &probe : data.probes)
+    {
+        probe.sunVisibility = 1.0f;
+        probe.sky = {0.5f, 0.5f, 0.5f};
+    }
+    data.landShadeBaseProbes = {{1, data.probes[1]}};
+    data.landShadeGroups.resize(3);
+    // Groups 0 and 1 shade the same land: their states overlap, and the state of both stands for them together.
+    data.landShadeStates = {landShadeState({0}, {0, 0, 3, 3}, 0xa0), landShadeState({1}, {1, 1, 3, 3}, 0xb0),
+        landShadeState({0, 1}, {0, 0, 4, 4}, 0xc0), landShadeState({2}, {3, 0, 1, 1}, 0xd0)};
+    OutdoorLightingData::Probe unshaded = data.probes[1];
+    unshaded.sunVisibility = 0.25f;
+    data.landShadeStates[0].probes = {{1, unshaded}};
+
+    std::vector<uint32_t> sun;
+    std::vector<uint32_t> sky;
+    std::vector<uint32_t> direct;
+    CHECK_FALSE(data.selectLandShade({false, false, false}));
+    CHECK(data.landShadeRevision == 0);
+    REQUIRE(data.composeLandShadePages(sun, sky, direct));
+    CHECK(sun == std::vector<uint32_t>(16, 0x10));
+    CHECK(direct == std::vector<uint32_t>(16, 0x30));
+
+    CHECK(data.selectLandShade({true, false, false}));
+    CHECK(data.landShadeSelection == std::vector<uint32_t>{0});
+    CHECK(data.probes[1].sunVisibility == doctest::Approx(0.25f));
+    REQUIRE(data.composeLandShadePages(sun, sky, direct));
+    CHECK(sun[0] == 0xa0);
+    CHECK(sun[2 * 4 + 2] == 0xa0);
+    CHECK(sun[3 * 4 + 3] == 0x10);
+    CHECK(sky[1] == 0xa1);
+    CHECK(direct[2 * 4] == 0xa2);
+    CHECK(direct[3 * 4] == 0x30);
+    CHECK_FALSE(data.selectLandShade({true, false, false}));
+    CHECK(data.landShadeRevision == 1);
+
+    // Both hidden: never the sum of the two, the state of both.
+    CHECK(data.selectLandShade({true, true, true}));
+    CHECK(data.landShadeSelection == std::vector<uint32_t>{2, 3});
+    CHECK(data.probes[1].sunVisibility == doctest::Approx(1.0f));
+    REQUIRE(data.composeLandShadePages(sun, sky, direct));
+    CHECK(sun[0] == 0xc0);
+    CHECK(sun[3 * 4 + 3] == 0xc0);
+    CHECK(sun[3] == 0xd0);
+
+    CHECK(data.selectLandShade({false, true, false}));
+    REQUIRE(data.composeLandShadePages(sun, sky, direct));
+    CHECK(sun[0] == 0x10);
+    CHECK(sun[1 * 4 + 1] == 0xb0);
+
+    CHECK(data.selectLandShade({false, false, false}));
+    REQUIRE(data.composeLandShadePages(sun, sky, direct));
+    CHECK(sun == std::vector<uint32_t>(16, 0x10));
+    CHECK(sky == std::vector<uint32_t>(16, 0x20));
+    CHECK(data.landShadeRevision == 4);
+}
+
+TEST_CASE("D-241: land-shade states load only over the bake they were made for")
+{
+    const std::vector<uint8_t> geometry = {1, 2, 3};
+    const OpenYAMM::Game::OutdoorMapData mapData = makeMapData();
+    OpenYAMM::Game::OutdoorLightingDataLoader loader;
+    std::string error;
+    const std::vector<uint8_t> bytes = makeBakedLightingBytes(geometry);
+    std::optional<OpenYAMM::Game::OutdoorLightingData> data = loader.loadFromBytes(bytes, geometry, mapData, error);
+    REQUIRE_MESSAGE(data, error);
+
+    // One group (cog 7, the map's one face) and one state over the 1 x 1 terrain page; no probes.
+    const std::array<uint8_t, 8> magic = {'O', 'Y', 'M', 'L', 'S', 'H', '1', 0};
+    std::vector<uint8_t> shade(magic.begin(), magic.end());
+    appendU32(shade, 1);
+    appendU32(shade, 48);
+    appendU64(shade, fnv1a64(geometry));
+    appendU64(shade, fnv1a64(bytes));
+    appendU32(shade, 1);
+    appendU32(shade, 1);
+    appendU32(shade, 1);
+    appendU32(shade, 1);
+    const size_t groupOffset = shade.size();
+    for (uint32_t value : {1u, 1u, 7u, 0u})
+    {
+        appendU32(shade, value);
+    }
+    const size_t stateOffset = shade.size();
+    for (uint32_t value : {1u, 0u, 0u, 0u, 1u, 1u, 5u, 5u, 5u})
+    {
+        appendU32(shade, value);
+    }
+    for (uint32_t texel : {0x11u, 0x22u, 0x33u})
+    {
+        const std::vector<uint8_t> patch = repeatedTexels(texel, 1);
+        shade.insert(shade.end(), patch.begin(), patch.end());
+    }
+    appendU32(shade, 0);
+
+    REQUIRE_MESSAGE(loader.loadLandShade(shade, bytes, *data, error), error);
+    REQUIRE(data->landShadeGroups.size() == 1);
+    CHECK(data->landShadeGroups[0].faceIds == std::vector<uint32_t>{0});
+    REQUIRE(data->landShadeStates.size() == 1);
+    CHECK(data->landShadeBaseSun == data->atlasPages[0].pixelsBgra);
+    CHECK(data->landShadeBaseSky == data->atlasPages[1].pixelsBgra);
+    CHECK(data->selectLandShade({true}));
+    std::vector<uint32_t> sun;
+    std::vector<uint32_t> sky;
+    std::vector<uint32_t> direct;
+    REQUIRE(data->composeLandShadePages(sun, sky, direct));
+    CHECK(sun == std::vector<uint32_t>{0x11});
+    CHECK(sky == std::vector<uint32_t>{0x22});
+    // A v3 bake has no direct-sun page to lay the third patch over.
+    CHECK(direct.empty());
+
+    const auto rejected = [&](const std::vector<uint8_t> &changed)
+    {
+        // A file that is not used leaves the base shade.
+        return !loader.loadLandShade(changed, bytes, *data, error) && data->landShadeStates.empty()
+            && data->landShadeGroups.empty();
+    };
+    SUBCASE("states of other lighting bytes are not used")
+    {
+        std::vector<uint8_t> otherLighting = bytes;
+        otherLighting.back() ^= 1;
+        CHECK_FALSE(loader.loadLandShade(shade, otherLighting, *data, error));
+        CHECK(error.find("other lighting") != std::string::npos);
+    }
+    SUBCASE("states of another terrain page size are not used")
+    {
+        setU32(shade, 32, 2);
+        CHECK(rejected(shade));
+    }
+    SUBCASE("a group names faces of the map")
+    {
+        setU32(shade, groupOffset + 12, 1);
+        CHECK(rejected(shade));
+    }
+    SUBCASE("a state lies inside the terrain page")
+    {
+        setU32(shade, stateOffset + 8, 1);
+        CHECK(rejected(shade));
+    }
+    SUBCASE("a state names a group of the file")
+    {
+        setU32(shade, stateOffset + 4, 1);
+        CHECK(rejected(shade));
+    }
+    SUBCASE("a patch codes exactly its rectangle")
+    {
+        shade[stateOffset + 36] = 0x81;
+        CHECK(rejected(shade));
+    }
+    SUBCASE("a probe the bake does not have is rejected")
+    {
+        setU32(shade, shade.size() - 4, 1);
+        appendU32(shade, 0);
+        for (size_t index = 0; index < 10; ++index)
+        {
+            appendFloat(shade, 0.5f);
+        }
+        CHECK(rejected(shade));
+    }
+    SUBCASE("two overlapping states need the state of both")
+    {
+        // A second group and a second state over the same texel, without a state of both groups.
+        std::vector<uint8_t> two(shade.begin(), shade.begin() + stateOffset);
+        setU32(two, 40, 2);
+        setU32(two, 44, 2);
+        for (uint32_t value : {1u, 1u, 8u, 0u})
+        {
+            appendU32(two, value);
+        }
+        std::vector<uint8_t> secondState(shade.begin() + stateOffset, shade.end());
+        two.insert(two.end(), secondState.begin(), secondState.end());
+        setU32(secondState, 4, 1);
+        two.insert(two.end(), secondState.begin(), secondState.end());
+        CHECK(rejected(two));
+    }
+    SUBCASE("unexpected trailing payload is rejected")
+    {
+        shade.push_back(0);
+        CHECK(rejected(shade));
+    }
+}

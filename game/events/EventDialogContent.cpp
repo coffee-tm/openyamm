@@ -657,7 +657,7 @@ std::string buildHouseParticipantTitle(const HouseEntry &houseEntry)
     }
     else
     {
-        title = Engine::localize(houseEntry.name);
+        title = Engine::localize(houseEntry.name, "house");
     }
 
     if (!houseEntry.proprietorTitle.empty() && houseEntry.proprietorTitle != "Placeholder")
@@ -1366,9 +1366,12 @@ EventDialogContent buildEventDialogContent(
         confirmAction.label = Engine::tr("OK");
         dialog.actions.push_back(std::move(confirmAction));
 
-        // The rules may offer to reset a completed dungeon on the way in (MAW).
-        if (const std::optional<std::string> resetOffer = !leavingCurrentDungeon && !transitionMapName.empty()
-                    && context.transitionMapMove.has_value() && !context.boundaryTravel
+        // The rules may offer to reset a completed dungeon on the way in (MAW), or say why this one cannot be: a line
+        // under the question, no popup and no Reset action.
+        const bool enteringByDoor = !leavingCurrentDungeon && !transitionMapName.empty()
+            && context.transitionMapMove.has_value() && !context.boundaryTravel;
+
+        if (const std::optional<std::string> resetOffer = enteringByDoor
                 ? gameRulesFor(pParty).monsters.mapResetOffer(transitionMapName)
                 : std::nullopt)
         {
@@ -1377,6 +1380,12 @@ EventDialogContent buildEventDialogContent(
             resetAction.kind = EventDialogActionKind::MapTransitionReset;
             resetAction.label = Engine::tr("Reset");
             dialog.actions.push_back(std::move(resetAction));
+        }
+        else if (const std::optional<std::string> resetRefusal = enteringByDoor
+                     ? gameRulesFor(pParty).monsters.mapResetRefusal(transitionMapName)
+                     : std::nullopt)
+        {
+            dialog.lines.push_back(*resetRefusal);
         }
 
         EventDialogAction cancelAction = {};
@@ -1387,7 +1396,7 @@ EventDialogContent buildEventDialogContent(
     else if (context.kind == DialogueContextKind::HouseService)
     {
         const HouseEntry *pHouseEntry = pHouseTable != nullptr ? pHouseTable->get(dialog.sourceId) : nullptr;
-        dialog.houseTitle = pHouseEntry != nullptr ? Engine::localize(pHouseEntry->name)
+        dialog.houseTitle = pHouseEntry != nullptr ? Engine::localize(pHouseEntry->name, "house")
                                                    : ("House #" + std::to_string(dialog.sourceId));
         dialog.title = dialog.houseTitle;
         dialog.participantPictureId = pHouseEntry != nullptr ? pHouseEntry->proprietorPictureId : 0;

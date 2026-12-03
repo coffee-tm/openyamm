@@ -4776,6 +4776,42 @@ std::optional<MapAssetInfo> MapAssetLoader::load(
                         assetInfo.outdoorMapData->lightmapBrightnessScale);
                 }
 
+                // The bake's lamps, when it has any: a file for other lighting leaves them dynamic lights.
+                const std::string lampDataFileName =
+                    lightingDataFileName->substr(0, lightingDataFileName->size() - 9) + ".lamps";
+
+                if (const std::optional<std::string> lampDataPath =
+                        findAssetPath(assetFileSystem, map.worldId, lampDataFileName))
+                {
+                    const std::optional<std::vector<uint8_t>> lampDataBytes =
+                        assetFileSystem.readBinaryFile(*lampDataPath);
+
+                    if (!lampDataBytes || !lightingDataLoader.loadLamps(
+                            *lampDataBytes, lightingDataBytes->size(), *lightingData, lightingError))
+                    {
+                        std::cerr << "Outdoor lamps of " << map.fileName << " are not used: "
+                                  << (lampDataBytes ? lightingError : "the file cannot be read") << '\n';
+                    }
+                }
+
+                // The bake's land-shade states, when it has any: a file for other lighting leaves the base shade.
+                const std::string landShadeFileName =
+                    lightingDataFileName->substr(0, lightingDataFileName->size() - 9) + ".landshade";
+
+                if (const std::optional<std::string> landShadePath =
+                        findAssetPath(assetFileSystem, map.worldId, landShadeFileName))
+                {
+                    const std::optional<std::vector<uint8_t>> landShadeBytes =
+                        assetFileSystem.readBinaryFile(*landShadePath);
+
+                    if (!landShadeBytes || !lightingDataLoader.loadLandShade(
+                            *landShadeBytes, *lightingDataBytes, *lightingData, lightingError))
+                    {
+                        std::cerr << "Outdoor land-shade states of " << map.fileName << " are not used: "
+                                  << (landShadeBytes ? lightingError : "the file cannot be read") << '\n';
+                    }
+                }
+
                 assetInfo.lightingDataPath = *lightingDataPath;
                 assetInfo.lightingDataSize = lightingDataBytes->size();
                 assetInfo.outdoorMapData->lightingData = std::move(*lightingData);

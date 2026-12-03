@@ -26,7 +26,9 @@ When a runner check is added, add its key to the loader's lists in the same chan
 `assert: {chest_view: {open, chest_id}}` checks whether a chest's loot screen is open now, and
 `assert: {party_position: {x, y, radius, z_min, z_max}}` that the party stands within `radius` (default 64) of a point
 (`mm7/barrow_downs_teleporting_chest.yml`); with `facing` (the game's direction units: 0 east, 512 north, as an
-arrival's facing) also that it faces within `facing_within` (default 64) of it.
+arrival's facing) also that it faces within `facing_within` (default 64) of it; with `eye_sector_current: true`
+(indoors) also that the view is drawn from the sector the party's eye stands in (a lift ridden into another room in
+turn-based mode: `xeen/fd01_lift_turn_based.yml`, `mm6/tsantsa_pit_floor_turn_based.yml`).
 
 `interact_actor: {actor_index, activated: false}` passes only when the actor refuses the use (no dialogue, no event):
 an MM9 dog (`mm9/animal_no_street_npc_dialogue.yml`).
@@ -158,7 +160,9 @@ a player does; false when it fits nobody), `take(item_id)` (lifts a carried item
 does, out of the open bag of the first member that carries one or out of the party's pouch it lies in; true, or false
 and the status line the refusal shows, "" when it shows none: nobody carries one, the cursor is full, or the game only
 shows that pouch: `coop/net_quest_pouch_guest_readonly.yml`),
-`item_count(item_id)` (in the packs), `pack_items()` (every pack item), `discard(item_id)` (drops one from the packs),
+`item_count(item_id)` (in the packs), `item_identified(item_id)` (the party carries or holds it and no copy is
+unidentified: `xeen/q-d7_gem_gear_identified.yml`), `pack_items()` (every pack item), `discard(item_id)` (drops one
+from the packs),
 `door_state(id)` (open, closed, opening, closing), `take_chest()` (the open chest's Take All), `close()` (Escape),
 `classes()` (the members' class names, space-separated), `party()` (for a log line: the selected member's index and
 each member's name, actual Might and condition bits), `experience(index)` (a member's, from 0), `conditions(index)` (a member's condition names,
@@ -248,13 +252,14 @@ The local player is player 0; the console adds the others.
   beside it. `coop pose <p> x y z` places a player, `coop damage <p> <amount>` hurts every member, `coop mark <p>`
   notes its hit points for a later `coop check <p> hp_lost`, `coop remove <p>` takes the player out and `coop show`
   lists everyone (a player in the air by Fly is marked `flying`) and a waiting travel proposal.
-- `coop check <p> <hp|max_hp|hurt|xp|skill_points|actions|gold|food|down|day|auras|quest_items|bag_items|pouch_items>
-  <op> <value>` fails the step when the comparison does not hold (`day` is the game day counted from the start, the
-  same for every player; `auras` the number of auras the ruleset keeps for that party; `quest_items` what lies in the
-  world's quest pouch as that party sees it; `bag_items` what lies in its members' open bags; `pouch_items` what
-  lies in the party's own pouches, where MAW keeps potions; `skill_points` its members' unspent ones; `actions`,
-  for player 0 in a network session only, the swings, shots, casts and talents the game's own character has begun, as
-  the other games' bodies of it show them: `net_solo_guest_swing_rate.yml`).
+- `coop check <p> <hp|max_hp|hurt|xp|skill_points|actions|gold|food|down|day|auras|followers|quest_items|bag_items|
+  pouch_items> <op> <value>` fails the step when the comparison does not hold (`day` is the game day counted from the
+  start, the same for every player; `auras` the number of auras the ruleset keeps for that party; `followers` the
+  NPCs following it (`net_guest_turns_in_dwarves.yml`); `quest_items` what lies in the world's quest pouch as that
+  party sees it; `bag_items` what lies in its members' open bags; `pouch_items` what lies in the party's own pouches,
+  where MAW keeps potions; `skill_points` its members' unspent ones; `actions`, for player 0 in a network session
+  only, the swings, shots, casts and talents the game's own character has begun, as the other games' bodies of it
+  show them: `net_solo_guest_swing_rate.yml`).
 - `coop targets [radius] [most switches]` (a host's console) lists every living monster hostile to the party, within
   the radius of the local party when one is given, with the player whose party it fights and how often it has turned
   from one player's party to another's ("actor 5 Grey Wolf fights player 0, 0 switches"). With the third word the
