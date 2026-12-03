@@ -35,9 +35,10 @@ constexpr uint64_t MobileLongPressInspectNanoseconds = 400'000'000ULL;
 #if defined(OPENYAMM_SWITCH)
 // A finger that lifts inside this window without straying further than the threshold is a tap, and a tap is a click.
 // Beyond it the finger was pressing and holding, which the game reads as a held left button; the threshold is in
-// screen pixels, so it means the same thing at both the handheld and the docked resolution.
-constexpr uint64_t SwitchTouchTapNanoseconds = 350'000'000ULL;
-constexpr uint64_t SwitchTouchHoldNanoseconds = 300'000'000ULL;
+// screen pixels, so it means the same thing at both the handheld and the docked resolution. The two windows are the
+// same length on purpose: a press between them would be neither, and a press of 400 ms is a slow tap, not a hold.
+constexpr uint64_t SwitchTouchTapNanoseconds = 500'000'000ULL;
+constexpr uint64_t SwitchTouchHoldNanoseconds = 500'000'000ULL;
 constexpr float SwitchTouchDragThresholdPixels = 16.0f;
 #endif
 
