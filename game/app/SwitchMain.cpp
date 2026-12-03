@@ -165,6 +165,11 @@ int main(int argc, char **argv)
     // SDL3 uses positional face buttons; setting the legacy SDL2 hint name as well keeps older SDL3 snapshots that
     // still honour it consistent. GamepadInput swaps that diamond to the console's A/B layout on Switch.
     SDL_SetHint("SDL_GAMECONTROLLER_USE_BUTTON_LABELS", "0");
+    // Same reason as the iOS path in DesktopMain: SDL replays every finger as a held left button, which the game reads
+    // as the attack button, and the replay swamps the tap handling in GameInputSystem (a click needs a press edge; a
+    // button that is already down never produces one). The panel must arrive as finger events only.
+    SDL_SetHint(SDL_HINT_TOUCH_MOUSE_EVENTS, "0");
+    SDL_SetHint(SDL_HINT_MOUSE_TOUCH_EVENTS, "0");
 
     const bool romfsReady = mountRomfs();
 
