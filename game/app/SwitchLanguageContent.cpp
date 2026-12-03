@@ -8,6 +8,7 @@
 #include <SDL3/SDL.h>
 
 #include "engine/AssetPackIndex.h"
+#include "engine/FileReplace.h"
 #include "engine/update/ReleaseManifest.h"
 #include "engine/update/Sha256.h"
 
@@ -500,10 +501,10 @@ bool writeIndex(const OpenYAMM::Engine::AssetPackIndex &installed, const std::fi
     }
 
     std::error_code fileError;
-    std::filesystem::remove(assetRoot / Engine::AssetPackIndexFileName, fileError);
-    std::filesystem::rename(temporary, assetRoot / Engine::AssetPackIndexFileName, fileError);
-
-    if (fileError)
+    // replaceFile, not remove-then-rename: FatFs refuses a rename onto an existing name, and a rename that fails
+    // after the remove leaves no index at all, which reads as "no usable index" on the next start. The helper falls
+    // back to copying the bytes, which FatFs does honour.
+    if (!Engine::replaceFile(temporary, assetRoot / Engine::AssetPackIndexFileName, fileError))
     {
         error = "cannot replace the index: " + fileError.message();
         return false;
@@ -569,13 +570,15 @@ bool downloadPack(const std::string &url, const std::filesystem::path &target,
             continue;
         }
 
-        // FatFs will not rename over a file that exists.
-        std::filesystem::remove(target, fileError);
-        std::filesystem::rename(part, target, fileError);
+        // replaceFile, not remove-then-rename: FatFs refuses a rename onto a name that already exists, and after the
+        // remove there is nothing left to fall back on. Failing here threw away a pack that had downloaded and passed
+        // its checksum, so every start fetched the fonts again and no Chinese character could be drawn.
+        std::error_code moveError;
+        std::filesystem::remove(target, moveError);
 
-        if (fileError)
+        if (!Engine::replaceFile(part, target, moveError))
         {
-            error = "cannot move " + pack.file + " into place: " + fileError.message();
+            error = "cannot move " + pack.file + " into place: " + moveError.message();
             return false;
         }
 

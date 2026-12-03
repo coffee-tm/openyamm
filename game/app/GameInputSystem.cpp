@@ -138,7 +138,7 @@ void GameInputSystem::handleSdlEvent(const SDL_Event &event)
     }
 #endif
 
-#if !defined(__ANDROID__) && !defined(OPENYAMM_IOS)
+#if !defined(__ANDROID__) && !defined(OPENYAMM_IOS) && !defined(OPENYAMM_SWITCH)
     if ((event.type == SDL_EVENT_MOUSE_BUTTON_DOWN || event.type == SDL_EVENT_MOUSE_BUTTON_UP)
         && event.button.button >= SDL_BUTTON_LEFT && event.button.button <= SDL_BUTTON_RIGHT)
     {
@@ -411,8 +411,9 @@ void GameInputSystem::updateFromEngineInput(
 
 #if defined(OPENYAMM_SWITCH)
     // No mouse exists on the console: keep the emulated cursor where the pad left it. Reading the mouse here would
-    // return (0, 0) every frame and undo the movement applied below.
-    const SDL_MouseButtonFlags mouseButtons = SDL_GetMouseState(nullptr, nullptr);
+    // return (0, 0) every frame and undo the movement applied below, and SDL's Switch mouse driver reports button
+    // states from an uninitialised struct when no mouse is attached, so its buttons are noise rather than input.
+    const SDL_MouseButtonFlags mouseButtons = 0;
 
     if (!m_gamepadCursorReady && screenWidth > 0 && screenHeight > 0)
     {
@@ -518,10 +519,15 @@ void GameInputSystem::updateFromEngineInput(
     }
 #endif
 
-#if !defined(__ANDROID__) && !defined(OPENYAMM_IOS)
+#if !defined(__ANDROID__) && !defined(OPENYAMM_IOS) && !defined(OPENYAMM_SWITCH)
     // A quick click, such as a trackpad tap, can press and release between two frames, and the polled state then
     // misses it. Apply queued button events one per frame at their own positions: the UI derives clicks and drags
     // from the held state of consecutive frames.
+    //
+    // Not on the console: SDL's Switch mouse driver reads hidGetMouseStates into an uninitialised struct and ignores
+    // the count, so with no mouse attached it reports button changes from stack garbage every poll. Those events
+    // would drag the pointer back to SDL's mouse position (0, 0) and toggle the left button at random, which is why
+    // a tap neither reached the HUD nor stayed put long enough to be a click.
     const auto applyPendingMouseButton =
         [this, blockGameplayInput](size_t buttonIndex, bool suppressed, bool &held)
         {
@@ -1345,9 +1351,17 @@ void GameInputSystem::suppressMouseButtonsUntilReleased()
 void GameInputSystem::guardClicksAfterWindowOpened()
 {
     const uint64_t now = SDL_GetTicksNS();
+#if defined(OPENYAMM_SWITCH)
+    // No mouse to poll: the frame's own button is the pad cursor's click and the finger's tap. Polling SDL here would
+    // read the Switch mouse driver's uninitialised state, which holds the button often enough to suppress the next
+    // real press every time a window opens.
+    const bool buttonHeld = m_frame.leftMouseButton.held;
+    const bool recentClick = m_frame.leftMouseButton.pressed;
+#else
     const bool buttonHeld = SDL_GetMouseState(nullptr, nullptr) != 0;
     const bool recentClick = m_lastMouseButtonDownNanoseconds != 0
         && now - std::min(now, m_lastMouseButtonDownNanoseconds) <= ClickOpenedWindowNanoseconds;
+#endif
 
     if (!buttonHeld && !recentClick)
     {
