@@ -85,6 +85,9 @@ private:
     GamepadInput m_gamepadInput;
     uint64_t m_lastGamepadFrameTickNanoseconds = 0;
     bool m_previousGamepadEscapeHeld = false;
+    // The shoulder buttons scroll a menu (they are its only wheel); held state for their press edges.
+    bool m_previousGamepadWheelUpHeld = false;
+    bool m_previousGamepadWheelDownHeld = false;
 #if defined(OPENYAMM_SWITCH)
     // The console has no mouse, so the emulated cursor's position has to live here: SDL_GetMouseState would report
     // (0, 0) every frame and any movement the pad applied would be lost before the next one.
@@ -99,8 +102,12 @@ private:
     float m_switchTouchDownY = 0.0f;
     uint64_t m_switchTouchDownNanoseconds = 0;
     bool m_switchTouchDragging = false;
-    // A tap's click: the left button is down for exactly one frame, at the point the finger lifted.
+    // A tap's click: the left button is down for the frame the finger lifts on, and up again on the next one, both at
+    // the point it lifted. Every widget in the game and in the menus activates on the release of a press that started
+    // inside it, so a press without its release did nothing but swing; the pointer must stay put for the release too,
+    // because otherwise it is back at the pad's cursor and the release lands outside the widget that was pressed.
     bool m_switchTouchClickPending = false;
+    bool m_switchTouchClickReleasePending = false;
 #endif
     std::optional<std::array<float, 2>> m_mobilePointerPosition;
     std::string m_pendingTextInput;

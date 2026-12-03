@@ -640,7 +640,13 @@ void MenuDesignScreen::drawConfirmation()
     const bool twoColumns = m_confirmation->twoColumns;
     const bool list = m_confirmation->choices.size() > 3;
     const int total = int(m_confirmation->choices.size());
-    const int count = twoColumns ? total : std::min(8, total);
+    // Rows a list may show: the first one sits 133 units below the panel's top edge and each takes 25, so ten rows
+    // grow the panel to 405 of the 480-unit canvas and still keep a margin at both ends. It was a flat eight, which
+    // hid the ninth of the nine languages (zh-cn sorts last) behind a fold that a pad or a finger cannot scroll.
+    constexpr float ListFirstRowY = 133;
+    constexpr float ListRowPitch = 25;
+    constexpr int MaxListRows = 10;
+    const int count = twoColumns ? total : std::min(MaxListRows, total);
     // The grid: two columns, three when two would run off the 480-unit canvas (MAW's twenty classes); rows close up
     // to fit what still would not.
     constexpr float GridTop = 126;
@@ -711,7 +717,7 @@ void MenuDesignScreen::drawConfirmation()
     constexpr float NotesGap = 10;
     const float notesShift = notesHeight > 0 ? notesHeight + NotesGap : 0;
     const float height = twoColumns ? GridTop + gridRows * gridRowPitch + GridBottom
-                                   : list ? 155.0f + count * 25 : pPanel->height + bodyExtra + notesShift;
+                                   : list ? 155.0f + count * ListRowPitch : pPanel->height + bodyExtra + notesShift;
     const float verticalShift = (pPanel->height - height) / 2 * designScale();
     const auto modalRect = [this, verticalShift, widen](const std::string &id)
     {
@@ -850,7 +856,8 @@ void MenuDesignScreen::drawConfirmation()
         }
         else if (list)
         {
-            rect = {panel.x + (panel.width - width) / 2, panel.y + (133 + i * 25) * scale, width, 22 * scale};
+            rect = {panel.x + (panel.width - width) / 2,
+                    panel.y + (ListFirstRowY + i * ListRowPitch) * scale, width, 22 * scale};
         }
         else
         {

@@ -96,6 +96,7 @@ void GameInputSystem::handleSdlEvent(const SDL_Event &event)
         m_switchTouchActive = true;
         m_switchTouchDragging = false;
         m_switchTouchClickPending = false;
+        m_switchTouchClickReleasePending = false;
         m_switchTouchDownNanoseconds = SDL_GetTicksNS();
         m_switchTouchDownX = event.tfinger.x;
         m_switchTouchDownY = event.tfinger.y;
@@ -125,8 +126,8 @@ void GameInputSystem::handleSdlEvent(const SDL_Event &event)
 
         if (tap)
         {
-            // One frame of the button at the point the finger lifted: a press and a release, in that order, which is
-            // what the screen and the world both read as a click.
+            // The press on the next frame, the release on the one after it: a widget activates on the release of a
+            // press that began inside it, and the world sees one click rather than a button held while the finger rests.
             m_switchTouchClickPending = true;
             m_switchTouchX = event.tfinger.x;
             m_switchTouchY = event.tfinger.y;
@@ -418,10 +419,11 @@ void GameInputSystem::updateFromEngineInput(
         m_gamepadCursorReady = true;
     }
 
-    if ((m_switchTouchActive || m_switchTouchClickPending) && screenWidth > 0 && screenHeight > 0)
+    if ((m_switchTouchActive || m_switchTouchClickPending || m_switchTouchClickReleasePending) && screenWidth > 0
+        && screenHeight > 0)
     {
         // A finger overrides the pad cursor: it is where the player just pointed. A tap keeps the cursor there for
-        // its click frame too, since by then the finger has already lifted.
+        // both of its frames, since by then the finger has already lifted.
         m_gamepadCursorPosition = {m_switchTouchX * static_cast<float>(screenWidth),
             m_switchTouchY * static_cast<float>(screenHeight)};
         m_gamepadCursorReady = true;
@@ -1220,6 +1222,26 @@ void GameInputSystem::updateFromEngineInput(
 
             leftMouseButtonHeld = leftMouseButtonHeld || gamepad.cursorLeftHeld;
             rightMouseButtonHeld = rightMouseButtonHeld || gamepad.cursorRightHeld;
+
+            // Menus scroll with the mouse wheel and a console has none: the shoulder buttons stand in for it, a
+            // press moving several rows. Only here, in cursor mode, so gameplay keeps them for their bound actions.
+            const GamepadState &padState = m_gamepadInput.state();
+            const std::array<bool, GamepadButtonCount> &padButtons = padState.buttons;
+            const bool wheelUpHeld = padButtons[gamepadButtonIndex(GamepadButton::LeftShoulder)];
+            const bool wheelDownHeld = padButtons[gamepadButtonIndex(GamepadButton::RightShoulder)];
+            constexpr float WheelRowsPerPress = 5.0f;
+
+            if (!blockGameplayInput && wheelUpHeld != m_previousGamepadWheelUpHeld && wheelUpHeld)
+            {
+                m_frame.mouseWheelDelta += WheelRowsPerPress;
+            }
+            if (!blockGameplayInput && wheelDownHeld != m_previousGamepadWheelDownHeld && wheelDownHeld)
+            {
+                m_frame.mouseWheelDelta -= WheelRowsPerPress;
+            }
+
+            m_previousGamepadWheelUpHeld = wheelUpHeld;
+            m_previousGamepadWheelDownHeld = wheelDownHeld;
         }
 
         if (gamepad.escapeHeld)
@@ -1284,8 +1306,9 @@ void GameInputSystem::updateFromEngineInput(
     m_previousMiddleMouseButtonHeld = middleMouseButtonHeld;
 
 #if defined(OPENYAMM_SWITCH)
-    // A tap's click lasts exactly one frame: the UI sees a press edge, and the world sees one swing rather than a
-    // button that stays down for as long as the finger rests on the panel.
+    // A tap's click is a press frame followed by a release frame: the UI sees a click it can activate on, and the world
+    // sees one swing rather than a button that stays down for as long as the finger rests on the panel.
+    m_switchTouchClickReleasePending = m_switchTouchClickPending;
     m_switchTouchClickPending = false;
 #endif
 }
