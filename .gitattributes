@@ -1,3 +1,26 @@
+# Anything not listed below is text. Without this, files edited on Windows come
+# back as CRLF and every merge from upstream turns into a whole-file conflict.
+* text=auto eol=lf
+
+# Binary payloads: never convert, never diff line-wise.
+*.nro -text
+*.nsp -text
+*.bin -text
+*.gz -text
+*.zip -text
+*.7z -text
+*.jpg -text
+*.jpeg -text
+*.png -text
+*.bmp -text
+*.ico -text
+*.ttf -text
+*.otf -text
+*.wav -text
+*.mp3 -text
+*.ogg -text
+*.mp4 -text
+
 # Both prebuilt runtime profiles must work without Git LFS.
 /assets_dev/** -filter !diff !merge !text
 /assets_cooked/** -filter !diff !merge !text
@@ -5,7 +28,12 @@
 /tests/fixtures/sprite_atlas/** -filter !diff !merge !text
 
 # Unified patch context prefixes precede the upstream file's indentation.
-*.patch whitespace=-space-before-tab
+*.patch text eol=lf whitespace=-space-before-tab
 
 # Shell scripts run on Linux devkitPro hosts.
 *.sh text eol=lf
+
+# Visual Studio project files stay byte-identical to what upstream stores.
+*.sln -text
+*.vcxproj -text
+*.vcxproj.filters -text
