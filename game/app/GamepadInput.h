@@ -143,8 +143,11 @@ private:
     void openGamepad(SDL_JoystickID id);
     void closeGamepad(SDL_JoystickID id);
     void closeAll();
+    bool acceptsPadEvent(SDL_JoystickID id, bool claims);
 
     std::vector<std::pair<SDL_JoystickID, SDL_Gamepad *>> m_gamepads;
+    // The only pad allowed to write m_state; see acceptsPadEvent.
+    SDL_JoystickID m_activePad = 0;
     GamepadState m_state = {};
 };
 } // namespace OpenYAMM::Game

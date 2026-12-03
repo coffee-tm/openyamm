@@ -325,6 +325,11 @@ void GamepadInput::handleSdlEvent(const SDL_Event &event)
     case SDL_EVENT_GAMEPAD_BUTTON_DOWN:
     case SDL_EVENT_GAMEPAD_BUTTON_UP:
     {
+        if (!acceptsPadEvent(event.gbutton.which, event.type == SDL_EVENT_GAMEPAD_BUTTON_DOWN))
+        {
+            return;
+        }
+
         GamepadButton button = GamepadButton::South;
 
         if (sdlButtonToGamepadButton(event.gbutton.button, button))
@@ -339,6 +344,13 @@ void GamepadInput::handleSdlEvent(const SDL_Event &event)
     case SDL_EVENT_GAMEPAD_AXIS_MOTION:
     {
         const float value = axisToFloat(event.gaxis.value);
+
+        // Rest is zero on every axis, triggers included, so a stick sitting at centre cannot claim the state.
+        if (!acceptsPadEvent(event.gaxis.which, std::fabs(value) > 0.15f))
+        {
+            return;
+        }
+
         m_state.connected = true;
 
         switch (event.gaxis.axis)
@@ -367,6 +379,30 @@ void GamepadInput::handleSdlEvent(const SDL_Event &event)
 const GamepadState &GamepadInput::state() const
 {
     return m_state;
+}
+
+// Switch enumerates one gamepad slot per player -- eight of them -- and every slot answers to the same
+// "Switch Controller" name, so they all get opened. They do not agree with each other: a slot that nobody is
+// holding still reports its own idea of "that button is up", and writing that into the shared state flips a
+// pressed button back and forth, which the game reads as one press after another. Only the pad that has
+// actually delivered input may write the state; the rest stay open and are ignored until it goes away.
+//
+// `claims` is false for a release or a stick that is at rest: an unused slot reports those too, and letting one of
+// them claim the state would hand the pad to a slot nobody is touching and silence the real one for good.
+bool GamepadInput::acceptsPadEvent(SDL_JoystickID id, bool claims)
+{
+    if (m_activePad == 0)
+    {
+        if (!claims)
+        {
+            return false;
+        }
+
+        m_activePad = id;
+        return true;
+    }
+
+    return m_activePad == id;
 }
 
 void GamepadInput::openGamepad(SDL_JoystickID id)
@@ -409,6 +445,14 @@ void GamepadInput::closeGamepad(SDL_JoystickID id)
     SDL_CloseGamepad(it->second);
     m_gamepads.erase(it);
 
+    if (m_activePad == id)
+    {
+        // The pad that owned the state is gone; the next one to report input takes over, and the old pad's last
+        // frame must not stay behind as a held button.
+        m_activePad = 0;
+        m_state = {};
+    }
+
     if (m_gamepads.empty())
     {
         // Drop any held state so a yanked pad does not leave the party walking.
@@ -424,6 +468,7 @@ void GamepadInput::closeAll()
     }
 
     m_gamepads.clear();
+    m_activePad = 0;
     m_state = {};
 }
 } // namespace OpenYAMM::Game
