@@ -619,6 +619,10 @@ if (OPENYAMM_SWITCH)
         PRIVATE
             openyamm_game
             SDL3::SDL3
+            # The updater reads the release GitHub answers with, and yaml-cpp reads JSON as YAML. Both the engine and
+            # the game library link it PRIVATE, so its include directory stops there and this file would not compile
+            # without naming it here.
+            yaml-cpp::yaml-cpp
             nx
     )
 
