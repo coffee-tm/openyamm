@@ -928,6 +928,15 @@ bool switchEnsureLanguageContent(const std::filesystem::path &assetRoot, const s
     uint64_t missing = 0;
     std::string probeError;
 
+    // Already recorded and already on the card: nothing to ask the channel. This is the normal start of a console that
+    // picked a language once, and it keeps a start offline as fast as one online.
+    if (indexedPacks() > 0
+        && Engine::missingLanguagePackBytes(*installed, assetRoot / installed->store, languageId) == 0)
+    {
+        blog("language packs already installed");
+        return true;
+    }
+
     if (!fetchLanguagePacks(languageId, assetRoot / installed->store, releasePacks, missing, probeError))
     {
         // Offline, or the channel is down: play with what the card has. A language that was never installed stays
