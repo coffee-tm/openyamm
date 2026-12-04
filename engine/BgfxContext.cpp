@@ -1,6 +1,7 @@
 #include "engine/BgfxContext.h"
 
 #include "engine/NativeWindowResolver.h"
+#include "engine/SwitchMemoryProbe.h"
 
 #include <SDL3/SDL.h>
 #include <SDL3/SDL_properties.h>
@@ -281,11 +282,20 @@ bool BgfxContext::initialize(
               << " size=" << init.resolution.width << 'x' << init.resolution.height
               << " nwh=" << init.platformData.nwh << " ndt=" << init.platformData.ndt
               << " handleType=" << static_cast<int>(init.platformData.type) << '\n';
+#if defined(OPENYAMM_SWITCH_MEMORY_PROBE)
+    // What the console charges this process against the ceiling it gave it. bgfx reports a failed allocation as
+    // "Out of memory!" whether the pool is exhausted or the request was larger than the pool, and the two need
+    // different fixes: these numbers say which one it is.
+    SwitchProbe::reportStage("bgfx init: before");
+#endif
     std::cout.flush();
 
     if (!bgfx::init(init))
     {
         std::cerr << "bgfx::init failed.\n";
+#if defined(OPENYAMM_SWITCH_MEMORY_PROBE)
+        SwitchProbe::reportStage("bgfx init: failed");
+#endif
 #if defined(__APPLE__)
         SDL_Metal_DestroyView(m_pMetalView);
         m_pMetalView = nullptr;
@@ -295,6 +305,9 @@ bool BgfxContext::initialize(
 
     g_bgfxInitialized = true;
     m_isInitialized = true;
+#if defined(OPENYAMM_SWITCH_MEMORY_PROBE)
+    SwitchProbe::reportStage("bgfx init: ok");
+#endif
     std::cout << "Stage: bgfx init ok, renderer=" << bgfx::getRendererName(bgfx::getRendererType()) << '\n';
     std::cout.flush();
     m_verticalSync = verticalSync;

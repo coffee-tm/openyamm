@@ -14,7 +14,7 @@
 // which is off in a shipping build (see SwitchTrace.h). Only the applet query needs libnx, and it is optional: the
 // counters must report even if <switch.h> is unreachable from this translation unit.
 
-#if defined(OPENYAMM_SWITCH) && OPENYAMM_SWITCH_TRACE
+#if defined(OPENYAMM_SWITCH) && (OPENYAMM_SWITCH_TRACE || OPENYAMM_SWITCH_MEMORY_REPORT)
 
 #define OPENYAMM_SWITCH_MEMORY_PROBE 1
 

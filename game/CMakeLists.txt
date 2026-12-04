@@ -600,6 +600,10 @@ if (OPENYAMM_SWITCH)
     if (EXISTS "${DEVKITPRO}/libnx/include/switch.h")
         target_include_directories(openyamm_engine PUBLIC "${DEVKITPRO}/libnx/include")
         target_include_directories(openyamm_game PUBLIC "${DEVKITPRO}/libnx/include")
+        # The bring-up probe is compiled out of a shipping build (SwitchTrace.h). Its memory reading is not a
+        # breadcrumb: it is the only number that separates "the console ran out of RAM" from "something asked for
+        # more than the console has", and the last two crashes at bgfx::init could be either.
+        target_compile_definitions(openyamm_engine PUBLIC OPENYAMM_SWITCH_MEMORY_REPORT=1)
     endif()
 
     find_program(OPENYAMM_NACPTOOL nacptool REQUIRED PATHS "${DEVKITPRO}/tools/bin")

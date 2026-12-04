@@ -438,6 +438,12 @@ int EngineApplication::run() const
     }
 
     std::cout << "Stage: loading game data\n";
+#if defined(OPENYAMM_SWITCH_MEMORY_PROBE)
+    // Which applet the game is running in decides the ceiling: a library applet (hbmenu from the album) is given a
+    // few hundred megabytes, a title-takeover launch several gigabytes. Same NRO, different budget.
+    std::cout << "[mem] applet=" << SwitchProbe::appletKind() << '\n';
+    SwitchProbe::reportStage("game data: begin");
+#endif
     std::cout.flush();
 
     if (m_startupCallback && !m_startupCallback(assetFileSystem))
@@ -446,6 +452,9 @@ int EngineApplication::run() const
     }
 
     std::cout << "Stage: game data loaded\n";
+#if defined(OPENYAMM_SWITCH_MEMORY_PROBE)
+    SwitchProbe::reportStage("game data: done");
+#endif
     std::cout.flush();
 
     std::cout << "Stage: creating window " << m_config.windowWidth << 'x' << m_config.windowHeight
