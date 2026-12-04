@@ -1,0 +1,10 @@
+# Identity of a Switch port build, and the only thing a console compares before it updates.
+#
+# upstream: the OpenYAMM release this port tracks (the tag the switch branch was last merged to).
+# revision: this port's own count for that upstream release. Bump it by one when you publish a build you want
+#           consoles to take; a build whose (upstream, revision) pair is already published never prompts anyone.
+#
+# The CI run number is still published and shown, but only as a build label: rebuilding the same commit twice
+# produces the same identity, so an accidental dispatch cannot make every console think a new version exists.
+upstream = 3.10
+revision = 1

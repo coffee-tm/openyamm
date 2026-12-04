@@ -63,6 +63,7 @@ jobs:
             /CMakeLists.txt
             /LICENSE
             /COPYRIGHT
+            /switch-version.txt
             /cmake/
             /core/
             /engine/
@@ -870,16 +871,32 @@ jobs:
           retention-days: 30
 
       # The console's updater reads this release: the port's own builds are the only ones that can replace an
-      # installed NRO. One rolling release, overwritten on every build of switch/next, with the build number (this
-      # run's number) in its name - that number is what a console compares with the one compiled into itself.
+      # installed NRO. One rolling release, overwritten on every build of switch/next.
+      #
+      # What a console compares is the (upstream version, port revision) pair from switch-version.txt, not this run's
+      # number: rebuilding the same commit must not look like a new version. The build number stays in the name as a
+      # label, and the revision is bumped by hand when a build is meant to be picked up.
+      - name: Read the port version
+        if: github.event_name == 'workflow_dispatch' && inputs.ref == 'switch/next'
+        id: portversion
+        run: |
+          upstream=$(sed -n 's/^[[:space:]]*upstream[[:space:]]*=[[:space:]]*//p' switch-version.txt | tr -d '[:space:]')
+          revision=$(sed -n 's/^[[:space:]]*revision[[:space:]]*=[[:space:]]*//p' switch-version.txt | tr -d '[:space:]')
+          echo "upstream=${upstream:-0.0}" >> "$GITHUB_OUTPUT"
+          echo "revision=${revision:-0}" >> "$GITHUB_OUTPUT"
+          echo "publishing OpenYAMM ${upstream:-0.0} r${revision:-0} (build ${{ github.run_number }})"
+
       - name: Publish the update release
         if: github.event_name == 'workflow_dispatch' && inputs.ref == 'switch/next'
         uses: softprops/action-gh-release@v3
         with:
           tag_name: switch-latest
-          name: switch build ${{ github.run_number }}
+          name: OpenYAMM ${{ steps.portversion.outputs.upstream }} r${{ steps.portversion.outputs.revision }} (build ${{ github.run_number }})
           body: |
-            Switch port build ${{ github.run_number }} from switch/next at ${{ steps.source.outputs.short }}.
+            OpenYAMM ${{ steps.portversion.outputs.upstream }} · Switch port revision ${{ steps.portversion.outputs.revision }} · build ${{ github.run_number }} from switch/next at ${{ steps.source.outputs.short }}.
+
+            Consoles compare the version and revision above, so a rebuild of the same pair (a different build number)
+            does not ask anyone to update.
 
             Copy OpenYAMM.nro over  SD:/switch/openyamm/OpenYAMM.nro, or use
             Settings > Updates > Check Now inside the game.

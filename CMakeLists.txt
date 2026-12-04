@@ -34,6 +34,25 @@ if (OPENYAMM_SWITCH)
         "Build number of this NRO: the CI run number that produced it.")
     set(OPENYAMM_SWITCH_SHA "unknown" CACHE STRING
         "Commit this NRO was built from.")
+    # The version a console compares: the upstream OpenYAMM release this port tracks, plus this port's own revision
+    # of it, both read from switch-version.txt. The build number above is a label only, so rebuilding the same commit
+    # cannot make every console see a new version.
+    set(OPENYAMM_SWITCH_VERSION "0.0" CACHE STRING
+        "Upstream OpenYAMM version this port build carries, e.g. 3.10.")
+    set(OPENYAMM_SWITCH_REVISION "0" CACHE STRING
+        "This port's revision of that upstream version; bump it to publish a build consoles should take.")
+    if (EXISTS "${CMAKE_CURRENT_SOURCE_DIR}/switch-version.txt")
+        file(STRINGS "${CMAKE_CURRENT_SOURCE_DIR}/switch-version.txt" OPENYAMM_SWITCH_VERSION_LINES
+            REGEX "^[ \t]*(upstream|revision)[ \t]*=")
+        foreach (OPENYAMM_SWITCH_VERSION_LINE IN LISTS OPENYAMM_SWITCH_VERSION_LINES)
+            if (OPENYAMM_SWITCH_VERSION_LINE MATCHES "^[ \t]*upstream[ \t]*=[ \t]*([0-9]+(\\.[0-9]+)*)")
+                set(OPENYAMM_SWITCH_VERSION "${CMAKE_MATCH_1}")
+            elseif (OPENYAMM_SWITCH_VERSION_LINE MATCHES "^[ \t]*revision[ \t]*=[ \t]*([0-9]+)")
+                set(OPENYAMM_SWITCH_REVISION "${CMAKE_MATCH_1}")
+            endif()
+        endforeach()
+    endif()
+    message(STATUS "Switch port version: ${OPENYAMM_SWITCH_VERSION} r${OPENYAMM_SWITCH_REVISION} (build ${OPENYAMM_SWITCH_BUILD})")
 endif()
 
 if (CMAKE_VERSION VERSION_GREATER_EQUAL 4.0 AND NOT DEFINED CMAKE_POLICY_VERSION_MINIMUM)

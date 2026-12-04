@@ -40,6 +40,14 @@
 #define OPENYAMM_SWITCH_SHA "unknown"
 #endif
 
+#ifndef OPENYAMM_SWITCH_VERSION
+#define OPENYAMM_SWITCH_VERSION "0.0"
+#endif
+
+#ifndef OPENYAMM_SWITCH_REVISION
+#define OPENYAMM_SWITCH_REVISION 0
+#endif
+
 #ifndef OPENYAMM_SWITCH_USER_DATA_DIR
 #define OPENYAMM_SWITCH_USER_DATA_DIR "sdmc:/switch/openyamm"
 #endif
@@ -175,9 +183,127 @@ int buildNumberFromName(const std::string &name)
     return std::atoi(name.c_str() + digits + 1);
 }
 
-std::string shortVersion(int build)
+// The identity a console compares: the upstream OpenYAMM release this port tracks, plus the port's revision of it.
+// The build number stays a label, so an accidental CI run that rebuilds the same commit produces the same identity
+// and nobody is told there is an update.
+struct PortVersion
 {
-    return build > 0 ? "switch build " + std::to_string(build) : std::string("switch development build");
+    int major = 0;
+    int minor = 0;
+    int patch = 0;
+    int revision = 0;
+
+    bool empty() const
+    {
+        return major == 0 && minor == 0 && patch == 0;
+    }
+};
+
+bool publishedIsNewer(const PortVersion &published, const PortVersion &installed)
+{
+    if (published.major != installed.major)
+    {
+        return published.major > installed.major;
+    }
+
+    if (published.minor != installed.minor)
+    {
+        return published.minor > installed.minor;
+    }
+
+    if (published.patch != installed.patch)
+    {
+        return published.patch > installed.patch;
+    }
+
+    return published.revision > installed.revision;
+}
+
+// "OpenYAMM 3.10 r2 (build 93)" is what CI names the release. The first dotted number is the upstream version, the
+// "r" number the port's revision.
+PortVersion versionFromName(const std::string &name)
+{
+    PortVersion version;
+    size_t position = name.find_first_of("0123456789");
+
+    if (position == std::string::npos)
+    {
+        return version;
+    }
+
+    int *const pComponents[] = {&version.major, &version.minor, &version.patch};
+    int parsedComponents = 0;
+
+    for (int *pComponent : pComponents)
+    {
+        if (position >= name.size() || name[position] < '0' || name[position] > '9')
+        {
+            break;
+        }
+
+        *pComponent = std::atoi(name.c_str() + position);
+        ++parsedComponents;
+
+        while (position < name.size() && name[position] >= '0' && name[position] <= '9')
+        {
+            ++position;
+        }
+
+        if (position >= name.size() || name[position] != '.')
+        {
+            break;
+        }
+
+        ++position;
+    }
+
+    // "switch build 93" carries one bare number; it is a build label, not a version, and must not compare as 93.0.
+    if (parsedComponents < 2)
+    {
+        return PortVersion();
+    }
+
+    // The revision is written "r2"; a name that does not carry one is the first build of that upstream version.
+    const size_t revisionMark = name.find(" r", position);
+
+    if (revisionMark != std::string::npos && revisionMark + 2 < name.size()
+        && name[revisionMark + 2] >= '0' && name[revisionMark + 2] <= '9')
+    {
+        version.revision = std::atoi(name.c_str() + revisionMark + 2);
+    }
+
+    return version;
+}
+
+std::string shortVersion(const PortVersion &version, int build)
+{
+    if (version.empty())
+    {
+        return build > 0 ? "switch build " + std::to_string(build) : std::string("switch development build");
+    }
+
+    std::string result = "OpenYAMM " + std::to_string(version.major) + "." + std::to_string(version.minor);
+
+    if (version.patch != 0)
+    {
+        result += "." + std::to_string(version.patch);
+    }
+
+    result += " r" + std::to_string(version.revision);
+
+    if (build > 0)
+    {
+        result += " (build " + std::to_string(build) + ")";
+    }
+
+    return result;
+}
+
+const PortVersion &thisBuildVersion()
+{
+    static const PortVersion version = versionFromName(std::string("OpenYAMM ") + OPENYAMM_SWITCH_VERSION
+        + " r" + std::to_string(OPENYAMM_SWITCH_REVISION));
+    return version;
 }
 
 // Moves <nro>.new over the running NRO, keeping the old file as .old. The console loaded this file into memory before
@@ -272,7 +398,7 @@ struct SwitchUpdater final : GameUpdater
 
     std::string installedVersion() const override
     {
-        return shortVersion(OPENYAMM_SWITCH_BUILD);
+        return shortVersion(thisBuildVersion(), OPENYAMM_SWITCH_BUILD);
     }
 
     void check() override;
@@ -420,6 +546,7 @@ void SwitchUpdater::checkEntry(void *pArgument)
     }
 
     int build = -1;
+    PortVersion published;
     std::string notes;
     std::string url;
     uint64_t size = 0;
@@ -435,7 +562,9 @@ void SwitchUpdater::checkEntry(void *pArgument)
         };
 
         const YAML::Node release = YAML::Load(text);
-        build = buildNumberFromName(scalar(release["name"]));
+        const std::string releaseName = scalar(release["name"]);
+        build = buildNumberFromName(releaseName);
+        published = versionFromName(releaseName);
         notes = scalar(release["body"]);
 
         const YAML::Node assets = release["assets"];
@@ -461,20 +590,26 @@ void SwitchUpdater::checkEntry(void *pArgument)
         return;
     }
 
-    if (build < 0 || url.empty())
+    if (url.empty())
     {
-        log("release carries no build number or no %s", AssetName);
+        log("release carries no %s", AssetName);
         pThis->setStatus(Engine::UpdateState::Failed, "The published build is incomplete.");
         pThis->m_checkRunning.store(false);
         return;
     }
 
-    log("published build %d (%llu bytes), installed build %d", build, static_cast<unsigned long long>(size),
+    const PortVersion &installed = thisBuildVersion();
+    // A port build compares its upstream version and its own revision; a release from before that scheme (no version
+    // in its name) falls back to the build number, which is what it was published with.
+    const bool newer = published.empty() ? build > OPENYAMM_SWITCH_BUILD : publishedIsNewer(published, installed);
+
+    log("published %s (build %d, %llu bytes), installed %s (build %d)", shortVersion(published, build).c_str(), build,
+        static_cast<unsigned long long>(size), shortVersion(installed, OPENYAMM_SWITCH_BUILD).c_str(),
         OPENYAMM_SWITCH_BUILD);
 
-    if (build <= OPENYAMM_SWITCH_BUILD)
+    if (!newer)
     {
-        pThis->setStatus(Engine::UpdateState::UpToDate, "This is the newest build.");
+        pThis->setStatus(Engine::UpdateState::UpToDate, "This is the newest version.");
         pThis->m_checkRunning.store(false);
         return;
     }
@@ -482,9 +617,9 @@ void SwitchUpdater::checkEntry(void *pArgument)
     {
         std::lock_guard<std::mutex> lock(pThis->m_mutex);
         pThis->m_status.state = Engine::UpdateState::Available;
-        pThis->m_status.release = shortVersion(build);
+        pThis->m_status.release = shortVersion(published, build);
         pThis->m_status.notes = notes;
-        pThis->m_status.message = "A newer build of the port is published.";
+        pThis->m_status.message = "A newer version of the port is published.";
         pThis->m_status.totalBytes = size;
         pThis->m_downloadUrl = url;
         pThis->m_digest = digest;
