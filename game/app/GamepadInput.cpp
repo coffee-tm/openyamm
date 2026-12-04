@@ -272,10 +272,10 @@ GamepadFrameResult mapGamepadFrame(
         // += keeps any D-pad step collected above.
         result.cursorDeltaX += rightX * cursorScale;
         result.cursorDeltaY += rightY * cursorScale;
-        // A menu is hit-tested through the pointer, so the left stick has to walk the cursor too: it is the stick a
-        // player reaches for first, and the movement actions it feeds mean nothing outside the game world.
-        result.cursorDeltaX += moveX * cursorScale;
-        result.cursorDeltaY += moveY * cursorScale;
+        // The left stick scrolls instead of walking the pointer: it used to add to the same delta the right stick
+        // fed, so both sticks did the same thing and a list could not be scrolled at all without a scrollbar. A
+        // wheel step is a row, not a pixel, so it goes to the wheel the menus already read.
+        result.cursorWheelRows -= moveY * GamepadWheelRowsPerSecond * std::max(deltaSeconds, 0.0f);
     }
     else
     {
@@ -334,8 +334,27 @@ void GamepadInput::handleSdlEvent(const SDL_Event &event)
 
         if (sdlButtonToGamepadButton(event.gbutton.button, button))
         {
+            const size_t index = gamepadButtonIndex(button);
+
+            if (event.type == SDL_EVENT_GAMEPAD_BUTTON_DOWN)
+            {
+                const uint64_t nowNanoseconds = SDL_GetTicksNS();
+
+                // A contact that closes, opens and closes again within the debounce is one press: taking the repeat
+                // as a second edge fires the action twice, which is what a menu item or an attack did on a stick
+                // click. The held state is already true, so the frame still sees the button down.
+                if (m_state.buttons[index]
+                    || (m_lastButtonDownNanoseconds[index] != 0
+                        && nowNanoseconds - m_lastButtonDownNanoseconds[index] < GamepadButtonDebounceNanoseconds))
+                {
+                    return;
+                }
+
+                m_lastButtonDownNanoseconds[index] = nowNanoseconds;
+            }
+
             m_state.connected = true;
-            m_state.buttons[gamepadButtonIndex(button)] = event.type == SDL_EVENT_GAMEPAD_BUTTON_DOWN;
+            m_state.buttons[index] = event.type == SDL_EVENT_GAMEPAD_BUTTON_DOWN;
         }
 
         return;
@@ -379,6 +398,26 @@ void GamepadInput::handleSdlEvent(const SDL_Event &event)
 const GamepadState &GamepadInput::state() const
 {
     return m_state;
+}
+
+void GamepadInput::pruneIdleGamepads()
+{
+    if (m_activePad == 0 || m_gamepads.size() <= 1)
+    {
+        return;
+    }
+
+    for (auto it = m_gamepads.begin(); it != m_gamepads.end();)
+    {
+        if (it->first == m_activePad)
+        {
+            ++it;
+            continue;
+        }
+
+        SDL_CloseGamepad(it->second);
+        it = m_gamepads.erase(it);
+    }
 }
 
 // Switch enumerates one gamepad slot per player -- eight of them -- and every slot answers to the same

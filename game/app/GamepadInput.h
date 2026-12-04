@@ -48,9 +48,17 @@ constexpr float GamepadLookPixelsPerSecond = 900.0f;
 
 // Full deflection of the right stick moves the emulated cursor this many pixels per second at sensitivity 1.0.
 constexpr float GamepadCursorPixelsPerSecond = 1100.0f;
+// In cursor mode the left stick scrolls the list under the pointer instead of pushing the pointer itself: a menu is
+// hit-tested by position, so two sticks doing the same job left no way to scroll one.
+constexpr float GamepadWheelRowsPerSecond = 12.0f;
 
 // Trigger axes count as pressed above this fraction of full travel.
 constexpr float GamepadTriggerPressThreshold = 0.5f;
+
+// Two press edges of the same button closer together than this are one press: a stick click or a worn contact
+// chatters for a few frames, and every edge it reports becomes an action (attack, cast, a menu item activated). 150 ms
+// still allows the fastest deliberate tapping while swallowing the bounce.
+constexpr uint64_t GamepadButtonDebounceNanoseconds = 150'000'000ULL;
 
 struct GamepadButtonDefinition
 {
@@ -107,6 +115,8 @@ struct GamepadFrameResult
     // Cursor mode only: right stick drives the pointer, A/B click, Back acts as Escape.
     float cursorDeltaX = 0.0f;
     float cursorDeltaY = 0.0f;
+    // Cursor mode only: rows the left stick scrolled this frame (positive scrolls up, as the mouse wheel does).
+    float cursorWheelRows = 0.0f;
     bool cursorLeftHeld = false;
     bool cursorRightHeld = false;
     // Escape is held by a button bound to the menu action, or by Back while in cursor mode.
@@ -138,6 +148,9 @@ public:
 
     void handleSdlEvent(const SDL_Event &event);
     const GamepadState &state() const;
+    // Once one pad owns the state, the console's other seven idle slots are closed: they cannot provide input and
+    // every one of them still feeds the event queue. A reconnect sends ADDED again and is opened then.
+    void pruneIdleGamepads();
 
 private:
     void openGamepad(SDL_JoystickID id);
@@ -149,5 +162,7 @@ private:
     // The only pad allowed to write m_state; see acceptsPadEvent.
     SDL_JoystickID m_activePad = 0;
     GamepadState m_state = {};
+    // When each button last produced a press edge, for the debounce above.
+    std::array<uint64_t, GamepadButtonCount> m_lastButtonDownNanoseconds = {};
 };
 } // namespace OpenYAMM::Game

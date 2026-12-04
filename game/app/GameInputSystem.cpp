@@ -1162,6 +1162,7 @@ void GameInputSystem::updateFromEngineInput(
 
         const GamepadFrameResult gamepad =
             mapGamepadFrame(m_gamepadInput.state(), settings.gamepad, gamepadDeltaSeconds, gamepadCursorMode);
+        m_gamepadInput.pruneIdleGamepads();
 
         // A connected pad in cursor mode is the only thing moving the pointer: nothing else draws it, and on the
         // console there is no system pointer to show where it went.
@@ -1210,10 +1211,12 @@ void GameInputSystem::updateFromEngineInput(
         {
             if ((gamepad.cursorDeltaX != 0.0f || gamepad.cursorDeltaY != 0.0f) && screenWidth > 0 && screenHeight > 0)
             {
-                const float cursorX =
-                    std::clamp(m_frame.pointerX + gamepad.cursorDeltaX, 0.0f, static_cast<float>(screenWidth - 1));
-                const float cursorY =
-                    std::clamp(m_frame.pointerY + gamepad.cursorDeltaY, 0.0f, static_cast<float>(screenHeight - 1));
+                // Whole pixels: a pointer parked a fraction of a pixel from an edge or a widget border used to keep
+                // toggling between the two neighbours, which reads as a flickering highlight.
+                const float cursorX = std::clamp(
+                    std::round(m_frame.pointerX + gamepad.cursorDeltaX), 0.0f, static_cast<float>(screenWidth - 1));
+                const float cursorY = std::clamp(
+                    std::round(m_frame.pointerY + gamepad.cursorDeltaY), 0.0f, static_cast<float>(screenHeight - 1));
                 m_frame.pointerX = cursorX;
                 m_frame.pointerY = cursorY;
 
@@ -1229,6 +1232,13 @@ void GameInputSystem::updateFromEngineInput(
 
             leftMouseButtonHeld = leftMouseButtonHeld || gamepad.cursorLeftHeld;
             rightMouseButtonHeld = rightMouseButtonHeld || gamepad.cursorRightHeld;
+
+            // The left stick scrolls while the right stick points: a list under the cursor, a page, a map. The shoulder
+            // buttons keep their row jumps for the screens that only listen for the wheel.
+            if (gamepad.cursorWheelRows != 0.0f)
+            {
+                m_frame.mouseWheelDelta += gamepad.cursorWheelRows;
+            }
 
             // Menus scroll with the mouse wheel and a console has none: the shoulder buttons stand in for it, a
             // press moving several rows. Only here, in cursor mode, so gameplay keeps them for their bound actions.
