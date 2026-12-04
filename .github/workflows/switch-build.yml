@@ -22,21 +22,17 @@ on:
   workflow_dispatch:
     inputs:
       ref:
-        # Pass a branch here to build a merge candidate before it lands. With no
-        # input the recipe builds switch/homebrew, as it always has.
+        # The port's own branch is the default: a dispatch with no input builds the code the console runs.
         description: 'Branch or tag to build'
         required: false
-        default: switch/homebrew
+        default: switch/next
         type: string
-  # Rebuild when the build recipe itself changes, so a CI fix can be verified
-  # without clicking Run workflow by hand.
+  # A push to the port's branch builds and publishes without anyone clicking Run workflow, which is how this branch is
+  # meant to be used. The release keeps the version in switch-version.txt, so a rebuild of the same pair is published
+  # but no console is told to update: only a hand-bumped revision reaches players.
   push:
-    # scoped to branches as well as the path: GitHub does not evaluate path filters
-    # for tag pushes, so a tag rebuilt the whole NRO three times over.
     branches:
-      - main
-    paths:
-      - '.github/workflows/switch-build.yml'
+      - switch/next
 
 permissions:
   # The build publishes itself as the release the console's updater reads.
@@ -53,7 +49,7 @@ jobs:
       - name: Check out switch/homebrew
         uses: actions/checkout@v7
         with:
-          ref: ${{ github.event.inputs.ref || 'switch/homebrew' }}
+          ref: ${{ github.event.inputs.ref || (github.event_name == 'push' && github.ref_name || 'switch/next') }}
           fetch-depth: 1
           persist-credentials: false
           # The repo carries ~20 GB of game assets (assets_dev). A full checkout
@@ -98,7 +94,7 @@ jobs:
         run: |
           echo "sha=$(git rev-parse HEAD)" >> "$GITHUB_OUTPUT"
           echo "short=$(git rev-parse --short HEAD)" >> "$GITHUB_OUTPUT"
-          echo "building $(git rev-parse --short HEAD) from ${{ github.event.inputs.ref || 'switch/homebrew' }}"
+          echo "building $(git rev-parse --short HEAD) from ${{ github.event.inputs.ref || (github.event_name == 'push' && github.ref_name || 'switch/next') }}"
 
       - name: Verify toolchain
         run: |
@@ -877,7 +873,7 @@ jobs:
       # number: rebuilding the same commit must not look like a new version. The build number stays in the name as a
       # label, and the revision is bumped by hand when a build is meant to be picked up.
       - name: Read the port version
-        if: github.event_name == 'workflow_dispatch' && inputs.ref == 'switch/next'
+        if: github.event.inputs.ref == 'switch/next' || (github.event_name == 'push' && github.ref_name == 'switch/next')
         id: portversion
         run: |
           upstream=$(sed -n 's/^[[:space:]]*upstream[[:space:]]*=[[:space:]]*//p' switch-version.txt | tr -d '[:space:]')
@@ -887,7 +883,7 @@ jobs:
           echo "publishing OpenYAMM ${upstream:-0.0} r${revision:-0} (build ${{ github.run_number }})"
 
       - name: Publish the update release
-        if: github.event_name == 'workflow_dispatch' && inputs.ref == 'switch/next'
+        if: github.event.inputs.ref == 'switch/next' || (github.event_name == 'push' && github.ref_name == 'switch/next')
         uses: softprops/action-gh-release@v3
         with:
           tag_name: switch-latest
