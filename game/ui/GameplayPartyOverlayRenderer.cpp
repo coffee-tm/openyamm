@@ -10,6 +10,7 @@
 #include "game/ui/GameplayClock.h"
 #include "game/ui/RestHourglassAnimation.h"
 #include "engine/SpriteAtlas.h"
+#include "engine/SwitchMemoryProbe.h"
 #include "game/ui/GameplayUiSkin.h"
 #include "game/ui/SpellbookKnowledgeMarkers.h"
 
@@ -9199,6 +9200,26 @@ void GameplayPartyOverlayRenderer::renderCharacterOverlay(
     {
         return;
     }
+
+#if defined(OPENYAMM_SWITCH_MEMORY_PROBE)
+    // The inventory page is the one screen the console dies on, and it is a memory question before it is anything
+    // else: fonts and the map already hold most of the budget, and the page then decodes every item icon and the
+    // paper doll's textures at once. One line every two seconds while it is up, so the last line before a crash is
+    // the memory the page actually had at that moment.
+    {
+        static uint64_t lastReportTicks = 0;
+        static int lastReportedPage = -1;
+        const int page = static_cast<int>(context.characterScreenReadOnly().page);
+        const uint64_t nowTicks = SDL_GetTicks();
+
+        if (page != lastReportedPage || nowTicks - lastReportTicks >= 2000)
+        {
+            lastReportedPage = page;
+            lastReportTicks = nowTicks;
+            Engine::SwitchProbe::reportStage("ui: character screen");
+        }
+    }
+#endif
 
     context.prepareHudView(width, height);
     renderViewportParchmentSidePanels(context, width, height);

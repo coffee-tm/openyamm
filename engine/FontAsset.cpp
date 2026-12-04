@@ -258,12 +258,15 @@ uint32_t cp1252CodePoint(int character)
     return character >= 128 && character < 160 ? Extended[character - 128] : uint32_t(character);
 }
 
-void allocateAtlas(FontAtlasImage &image, bool white = false)
+// `shadow` allocates the second, black mask atlas. A Unicode atlas never needs one: the renderer draws its shadow by
+// sampling the glyph itself black (see GameplayHudCommon), and at CJK sizes that unused copy is tens of megabytes per
+// face on a console with no swap.
+void allocateAtlas(FontAtlasImage &image, bool white = false, bool shadow = true)
 {
     FontAtlas &atlas = image.atlas;
     const size_t byteCount = size_t(atlas.atlasWidth) * atlas.atlasHeight * 4;
     atlas.mainAtlasPixels.resize(byteCount, white || atlas.atlasScale > 1 ? 255 : 0);
-    image.shadowPixels.resize(byteCount, 0);
+    image.shadowPixels.assign(shadow ? byteCount : 0, 0);
     // White even outside the ink prevents dark fringes with straight-alpha
     // bilinear filtering.
     for (size_t offset = 3; offset < byteCount; offset += 4)
@@ -442,7 +445,7 @@ std::optional<FontAtlasImage> buildUnicodeAtlas(
     }
     atlas.atlasWidth = width;
     atlas.atlasHeight = height;
-    allocateAtlas(image, true);
+    allocateAtlas(image, true, false);
     atlas.unicodeGlyphMetrics.reserve(glyphs.size());
     for (size_t index = 0; index < glyphs.size(); ++index)
     {
@@ -460,7 +463,10 @@ std::optional<FontAtlasImage> buildUnicodeAtlas(
                 const uint8_t value = glyph.coverage[size_t(y) * size_t(glyph.metrics.width) + size_t(x)];
                 // As with the other outline faces, the renderer offsets the shadow; its mask is the glyph itself.
                 atlas.mainAtlasPixels[offset] = value;
-                image.shadowPixels[offset] = value;
+                if (!image.shadowPixels.empty())
+                {
+                    image.shadowPixels[offset] = value;
+                }
             }
         }
     }
