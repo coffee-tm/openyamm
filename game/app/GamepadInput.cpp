@@ -9,23 +9,51 @@ namespace OpenYAMM::Game
 {
 namespace
 {
+// The play table follows upstream's controller support (pjasicek/openyamm#59), which puts the four face buttons where
+// an action game puts them and leaves the D-pad for the keys a keyboard player reaches for constantly. The physical
+// positions differ on a Switch pad; SDL reports positions, and the face buttons are swapped so that A stays the bottom
+// button (see sdlButtonToGamepadButton).
 const std::array<GamepadButtonDefinition, GamepadButtonCount> GamepadButtons = {{
     {GamepadButton::South, "a", "A", KeyboardAction::Trigger},
-    {GamepadButton::East, "b", "B", KeyboardAction::Combat},
-    {GamepadButton::West, "x", "X", KeyboardAction::Use},
+    {GamepadButton::East, "b", "B", KeyboardAction::Jump},
+    {GamepadButton::West, "x", "X", KeyboardAction::Attack},
     {GamepadButton::North, "y", "Y", KeyboardAction::Cast},
-    {GamepadButton::LeftShoulder, "lb", "LB", KeyboardAction::CastReady},
+    {GamepadButton::LeftShoulder, "lb", "LB", KeyboardAction::Combat},
     {GamepadButton::RightShoulder, "rb", "RB", KeyboardAction::CharCycle},
-    {GamepadButton::LeftTrigger, "lt", "LT", KeyboardAction::Jump},
-    {GamepadButton::RightTrigger, "rt", "RT", KeyboardAction::Attack},
+    {GamepadButton::LeftTrigger, "lt", "LT", KeyboardAction::Use},
+    {GamepadButton::RightTrigger, "rt", "RT", KeyboardAction::CastReady},
     {GamepadButton::Start, "start", "Start", GamepadMenuAction},
+    // Tapped, not held: Back is the layer key, and its tap is turned into the inventory (or Escape) by the caller.
     {GamepadButton::Back, "back", "Back", KeyboardAction::Inventory},
-    {GamepadButton::LeftStick, "l3", "L3", KeyboardAction::AlwaysRun},
+    {GamepadButton::LeftStick, "l3", "L3", KeyboardAction::Rest},
     {GamepadButton::RightStick, "r3", "R3", KeyboardAction::QuickRef},
-    {GamepadButton::DpadUp, "dpad_up", "D-Pad Up", KeyboardAction::Forward},
-    {GamepadButton::DpadDown, "dpad_down", "D-Pad Down", KeyboardAction::Backward},
-    {GamepadButton::DpadLeft, "dpad_left", "D-Pad Left", KeyboardAction::Left},
-    {GamepadButton::DpadRight, "dpad_right", "D-Pad Right", KeyboardAction::Right},
+    // The D-pad no longer walks: the left stick does that, and mapping both left four keys that did nothing new. These
+    // are the four a keyboard player uses all the time and a pad had no room for.
+    {GamepadButton::DpadUp, "dpad_up", "D-Pad Up", KeyboardAction::QuickItem1},
+    {GamepadButton::DpadDown, "dpad_down", "D-Pad Down", KeyboardAction::QuickItemWheel},
+    {GamepadButton::DpadLeft, "dpad_left", "D-Pad Left", KeyboardAction::ScrollPopup},
+    {GamepadButton::DpadRight, "dpad_right", "D-Pad Right", KeyboardAction::MapBook},
+}};
+
+// While Back is held: the keys that have no button of their own. Same labels as the play table, different targets.
+const std::array<GamepadButtonDefinition, GamepadButtonCount> GamepadLayerButtons = {{
+    {GamepadButton::South, "layer_a", "A", KeyboardAction::QuickRef},
+    {GamepadButton::East, "layer_b", "B", KeyboardAction::History},
+    {GamepadButton::West, "layer_x", "X", KeyboardAction::GatherLoot},
+    {GamepadButton::North, "layer_y", "Y", KeyboardAction::Yell},
+    {GamepadButton::LeftShoulder, "layer_lb", "LB", KeyboardAction::QuickLoad},
+    {GamepadButton::RightShoulder, "layer_rb", "RB", KeyboardAction::QuickSave},
+    {GamepadButton::LeftTrigger, "layer_lt", "LT", KeyboardAction::CursorMode},
+    {GamepadButton::RightTrigger, "layer_rt", "RT", KeyboardAction::DoubleSpeed},
+    {GamepadButton::Start, "layer_start", "Start", KeyboardAction::Statistics},
+    // The layer key itself: held, it opens the layer, and it has no action inside it.
+    {GamepadButton::Back, "layer_back", "Back", GamepadUnboundAction},
+    {GamepadButton::LeftStick, "layer_l3", "L3", KeyboardAction::AutoWalk},
+    {GamepadButton::RightStick, "layer_r3", "R3", KeyboardAction::CenterView},
+    {GamepadButton::DpadUp, "layer_dpad_up", "D-Pad Up", KeyboardAction::FlyUp},
+    {GamepadButton::DpadDown, "layer_dpad_down", "D-Pad Down", KeyboardAction::FlyDown},
+    {GamepadButton::DpadLeft, "layer_dpad_left", "D-Pad Left", KeyboardAction::Land},
+    {GamepadButton::DpadRight, "layer_dpad_right", "D-Pad Right", KeyboardAction::AlwaysRun},
 }};
 
 std::string normalizeActionName(const std::string &value)
@@ -122,6 +150,24 @@ std::array<KeyboardAction, GamepadButtonCount> createDefaultGamepadActions()
     return actions;
 }
 
+const std::array<GamepadButtonDefinition, GamepadButtonCount> &gamepadLayerButtonDefinitions()
+{
+    return GamepadLayerButtons;
+}
+
+std::array<KeyboardAction, GamepadButtonCount> createDefaultGamepadLayerActions()
+{
+    std::array<KeyboardAction, GamepadButtonCount> actions = {};
+    actions.fill(GamepadUnboundAction);
+
+    for (const GamepadButtonDefinition &definition : GamepadLayerButtons)
+    {
+        actions[gamepadButtonIndex(definition.button)] = definition.defaultAction;
+    }
+
+    return actions;
+}
+
 KeyboardAction parseGamepadActionName(const std::string &name)
 {
     const std::string normalized = normalizeActionName(name);
@@ -167,7 +213,8 @@ GamepadFrameResult mapGamepadFrame(
     const GamepadState &state,
     const GamepadSettings &settings,
     float deltaSeconds,
-    bool cursorMode)
+    bool cursorMode,
+    bool layerActive)
 {
     GamepadFrameResult result = {};
 
@@ -193,28 +240,47 @@ GamepadFrameResult mapGamepadFrame(
     const float moveX = applyDeadzone(state.leftX, deadzone);
     const float moveY = applyDeadzone(state.leftY, deadzone);
 
-    if (moveY < 0.0f)
+    // Outside a menu the left stick walks. Inside one it scrolls (below), so feeding the movement actions there only
+    // walked the party behind an open inventory.
+    if (!cursorMode)
     {
-        hold(KeyboardAction::Forward);
-    }
-    else if (moveY > 0.0f)
-    {
-        hold(KeyboardAction::Backward);
-    }
+        if (moveY < 0.0f)
+        {
+            hold(KeyboardAction::Forward);
+        }
+        else if (moveY > 0.0f)
+        {
+            hold(KeyboardAction::Backward);
+        }
 
-    if (moveX < 0.0f)
-    {
-        hold(KeyboardAction::Left);
-    }
-    else if (moveX > 0.0f)
-    {
-        hold(KeyboardAction::Right);
+        if (moveX < 0.0f)
+        {
+            hold(KeyboardAction::Left);
+        }
+        else if (moveX > 0.0f)
+        {
+            hold(KeyboardAction::Right);
+        }
     }
 
     for (const GamepadButtonDefinition &definition : GamepadButtons)
     {
         if (!state.buttons[gamepadButtonIndex(definition.button)])
         {
+            continue;
+        }
+
+        // Back is the layer key, and never an action of its own: the caller turns the release of a short press into
+        // the inventory or Escape. Acting on the held state here is what made one press open the inventory and close
+        // it again on every following frame, flipping the screen.
+        if (definition.button == GamepadButton::Back)
+        {
+            continue;
+        }
+
+        if (layerActive)
+        {
+            hold(settings.layerAction(definition.button));
             continue;
         }
 
@@ -229,12 +295,6 @@ GamepadFrameResult mapGamepadFrame(
             if (definition.button == GamepadButton::East)
             {
                 result.cursorRightHeld = true;
-                continue;
-            }
-
-            if (definition.button == GamepadButton::Back)
-            {
-                result.escapeHeld = true;
                 continue;
             }
 

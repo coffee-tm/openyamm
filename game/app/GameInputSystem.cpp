@@ -1160,8 +1160,52 @@ void GameInputSystem::updateFromEngineInput(
             pGamepadWindow == nullptr || !SDL_GetWindowRelativeMouseMode(pGamepadWindow);
 #endif
 
-        const GamepadFrameResult gamepad =
-            mapGamepadFrame(m_gamepadInput.state(), settings.gamepad, gamepadDeltaSeconds, gamepadCursorMode);
+        // Back is the layer key, and one press means exactly one thing: tapped it is the inventory (or Escape in a
+        // menu), held it is the second table. Deciding that once, on the press, is what keeps a press that opened the
+        // inventory from closing it again on the next frame - the screen flipped back and forth for as long as the
+        // button stayed down.
+        {
+            const GamepadState &padState = m_gamepadInput.state();
+            const bool backHeld = padState.connected && padState.buttons[gamepadButtonIndex(GamepadButton::Back)];
+
+            m_gamepadBackTap = false;
+
+            if (backHeld)
+            {
+                if (!m_gamepadLayerWasHeld)
+                {
+                    m_gamepadLayerPressNanoseconds = gamepadFrameTickNanoseconds;
+                }
+
+                m_gamepadLayerActive =
+                    gamepadFrameTickNanoseconds - m_gamepadLayerPressNanoseconds >= GamepadLayerHoldNanoseconds;
+            }
+            else
+            {
+                m_gamepadBackTap = m_gamepadLayerWasHeld && !m_gamepadLayerActive;
+                m_gamepadLayerActive = false;
+            }
+
+            m_gamepadLayerWasHeld = backHeld;
+        }
+
+        GamepadFrameResult gamepad = mapGamepadFrame(
+            m_gamepadInput.state(), settings.gamepad, gamepadDeltaSeconds, gamepadCursorMode, m_gamepadLayerActive);
+
+        if (m_gamepadBackTap)
+        {
+            // The tap acts in the mode the button was pressed in: Escape closes a screen, the inventory action opens
+            // the character screen's inventory page in the world.
+            if (gamepadCursorMode)
+            {
+                gamepad.escapeHeld = true;
+            }
+            else
+            {
+                gamepad.actionHeld[keyboardActionIndex(KeyboardAction::Inventory)] = true;
+            }
+        }
+
         m_gamepadInput.pruneIdleGamepads();
 
         // A connected pad in cursor mode is the only thing moving the pointer: nothing else draws it, and on the

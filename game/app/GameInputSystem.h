@@ -85,6 +85,13 @@ private:
     GamepadInput m_gamepadInput;
     uint64_t m_lastGamepadFrameTickNanoseconds = 0;
     bool m_previousGamepadEscapeHeld = false;
+    // Back is the layer key (GamepadLayerHoldNanoseconds): a short press is one tap, a long one holds the layer, and
+    // neither repeats while the button stays down.
+    bool m_gamepadLayerWasHeld = false;
+    uint64_t m_gamepadLayerPressNanoseconds = 0;
+    bool m_gamepadLayerActive = false;
+    // A tap that was released this frame and still owes its action: the inventory out of a menu, Escape inside one.
+    bool m_gamepadBackTap = false;
     // The shoulder buttons scroll a menu (they are its only wheel); held state for their press edges.
     bool m_previousGamepadWheelUpHeld = false;
     bool m_previousGamepadWheelDownHeld = false;

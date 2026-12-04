@@ -2099,11 +2099,42 @@ std::optional<GameSettings> parseGameSettingsDocument(const IniDocument &documen
         parseBoolValue(*value, settings.gamepad.invertLookY);
     }
 
-    for (const GamepadButtonDefinition &definition : gamepadButtonDefinitions())
+    // The pad layout is versioned because a saved file carries the old one key by key, and the defaults it wrote are
+    // indistinguishable from a choice a player made. Layout 2 is the upstream action layout; a file from layout 1 (or
+    // from before there was a layout) is taken as "never chose", and the buttons are reset to the new defaults. The
+    // deadzone and look settings above are not part of the layout and are kept either way.
+    constexpr int GamepadLayout = 2;
+    int savedGamepadLayout = 0;
+
+    if (const std::optional<std::string> value = getIniValue(document, "gamepad", "layout"))
     {
-        if (const std::optional<std::string> value = getIniValue(document, "gamepad", std::string(definition.iniKey)))
+        savedGamepadLayout = std::atoi(trimCopy(*value).c_str());
+    }
+
+    if (savedGamepadLayout < GamepadLayout)
+    {
+        settings.gamepad.actions = createDefaultGamepadActions();
+        settings.gamepad.layerActions = createDefaultGamepadLayerActions();
+    }
+
+    if (savedGamepadLayout >= GamepadLayout)
+    {
+        for (const GamepadButtonDefinition &definition : gamepadButtonDefinitions())
         {
-            settings.gamepad.setAction(definition.button, parseGamepadActionName(trimCopy(*value)));
+            if (const std::optional<std::string> value =
+                    getIniValue(document, "gamepad", std::string(definition.iniKey)))
+            {
+                settings.gamepad.setAction(definition.button, parseGamepadActionName(trimCopy(*value)));
+            }
+        }
+
+        for (const GamepadButtonDefinition &definition : gamepadLayerButtonDefinitions())
+        {
+            if (const std::optional<std::string> value =
+                    getIniValue(document, "gamepad", std::string(definition.iniKey)))
+            {
+                settings.gamepad.setLayerAction(definition.button, parseGamepadActionName(trimCopy(*value)));
+            }
         }
     }
 
@@ -2878,10 +2909,17 @@ std::vector<SettingsEntry> serializeGameSettings(const GameSettings &settings)
     serializer.add("deadzone", std::clamp(settings.gamepad.deadzone, 0.0f, 0.95f));
     serializer.add("look_sensitivity", std::clamp(settings.gamepad.lookSensitivity, 0.0f, 10.0f));
     serializer.add("invert_look_y", boolValue(settings.gamepad.invertLookY));
+    // See the reader: this is what lets a later layout replace the buttons instead of reloading the ones it wrote.
+    serializer.add("layout", 2);
 
     for (const GamepadButtonDefinition &definition : gamepadButtonDefinitions())
     {
         serializer.add(definition.iniKey, gamepadActionName(settings.gamepad.action(definition.button)));
+    }
+
+    for (const GamepadButtonDefinition &definition : gamepadLayerButtonDefinitions())
+    {
+        serializer.add(definition.iniKey, gamepadActionName(settings.gamepad.layerAction(definition.button)));
     }
 
     serializer.section("video");

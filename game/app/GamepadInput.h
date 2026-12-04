@@ -60,6 +60,11 @@ constexpr float GamepadTriggerPressThreshold = 0.5f;
 // still allows the fastest deliberate tapping while swallowing the bounce.
 constexpr uint64_t GamepadButtonDebounceNanoseconds = 150'000'000ULL;
 
+// Back is two controls in one: tapped it does its own action (the inventory in play, "back" in a menu), held it is the
+// layer shift for the second table. A press produces exactly one of the two, decided once, so a press that opens the
+// inventory cannot close it again two frames later.
+constexpr uint64_t GamepadLayerHoldNanoseconds = 300'000'000ULL;
+
 struct GamepadButtonDefinition
 {
     GamepadButton button = GamepadButton::South;
@@ -72,6 +77,11 @@ size_t gamepadButtonIndex(GamepadButton button);
 const std::array<GamepadButtonDefinition, GamepadButtonCount> &gamepadButtonDefinitions();
 std::array<KeyboardAction, GamepadButtonCount> createDefaultGamepadActions();
 
+// The second table: what the buttons do while the layer button (Back) is held. It is a separate table rather than an
+// alternate set of defaults so that both layers can be rebound independently.
+const std::array<GamepadButtonDefinition, GamepadButtonCount> &gamepadLayerButtonDefinitions();
+std::array<KeyboardAction, GamepadButtonCount> createDefaultGamepadLayerActions();
+
 // Action names are the [input] ini keys ("attack", "cast_ready", ...), "menu" (Escape) or "none".
 KeyboardAction parseGamepadActionName(const std::string &name);
 std::string gamepadActionName(KeyboardAction action);
@@ -83,6 +93,7 @@ struct GamepadSettings
     float lookSensitivity = 1.0f;
     bool invertLookY = false;
     std::array<KeyboardAction, GamepadButtonCount> actions = createDefaultGamepadActions();
+    std::array<KeyboardAction, GamepadButtonCount> layerActions = createDefaultGamepadLayerActions();
 
     KeyboardAction action(GamepadButton button) const
     {
@@ -92,6 +103,16 @@ struct GamepadSettings
     void setAction(GamepadButton button, KeyboardAction action)
     {
         actions[gamepadButtonIndex(button)] = action;
+    }
+
+    KeyboardAction layerAction(GamepadButton button) const
+    {
+        return layerActions[gamepadButtonIndex(button)];
+    }
+
+    void setLayerAction(GamepadButton button, KeyboardAction action)
+    {
+        layerActions[gamepadButtonIndex(button)] = action;
     }
 };
 
@@ -119,7 +140,8 @@ struct GamepadFrameResult
     float cursorWheelRows = 0.0f;
     bool cursorLeftHeld = false;
     bool cursorRightHeld = false;
-    // Escape is held by a button bound to the menu action, or by Back while in cursor mode.
+    // Escape is held by a button bound to the menu action, or for the single frame a Back tap is released in cursor
+    // mode (the caller sets it; Back itself is never mapped here).
     bool escapeHeld = false;
 };
 
@@ -128,12 +150,14 @@ struct GamepadFrameResult
 //
 // Pure mapping from pad state to gameplay actions and look motion for one frame.
 // In cursor mode (a menu, inventory, dialog or any screen with a free cursor is open) the right
-// stick and the A, B and Back buttons are diverted to pointer emulation instead of look and actions.
+// stick moves the pointer and the A and B buttons become its clicks. Back is not mapped here: it is the layer key, and
+// the caller turns its released tap into the inventory or Escape (see GamepadLayerHoldNanoseconds).
 GamepadFrameResult mapGamepadFrame(
     const GamepadState &state,
     const GamepadSettings &settings,
     float deltaSeconds,
-    bool cursorMode = false);
+    bool cursorMode = false,
+    bool layerActive = false);
 
 bool isGamepadSdlEvent(const SDL_Event &event);
 
