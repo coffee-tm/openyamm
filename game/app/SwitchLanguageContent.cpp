@@ -48,7 +48,7 @@ constexpr const char *ManifestPlatform = "android-arm64";
 constexpr const char *StoreDirectoryName = "packs";
 
 // Bumped whenever this file changes, so a log can be matched to an NRO build.
-constexpr const char *LanguageTag = "language-2026-12-02-a";
+constexpr const char *LanguageTag = "language-2026-12-04-b";
 
 // The progress window is the bootstrap's, down to the size: SDL's Switch driver presents a 1280x720 surface and the
 // text renderer works in whole pixels of it.
@@ -572,9 +572,9 @@ bool downloadPack(const std::string &url, const std::filesystem::path &target,
 
         // replaceFile, not remove-then-rename: FatFs refuses a rename onto a name that already exists, and after the
         // remove there is nothing left to fall back on. Failing here threw away a pack that had downloaded and passed
-        // its checksum, so every start fetched the fonts again and no Chinese character could be drawn.
+        // its checksum, so every start fetched the fonts again and no Chinese character could be drawn. The remove
+        // that used to stand here made that failure certain: it deleted the installed pack before the move was tried.
         std::error_code moveError;
-        std::filesystem::remove(target, moveError);
 
         if (!Engine::replaceFile(part, target, moveError))
         {
@@ -586,6 +586,68 @@ bool downloadPack(const std::string &url, const std::filesystem::path &target,
     }
 
     return false;
+}
+
+// What the release says this language needs, and how much of it is not on the card. The installed index cannot answer
+// that by itself: a language whose packs never arrived has no record in it at all, and a sum over records then reads as
+// "nothing missing". That is how a Chinese interface kept its text and lost its font, start after start, without one
+// byte ever being fetched.
+bool fetchLanguagePacks(const std::string &languageId, const std::filesystem::path &storeRoot,
+                        std::vector<Engine::AssetPackRecord> &wanted, uint64_t &missingBytes, std::string &error)
+{
+    if (const Result socketResult = socketInitializeDefault(); R_FAILED(socketResult))
+    {
+        error = "socketInitializeDefault";
+        return false;
+    }
+
+    if (curl_global_init(CURL_GLOBAL_DEFAULT) != CURLE_OK)
+    {
+        error = "curl_global_init failed";
+        return false;
+    }
+
+    const std::string manifestUrl = std::string(UpdateBaseUrl) + ManifestRelativePath;
+    std::string manifestText;
+    std::string signatureText;
+
+    if (!httpGetText(manifestUrl, manifestText, error) || !httpGetText(manifestUrl + ".sig", signatureText, error))
+    {
+        return false;
+    }
+
+    if (!Engine::verifyManifestSignature(manifestText, signatureText, Engine::releaseManifestPublicKeys(), error))
+    {
+        return false;
+    }
+
+    const std::optional<Engine::ReleaseManifest> manifest = Engine::parseReleaseManifest(manifestText, error);
+
+    if (!manifest || manifest->platform != ManifestPlatform)
+    {
+        error = "unexpected manifest: " + (manifest ? manifest->platform : error);
+        return false;
+    }
+
+    for (const Engine::AssetPackRecord &pack : manifest->packs)
+    {
+        if (pack.language != languageId)
+        {
+            continue;
+        }
+
+        wanted.push_back(pack);
+
+        std::error_code sizeError;
+        const uintmax_t size = std::filesystem::file_size(storeRoot / pack.file, sizeError);
+
+        if (sizeError || size != pack.size)
+        {
+            missingBytes += pack.size;
+        }
+    }
+
+    return true;
 }
 
 void runDownload(const std::filesystem::path &assetRoot, const std::string &languageId, DownloadState &state)
@@ -847,12 +909,64 @@ bool switchEnsureLanguageContent(const std::filesystem::path &assetRoot, const s
         return false;
     }
 
-    const uint64_t missing =
-        Engine::missingLanguagePackBytes(*installed, assetRoot / installed->store, languageId);
+    const auto indexedPacks = [&installed, &languageId]()
+    {
+        size_t count = 0;
+
+        for (const Engine::AssetPackRecord &pack : installed->packs)
+        {
+            if (pack.language == languageId)
+            {
+                ++count;
+            }
+        }
+
+        return count;
+    };
+
+    std::vector<Engine::AssetPackRecord> releasePacks;
+    uint64_t missing = 0;
+    std::string probeError;
+
+    if (!fetchLanguagePacks(languageId, assetRoot / installed->store, releasePacks, missing, probeError))
+    {
+        // Offline, or the channel is down: play with what the card has. A language that was never installed stays
+        // missing on purpose, so the game falls back to English rather than drawing text it has no font for.
+        const bool installedAlready = indexedPacks() > 0;
+        blog("manifest unavailable (%s); %s", probeError.c_str(),
+             installedAlready ? "the installed packs are used" : "nothing is installed for this language");
+        return installedAlready;
+    }
+
+    if (releasePacks.empty())
+    {
+        // German, French and Spanish are drawn with the shipped fonts. A language with no packs of its own is not a
+        // language with missing packs.
+        blog("release has no separate packs for '%s'", languageId.c_str());
+        return true;
+    }
 
     if (missing == 0)
     {
-        blog("language packs already installed");
+        if (indexedPacks() == 0)
+        {
+            // The files are already on the card from an attempt that never wrote the index; record them so the game
+            // mounts them.
+            std::string writeError;
+
+            if (!writeIndex(*installed, assetRoot, releasePacks, writeError))
+            {
+                blog("index write failed: %s", writeError.c_str());
+                return false;
+            }
+
+            blog("language packs adopted into the index");
+        }
+        else
+        {
+            blog("language packs already installed");
+        }
+
         return true;
     }
 
