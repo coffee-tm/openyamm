@@ -89,6 +89,16 @@ jobs:
             libxi-dev libxfixes-dev libxinerama-dev libxss-dev libxkbcommon-dev \
             libwayland-dev
 
+      # A dispatch runs this file from main while the sources come from the branch in its input, so github.sha is
+      # main's HEAD and not the commit being built. Both the NRO's stamp and the release notes name the commit, and
+      # naming the wrong one makes "is this NRO the build with the fix?" unanswerable: read it from the checkout.
+      - name: Identify the source commit
+        id: source
+        run: |
+          echo "sha=$(git rev-parse HEAD)" >> "$GITHUB_OUTPUT"
+          echo "short=$(git rev-parse --short HEAD)" >> "$GITHUB_OUTPUT"
+          echo "building $(git rev-parse --short HEAD) from ${{ github.event.inputs.ref || 'switch/homebrew' }}"
+
       - name: Verify toolchain
         run: |
           . /opt/devkitpro/devkita64.sh
@@ -633,7 +643,7 @@ jobs:
             -DOPENYAMM_BUILD_DESKTOP_EXECUTABLE=OFF \
             -DPKG_CONFIG_VERSION=1 \
             -DOPENYAMM_SWITCH_BUILD="${{ github.run_number }}" \
-            -DOPENYAMM_SWITCH_SHA="${{ github.sha }}"
+            -DOPENYAMM_SWITCH_SHA="${{ steps.source.outputs.sha }}"
 
           echo "==> [3/5] Patch fetched bx/bgfx sources for devkitPro Switch"
           # FetchContent populated build-switch/_deps/* during configure. These
@@ -864,12 +874,12 @@ jobs:
       # run's number) in its name - that number is what a console compares with the one compiled into itself.
       - name: Publish the update release
         if: github.event_name == 'workflow_dispatch' && inputs.ref == 'switch/next'
-        uses: softprops/action-gh-release@v2
+        uses: softprops/action-gh-release@v3
         with:
           tag_name: switch-latest
           name: switch build ${{ github.run_number }}
           body: |
-            Switch port build ${{ github.run_number }} from switch/next (${{ github.sha }}).
+            Switch port build ${{ github.run_number }} from switch/next at ${{ steps.source.outputs.short }}.
 
             Copy OpenYAMM.nro over  SD:/switch/openyamm/OpenYAMM.nro, or use
             Settings > Updates > Check Now inside the game.
