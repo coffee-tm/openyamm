@@ -404,7 +404,17 @@ void SwitchUpdater::checkEntry(void *pArgument)
     if (!httpGetText(ReleaseApiUrl, text, error))
     {
         log("release lookup failed: %s", error.c_str());
-        pThis->setStatus(Engine::UpdateState::Failed, "Cannot reach the update server.");
+
+        // No release yet is not a failure: nothing has been published, so nothing is newer than this build.
+        if (error.find("HTTP 404") != std::string::npos)
+        {
+            pThis->setStatus(Engine::UpdateState::UpToDate, "No build has been published yet.");
+        }
+        else
+        {
+            pThis->setStatus(Engine::UpdateState::Failed, "Cannot reach the update server.");
+        }
+
         pThis->m_checkRunning.store(false);
         return;
     }
