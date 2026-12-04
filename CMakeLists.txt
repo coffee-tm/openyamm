@@ -28,6 +28,12 @@ if (OPENYAMM_SWITCH)
         "Runtime asset root for the Switch build. Empty uses romfs:/ when ROMFS is embedded, otherwise <user-data>/assets.")
     set(OPENYAMM_SWITCH_USER_DATA_DIR "sdmc:/switch/openyamm" CACHE STRING
         "Directory on the Switch SD card used for settings.ini, saves and screenshots.")
+    # The build's identity, so a console can tell whether the release it finds is newer than itself. The CI passes its
+    # run number and the commit; a hand build is 0 and never looks out of date.
+    set(OPENYAMM_SWITCH_BUILD "0" CACHE STRING
+        "Build number of this NRO: the CI run number that produced it.")
+    set(OPENYAMM_SWITCH_SHA "unknown" CACHE STRING
+        "Commit this NRO was built from.")
 endif()
 
 if (CMAKE_VERSION VERSION_GREATER_EQUAL 4.0 AND NOT DEFINED CMAKE_POLICY_VERSION_MINIMUM)

@@ -1,5 +1,6 @@
 #include "game/app/OpenYammMain.h"
 #include "game/app/SwitchLanguageContent.h"
+#include "game/app/SwitchUpdater.h"
 
 #include "engine/NativeWindowResolver.h"
 
@@ -170,6 +171,12 @@ int main(int argc, char **argv)
     // button that is already down never produces one). The panel must arrive as finger events only.
     SDL_SetHint(SDL_HINT_TOUCH_MOUSE_EVENTS, "0");
     SDL_SetHint(SDL_HINT_MOUSE_TOUCH_EVENTS, "0");
+
+    // The file this NRO was started from is the one an update replaces. The console loaded it into memory before it
+    // ran, so a build downloaded last session can take its place here, before anything reads it.
+    OpenYAMM::Game::switchSetApplicationPath(argc > 0 ? argv[0] : nullptr);
+    OpenYAMM::Game::switchApplyPendingUpdate();
+    OpenYAMM::Game::setSwitchUpdaterFactory(&OpenYAMM::Game::createSwitchUpdater);
 
     const bool romfsReady = mountRomfs();
 

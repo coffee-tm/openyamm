@@ -24,6 +24,10 @@ namespace OpenYAMM::Game
 {
 namespace
 {
+#if defined(OPENYAMM_SWITCH)
+std::unique_ptr<GameUpdater> (*g_switchUpdaterFactory)(const std::string &baseUrl) = nullptr;
+#endif
+
 constexpr std::string_view KeptPacksMessage = Engine::trNoop(
     "Updates are off while settings.ini has keep_modified_packs=on: an update would replace the content packs you "
     "changed.");
@@ -356,10 +360,16 @@ std::unique_ptr<GameUpdater> GameUpdater::create(const std::string &baseUrl, boo
                                                  const std::string &languageId)
 {
 #if defined(OPENYAMM_SWITCH)
-    // Homebrew builds carry their content in the NRO or on the SD card; there is no self-updater.
-    (void)baseUrl;
+    // Homebrew builds carry their content in the NRO or on the SD card; the port's own CI publishes the builds that
+    // replace this one, and the executable registers the updater that fetches them.
     (void)keepModifiedPacks;
     (void)languageId;
+
+    if (g_switchUpdaterFactory != nullptr)
+    {
+        return g_switchUpdaterFactory(baseUrl);
+    }
+
     return nullptr;
 #elif defined(__ANDROID__)
     // Development APKs bundle their content and take no updates; an APK installs its packs itself.
@@ -371,6 +381,13 @@ std::unique_ptr<GameUpdater> GameUpdater::create(const std::string &baseUrl, boo
     return createInstallationUpdater(baseUrl, keepModifiedPacks, languageId);
 #endif
 }
+
+#if defined(OPENYAMM_SWITCH)
+void setSwitchUpdaterFactory(std::unique_ptr<GameUpdater> (*pFactory)(const std::string &baseUrl))
+{
+    g_switchUpdaterFactory = pFactory;
+}
+#endif
 
 int runHeadlessUpdate(const std::string &baseUrl, bool keepModifiedPacks, std::ostream &log)
 {

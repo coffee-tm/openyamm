@@ -610,6 +610,9 @@ if (OPENYAMM_SWITCH)
         # The chosen language's packs are fetched here, before the game starts; it is the only place in the Switch
         # build that talks to the content channel outside the injected bootstrap, and it needs that target's curl.
         app/SwitchLanguageContent.cpp
+        # The port's own self-updater: it fetches the NRO the port's CI publishes, which is the only build that can
+        # replace this one. It links curl, so it lives here and not in the game library.
+        app/SwitchUpdater.cpp
     )
 
     target_link_libraries(openyamm_switch
@@ -625,6 +628,8 @@ if (OPENYAMM_SWITCH)
 
     target_compile_definitions(openyamm_switch PRIVATE
         "OPENYAMM_SWITCH_USER_DATA_DIR=\"${OPENYAMM_SWITCH_USER_DATA_DIR}\""
+        "OPENYAMM_SWITCH_BUILD=${OPENYAMM_SWITCH_BUILD}"
+        "OPENYAMM_SWITCH_SHA=\"${OPENYAMM_SWITCH_SHA}\""
     )
 
     set(OPENYAMM_SWITCH_EFFECTIVE_ASSET_ROOT "${OPENYAMM_SWITCH_ASSET_ROOT}")

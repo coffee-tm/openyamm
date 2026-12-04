@@ -41,4 +41,10 @@ public:
 
 // --headless-update: checks, downloads and installs an update without the menu. 0 when up to date or updated.
 int runHeadlessUpdate(const std::string &baseUrl, bool keepModifiedPacks, std::ostream &log);
+
+#if defined(OPENYAMM_SWITCH)
+// The console's updater lives in the executable, the only place in the Switch build that links curl. SwitchMain hands
+// it over before the game starts; create() returns null until then.
+void setSwitchUpdaterFactory(std::unique_ptr<GameUpdater> (*pFactory)(const std::string &baseUrl));
+#endif
 }
