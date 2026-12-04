@@ -122,7 +122,10 @@ private:
     static constexpr int OutputChannels = 2;
     static constexpr SDL_AudioFormat OutputFormat = SDL_AUDIO_F32LE;
     static constexpr int MixChunkFrames = 1024;
-    static constexpr int TargetQueuedBytes = MixChunkFrames * OutputChannels * sizeof(float) * 3;
+    // Three chunks used to be the target, about 64 ms of headroom. A frame that runs long (the first play of a sound
+    // decodes it, a map streams in) empties that and the music drops out; four leaves a frame's worth of slack without
+    // adding latency a player can feel on a click.
+    static constexpr int TargetQueuedBytes = MixChunkFrames * OutputChannels * sizeof(float) * 4;
 
     std::shared_ptr<AudioClip> loadClip(const std::string &virtualPath);
     bool hasMixableInstances() const;
@@ -138,6 +141,9 @@ private:
     SDL_AudioSpec m_outputSpec = {};
     uint64_t m_nextInstanceId = 1;
     std::unordered_map<std::string, std::shared_ptr<AudioClip>> m_clipCache;
+    // A clip SDL cannot decode (a truncated or unusual WAV in the data packs) stays unplayable: remember it so the
+    // game stops paying the decode on every play and stops asking the mixer for a sound that will never exist.
+    std::unordered_set<std::string> m_unplayableClips;
     std::unordered_set<std::string> m_playbackCacheMissWarningPaths;
     std::vector<PlayingInstance> m_playingInstances;
     std::vector<float> m_streamSamples;

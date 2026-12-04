@@ -382,29 +382,47 @@ std::shared_ptr<AudioSystem::AudioClip> AudioSystem::loadClip(const std::string 
         return existingClipIt->second;
     }
 
+    // A path SDL already refused to decode is not retried: the data pack will not change under us, and the retry
+    // costs the whole decode again inside the frame that wanted to play it. It simply stays silent.
+    if (m_unplayableClips.find(virtualPath) != m_unplayableClips.end())
+    {
+        return nullptr;
+    }
+
     const std::optional<std::vector<uint8_t>> clipBytes = m_pAssetFileSystem->readBinaryFile(virtualPath);
 
     if (!clipBytes || clipBytes->empty())
     {
+        m_unplayableClips.insert(virtualPath);
         return nullptr;
     }
+
+    const auto fail = [this, &virtualPath](const char *pWhat)
+    {
+        std::cerr << "AudioSystem: " << pWhat << " for " << virtualPath << ": " << SDL_GetError()
+                  << " (the clip is skipped from now on)" << '\n';
+        m_unplayableClips.insert(virtualPath);
+        return std::shared_ptr<AudioClip>();
+    };
 
     SDL_IOStream *pIoStream = SDL_IOFromConstMem(clipBytes->data(), clipBytes->size());
 
     if (pIoStream == nullptr)
     {
-        std::cerr << "AudioSystem: SDL_IOFromConstMem failed for " << virtualPath << ": " << SDL_GetError() << '\n';
-        return nullptr;
+        return fail("SDL_IOFromConstMem failed");
     }
 
     SDL_AudioSpec clipSpec = {};
     Uint8 *pClipData = nullptr;
     Uint32 clipDataLength = 0;
+    // The stream stays ours: SDL_LoadWAV_IO would close it on both outcomes, and the previous code leaked it on the
+    // failure paths, once per attempt.
+    const bool parsed = SDL_LoadWAV_IO(pIoStream, false, &clipSpec, &pClipData, &clipDataLength);
+    SDL_CloseIO(pIoStream);
 
-    if (!SDL_LoadWAV_IO(pIoStream, true, &clipSpec, &pClipData, &clipDataLength))
+    if (!parsed)
     {
-        std::cerr << "AudioSystem: SDL_LoadWAV_IO failed for " << virtualPath << ": " << SDL_GetError() << '\n';
-        return nullptr;
+        return fail("SDL_LoadWAV_IO failed");
     }
 
     SDL_AudioStream *pConversionStream = SDL_CreateAudioStream(&clipSpec, &m_outputSpec);
@@ -419,17 +437,18 @@ std::shared_ptr<AudioSystem::AudioClip> AudioSystem::loadClip(const std::string 
     if (!SDL_PutAudioStreamData(pConversionStream, pClipData, static_cast<int>(clipDataLength))
         || !SDL_FlushAudioStream(pConversionStream))
     {
-        std::cerr << "AudioSystem: audio conversion queue failed for " << virtualPath << ": " << SDL_GetError()
-                  << '\n';
+        const std::shared_ptr<AudioClip> result = fail("audio conversion queue failed");
         SDL_DestroyAudioStream(pConversionStream);
         SDL_free(pClipData);
-        return nullptr;
+        return result;
     }
 
     const int convertedBytes = SDL_GetAudioStreamAvailable(pConversionStream);
 
     if (convertedBytes <= 0)
     {
+        // A well-formed header with no audio in it: nothing to play, and nothing to report every time it is asked for.
+        m_unplayableClips.insert(virtualPath);
         SDL_DestroyAudioStream(pConversionStream);
         SDL_free(pClipData);
         return nullptr;
@@ -442,9 +461,7 @@ std::shared_ptr<AudioSystem::AudioClip> AudioSystem::loadClip(const std::string 
 
     if (bytesRead != convertedBytes)
     {
-        std::cerr << "AudioSystem: SDL_GetAudioStreamData failed for " << virtualPath << ": " << SDL_GetError()
-                  << '\n';
-        return nullptr;
+        return fail("SDL_GetAudioStreamData failed");
     }
 
     std::shared_ptr<AudioClip> pClip = std::make_shared<AudioClip>();
