@@ -8,6 +8,7 @@
 #include <array>
 #include <exception>
 #include <functional>
+#include <iostream>
 #include <unordered_set>
 #include <unordered_map>
 
