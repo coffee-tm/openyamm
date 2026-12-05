@@ -1279,6 +1279,13 @@ public:
         (void)enabled;
     }
     virtual void updateActorAi(float deltaSeconds) = 0;
+    // How many fixed actor-AI steps one frame may run. Zero keeps the engine's behaviour (drain the accumulator). A
+    // small value hands the backlog to later frames instead, so a late frame slows the simulation down rather than
+    // spending itself on steps; the outdoors world implements it, and a world that does not keeps its own pacing.
+    virtual void setActorAiStepBudget(unsigned steps)
+    {
+        (void)steps;
+    }
     virtual void updateTurnBasedPausedActorAnimations(float deltaSeconds)
     {
         (void)deltaSeconds;

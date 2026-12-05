@@ -139,6 +139,10 @@ public:
     // the game, set by whoever hosts or joins (today the console's `coop`).
     void setCoopSession(bool coopSession);
     bool coopSession() const;
+    // Every frame's actor-AI step budget, handed to the world runtime before it updates: zero is the engine's own
+    // pacing (drain the accumulator), a small number keeps a late frame from spending itself on steps. Settings'
+    // [performance] max_ai_steps, applied at start.
+    void setActorAiStepBudget(unsigned steps);
     // Whose simulation a co-op session's world is (game/coop/CoopSession.h): this game's, which other games joined, or
     // another game's, whose world this one shows as a replica. A replica runs no monster AI, no map scripts and no
     // loot rolls: its map's state comes from the host, and what its player does goes to the host as commands.
@@ -648,6 +652,9 @@ private:
             return frames != 0;
         }
     };
+
+    // [performance] max_ai_steps: forwarded to the world runtime each frame the AI runs, so a world switch picks it up.
+    unsigned m_actorAiStepBudget = 0;
 
     struct TurnBasedFrameTraceState
     {

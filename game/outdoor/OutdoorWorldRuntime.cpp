@@ -7325,6 +7325,11 @@ const GameplayWorldMovementFrameDiagnostics *OutdoorWorldRuntime::lastWorldMovem
     return m_lastWorldMovementFrameDiagnostics.collected ? &m_lastWorldMovementFrameDiagnostics : nullptr;
 }
 
+void OutdoorWorldRuntime::setActorAiStepBudget(unsigned steps)
+{
+    m_actorAiStepBudget = steps;
+}
+
 void OutdoorWorldRuntime::updateActorAi(float deltaSeconds)
 {
     refreshConditionalMonsterRelations();
@@ -14092,6 +14097,7 @@ void OutdoorWorldRuntime::updateMapActors(float deltaSeconds, float partyX, floa
         return;
     }
 
+    const uint64_t preludeBeginNanoseconds = SDL_GetTicksNS();
     detonatePendingDeathExplosions();
     m_actorAiPartyVelocity.update(partyX, partyY, deltaSeconds);
     m_guestPartyVelocities.update(m_guestBodies, deltaSeconds);
@@ -14101,9 +14107,22 @@ void OutdoorWorldRuntime::updateMapActors(float deltaSeconds, float partyX, floa
 
     updateActorFrameGlobalEffects(deltaSeconds, partyX, partyY, partyZ);
     bool traceActorAiThisFrame = shouldTraceOutdoorActorAi(deltaSeconds);
+    m_actorAiStepDiagnostics.preludeNanoseconds += SDL_GetTicksNS() - preludeBeginNanoseconds;
+    ++m_actorAiStepDiagnostics.frames;
 
+    unsigned stepsThisFrame = 0;
     while (m_actorUpdateAccumulatorSeconds >= ActorUpdateStepSeconds)
     {
+        // The budget leaves the backlog in the accumulator for the next frame: a frame that fell behind runs the
+        // simulation slower instead of running more steps inside itself, which is what the death spiral does.
+        if (m_actorAiStepBudget != 0 && stepsThisFrame >= m_actorAiStepBudget)
+        {
+            break;
+        }
+
+        ++stepsThisFrame;
+        const uint64_t stepBeginNanoseconds = SDL_GetTicksNS();
+
         m_actorPathRuntimeSeconds += ActorUpdateStepSeconds;
         m_actorPathPlansThisStep = 0;
         if (!m_mm9CivilianActorIndices.empty())
@@ -14121,11 +14140,20 @@ void OutdoorWorldRuntime::updateMapActors(float deltaSeconds, float partyX, floa
             m_actorPathRuntime.setWorkerCount(0);
         }
 
+        const uint64_t behaviorsBeginNanoseconds = SDL_GetTicksNS();
         m_actorBehaviors.step(*this, ActorUpdateStepSeconds);
         assignActorPartyPlayers();
+        m_actorAiStepDiagnostics.behaviorsNanoseconds += SDL_GetTicksNS() - behaviorsBeginNanoseconds;
+
+        const uint64_t selectBeginNanoseconds = SDL_GetTicksNS();
         const std::vector<bool> activeActorMask = selectOutdoorActiveActors(partyX, partyY, partyZ);
+        m_actorAiStepDiagnostics.selectNanoseconds += SDL_GetTicksNS() - selectBeginNanoseconds;
+
+        const uint64_t collectBeginNanoseconds = SDL_GetTicksNS();
         ActorAiFrameFacts actorAiFacts =
             collectOutdoorActorAiFrameFacts(ActorUpdateStepSeconds, partyX, partyY, partyZ, activeActorMask);
+        m_actorAiStepDiagnostics.collectNanoseconds += SDL_GetTicksNS() - collectBeginNanoseconds;
+
         m_actorBehaviors.applyAiFacts(actorAiFacts);
 
         if (m_eventRuntimeState)
@@ -14144,8 +14172,10 @@ void OutdoorWorldRuntime::updateMapActors(float deltaSeconds, float partyX, floa
             m_pActorAiTrace->applyOverrides(actorAiFacts);
         }
 
+        const uint64_t updateBeginNanoseconds = SDL_GetTicksNS();
         const GameplayActorAiSystem actorAiSystem = {};
         const ActorAiFrameResult actorAiResult = actorAiSystem.updateActors(actorAiFacts);
+        m_actorAiStepDiagnostics.updateNanoseconds += SDL_GetTicksNS() - updateBeginNanoseconds;
         m_actorBehaviors.observeAiResult(actorAiResult);
 
         if (m_pActorAiTrace != nullptr)
@@ -14158,7 +14188,11 @@ void OutdoorWorldRuntime::updateMapActors(float deltaSeconds, float partyX, floa
         {
             traceOutdoorActorAiDecisions(actorAiFacts, actorAiResult, activeActorMask);
         }
+
+        const uint64_t applyBeginNanoseconds = SDL_GetTicksNS();
         applyOutdoorActorAiFrameResult(actorAiResult, activeActorMask, actorAiSystem);
+        m_actorAiStepDiagnostics.applyNanoseconds += SDL_GetTicksNS() - applyBeginNanoseconds;
+
         updateActorCharges(ActorUpdateStepSeconds);
         m_actorModifiers.tickStagger(ActorUpdateStepSeconds);
         // A turn-based action grant covers one AI decision.
@@ -14169,11 +14203,82 @@ void OutdoorWorldRuntime::updateMapActors(float deltaSeconds, float partyX, floa
             traceActorAiThisFrame = false;
         }
 
+        const uint64_t sideEffectsBeginNanoseconds = SDL_GetTicksNS();
         updateOutdoorInactiveAndInvalidActors(activeActorMask);
         applyActorFrameSideEffects(ActorUpdateStepSeconds, partyX, partyY, partyZ);
         hideExpiredSummons();
+        m_actorAiStepDiagnostics.sideEffectsNanoseconds += SDL_GetTicksNS() - sideEffectsBeginNanoseconds;
+
         m_actorUpdateAccumulatorSeconds -= ActorUpdateStepSeconds;
+
+        m_actorAiStepDiagnostics.steps += 1;
+        m_actorAiStepDiagnostics.stepNanoseconds += SDL_GetTicksNS() - stepBeginNanoseconds;
+        m_actorAiStepDiagnostics.actors += m_mapActors.size();
+        m_actorAiStepDiagnostics.activeActors +=
+            static_cast<uint64_t>(std::count(activeActorMask.begin(), activeActorMask.end(), true));
+        m_actorAiStepDiagnostics.backgroundActors +=
+            static_cast<uint64_t>(actorAiFacts.backgroundActors.size());
     }
+
+    logActorAiStepDiagnosticsIfNeeded();
+}
+
+// Once a second, what a frame's actor steps cost and how many of them a frame ran. actor_ai_us alone cannot tell a step
+// that got slower from a frame that ran more steps; these two numbers can, and they are what decides whether the work
+// goes into the AI or into its pacing.
+void OutdoorWorldRuntime::logActorAiStepDiagnosticsIfNeeded()
+{
+    ActorAiStepDiagnostics &diagnostics = m_actorAiStepDiagnostics;
+    const uint64_t now = SDL_GetTicksNS();
+
+    if (diagnostics.windowBeginNanoseconds == 0)
+    {
+        diagnostics.windowBeginNanoseconds = now;
+        return;
+    }
+
+    if (now - diagnostics.windowBeginNanoseconds < 1'000'000'000ull)
+    {
+        return;
+    }
+
+    const uint64_t steps = std::max<uint64_t>(diagnostics.steps, 1);
+    const uint64_t frames = std::max<uint64_t>(diagnostics.frames, 1);
+    const auto perStepMicroseconds = [steps](uint64_t nanoseconds)
+    {
+        return nanoseconds / 1000 / steps;
+    };
+    const uint64_t trackedNanoseconds = diagnostics.selectNanoseconds
+        + diagnostics.collectNanoseconds
+        + diagnostics.behaviorsNanoseconds
+        + diagnostics.updateNanoseconds
+        + diagnostics.applyNanoseconds
+        + diagnostics.sideEffectsNanoseconds;
+    const uint64_t untrackedNanoseconds = diagnostics.stepNanoseconds > trackedNanoseconds
+        ? diagnostics.stepNanoseconds - trackedNanoseconds
+        : 0;
+
+    std::cout << "[ActorStepPerf]"
+              << " frames=" << diagnostics.frames
+              << " steps=" << diagnostics.steps
+              << " steps_per_frame=" << (static_cast<double>(diagnostics.steps) / static_cast<double>(frames))
+              << " actors=" << (diagnostics.actors / steps)
+              << " active=" << (diagnostics.activeActors / steps)
+              << " background=" << (diagnostics.backgroundActors / steps)
+              << " step_us=" << perStepMicroseconds(diagnostics.stepNanoseconds)
+              << " select_us=" << perStepMicroseconds(diagnostics.selectNanoseconds)
+              << " collect_us=" << perStepMicroseconds(diagnostics.collectNanoseconds)
+              << " behaviors_us=" << perStepMicroseconds(diagnostics.behaviorsNanoseconds)
+              << " update_us=" << perStepMicroseconds(diagnostics.updateNanoseconds)
+              << " apply_us=" << perStepMicroseconds(diagnostics.applyNanoseconds)
+              << " side_us=" << perStepMicroseconds(diagnostics.sideEffectsNanoseconds)
+              << " untracked_us=" << perStepMicroseconds(untrackedNanoseconds)
+              << " prelude_us=" << (diagnostics.preludeNanoseconds / 1000 / frames)
+              << " budget=" << m_actorAiStepBudget
+              << '\n';
+
+    diagnostics = ActorAiStepDiagnostics{};
+    diagnostics.windowBeginNanoseconds = now;
 }
 
 // A party member's summon whose time ran out is removed, as MM8 removes it (AIState Removed when its Summoned buff

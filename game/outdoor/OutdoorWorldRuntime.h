@@ -1168,6 +1168,7 @@ public:
         bool allowWorldInput) override;
     const GameplayWorldMovementFrameDiagnostics *lastWorldMovementFrameDiagnostics() const override;
     void updateActorAi(float deltaSeconds) override;
+    void setActorAiStepBudget(unsigned steps) override;
     void updateTurnBasedPausedActorAnimations(float deltaSeconds) override;
     size_t turnBasedPendingWorldActionCount() const override;
     void scareNearbyPeasants(float radius, float seconds) override;
@@ -2030,6 +2031,35 @@ private:
     std::unordered_map<uint32_t, bool> m_outdoorTriggerWasInside;
     std::unordered_map<int16_t, MonsterVisualState> m_monsterVisualsById;
     float m_actorUpdateAccumulatorSeconds = 0.0f;
+
+    // Where a frame's actor time goes. actor_ai_us was one number covering behaviours, fact collection, the AI system,
+    // applying its result and the frame's side effects, and the fixed 1/128 s step with a tenth of a second of backlog
+    // allowed means a fifteen-frame second runs twelve steps inside one frame - so a slow step and too many steps
+    // reported the same figure. These are sums over a one-second window, printed once; six clock reads a step against
+    // steps that measure milliseconds.
+    struct ActorAiStepDiagnostics
+    {
+        uint64_t windowBeginNanoseconds = 0;
+        uint64_t frames = 0;
+        uint64_t steps = 0;
+        uint64_t actors = 0;
+        uint64_t activeActors = 0;
+        uint64_t backgroundActors = 0;
+        uint64_t preludeNanoseconds = 0;
+        uint64_t stepNanoseconds = 0;
+        uint64_t behaviorsNanoseconds = 0;
+        uint64_t selectNanoseconds = 0;
+        uint64_t collectNanoseconds = 0;
+        uint64_t updateNanoseconds = 0;
+        uint64_t applyNanoseconds = 0;
+        uint64_t sideEffectsNanoseconds = 0;
+    };
+    ActorAiStepDiagnostics m_actorAiStepDiagnostics;
+    // Test knob for the step budget: zero drains the accumulator as the engine always has. A small value leaves the
+    // rest of the backlog in the accumulator, so a late frame runs the simulation slower instead of spending the whole
+    // frame on steps - which is the only way to tell a slow step from too many steps without guessing.
+    unsigned m_actorAiStepBudget = 0;
+    void logActorAiStepDiagnosticsIfNeeded();
     float m_mm9FoundPlayerAccumulatorSeconds = 0.0f;
     float m_actorAiTraceAccumulatorSeconds = 0.0f;
     float m_projectileUpdateAccumulatorSeconds = 0.0f;

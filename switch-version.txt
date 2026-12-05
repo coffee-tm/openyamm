@@ -7,4 +7,4 @@
 # The CI run number is still published and shown, but only as a build label: rebuilding the same commit twice
 # produces the same identity, so an accidental dispatch cannot make every console think a new version exists.
 upstream = 3.10
-revision = 7
+revision = 8

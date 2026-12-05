@@ -558,6 +558,7 @@ bool migrateLegacyAndroidSettings(GameSettings &settings)
         settings.fpsTrace = false;
         settings.performanceTrace = false;
         settings.mesaDebug = false;
+        settings.actorAiMaxSteps = 0;
         settings.hitchTrace = false;
         settings.collisionTrace = false;
         settings.gameplayTrace = false;
@@ -2000,6 +2001,16 @@ std::optional<GameSettings> parseGameSettingsDocument(const IniDocument &documen
         }
     }
 
+    if (const std::optional<std::string> value = getIniValue(document, "performance", "max_ai_steps"))
+    {
+        int parsed = static_cast<int>(settings.actorAiMaxSteps);
+
+        if (parseIntValue(*value, parsed))
+        {
+            settings.actorAiMaxSteps = static_cast<unsigned>(std::clamp(parsed, 0, 64));
+        }
+    }
+
     if (const std::optional<std::string> value = getIniValue(document, "logging", "hitch_trace"))
     {
         bool parsed = settings.hitchTrace;
@@ -2909,6 +2920,9 @@ std::vector<SettingsEntry> serializeGameSettings(const GameSettings &settings)
     serializer.add("combat_trace_file", settings.combatTraceFile);
     serializer.add("combat_trace_append", boolValue(settings.combatTraceAppend));
     serializer.add("hitch_threshold_ms", std::clamp(settings.hitchThresholdMilliseconds, 0.1f, 1000.0f));
+    // Its own section: it is not a logging switch and does not belong beside the traces.
+    serializer.section("performance");
+    serializer.add("max_ai_steps", settings.actorAiMaxSteps);
     serializer.section("input");
 
     for (const KeyboardBindingDefinition &definition : keyboardBindingDefinitions())

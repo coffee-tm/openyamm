@@ -454,6 +454,11 @@ bool GameSession::coopSession() const
     return m_coopSession;
 }
 
+void GameSession::setActorAiStepBudget(unsigned steps)
+{
+    m_actorAiStepBudget = steps;
+}
+
 void GameSession::setCoopRole(CoopRole role)
 {
     m_coopRole = role;
@@ -2174,6 +2179,8 @@ void GameSession::updateGameplay(
             }
 
             const uint64_t actorAiBeginTickCount = collectPerformanceDiagnostics ? SDL_GetTicksNS() : 0;
+            // Read every frame so a world switched into mid-session runs the same pacing as the one it replaced.
+            pWorldRuntime->setActorAiStepBudget(m_actorAiStepBudget);
             pWorldRuntime->updateActorAi(deltaSeconds);
             // A ruleset's timers (MAW's poison, monster regeneration and auras, solo talents) follow the game clock,
             // which turn-based combat moves once per completed turn (GameplayController); actor AI time is not it.

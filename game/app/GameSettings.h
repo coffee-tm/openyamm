@@ -328,6 +328,11 @@ struct GameSettings
     // it also costs a check per call, which is why it is not implied by performance_trace any more: the
     // trace is what a player leaves on to report frame times, and it must not cost frames by itself.
     bool mesaDebug = false;
+    // [performance] max_ai_steps: how many fixed actor-AI steps one frame may run. Zero keeps the engine's pacing -
+    // a tenth of a second of backlog is twelve 7.8 ms steps inside one frame, which is how a slow outdoor frame turns
+    // into a slower one. A small number hands the backlog to later frames instead, running the simulation slower
+    // rather than the frame longer.
+    unsigned actorAiMaxSteps = 0;
     bool hitchTrace = false;
     bool collisionTrace = false;
     bool gameplayTrace = false;

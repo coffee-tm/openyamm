@@ -11214,6 +11214,13 @@ void GameApplication::loadOrCreateSettings()
     ::setenv("MESA_SHADER_CACHE_DIR", mesaCachePath.c_str(), 1);
     ::setenv("MESA_GLSL_CACHE_DIR", mesaCachePath.c_str(), 1);
 #endif
+
+    // [performance] max_ai_steps: read here, where a restart is the way settings change anyway, and echoed so the log
+    // of a run says which budget produced its frame times.
+    m_gameSession.setActorAiStepBudget(m_settings.actorAiMaxSteps);
+    std::cout << "[performance] max_ai_steps = " << m_settings.actorAiMaxSteps
+              << (m_settings.actorAiMaxSteps == 0 ? " (engine pacing: drain the backlog in one frame)" : "")
+              << '\n';
 }
 
 FirstPersonViewModel &GameApplication::activeViewModel()
