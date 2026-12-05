@@ -10668,6 +10668,11 @@ void GameplayPartyOverlayRenderer::renderCharacterOverlay(
                     std::cout << "[Paperdoll] not composited use_native=" << (useNativePaperdollComposite ? 1 : 0)
                               << " doll_overlay=" << (dollOverlayOpen ? 1 : 0)
                               << " roster=" << (isAdventurersInnRoster ? 1 : 0)
+                              << " character=" << (pCharacter != nullptr ? 1 : 0)
+                              << " id=" << (pCharacter != nullptr ? pCharacter->characterDataId : 0)
+                              << " table=" << (context.characterDollTable() != nullptr
+                                      ? context.characterDollTable()->characters().size()
+                                      : 0)
                               << " entry=" << (pCharacterDollEntry != nullptr ? 1 : 0)
                               << " type=" << (pCharacterDollType != nullptr ? 1 : 0)
                               << " background_requested=" << (paperdollBackgroundRequested ? 1 : 0)

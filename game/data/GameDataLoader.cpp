@@ -3487,6 +3487,7 @@ bool GameDataLoader::loadCharacterDollTable(const Engine::AssetFileSystem &asset
     }
 
     std::vector<std::string> unmountedWorldIds;
+    size_t charactersWithMountedWorld = 0;
 
     for (const auto &[characterId, entry] : m_characterDollTable.characters())
     {
@@ -3498,12 +3499,40 @@ bool GameDataLoader::loadCharacterDollTable(const Engine::AssetFileSystem &asset
         {
             unmountedWorldIds.push_back(entry.worldId);
         }
+
+        if (!entry.worldId.empty()
+            && std::find(unmountedWorldIds.begin(), unmountedWorldIds.end(), entry.worldId) == unmountedWorldIds.end())
+        {
+            ++charactersWithMountedWorld;
+        }
     }
 
-    for (const std::string &worldId : unmountedWorldIds)
+    // A table whose every world reads as unmounted means the pack mounts are not in place yet, not that the installation
+    // is empty: dropping the rows then leaves a party with no doll art at all - the character screen drew its background
+    // and nothing else, and the equipment slots kept working because they do not go through this table. Kept in that
+    // case, and the line says which case this run hit, since nothing else reports it.
+    std::cout << "[doll] characters=" << m_characterDollTable.characters().size()
+              << " rows=" << characterRows.size() << " types=" << dollTypeRows.size()
+              << " unmounted=[";
+    for (size_t index = 0; index < unmountedWorldIds.size(); ++index)
     {
-        m_characterDollTable.removeCharactersOfWorld(worldId);
+        std::cout << (index == 0 ? "" : ",") << unmountedWorldIds[index];
     }
+    std::cout << "]\n";
+
+    if (unmountedWorldIds.empty() || charactersWithMountedWorld > 0)
+    {
+        for (const std::string &worldId : unmountedWorldIds)
+        {
+            m_characterDollTable.removeCharactersOfWorld(worldId);
+        }
+    }
+    else
+    {
+        std::cout << "[doll] no world reads as mounted: every character row kept, so the paperdoll still has art\n";
+    }
+
+    std::cout << "[doll] kept=" << m_characterDollTable.characters().size() << '\n';
 
     return true;
 }

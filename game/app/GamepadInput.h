@@ -158,7 +158,10 @@ GamepadFrameResult mapGamepadFrame(
     float deltaSeconds,
     bool cursorMode = false,
     bool layerActive = false,
-    bool cancelOnEast = false);
+    // A screen, a dialog or a spell target is open: East is the console's cancel there instead of the action it holds.
+    bool cancelOnEast = false,
+    // That cancel already closed something and East is still down: the press belongs to the cancel, so it does nothing.
+    bool swallowEast = false);
 
 bool isGamepadSdlEvent(const SDL_Event &event);
 

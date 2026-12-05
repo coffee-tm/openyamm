@@ -96,6 +96,9 @@ private:
     bool m_gamepadBackTap = false;
     // What the pointer overlay was told last frame, so its input can be reported once when it changes.
     bool m_pointerDrivenByGamepadPrevious = false;
+    // B was the cancel that closed a screen and is still held: the frame after it closed, the same held button would
+    // read as a fresh press and make the party jump. Held until B is released, so the press is spent where it started.
+    bool m_gamepadCancelLatch = false;
     // The shoulder buttons scroll a menu (they are its only wheel); held state for their press edges.
     bool m_previousGamepadWheelUpHeld = false;
     bool m_previousGamepadWheelDownHeld = false;

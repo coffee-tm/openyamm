@@ -4918,6 +4918,14 @@ void OutdoorGameView::refreshViewDistanceCache()
         resolveViewDistanceSetting(m_gameSettings.viewDistance, ActorBillboardRenderDistance) * viewDistanceScale;
     m_viewDistanceCache.actorBillboardDistanceSquared =
         m_viewDistanceCache.actorBillboardDistance * m_viewDistanceCache.actorBillboardDistance;
+
+    if (m_gameSettings.decorationCullPercent > 0)
+    {
+        std::cout << "[video] decoration cull at " << m_viewDistanceCache.farClipDistance * float(std::clamp(
+            m_gameSettings.decorationCullPercent, 0, 100)) / 100.0f
+                  << " of " << m_viewDistanceCache.farClipDistance << " world units ("
+                  << std::clamp(m_gameSettings.decorationCullPercent, 0, 100) << "%)\n";
+    }
 }
 
 const GameSettings &OutdoorGameView::settingsSnapshot() const

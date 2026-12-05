@@ -264,6 +264,16 @@ void GameplayInputController::handleStandardUiHotkeys(
 
     if (isEscapeNewlyPressed(context, config.pKeyboardState))
     {
+        // The town portal page (a fountain's world entrances, Lloyd's Beacon, a Dimension Door's map) is a spell page
+        // rather than one of the panels below, and it had no Escape of its own: a cancel fell through to the menu
+        // toggle and opened the system menu over the page. Closing it here is what B and a right click mean on it.
+        if (context.utilitySpellOverlayReadOnly().active)
+        {
+            context.closeUtilitySpellOverlay();
+            context.interactionState().menuToggleLatch = true;
+            return;
+        }
+
         if (pWorldRuntime != nullptr && closeActiveLootViewFromEscape(context, *pWorldRuntime))
         {
             return;
@@ -351,6 +361,7 @@ void GameplayInputController::handleStandardUiHotkeys(
         && !journalActive
         && !quickReferenceActive
         && !context.inventoryNestedOverlay().active
+        && !context.utilitySpellOverlayReadOnly().active
         && !houseShopActive
         && !houseBankInputActive
         && !config.blockMenuToggle;

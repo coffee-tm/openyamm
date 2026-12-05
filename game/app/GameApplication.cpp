@@ -11226,9 +11226,12 @@ void GameApplication::loadOrCreateSettings()
     m_gameSession.setActorAiStepHz(m_settings.actorAiStepHz);
     std::cout << "[performance] ai_step_hz = " << m_settings.actorAiStepHz
               << " (step " << (1000.0f / float(std::max(1u, m_settings.actorAiStepHz))) << " ms)" << '\n';
-    // [video] decoration_distance: echoed for the same reason, so a run's decoration draws can be read against it.
-    std::cout << "[video] decoration_distance = " << m_settings.decorationCullDistance
-              << (m_settings.decorationCullDistance == 0 ? " (every decoration drawn)" : " m") << '\n';
+    // [video] decoration_cull_percent: echoed for the same reason, so a run's decoration draws can be read against the
+    // cut that produced them. It is a percentage of the far clip, so its absolute distance is printed once per map by
+    // the outdoor view, which is the only place that knows the view distance and the map's scale.
+    std::cout << "[video] decoration_cull_percent = " << m_settings.decorationCullPercent
+              << (m_settings.decorationCullPercent <= 0 ? " (every decoration drawn)" : " (percent of the far clip)")
+              << '\n';
 }
 
 FirstPersonViewModel &GameApplication::activeViewModel()

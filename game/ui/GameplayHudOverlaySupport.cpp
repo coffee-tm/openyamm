@@ -1961,34 +1961,34 @@ void GameplayHudOverlaySupport::renderPointerOverlay(
     const std::optional<GameplayHudPaletteColor> edgeTexel =
         context.gameplayUiRuntime().ensureHudPaletteColor(edgeColor);
 
-    // A palette texel is one draw for all eight arms, so it is the path when it works. It is also a path that fails
-    // silently: the travel page (a fountain's world entrances) moved the pointer under the stick and drew nothing,
-    // and the only way to tell a missing cursor from a missing palette colour was to read this function. A solid
-    // texture per colour is the fallback, so an unavailable palette costs a draw and not the cursor.
+    // A solid texture per colour is the path now, and the palette texel the fallback. That is the other way round from
+    // the panels above, and on purpose: the palette path is the one that reported eight quads at the right place and
+    // drew nothing at all - whether the texel it sampled is transparent, or the batch lost it, a texture that is 1x1
+    // white cannot be. It costs one extra texture, not an extra draw, since both colours ride the same batch.
     const auto armQuad = [&](uint32_t color, float x, float y, float quadWidth, float quadHeight)
         -> std::optional<GameplayHudBatchQuad>
     {
+        const std::optional<GameplayHudTextureHandle> solid =
+            context.gameplayUiRuntime().ensureSolidHudTextureLoaded("__pointer_solid_" + std::to_string(color), color);
+
+        if (solid && bgfx::isValid(solid->textureHandle))
+        {
+            GameplayHudBatchQuad quad;
+            quad.textureHandle = solid->textureHandle;
+            quad.x = x;
+            quad.y = y;
+            quad.width = quadWidth;
+            quad.height = quadHeight;
+            return quad;
+        }
+
         if (armTexel && edgeTexel)
         {
             const GameplayHudPaletteColor &texel = color == armColor ? *armTexel : *edgeTexel;
             return gameplayHudPaletteQuad(texel, x, y, quadWidth, quadHeight);
         }
 
-        const std::optional<GameplayHudTextureHandle> solid =
-            context.gameplayUiRuntime().ensureSolidHudTextureLoaded("__pointer_solid_" + std::to_string(color), color);
-
-        if (!solid || !bgfx::isValid(solid->textureHandle))
-        {
-            return std::nullopt;
-        }
-
-        GameplayHudBatchQuad quad;
-        quad.textureHandle = solid->textureHandle;
-        quad.x = x;
-        quad.y = y;
-        quad.width = quadWidth;
-        quad.height = quadHeight;
-        return quad;
+        return std::nullopt;
     };
 
     const float outlineArm = armLength + outline * 2.0f;
@@ -2027,6 +2027,9 @@ void GameplayHudOverlaySupport::renderPointerOverlay(
         probeWasActive = true;
         probeLastLogNanoseconds = probeNowNanoseconds;
         std::cout << "[Pointer] crosshair x=" << centerX << " y=" << centerY << " quads=" << quads.size()
+                  << " view=" << width << 'x' << height << " screen=" << static_cast<int>(
+                         context.currentHudScreenState())
+                  << " solid=" << (!quads.empty() && bgfx::isValid(quads.front().textureHandle) ? 1 : 0)
                   << " palette=" << (armTexel && edgeTexel ? "yes" : "no") << '\n';
     }
 }

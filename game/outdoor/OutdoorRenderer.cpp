@@ -6091,11 +6091,17 @@ void OutdoorRenderer::renderWorldPasses(OutdoorGameView &view, uint16_t viewWidt
         return frustum.intersectsBounds({bounds.min[0], bounds.min[1], bounds.min[2]},
             {bounds.max[0], bounds.max[1], bounds.max[2]});
     };
-    // Decorations get their own predicate: [video] decoration_distance drops the placements past that distance. They
-    // are drawn per placement, so this is what a distance actually removes - whole props, not a whole group's worth of
-    // them. The cut is on the placement's centre, which keeps a large prop from vanishing while its base is still on
-    // screen.
-    const float decorationCullDistance = float(std::max(0, view.m_gameSettings.decorationCullDistance));
+    // Decorations get their own predicate: [video] decoration_cull_percent drops the placements past that distance.
+    // They are drawn per placement (one bounds entry each), so this is what a distance actually removes - whole props,
+    // not a whole group's worth of them. The cut is on the placement's centre, which keeps a large prop from vanishing
+    // while its base is still on screen.
+    //
+    // The percentage is of the far clip and not a number of metres, which is how the first version emptied a map: this
+    // world is 512 units to a tile, so a "60 m" cut of 60 units removed every tree in sight and left the sweep's
+    // 16.5 ms unmeasured. The far clip already carries the player's view distance and the map's own scale.
+    const int decorationCullPercent = std::clamp(view.m_gameSettings.decorationCullPercent, 0, 100);
+    const float decorationCullDistance =
+        decorationCullPercent <= 0 ? 0.0f : view.viewDistanceFarClip() * float(decorationCullPercent) / 100.0f;
     const std::function<bool(const Engine::ModelBounds &)> decorationVisible =
         [&modelVisible, &cameraPosition, decorationCullDistance](const Engine::ModelBounds &bounds)
     {

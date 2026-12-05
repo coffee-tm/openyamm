@@ -340,10 +340,12 @@ struct GameSettings
     // [video] layer_sweep: profiling only. Every few seconds the outdoor view turns off one more render layer and
     // logs [RenderLayers], so one run says what grass, decorations, effects, water, sky and models each cost.
     bool renderLayerSweep = false;
-    // [video] decoration_distance: metres past which an outdoor decoration model is not drawn. The layer sweep found
-    // decorations costing about 11 ms a frame and 55 draws, most of it alpha-tested foliage filling the screen rather
-    // than triangle count, so the cheapest thing to try on the console is drawing less of it. 0 keeps every placement.
-    int decorationCullDistance = 0;
+    // [video] decoration_cull_percent: how much of the view distance keeps its outdoor decoration models. The layer
+    // sweep put decorations at 16.5 ms of a 49.5 ms frame - 91 draws and 55k triangles of alpha-tested foliage, which
+    // fills pixels rather than costing geometry - so drawing less of it is the one lever that pays on the console.
+    // Percent of the far clip, not metres: the port's world is 512 units to a 128-tile map, and a metre is not a unit
+    // this codebase has. 0 keeps every placement, which is what a build with no profiling in mind does.
+    int decorationCullPercent = 0;
     bool hitchTrace = false;
     bool collisionTrace = false;
     bool gameplayTrace = false;

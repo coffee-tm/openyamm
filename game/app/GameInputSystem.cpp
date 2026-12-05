@@ -1190,9 +1190,26 @@ void GameInputSystem::updateFromEngineInput(
             m_gamepadLayerWasHeld = backHeld;
         }
 
+        // B is the cancel while something is open, and it stays spent until it is released: the frame the screen closes
+        // is one frame before the same held button would be read as a brand new jump press, which is the little hop that
+        // every cancel ended with. A latch and not a per-frame flag, because the release is what ends the press.
+        {
+            const GamepadState &padState = m_gamepadInput.state();
+            const bool eastHeld = padState.connected && padState.buttons[gamepadButtonIndex(GamepadButton::East)];
+
+            if (modalUiOpen && eastHeld)
+            {
+                m_gamepadCancelLatch = true;
+            }
+            else if (!eastHeld)
+            {
+                m_gamepadCancelLatch = false;
+            }
+        }
+
         GamepadFrameResult gamepad = mapGamepadFrame(
             m_gamepadInput.state(), settings.gamepad, gamepadDeltaSeconds, gamepadCursorMode, m_gamepadLayerActive,
-            modalUiOpen);
+            modalUiOpen, m_gamepadCancelLatch && !modalUiOpen);
 
         if (m_gamepadBackTap)
         {
@@ -1210,9 +1227,12 @@ void GameInputSystem::updateFromEngineInput(
 
         m_gamepadInput.pruneIdleGamepads();
 
-        // A connected pad in cursor mode is the only thing moving the pointer: nothing else draws it, and on the
-        // console there is no system pointer to show where it went.
-        m_frame.pointerDrivenByGamepad = gamepadCursorMode && m_gamepadInput.state().connected;
+        // A connected pad means nothing else draws the pointer: there is no system pointer on the console, so the HUD
+        // has to draw one. Cursor mode alone was not enough - it is off whenever touch controls are on, and that is
+        // exactly when the travel page under a fountain moved the pointer under the stick and showed nothing. A screen
+        // that is open and driven by the pad needs the cross as much as a menu does.
+        m_frame.pointerDrivenByGamepad =
+            m_gamepadInput.state().connected && (gamepadCursorMode || modalUiOpen);
 
         // Probe: the travel page under the fountain drew no cursor while the stick still moved the pointer, and this
         // flag is the only thing that decides whether it is drawn. One line when it changes says which side to fix.
@@ -1222,6 +1242,7 @@ void GameInputSystem::updateFromEngineInput(
             std::cout << "[Pointer] pad-driven=" << (m_frame.pointerDrivenByGamepad ? 1 : 0)
                       << " cursor_mode=" << (gamepadCursorMode ? 1 : 0)
                       << " connected=" << (m_gamepadInput.state().connected ? 1 : 0)
+                      << " modal=" << (modalUiOpen ? 1 : 0)
                       << " touch_controls=" << (mobileGameplayTouchControlsEnabled ? 1 : 0) << '\n';
         }
 

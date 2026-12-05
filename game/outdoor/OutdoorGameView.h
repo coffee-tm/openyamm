@@ -714,6 +714,12 @@ private:
     void syncGameplayMouseLookMode(SDL_Window *pWindow, bool enabled);
     void syncCursorToGameplayCrosshair(SDL_Window *pWindow = nullptr);
     void refreshViewDistanceCache();
+    // The far clip in world units: what [video] decoration_cull_percent is a percentage of, and the only distance in
+    // this view that already scales with the player's view distance setting and the map's own scale.
+    float viewDistanceFarClip() const
+    {
+        return m_viewDistanceCache.farClipDistance;
+    }
     const BillboardTextureHandle *findBillboardTexture(const std::string &textureName, int16_t paletteId) const;
 
 
