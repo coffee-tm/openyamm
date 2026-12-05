@@ -557,6 +557,7 @@ bool migrateLegacyAndroidSettings(GameSettings &settings)
         settings.logOutdoorPathfinding = false;
         settings.fpsTrace = false;
         settings.performanceTrace = false;
+        settings.mesaDebug = false;
         settings.hitchTrace = false;
         settings.collisionTrace = false;
         settings.gameplayTrace = false;
@@ -1989,6 +1990,16 @@ std::optional<GameSettings> parseGameSettingsDocument(const IniDocument &documen
         }
     }
 
+    if (const std::optional<std::string> value = getIniValue(document, "logging", "mesa_debug"))
+    {
+        bool parsed = settings.mesaDebug;
+
+        if (parseBoolValue(*value, parsed))
+        {
+            settings.mesaDebug = parsed;
+        }
+    }
+
     if (const std::optional<std::string> value = getIniValue(document, "logging", "hitch_trace"))
     {
         bool parsed = settings.hitchTrace;
@@ -2888,6 +2899,7 @@ std::vector<SettingsEntry> serializeGameSettings(const GameSettings &settings)
     serializer.add("outdoor_pathfinding", boolValue(settings.logOutdoorPathfinding));
     serializer.add("fps_trace", boolValue(settings.fpsTrace));
     serializer.add("performance_trace", boolValue(settings.performanceTrace));
+    serializer.add("mesa_debug", boolValue(settings.mesaDebug));
     serializer.add("hitch_trace", boolValue(settings.hitchTrace));
     serializer.add("collision_trace", boolValue(settings.collisionTrace));
     serializer.add("gameplay_trace", boolValue(settings.gameplayTrace));

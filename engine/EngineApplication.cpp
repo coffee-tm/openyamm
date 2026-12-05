@@ -2,6 +2,7 @@
 #include "engine/EngineApplication.h"
 #include "engine/ImageAssetLoader.h"
 #include "engine/SaveTrace.h"
+#include "engine/StartupSplash.h"
 #include "engine/SwitchMemoryProbe.h"
 #include "engine/SwitchSoftwareKeyboard.h"
 #include "engine/SwitchTrace.h"
@@ -408,10 +409,17 @@ int EngineApplication::run() const
     }
 
 #if defined(OPENYAMM_SWITCH)
+    // A Switch title has no compositor and no system splash of its own: from the moment the NRO is launched until the
+    // application presents a frame, the screen keeps whatever the menu left, which reads as black. Mounting the packs
+    // and loading the tables happens before the engine's window exists, so all of that time - the whole start - used to
+    // be a black screen with no way to tell "starting" from "hung". This window exists from here on, before a single
+    // asset is opened, and is closed just before bgfx takes the console's one EGL surface (StartupSplash.h).
+    StartupSplash::begin("OpenYAMM", "Starting up");
+
     // A Switch NWindow carries exactly one EGL surface and mesa refuses to create a second one on it ("Failed to
     // create surface." from bgfx's EGL context). SDL's driver takes that surface inside SWITCH_CreateWindow, before
     // the engine has a chance to ask, so opt out: bgfx creates the surface the game renders into. SDL's own GL path
-    // still works for the windows that do not set this hint (the bootstrap progress window).
+    // still works for the windows that do not set this hint (the bootstrap progress window and this splash).
     SDL_SetHint("SDL_SWITCH_NX_DEFER_WINDOW_SURFACE", "1");
 
     // SDL's Switch video driver refuses to create a window until its EGL is loaded (SWITCH_CreateWindow checks
@@ -424,8 +432,14 @@ int EngineApplication::run() const
     }
 #endif
 
+    // Every stage line carries the milliseconds since SDL_Init. "Three to forty seconds" is not a measurement, and the
+    // candidates behind it - opening 213 archives, loading tables, rasterising font atlases - are each fixed by a
+    // different change, so a single start has to say which one it was.
+    const uint64_t startupBeginTicks = SDL_GetTicks();
+    const auto elapsedMilliseconds = [startupBeginTicks]() { return SDL_GetTicks() - startupBeginTicks; };
+
     std::cout << "Stage: SDL video driver " << (SDL_GetCurrentVideoDriver() != nullptr ? SDL_GetCurrentVideoDriver() : "?")
-              << '\n';
+              << " ms=" << elapsedMilliseconds() << '\n';
     std::cout.flush();
 
     const SdlSubsystemGuard sdlGuard(true);
@@ -439,12 +453,17 @@ int EngineApplication::run() const
 
     AssetFileSystem assetFileSystem;
 
+    StartupSplash::status("Opening the content archives");
+    StartupSplash::pump();
+
     if (!initializeAssetFileSystem(assetFileSystem))
     {
+        StartupSplash::status("The content is unusable; see openyamm.log");
+        StartupSplash::pump();
         return 1;
     }
 
-    std::cout << "Stage: loading game data\n";
+    std::cout << "Stage: loading game data ms=" << elapsedMilliseconds() << '\n';
 #if defined(OPENYAMM_SWITCH_MEMORY_PROBE)
     // Which applet the game is running in decides the ceiling: a library applet (hbmenu from the album) is given a
     // few hundred megabytes, a title-takeover launch several gigabytes. Same NRO, different budget.
@@ -453,20 +472,28 @@ int EngineApplication::run() const
 #endif
     std::cout.flush();
 
+    StartupSplash::status("Loading game data");
+    StartupSplash::pump();
+
     if (m_startupCallback && !m_startupCallback(assetFileSystem))
     {
         return 1;
     }
 
-    std::cout << "Stage: game data loaded\n";
+    std::cout << "Stage: game data loaded ms=" << elapsedMilliseconds() << '\n';
 #if defined(OPENYAMM_SWITCH_MEMORY_PROBE)
     SwitchProbe::reportStage("game data: done");
 #endif
     std::cout.flush();
 
     std::cout << "Stage: creating window " << m_config.windowWidth << 'x' << m_config.windowHeight
-              << " mode=" << static_cast<int>(m_config.windowMode) << '\n';
+              << " mode=" << static_cast<int>(m_config.windowMode) << " ms=" << elapsedMilliseconds() << '\n';
     std::cout.flush();
+
+#if defined(OPENYAMM_SWITCH)
+    // The engine's window is about to take the console's one EGL surface, so the splash has to let go of it first.
+    StartupSplash::end();
+#endif
 
     SDL_Window *pRawWindow = createApplicationWindow(m_config);
 
@@ -536,6 +563,17 @@ int EngineApplication::run() const
     }
 
 #if defined(OPENYAMM_SWITCH)
+    // The splash gave the console's surface up just before the window was created, and the first real frame is still a
+    // font atlas away - the one stretch of the start that cannot be covered by a window, because there is only one
+    // surface. A clear needs no shader, so a few frames in the splash's own background colour hand the screen over
+    // without the black that made the start look like a hang.
+    for (int clearFrame = 0; clearFrame < 3; ++clearFrame)
+    {
+        bgfx::setViewClear(0, BGFX_CLEAR_COLOR | BGFX_CLEAR_DEPTH, 0x0a0a0dff, 1.0f, 0);
+        bgfx::touch(0);
+        bgfx::frame();
+    }
+
     // The second half of the log's self-check: Mesa is live from here on, so this line takes the same
     // stdio path its diagnostics take, and it arrives after the descriptors were moved. A log whose first
     // lines hold both proofs is a log whose renderer output is not being lost. The value is read here,

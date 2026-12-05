@@ -1,5 +1,7 @@
 #include "engine/AssetFileSystem.h"
 
+#include "engine/StartupSplash.h"
+
 #include <physfs.h>
 #if defined(__ANDROID__)
 #include <SDL3/SDL_system.h>
@@ -1068,10 +1070,15 @@ bool AssetFileSystem::mountPackagedAssetRoot(
         m_missingLanguageBytes.emplace_back(language, Engine::missingLanguagePackBytes(*index, storeRoot, language));
     }
 
+    // The archives are opened one at a time on the card's controller, and that is the part of the start a player can see
+    // the screen during - the splash is already up, so it should say how far along this is instead of holding still.
+    std::size_t openedArchives = 0;
+    const std::size_t totalArchives = index->packs.size();
+
     return mountContentPacks(
         *index,
         activeWorldId,
-        [this, &storeRoot](const AssetPackRecord &pack, bool appendToPath)
+        [this, &storeRoot, &openedArchives, totalArchives](const AssetPackRecord &pack, bool appendToPath)
         {
             const std::string packageMount = "/" + packageMountFolder(pack.package);
             std::error_code fileError;
@@ -1081,11 +1088,25 @@ bool AssetFileSystem::mountPackagedAssetRoot(
             {
                 std::cout << "Language pack not installed: " << pack.id << '\n';
                 m_languagePacksMissing = true;
+                ++openedArchives;
                 return true;
             }
 
-            return mountSearchRootAt(storeRoot / pack.file, pack.mount, appendToPath, packageMount,
-                                     !pack.language.empty());
+            const bool mounted = mountSearchRootAt(storeRoot / pack.file, pack.mount, appendToPath, packageMount,
+                                                   !pack.language.empty());
+
+            ++openedArchives;
+
+            // Every fourth archive: one present per four opens keeps the bar moving without spending a frame's wait on
+            // each of the sixty-five files.
+            if (0 == (openedArchives % 4) || openedArchives == totalArchives)
+            {
+                StartupSplash::progress(float(double(openedArchives) / double(totalArchives > 0 ? totalArchives : 1)),
+                    "archive " + std::to_string(openedArchives) + " / " + std::to_string(totalArchives));
+                StartupSplash::pump();
+            }
+
+            return mounted;
         });
 }
 
@@ -1097,7 +1118,7 @@ bool AssetFileSystem::mountContentPacks(
     const std::string normalizedWorldId = normalizePackageId(activeWorldId, DefaultActiveWorldId);
 
     // Packs of one package never overlap, so only the order between packages matters: the active world first (as a
-    // single world archive was), then the engine, then the other worlds for unqualified legacy requests.
+    // single world archive was), then the engine.
     for (const AssetPackRecord &pack : index.packs)
     {
         if (pack.language.empty() && pack.package == normalizedWorldId && !mountPack(pack, false))
@@ -1106,15 +1127,18 @@ bool AssetFileSystem::mountContentPacks(
         }
     }
 
-    for (const bool engine : {true, false})
+    // Only the engine's packs follow: they hold the tables, fonts and shaders every world needs. The other worlds'
+    // archives used to be mounted here as well, for requests that name no package - 148 of the 213 archives on the
+    // card, each one an open() plus a central-directory read on the card's controller, paid at every start for
+    // content the session will not read. A save from another world switches the active world before it loads
+    // (GameApplication::activateWorldForMap -> switchActiveWorld), which remounts with that world first, so the
+    // packs it needs arrive then instead.
+    for (const AssetPackRecord &pack : index.packs)
     {
-        for (const AssetPackRecord &pack : index.packs)
+        if (pack.language.empty() && pack.package == "engine" && pack.package != normalizedWorldId
+            && !mountPack(pack, true))
         {
-            if (pack.language.empty() && (pack.package == "engine") == engine && pack.package != normalizedWorldId
-                && !mountPack(pack, true))
-            {
-                return false;
-            }
+            return false;
         }
     }
 

@@ -69,6 +69,7 @@
 #include "game/ui/screens/WinGameScreen.h"
 #include "engine/BgfxContext.h"
 #include "engine/SaveTrace.h"
+#include "engine/StartupSplash.h"
 #include "engine/Localization.h"
 #include "engine/Utf8Text.h"
 #include "engine/TextTable.h"
@@ -11192,10 +11193,16 @@ void GameApplication::loadOrCreateSettings()
     // Mesa reads these before EGL brings up a context, and this function runs before the window exists, so it is the
     // last place they can be set. MESA_DEBUG makes every GL call check its arguments and print the call that failed,
     // which is the only way a bad draw names itself before Mesa walks into the null vertex buffer it was handed. It
-    // also costs a check per call, so it follows performance_trace: a session that is being diagnosed, not every one.
-    if (m_settings.performanceTrace)
+    // also costs a check per call, so it follows logging/mesa_debug rather than performance_trace: measuring frame
+    // times and checking every GL call are two different jobs, and asking for the first should not cost frames.
+    if (m_settings.mesaDebug)
     {
         ::setenv("MESA_DEBUG", "1", 1);
+    }
+    else
+    {
+        // A stale value from the environment would otherwise turn the checks back on without a setting asking for it.
+        ::unsetenv("MESA_DEBUG");
     }
 
     // Shader compiles are cached on the card. Mesa's GLSL frontend is what turns a program into NIR on the console,
@@ -11556,6 +11563,13 @@ bool GameApplication::loadGameData(Engine::AssetFileSystem &assetFileSystem)
     m_pAssetFileSystem = &assetFileSystem;
     // Before the first quick load or save list: each playthrough has its own Quicksave and Autosave now.
     migrateSharedSaveSlots("saves");
+
+    // The splash is the only thing on screen until the engine's first frame, and this half of the start - the world
+    // manifest, the language's twenty-odd thousand strings, the menu audio - is the half that has nothing to say for
+    // itself. The bar restarts here because the archive count it showed is done.
+    Engine::StartupSplash::status("Reading the world manifest");
+    Engine::StartupSplash::progress(0.1f, "");
+    Engine::StartupSplash::pump();
     m_gameSession.clear();
     m_gameDataRepository.clear();
     m_gameSession.bindDataRepository(&m_gameDataRepository);
@@ -11598,16 +11612,27 @@ bool GameApplication::loadGameData(Engine::AssetFileSystem &assetFileSystem)
     // The language whose fonts the assets mounted with; a change in Settings takes effect at the next start.
     Engine::setLocalizationWorld(m_activeWorldManifest.id);
     // A language whose fonts, voices and videos were not downloaded (a release) plays in English until they are.
+    Engine::StartupSplash::status("Loading the interface language");
+    Engine::StartupSplash::progress(0.45f, "strings, fonts and voices");
+    Engine::StartupSplash::pump();
     Engine::activateLanguage(assetFileSystem, assetFileSystem.languagePacksMissing()
                                                   ? std::string(Engine::EnglishLanguageId)
                                                   : m_config.installedContent.languageId);
     m_pUpdater = GameUpdater::create(m_settings.updateUrl, m_settings.keepModifiedPacks,
                                      m_config.installedContent.languageId);
 
+    Engine::StartupSplash::status("Preparing the menu audio");
+    Engine::StartupSplash::progress(0.7f, "");
+    Engine::StartupSplash::pump();
+
     if (!m_gameAudioSystem.initializeMenuAudio(assetFileSystem))
     {
         return false;
     }
+
+    Engine::StartupSplash::status("Starting the menu");
+    Engine::StartupSplash::progress(1.0f, "");
+    Engine::StartupSplash::pump();
 
     applyCurrentSettingsToActiveRuntime();
     m_screenManager.setCurrentMode(AppMode::MainMenu);
@@ -11844,6 +11869,20 @@ bool GameApplication::activateWorldForMap(const MapStatsEntry &map)
     m_mapMusicAreas = nullptr;
     m_gameDataLoader.setActiveWorldId(targetWorldId);
     m_gameDataLoader.setInitialMapFileName(m_activeWorldManifest.start.mapFileName);
+
+    // Remembered, so the next start mounts this world first instead of the last session's: only the active world's
+    // archives are mounted now (AssetFileSystem::mountContentPacks), and without this the player would pay a world
+    // switch at every start just to get back to where they were. A failed write costs that switch and nothing else.
+    if (m_settings.startWorldId != targetWorldId)
+    {
+        m_settings.startWorldId = targetWorldId;
+        std::string settingsError;
+
+        if (!saveSettings(m_settings, settingsError))
+        {
+            std::cerr << "GameApplication: could not remember world " << targetWorldId << ": " << settingsError << '\n';
+        }
+    }
 
     // The tables only one world has (MM9's RUDE dialogue, hirelings, trainers, routes) follow the world, as a load
     // started there has them: a party that travels from MM6 into MM9 talks to its people. The repository and the
@@ -15522,8 +15561,9 @@ bool GameApplication::loadSaveData(GameSaveData &loadedData, bool initializeView
     }
 
     // A save plays in its own world under its own ruleset. A world the ruleset does not play in (MAW's `worlds`) is
-    // refused, and a save that switches rulesets activates its world first, so the ruleset's tables load with that
-    // world's (an MM8 save of MAW loaded while MM9 is active would otherwise load MAW over MM9's tables).
+    // refused, and any save from another world activates that world first, so the ruleset's tables and that world's
+    // archives are both in place before anything is read (an MM8 save of MAW loaded while MM9 is active would
+    // otherwise load MAW over MM9's tables).
     if (const MapStatsEntry *pSaveMap = m_gameDataLoader.getMapStats().findByFileName(saveData->mapFileName);
         pSaveMap != nullptr && m_pAssetFileSystem != nullptr)
     {
@@ -15540,8 +15580,11 @@ bool GameApplication::loadSaveData(GameSaveData &loadedData, bool initializeView
             return fail("the " + saveRuleset->name + " ruleset does not play in world " + pSaveMap->worldId, false);
         }
 
-        if (switchesRuleset
-            && normalizeWorldId(pSaveMap->worldId) != normalizeWorldId(m_pAssetFileSystem->getActiveWorldId())
+        // The world has to be the save's world whether or not the ruleset changes: the packs of a world that is not
+        // active are no longer mounted (AssetFileSystem::mountContentPacks), so a same-ruleset save from another world
+        // would open files that are simply not there. The ruleset still decides the tables, which is why the switch
+        // comes before activateRuleset.
+        if (normalizeWorldId(pSaveMap->worldId) != normalizeWorldId(m_pAssetFileSystem->getActiveWorldId())
             && !activateWorldForMap(*pSaveMap))
         {
             return fail("could not switch to world " + pSaveMap->worldId, true);

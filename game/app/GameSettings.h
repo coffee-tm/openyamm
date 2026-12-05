@@ -323,6 +323,11 @@ struct GameSettings
     bool logOutdoorPathfinding = false;
     bool fpsTrace = false;
     bool performanceTrace = false;
+    // Switch only: MESA_DEBUG makes Mesa check the arguments of every GL call and print the one that
+    // failed. It is the only way a bad draw names itself before stepping into a null vertex buffer, but
+    // it also costs a check per call, which is why it is not implied by performance_trace any more: the
+    // trace is what a player leaves on to report frame times, and it must not cost frames by itself.
+    bool mesaDebug = false;
     bool hitchTrace = false;
     bool collisionTrace = false;
     bool gameplayTrace = false;
