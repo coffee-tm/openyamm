@@ -8,6 +8,7 @@
 #include <algorithm>
 #include <array>
 #include <cctype>
+#include <chrono>
 #include <cstdint>
 #include <fstream>
 #include <iostream>
@@ -1118,11 +1119,25 @@ bool AssetFileSystem::mountContentPacks(
 {
     const std::string normalizedWorldId = normalizePackageId(activeWorldId, DefaultActiveWorldId);
 
+    // Opening an archive is one open() plus a central-directory read on the card's controller, and for a pack holding a
+    // gigabyte of textures that is seconds, not milliseconds. The start used to report one total for all of them, which
+    // named no culprit; this names each pack and what it cost, so the next start says which four are the thirty
+    // seconds. Cheap on its own and cheap to leave on: sixty-five lines go through the buffered sink in one write each.
+    const auto mountTimed = [&mountPack](const AssetPackRecord &pack, bool appendToPath) -> bool
+    {
+        const std::chrono::steady_clock::time_point begin = std::chrono::steady_clock::now();
+        const bool mounted = mountPack(pack, appendToPath);
+        const long long milliseconds =
+            std::chrono::duration_cast<std::chrono::milliseconds>(std::chrono::steady_clock::now() - begin).count();
+        std::cout << "[mount] " << pack.id << " ms=" << milliseconds << '\n';
+        return mounted;
+    };
+
     // Packs of one package never overlap, so only the order between packages matters: the active world first (as a
     // single world archive was), then the engine.
     for (const AssetPackRecord &pack : index.packs)
     {
-        if (pack.language.empty() && pack.package == normalizedWorldId && !mountPack(pack, false))
+        if (pack.language.empty() && pack.package == normalizedWorldId && !mountTimed(pack, false))
         {
             return false;
         }
@@ -1137,7 +1152,7 @@ bool AssetFileSystem::mountContentPacks(
     for (const AssetPackRecord &pack : index.packs)
     {
         if (pack.language.empty() && pack.package == "engine" && pack.package != normalizedWorldId
-            && !mountPack(pack, true))
+            && !mountTimed(pack, true))
         {
             return false;
         }
@@ -1149,7 +1164,7 @@ bool AssetFileSystem::mountContentPacks(
 
     for (const AssetPackRecord &pack : index.packs)
     {
-        if (!languageId.empty() && pack.language == languageId && !mountPack(pack, false))
+        if (!languageId.empty() && pack.language == languageId && !mountTimed(pack, false))
         {
             return false;
         }

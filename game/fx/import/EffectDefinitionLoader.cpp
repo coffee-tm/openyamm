@@ -554,7 +554,7 @@ std::optional<std::vector<std::shared_ptr<const EffectDefinition>>> EffectDefini
             }
             for (const YAML::Node &entry : imports)
             {
-                if (!entry.IsScalar() || !readLibrary(entry.as<std::string>()))
+                if (!entry.IsScalar())
                 {
                     if (error.empty())
                     {
@@ -562,6 +562,32 @@ std::optional<std::vector<std::shared_ptr<const EffectDefinition>>> EffectDefini
                     }
                     return false;
                 }
+
+                const std::string importedPath = entry.as<std::string>();
+                if (readLibrary(importedPath))
+                {
+                    continue;
+                }
+
+                // A world's own effect library ships inside that world's packs, so a world whose packs never carried
+                // the file could not be entered at all while a missing import was fatal: mm8 ships no effects archive,
+                // worlds/mm8/effects/wisp.yml cannot be read, and the whole map load returned false - the player got
+                // the menu back instead of the world. The engine's libraries stay fatal, because a missing one means
+                // the install is broken rather than that this world has no wisps; a missing per-world one costs that
+                // world's effects and nothing else, and says so once, in the pass that names the world.
+                if (importedPath.starts_with("worlds/")
+                    && error.starts_with("failed to read effect library '"))
+                {
+                    std::cerr << "[fx] " << error << "; continuing without it\n";
+                    error.clear();
+                    continue;
+                }
+
+                if (error.empty())
+                {
+                    error = "effect library import must be an asset path: " + path;
+                }
+                return false;
             }
         }
         return true;

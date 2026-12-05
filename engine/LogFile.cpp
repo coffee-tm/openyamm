@@ -5,6 +5,7 @@
 #include <ctime>
 #include <iostream>
 #include <streambuf>
+#include <string>
 
 #if defined(OPENYAMM_SWITCH)
 #include <cstdio>
@@ -58,6 +59,8 @@ protected:
     {
         const std::lock_guard<std::mutex> lock(m_sink.mutex);
 
+        flushLocked();
+
         if (m_pConsole != nullptr)
         {
             m_pConsole->pubsync();
@@ -78,6 +81,26 @@ private:
             m_pConsole->sputn(pText, count);
         }
 
+        // Collected, then handed to the card in one piece: one diagnostics line reaches this function as forty to
+        // sixty calls - every operator<< is one - and on the console a write() costs milliseconds, so a line that
+        // looked like one write was sixty: [GameFramePerf] measured 128 ms, and the log then reported the hitches
+        // its own writes were causing. A complete line still reaches the file the moment its newline does, so a
+        // crash keeps everything up to the last line it printed.
+        m_pending.append(pText, size_t(count));
+        if (m_pending.find('\n') != std::string::npos || m_pending.size() >= FlushThreshold)
+        {
+            flushLocked();
+        }
+    }
+
+    // Called with m_sink.mutex held.
+    void flushLocked()
+    {
+        if (m_pending.empty())
+        {
+            return;
+        }
+
 #if defined(OPENYAMM_SWITCH)
         // Straight to the descriptor that open() handed to stdout and stderr. One description, one
         // offset: what Mesa and bgfx write through stdio and what the streams write here interleave in
@@ -87,7 +110,8 @@ private:
         // complete.
         if (m_sink.descriptor >= 0)
         {
-            static_cast<void>(::write(m_sink.descriptor, pText, size_t(count)));
+            static_cast<void>(::write(m_sink.descriptor, m_pending.data(), m_pending.size()));
+            m_pending.clear();
             return;
         }
 #endif
@@ -98,19 +122,21 @@ private:
             // stream write has to start at the end or the two would overwrite each other. seekp()
             // belongs to the stream, not to the buffer this sink owns, hence pubseekoff().
             m_sink.file.pubseekoff(0, std::ios::end, std::ios::out);
-            m_sink.file.sputn(pText, count);
-
-            // Flushed line by line, so the file holds everything written before a crash.
-            if (std::memchr(pText, '\n', size_t(count)) != nullptr)
-            {
-                m_sink.file.pubsync();
-            }
+            m_sink.file.sputn(m_pending.data(), std::streamsize(m_pending.size()));
+            m_sink.file.pubsync();
         }
         else if (m_sink.holding)
         {
-            m_sink.held.append(pText, size_t(count));
+            m_sink.held.append(m_pending);
         }
+
+        m_pending.clear();
     }
+
+    // Large enough that a burst of one-line-per-asset diagnostics becomes a handful of writes, small enough that a
+    // half-written block on the card is never more than this.
+    static constexpr size_t FlushThreshold = 8192;
+    std::string m_pending;
 
     std::streambuf *m_pConsole;
     Sink &m_sink;
