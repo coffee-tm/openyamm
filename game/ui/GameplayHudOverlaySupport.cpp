@@ -29,14 +29,19 @@
 #include "game/ui/SpellbookUiLayout.h"
 
 #include <bx/math.h>
+#include <SDL3/SDL.h>
 
 #include <algorithm>
 #include <array>
 #include <cmath>
 #include <cstdint>
 #include <cstdio>
+#include <iostream>
+#include <optional>
 #include <span>
+#include <string>
 #include <unordered_set>
+#include <vector>
 
 namespace OpenYAMM::Game
 {
@@ -1956,27 +1961,74 @@ void GameplayHudOverlaySupport::renderPointerOverlay(
     const std::optional<GameplayHudPaletteColor> edgeTexel =
         context.gameplayUiRuntime().ensureHudPaletteColor(edgeColor);
 
-    if (!armTexel || !edgeTexel)
+    // A palette texel is one draw for all eight arms, so it is the path when it works. It is also a path that fails
+    // silently: the travel page (a fountain's world entrances) moved the pointer under the stick and drew nothing,
+    // and the only way to tell a missing cursor from a missing palette colour was to read this function. A solid
+    // texture per colour is the fallback, so an unavailable palette costs a draw and not the cursor.
+    const auto armQuad = [&](uint32_t color, float x, float y, float quadWidth, float quadHeight)
+        -> std::optional<GameplayHudBatchQuad>
     {
-        return;
-    }
+        if (armTexel && edgeTexel)
+        {
+            const GameplayHudPaletteColor &texel = color == armColor ? *armTexel : *edgeTexel;
+            return gameplayHudPaletteQuad(texel, x, y, quadWidth, quadHeight);
+        }
+
+        const std::optional<GameplayHudTextureHandle> solid =
+            context.gameplayUiRuntime().ensureSolidHudTextureLoaded("__pointer_solid_" + std::to_string(color), color);
+
+        if (!solid || !bgfx::isValid(solid->textureHandle))
+        {
+            return std::nullopt;
+        }
+
+        GameplayHudBatchQuad quad;
+        quad.textureHandle = solid->textureHandle;
+        quad.x = x;
+        quad.y = y;
+        quad.width = quadWidth;
+        quad.height = quadHeight;
+        return quad;
+    };
 
     const float outlineArm = armLength + outline * 2.0f;
     const float outlineStroke = stroke + outline * 2.0f;
-    const std::vector<GameplayHudBatchQuad> quads = {
-        gameplayHudPaletteQuad(*edgeTexel, centerX - outlineStroke * 0.5f, centerY - gap - outlineArm,
-            outlineStroke, outlineArm),
-        gameplayHudPaletteQuad(*edgeTexel, centerX - outlineStroke * 0.5f, centerY + gap - outline,
-            outlineStroke, outlineArm),
-        gameplayHudPaletteQuad(*edgeTexel, centerX - gap - outlineArm, centerY - outlineStroke * 0.5f,
-            outlineArm, outlineStroke),
-        gameplayHudPaletteQuad(*edgeTexel, centerX + gap - outline, centerY - outlineStroke * 0.5f,
-            outlineArm, outlineStroke),
-        gameplayHudPaletteQuad(*armTexel, centerX - stroke * 0.5f, centerY - gap - armLength, stroke, armLength),
-        gameplayHudPaletteQuad(*armTexel, centerX - stroke * 0.5f, centerY + gap, stroke, armLength),
-        gameplayHudPaletteQuad(*armTexel, centerX - gap - armLength, centerY - stroke * 0.5f, armLength, stroke),
-        gameplayHudPaletteQuad(*armTexel, centerX + gap, centerY - stroke * 0.5f, armLength, stroke)};
+    std::vector<GameplayHudBatchQuad> quads;
+
+    quads.reserve(8);
+
+    const auto appendArm = [&quads, &armQuad](uint32_t color, float x, float y, float quadWidth, float quadHeight)
+    {
+        if (const std::optional<GameplayHudBatchQuad> quad = armQuad(color, x, y, quadWidth, quadHeight))
+        {
+            quads.push_back(*quad);
+        }
+    };
+
+    appendArm(edgeColor, centerX - outlineStroke * 0.5f, centerY - gap - outlineArm, outlineStroke, outlineArm);
+    appendArm(edgeColor, centerX - outlineStroke * 0.5f, centerY + gap - outline, outlineStroke, outlineArm);
+    appendArm(edgeColor, centerX - gap - outlineArm, centerY - outlineStroke * 0.5f, outlineArm, outlineStroke);
+    appendArm(edgeColor, centerX + gap - outline, centerY - outlineStroke * 0.5f, outlineArm, outlineStroke);
+    appendArm(armColor, centerX - stroke * 0.5f, centerY - gap - armLength, stroke, armLength);
+    appendArm(armColor, centerX - stroke * 0.5f, centerY + gap, stroke, armLength);
+    appendArm(armColor, centerX - gap - armLength, centerY - stroke * 0.5f, armLength, stroke);
+    appendArm(armColor, centerX + gap, centerY - stroke * 0.5f, armLength, stroke);
+
     context.submitHudQuadBatch(quads);
+
+    // Probe: says whether this overlay ran at all and where it put the point, which is what the missing cursor on the
+    // travel page needs answered before the cause can be anything but a guess.
+    static bool probeWasActive = false;
+    static uint64_t probeLastLogNanoseconds = 0;
+    const uint64_t probeNowNanoseconds = SDL_GetTicksNS();
+
+    if (!probeWasActive || probeNowNanoseconds - probeLastLogNanoseconds > 5000000000ull)
+    {
+        probeWasActive = true;
+        probeLastLogNanoseconds = probeNowNanoseconds;
+        std::cout << "[Pointer] crosshair x=" << centerX << " y=" << centerY << " quads=" << quads.size()
+                  << " palette=" << (armTexel && edgeTexel ? "yes" : "no") << '\n';
+    }
 }
 
 bool GameplayHudOverlaySupport::showsCraftPreview(GameplayScreenRuntime &context)

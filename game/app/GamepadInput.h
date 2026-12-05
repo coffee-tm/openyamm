@@ -157,7 +157,8 @@ GamepadFrameResult mapGamepadFrame(
     const GamepadSettings &settings,
     float deltaSeconds,
     bool cursorMode = false,
-    bool layerActive = false);
+    bool layerActive = false,
+    bool cancelOnEast = false);
 
 bool isGamepadSdlEvent(const SDL_Event &event);
 

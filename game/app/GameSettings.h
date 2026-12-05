@@ -340,6 +340,10 @@ struct GameSettings
     // [video] layer_sweep: profiling only. Every few seconds the outdoor view turns off one more render layer and
     // logs [RenderLayers], so one run says what grass, decorations, effects, water, sky and models each cost.
     bool renderLayerSweep = false;
+    // [video] decoration_distance: metres past which an outdoor decoration model is not drawn. The layer sweep found
+    // decorations costing about 11 ms a frame and 55 draws, most of it alpha-tested foliage filling the screen rather
+    // than triangle count, so the cheapest thing to try on the console is drawing less of it. 0 keeps every placement.
+    int decorationCullDistance = 0;
     bool hitchTrace = false;
     bool collisionTrace = false;
     bool gameplayTrace = false;

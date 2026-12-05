@@ -6091,6 +6091,29 @@ void OutdoorRenderer::renderWorldPasses(OutdoorGameView &view, uint16_t viewWidt
         return frustum.intersectsBounds({bounds.min[0], bounds.min[1], bounds.min[2]},
             {bounds.max[0], bounds.max[1], bounds.max[2]});
     };
+    // Decorations get their own predicate: [video] decoration_distance drops the placements past that distance. They
+    // are drawn per placement, so this is what a distance actually removes - whole props, not a whole group's worth of
+    // them. The cut is on the placement's centre, which keeps a large prop from vanishing while its base is still on
+    // screen.
+    const float decorationCullDistance = float(std::max(0, view.m_gameSettings.decorationCullDistance));
+    const std::function<bool(const Engine::ModelBounds &)> decorationVisible =
+        [&modelVisible, &cameraPosition, decorationCullDistance](const Engine::ModelBounds &bounds)
+    {
+        if (!modelVisible(bounds))
+        {
+            return false;
+        }
+
+        if (decorationCullDistance <= 0.0f)
+        {
+            return true;
+        }
+
+        const float dx = (bounds.min[0] + bounds.max[0]) * 0.5f - cameraPosition.x;
+        const float dy = (bounds.min[1] + bounds.max[1]) * 0.5f - cameraPosition.y;
+        const float dz = (bounds.min[2] + bounds.max[2]) * 0.5f - cameraPosition.z;
+        return dx * dx + dy * dy + dz * dz <= decorationCullDistance * decorationCullDistance;
+    };
     view.m_eyeModelLighting = eyeModelLighting(view, modelScene, pAtmosphereState, pLightingData,
         {cameraPosition.x, cameraPosition.y, cameraPosition.z});
     view.m_hasEyeModelLighting = true;
@@ -6100,7 +6123,7 @@ void OutdoorRenderer::renderWorldPasses(OutdoorGameView &view, uint16_t viewWidt
     {
         view.m_modelRenderer.renderStatic(view.m_decorationModels.groups(), MainViewId,
             {cameraPosition.x, cameraPosition.y, cameraPosition.z}, modelScene.decorations,
-            modelScene.sky ? &*modelScene.sky : nullptr, modelVisible, modelFocalPixels,
+            modelScene.sky ? &*modelScene.sky : nullptr, decorationVisible, modelFocalPixels,
             view.m_gameSettings.modelLodOverride, view.m_elapsedTime, transparentView);
     }
     if (!view.m_terrainBushes.empty() && view.m_gameSettings.terrainDecorations && view.m_renderLayers.grass)

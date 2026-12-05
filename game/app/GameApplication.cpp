@@ -11226,6 +11226,9 @@ void GameApplication::loadOrCreateSettings()
     m_gameSession.setActorAiStepHz(m_settings.actorAiStepHz);
     std::cout << "[performance] ai_step_hz = " << m_settings.actorAiStepHz
               << " (step " << (1000.0f / float(std::max(1u, m_settings.actorAiStepHz))) << " ms)" << '\n';
+    // [video] decoration_distance: echoed for the same reason, so a run's decoration draws can be read against it.
+    std::cout << "[video] decoration_distance = " << m_settings.decorationCullDistance
+              << (m_settings.decorationCullDistance == 0 ? " (every decoration drawn)" : " m") << '\n';
 }
 
 FirstPersonViewModel &GameApplication::activeViewModel()
@@ -16995,6 +16998,17 @@ void GameApplication::renderFrame(int width, int height, float mouseWheelDelta, 
         mobileInspectControlEnabled
         && m_gameSession.gameplayScreenRuntime().currentHudScreenState() != GameplayHudScreenState::Gameplay;
 
+    // Something is open that a cancel can close: a menu screen, an in-world panel (inventory, chest, spellbook, town
+    // portal, dialogue), a pending spell target, a utility spell page, or a script dialog. B is the console's cancel
+    // there; in the 3D view with nothing open it stays the jump button.
+    const bool modalUiOpen =
+        pActiveScreenForInput != nullptr
+        || hudScreenStateForInput != GameplayHudScreenState::Gameplay
+        || pendingSpellTargetForInput.active
+        || m_gameSession.gameplayScreenRuntime().utilitySpellOverlayReadOnly().mode
+            != GameplayUiController::UtilitySpellOverlayMode::None
+        || m_gameSession.gameplayScreenRuntime().activeEventDialog().isActive;
+
     std::vector<GameplayTouchControl> touchControls;
 #if defined(__ANDROID__) || defined(OPENYAMM_IOS)
     if (pActiveScreenForInput == nullptr)
@@ -17014,7 +17028,8 @@ void GameApplication::renderFrame(int width, int height, float mouseWheelDelta, 
         mobileFlightControlsEnabled,
         mobileInspectControlEnabled,
         mobileLongPressInspectEnabled,
-        touchControls);
+        touchControls,
+        modalUiOpen);
     m_menuInputTourClockNanoseconds += uint64_t(double(realDeltaSeconds) * 1.0e9);
     m_menuInputTour.update(m_settings.menuInputTourPath, m_menuInputTourClockNanoseconds, m_gameInputSystem.frame(),
                            m_screenManager.activeScreen(), m_screenshotCaptureService, m_settings.keyboard.bindings,

@@ -4639,6 +4639,9 @@ void OutdoorGameView::updateRenderLayerSweep(float deltaSeconds)
     // Three seconds a segment: long enough for a per-second frame report to fall entirely inside it, short enough
     // that a standing player sees the whole sweep in under half a minute.
     constexpr float IntervalSeconds = 3.0f;
+    // Ten seconds of steady frames before the first segment: the map's own build is over by then, and a standing
+    // player reaches the end of the sweep at about forty seconds, which is what the run protocol asks for.
+    constexpr float WarmupSeconds = 10.0f;
     // A finished sweep stops for good (-1); turning the setting off in Settings stops it too.
     if (!m_gameSettings.renderLayerSweep || m_renderLayerSweepStep < 0)
     {
@@ -4667,10 +4670,25 @@ void OutdoorGameView::updateRenderLayerSweep(float deltaSeconds)
 
     if (!m_renderLayerSweepStarted)
     {
+        // The first seconds in a world are the map being built, not the map being drawn: render_world spends 40-50 ms
+        // a frame until the lighting and the textures settle, and a segment measured there reports what the load cost
+        // instead of what the layer cost. Loading frames are long ones, so they are not counted, and the sweep begins
+        // once the world has been drawing steadily for a while.
+        if (deltaSeconds <= 0.1f)
+        {
+            m_renderLayerSweepSeconds += deltaSeconds;
+        }
+
+        if (m_renderLayerSweepSeconds < WarmupSeconds)
+        {
+            return;
+        }
+
         m_renderLayerSweepStarted = true;
         m_renderLayerSweepSaved = m_renderLayers;
         m_renderLayerSweepSeconds = 0.0f;
-        std::cout << "[RenderLayers] sweep start: one more layer off every " << IntervalSeconds << "s\n";
+        std::cout << "[RenderLayers] sweep start after " << WarmupSeconds << "s of steady frames: one more layer off every "
+                  << IntervalSeconds << "s\n";
         return;
     }
 

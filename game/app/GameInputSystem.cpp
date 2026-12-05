@@ -368,7 +368,8 @@ void GameInputSystem::updateFromEngineInput(
     bool mobileFlightControlsEnabled,
     bool mobileInspectControlEnabled,
     bool mobileLongPressInspectEnabled,
-    std::span<const GameplayTouchControl> touchControls)
+    std::span<const GameplayTouchControl> touchControls,
+    bool modalUiOpen)
 {
     m_frame = {};
     m_frame.turboMovementEnabled = settings.turboMovementEnabled;
@@ -1190,7 +1191,8 @@ void GameInputSystem::updateFromEngineInput(
         }
 
         GamepadFrameResult gamepad = mapGamepadFrame(
-            m_gamepadInput.state(), settings.gamepad, gamepadDeltaSeconds, gamepadCursorMode, m_gamepadLayerActive);
+            m_gamepadInput.state(), settings.gamepad, gamepadDeltaSeconds, gamepadCursorMode, m_gamepadLayerActive,
+            modalUiOpen);
 
         if (m_gamepadBackTap)
         {
@@ -1211,6 +1213,17 @@ void GameInputSystem::updateFromEngineInput(
         // A connected pad in cursor mode is the only thing moving the pointer: nothing else draws it, and on the
         // console there is no system pointer to show where it went.
         m_frame.pointerDrivenByGamepad = gamepadCursorMode && m_gamepadInput.state().connected;
+
+        // Probe: the travel page under the fountain drew no cursor while the stick still moved the pointer, and this
+        // flag is the only thing that decides whether it is drawn. One line when it changes says which side to fix.
+        if (m_frame.pointerDrivenByGamepad != m_pointerDrivenByGamepadPrevious)
+        {
+            m_pointerDrivenByGamepadPrevious = m_frame.pointerDrivenByGamepad;
+            std::cout << "[Pointer] pad-driven=" << (m_frame.pointerDrivenByGamepad ? 1 : 0)
+                      << " cursor_mode=" << (gamepadCursorMode ? 1 : 0)
+                      << " connected=" << (m_gamepadInput.state().connected ? 1 : 0)
+                      << " touch_controls=" << (mobileGameplayTouchControlsEnabled ? 1 : 0) << '\n';
+        }
 
 #if defined(OPENYAMM_SWITCH) && OPENYAMM_SWITCH_TRACE
         // Switch bring-up trace: separates "SDL delivered no pad events" from "the pad state never changed" from

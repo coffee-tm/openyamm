@@ -2031,6 +2031,16 @@ std::optional<GameSettings> parseGameSettingsDocument(const IniDocument &documen
         }
     }
 
+    if (const std::optional<std::string> value = getIniValue(document, "video", "decoration_distance"))
+    {
+        int parsed = settings.decorationCullDistance;
+
+        if (parseIntValue(*value, parsed))
+        {
+            settings.decorationCullDistance = std::clamp(parsed, 0, 400);
+        }
+    }
+
     if (const std::optional<std::string> value = getIniValue(document, "logging", "hitch_trace"))
     {
         bool parsed = settings.hitchTrace;
@@ -2976,6 +2986,7 @@ std::vector<SettingsEntry> serializeGameSettings(const GameSettings &settings)
     serializer.add("tinting", boolValue(settings.tinting));
     serializer.add("shadows", boolValue(settings.shadows));
     serializer.add("layer_sweep", boolValue(settings.renderLayerSweep));
+    serializer.add("decoration_distance", std::clamp(settings.decorationCullDistance, 0, 400));
     serializer.add("model_shadow_quality", std::clamp(settings.modelShadowQuality, 0, 3));
     serializer.add("model_lods", boolValue(settings.modelLods));
     serializer.add("creature_outlines", boolValue(settings.creatureOutlines));

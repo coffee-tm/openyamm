@@ -214,7 +214,8 @@ GamepadFrameResult mapGamepadFrame(
     const GamepadSettings &settings,
     float deltaSeconds,
     bool cursorMode,
-    bool layerActive)
+    bool layerActive,
+    bool cancelOnEast)
 {
     GamepadFrameResult result = {};
 
@@ -281,6 +282,14 @@ GamepadFrameResult mapGamepadFrame(
         if (layerActive)
         {
             hold(settings.layerAction(definition.button));
+            continue;
+        }
+
+        // With a screen open, B is the console's cancel: the same Escape a right click and a Back tap already send.
+        // Out in the 3D view, where there is nothing to cancel, it stays the jump button.
+        if (cancelOnEast && definition.button == GamepadButton::East)
+        {
+            result.escapeHeld = true;
             continue;
         }
 

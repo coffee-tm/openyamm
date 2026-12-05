@@ -61,6 +61,7 @@
 #include <cstdint>
 #include <cstdlib>
 #include <functional>
+#include <iostream>
 #include <limits>
 #include <optional>
 #include <string>
@@ -9656,6 +9657,14 @@ void GameplayPartyOverlayRenderer::renderCharacterOverlay(
         && pCharacterDollEntry != nullptr
         && pCharacterDollType != nullptr;
 
+    // Probe for the character screen's empty paperdoll: the doll is composited here from a background, a body, two
+    // hands and one layer per equipped item, and when any of it does not arrive the panel draws blank while the
+    // equipment slots keep working. These count what arrived so one line says where it stopped.
+    size_t paperdollLayersAttempted = 0;
+    size_t paperdollLayersLoaded = 0;
+    bool paperdollBackgroundRequested = false;
+    bool paperdollBackgroundReady = false;
+
     if (useNativePaperdollComposite)
     {
         const UiLayoutManager::LayoutElement *pBackgroundLayout =
@@ -9743,6 +9752,9 @@ void GameplayPartyOverlayRenderer::renderCharacterOverlay(
                 && backgroundTexture->width > 0
                 && backgroundTexture->height > 0;
 
+            paperdollBackgroundRequested = true;
+            paperdollBackgroundReady = canUsePaperdollBackground;
+
             if (canUsePaperdollBackground)
             {
                 appendSignatureText(backgroundAssetName);
@@ -9801,7 +9813,8 @@ void GameplayPartyOverlayRenderer::renderCharacterOverlay(
                             std::lround((screenY - resolvedBackground->y) / resolvedBackground->scale));
                     };
                 const auto compositeHudLayer =
-                    [&context, &nativePaperdollComposite, &logicalToPhysicalX, &logicalToPhysicalY](
+                    [&context, &nativePaperdollComposite, &logicalToPhysicalX, &logicalToPhysicalY,
+                        &paperdollLayersAttempted, &paperdollLayersLoaded](
                         const std::string &assetName,
                         int logicalX,
                         int logicalY)
@@ -9811,10 +9824,13 @@ void GameplayPartyOverlayRenderer::renderCharacterOverlay(
                             return;
                         }
 
+                        ++paperdollLayersAttempted;
+
                         const std::optional<NativeBgraLayer> layer = loadHudNativeBgraLayer(context, assetName, false);
 
                         if (layer.has_value())
                         {
+                            ++paperdollLayersLoaded;
                             compositeNativeBgraLayer(
                                 *nativePaperdollComposite,
                                 *layer,
@@ -10602,9 +10618,63 @@ void GameplayPartyOverlayRenderer::renderCharacterOverlay(
                         nativePaperdollResolved->y,
                         nativePaperdollResolved->width,
                         nativePaperdollResolved->height);
+
+                    static uint64_t lastPaperdollProbeNanoseconds = 0;
+                    const uint64_t probeNowNanoseconds = SDL_GetTicksNS();
+
+                    if (probeNowNanoseconds - lastPaperdollProbeNanoseconds > 2000000000ull)
+                    {
+                        lastPaperdollProbeNanoseconds = probeNowNanoseconds;
+                        std::cout << "[Paperdoll] shown layers=" << paperdollLayersLoaded << '/'
+                                  << paperdollLayersAttempted
+                                  << " cached=" << (cachedPaperdollTexture.has_value() ? 1 : 0)
+                                  << " size=" << compositeTexture->width << 'x' << compositeTexture->height
+                                  << " quad=" << nativePaperdollResolved->width << 'x' << nativePaperdollResolved->height
+                                  << " at=" << nativePaperdollResolved->x << ',' << nativePaperdollResolved->y << '\n';
+                    }
+                }
+                else
+                {
+                    static uint64_t lastPaperdollFailNanoseconds = 0;
+                    const uint64_t probeNowNanoseconds = SDL_GetTicksNS();
+
+                    if (probeNowNanoseconds - lastPaperdollFailNanoseconds > 2000000000ull)
+                    {
+                        lastPaperdollFailNanoseconds = probeNowNanoseconds;
+                        std::cout << "[Paperdoll] texture upload failed composite="
+                                  << (nativePaperdollComposite.has_value() ? 1 : 0)
+                                  << " layers=" << paperdollLayersLoaded << '/' << paperdollLayersAttempted
+                                  << " size="
+                                  << (nativePaperdollComposite.has_value()
+                                          ? std::to_string(nativePaperdollComposite->physicalWidth) + "x"
+                                              + std::to_string(nativePaperdollComposite->physicalHeight)
+                                          : std::string("none"))
+                                  << '\n';
+                    }
                 }
 
                 continue;
+            }
+
+            // The composite was not attempted or had nothing to draw: say which, once every couple of seconds, because
+            // the panel then draws only the background and the character is simply absent.
+            {
+                static uint64_t lastSkippedProbeNanoseconds = 0;
+                const uint64_t probeNowNanoseconds = SDL_GetTicksNS();
+
+                if (probeNowNanoseconds - lastSkippedProbeNanoseconds > 2000000000ull)
+                {
+                    lastSkippedProbeNanoseconds = probeNowNanoseconds;
+                    std::cout << "[Paperdoll] not composited use_native=" << (useNativePaperdollComposite ? 1 : 0)
+                              << " doll_overlay=" << (dollOverlayOpen ? 1 : 0)
+                              << " roster=" << (isAdventurersInnRoster ? 1 : 0)
+                              << " entry=" << (pCharacterDollEntry != nullptr ? 1 : 0)
+                              << " type=" << (pCharacterDollType != nullptr ? 1 : 0)
+                              << " background_requested=" << (paperdollBackgroundRequested ? 1 : 0)
+                              << " background_ready=" << (paperdollBackgroundReady ? 1 : 0)
+                              << " layers=" << paperdollLayersLoaded << '/' << paperdollLayersAttempted
+                              << " resolved=" << (nativePaperdollResolved.has_value() ? 1 : 0) << '\n';
+                }
             }
 
             std::string assetName = pLayout->primaryAsset;

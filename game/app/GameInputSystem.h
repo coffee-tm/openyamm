@@ -31,7 +31,9 @@ public:
         bool mobileFlightControlsEnabled = false,
         bool mobileInspectControlEnabled = true,
         bool mobileLongPressInspectEnabled = false,
-        std::span<const GameplayTouchControl> touchControls = {});
+        std::span<const GameplayTouchControl> touchControls = {},
+        // A screen, a dialog or a spell-targeting overlay is open: B is the console's cancel there, and only there.
+        bool modalUiOpen = false);
 
     const GameplayInputFrame &frame() const;
     GameplayInputFrame &frame();
@@ -92,6 +94,8 @@ private:
     bool m_gamepadLayerActive = false;
     // A tap that was released this frame and still owes its action: the inventory out of a menu, Escape inside one.
     bool m_gamepadBackTap = false;
+    // What the pointer overlay was told last frame, so its input can be reported once when it changes.
+    bool m_pointerDrivenByGamepadPrevious = false;
     // The shoulder buttons scroll a menu (they are its only wheel); held state for their press edges.
     bool m_previousGamepadWheelUpHeld = false;
     bool m_previousGamepadWheelDownHeld = false;
