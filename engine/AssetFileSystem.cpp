@@ -1101,8 +1101,11 @@ bool AssetFileSystem::mountPackagedAssetRoot(
             // each of the sixty-five files.
             if (0 == (openedArchives % 4) || openedArchives == totalArchives)
             {
-                StartupSplash::progress(float(double(openedArchives) / double(totalArchives > 0 ? totalArchives : 1)),
-                    "archive " + std::to_string(openedArchives) + " / " + std::to_string(totalArchives));
+                const std::string archiveProgress = "archive " + std::to_string(openedArchives) + " / "
+                    + std::to_string(totalArchives);
+                StartupSplash::progress(
+                    float(double(openedArchives) / double(totalArchives > 0 ? totalArchives : 1)),
+                    archiveProgress.c_str());
                 StartupSplash::pump();
             }
 
