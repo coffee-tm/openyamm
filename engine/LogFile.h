@@ -32,6 +32,9 @@ private:
         std::filebuf file;
         std::string held;
         bool holding = true;
+        // Switch: the log's open file description. stdout and stderr are dup2()'d onto it, so this, the
+        // descriptors and Mesa's own writes share one offset and land in call order. -1 until open().
+        int descriptor = -1;
     };
 
     class TeeBuffer;

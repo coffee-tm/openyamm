@@ -535,6 +535,20 @@ int EngineApplication::run() const
         return 1;
     }
 
+#if defined(OPENYAMM_SWITCH)
+    // The second half of the log's self-check: Mesa is live from here on, so this line takes the same
+    // stdio path its diagnostics take, and it arrives after the descriptors were moved. A log whose first
+    // lines hold both proofs is a log whose renderer output is not being lost. The value is read here,
+    // after the session's settings decided it, because at log-open time it has not been set yet
+    // (OpenYAMM-Switch-排障进展.md §39).
+    {
+        const char *const mesaDebug = std::getenv("MESA_DEBUG");
+        std::fprintf(stderr, "[log] channel check: stdio after bgfx init MESA_DEBUG=%s\n",
+            mesaDebug != nullptr ? mesaDebug : "unset");
+        std::fflush(stderr);
+    }
+#endif
+
     if (m_renderSetupCallback && !m_renderSetupCallback())
     {
         invokeShutdownCallback(m_shutdownCallback);

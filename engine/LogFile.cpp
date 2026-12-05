@@ -1,6 +1,7 @@
 #include "engine/LogFile.h"
 
 #include <cstring>
+#include <cstdlib>
 #include <ctime>
 #include <iostream>
 #include <streambuf>
@@ -77,6 +78,20 @@ private:
             m_pConsole->sputn(pText, count);
         }
 
+#if defined(OPENYAMM_SWITCH)
+        // Straight to the descriptor that open() handed to stdout and stderr. One description, one
+        // offset: what Mesa and bgfx write through stdio and what the streams write here interleave in
+        // call order instead of overwriting each other. The previous version kept a second description
+        // for the filebuf, seeked it to the end before every line, and still lost the first proof line -
+        // exactly the failure that would have eaten a renderer's report while leaving a log that looked
+        // complete.
+        if (m_sink.descriptor >= 0)
+        {
+            static_cast<void>(::write(m_sink.descriptor, pText, size_t(count)));
+            return;
+        }
+#endif
+
         if (m_sink.file.is_open())
         {
             // The C stdio descriptors write to this same file through their own offset, so every
@@ -124,11 +139,91 @@ LogFile::~LogFile()
     {
         std::cerr.rdbuf(pErrConsole);
     }
+
+#if defined(OPENYAMM_SWITCH)
+    // Only the sink's own copy: fd 1 and fd 2 are separate copies of the same description and stay open
+    // for whatever still writes after this.
+    if (m_sink.descriptor >= 0)
+    {
+        ::close(m_sink.descriptor);
+        m_sink.descriptor = -1;
+    }
+#endif
 }
 
 bool LogFile::open(const std::filesystem::path &path)
 {
     const std::lock_guard<std::mutex> lock(m_sink.mutex);
+
+#if defined(OPENYAMM_SWITCH)
+    // The console has no terminal to fall back on, so the file is the only witness, and everything the
+    // renderer says arrives through C stdio: bgfx traces and fatals are std::fprintf(stderr, ...), and
+    // Mesa reports the same way. Replacing std::cout's streambuf cannot see any of that. Pointing the
+    // descriptors at this file - and writing through the same description they were pointed at - is what
+    // makes the log self-contained and keeps every writer's offset in one place (OpenYAMM-Switch-排障进展.md §39).
+    std::fflush(stdout);
+    std::fflush(stderr);
+
+    // POSIX open() rather than fopen(): fileno() is a POSIX function that newlib keeps out of the global
+    // namespace under -std=c++20, and the descriptor is all this needs anyway. O_TRUNC, because a log is
+    // read from the top and a stale tail from an earlier session misleads more than it helps.
+    const int logDescriptor = ::open(path.string().c_str(), O_WRONLY | O_CREAT | O_TRUNC, 0644);
+
+    // Only drop the console copies once the descriptors really moved; a failed dup2 must not cost the
+    // device its output as well as the file.
+    const bool redirected = logDescriptor >= 0 && ::dup2(logDescriptor, 1) == 1 && ::dup2(logDescriptor, 2) == 2;
+
+    if (!redirected)
+    {
+        if (logDescriptor >= 0)
+        {
+            ::close(logDescriptor);
+        }
+
+        m_sink.held.clear();
+        m_sink.held.shrink_to_fit();
+        m_sink.holding = false;
+        return false;
+    }
+
+    // fd 1 and fd 2 are copies of this description, so its offset is theirs: nothing else has to seek.
+    m_sink.descriptor = logDescriptor;
+
+    if (::isatty(2) != 0)
+    {
+        // Nothing to keep in order when the console is a terminal, but on the card stderr is a file and
+        // an unflushed stdio buffer would put Mesa's line after the frame that provoked it.
+        std::setvbuf(stderr, nullptr, _IONBF, 0);
+    }
+
+    const std::time_t now = std::time(nullptr);
+    char startTime[32] = {};
+    std::strftime(startTime, sizeof(startTime), "%Y-%m-%d %H:%M:%S", std::localtime(&now));
+
+    const std::string startLine = std::string("OpenYAMM log started ") + startTime + '\n';
+    static_cast<void>(::write(m_sink.descriptor, startLine.data(), startLine.size()));
+    if (!m_sink.held.empty())
+    {
+        static_cast<void>(::write(m_sink.descriptor, m_sink.held.data(), m_sink.held.size()));
+    }
+
+    m_pOutputBuffer->setConsole(nullptr);
+    m_pErrorBuffer->setConsole(nullptr);
+
+    // Three proofs, because a redirect that failed silently hides exactly the lines a renderer crash is
+    // diagnosed from. The first goes through the raw descriptor, the second through stdio (Mesa's path),
+    // the third reports what the renderer diagnostics were actually configured with. If the first is here
+    // and the second is not, stdio is the broken half; if neither is here, nothing below is trustworthy.
+    constexpr char descriptorLine[] = "[log] raw fd 2 reaches this file\n";
+    static_cast<void>(::write(2, descriptorLine, sizeof(descriptorLine) - 1));
+    std::fprintf(stderr, "[log] stdio stderr reaches this file\n");
+    std::fflush(stderr);
+
+    m_sink.held.clear();
+    m_sink.held.shrink_to_fit();
+    m_sink.holding = false;
+    return true;
+#else
     const bool opened = m_sink.file.open(path, std::ios::out | std::ios::trunc) != nullptr;
 
     if (opened)
@@ -141,54 +236,13 @@ bool LogFile::open(const std::filesystem::path &path)
         m_sink.file.sputn(startLine.data(), std::streamsize(startLine.size()));
         m_sink.file.sputn(m_sink.held.data(), std::streamsize(m_sink.held.size()));
         m_sink.file.pubsync();
-
-#if defined(OPENYAMM_SWITCH)
-        // Everything the renderer says arrives through C stdio: bgfx traces and fatals are
-        // std::fprintf(stderr, ...), and Mesa reports the same way. Replacing std::cout's streambuf
-        // above cannot see any of that, so on the console the only copy of a renderer-side failure was
-        // the emulator's own window - which is exactly how the glBeginQuery fatal was reported the
-        // first time. Pointing the descriptors at this same file makes the log self-contained, which is
-        // the only reason a crash report from a handheld with no terminal is worth anything.
-        std::fflush(stdout);
-        std::fflush(stderr);
-
-        // POSIX open() rather than fopen(): fileno() is a POSIX function that newlib keeps out of the
-        // global namespace under -std=c++20, and the descriptors are all this needs anyway.
-        const int logDescriptor = ::open(path.string().c_str(), O_WRONLY | O_CREAT, 0644);
-        if (logDescriptor >= 0)
-        {
-            // Appending by hand: whether the devoptab honours O_APPEND is not something to rely on,
-            // and a wrong guess would rewrite the header of a log that is about to be the only witness.
-            ::lseek(logDescriptor, 0, SEEK_END);
-
-            // Only drop the console copies once the descriptors really moved; a failed dup2 must not
-            // cost the device its output as well as the file.
-            const bool redirected = ::dup2(logDescriptor, 1) == 1 && ::dup2(logDescriptor, 2) == 2;
-            if (logDescriptor > 2)
-            {
-                ::close(logDescriptor);
-            }
-
-            if (redirected)
-            {
-                m_pOutputBuffer->setConsole(nullptr);
-                m_pErrorBuffer->setConsole(nullptr);
-
-                // Proof that the C stdio path really landed in this file. bgfx and Mesa report through it and through
-                // nothing else, so a redirect that silently failed would hide exactly the lines a renderer crash is
-                // diagnosed from, while leaving a log that looks complete. Written on the raw descriptor on purpose:
-                // going through stdio would prove nothing about stdio.
-                constexpr char captureLine[] = "[log] stderr reaches this file\n";
-                static_cast<void>(::write(2, captureLine, sizeof(captureLine) - 1));
-            }
-        }
-#endif
     }
 
     m_sink.held.clear();
     m_sink.held.shrink_to_fit();
     m_sink.holding = false;
     return opened;
+#endif
 }
 
 void LogFile::discard()
