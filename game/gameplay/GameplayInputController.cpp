@@ -266,10 +266,12 @@ void GameplayInputController::handleStandardUiHotkeys(
     {
         // The town portal page (a fountain's world entrances, Lloyd's Beacon, a Dimension Door's map) is a spell page
         // rather than one of the panels below, and it had no Escape of its own: a cancel fell through to the menu
-        // toggle and opened the system menu over the page. Closing it here is what B and a right click mean on it.
+        // toggle and opened the system menu over the page. Ended here the way the page's own Close ends it - the spell
+        // is not cast - so B and a right click mean on a map what they mean on every other screen.
         if (context.utilitySpellOverlayReadOnly().active)
         {
-            context.closeUtilitySpellOverlay();
+            context.utilitySpellOverlay() = {};
+            context.resetUtilitySpellOverlayInteractionState();
             context.interactionState().menuToggleLatch = true;
             return;
         }
