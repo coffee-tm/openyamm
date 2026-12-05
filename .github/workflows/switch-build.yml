@@ -92,6 +92,9 @@ jobs:
       - name: Identify the source commit
         id: source
         run: |
+          # The checkout runs as root inside the container while the workspace is owned by another uid, so plain git
+          # refuses to read it ("dubious ownership") and this printed an empty commit into the release notes.
+          git config --global --add safe.directory "$GITHUB_WORKSPACE"
           echo "sha=$(git rev-parse HEAD)" >> "$GITHUB_OUTPUT"
           echo "short=$(git rev-parse --short HEAD)" >> "$GITHUB_OUTPUT"
           echo "building $(git rev-parse --short HEAD) from ${{ github.event.inputs.ref || (github.event_name == 'push' && github.ref_name || 'switch/next') }}"
