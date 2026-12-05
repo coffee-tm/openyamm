@@ -1286,6 +1286,13 @@ public:
     {
         (void)steps;
     }
+
+    // How often the actor simulation steps, in steps a second. A longer step simulates the same second in fewer steps,
+    // so this spends less of a frame on AI without slowing time down the way a step budget does.
+    virtual void setActorAiStepHz(unsigned stepsPerSecond)
+    {
+        (void)stepsPerSecond;
+    }
     virtual void updateTurnBasedPausedActorAnimations(float deltaSeconds)
     {
         (void)deltaSeconds;

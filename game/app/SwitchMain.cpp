@@ -6,6 +6,7 @@
 
 #include <SDL3/SDL.h>
 #include <switch.h>
+#include <unistd.h>
 
 #include <cstdio>
 #include <filesystem>
@@ -158,8 +159,38 @@ int runWithSwitchArguments(int argc, char **argv)
 }
 } // namespace
 
+// Where the process got to after the game's own log has closed. The console shows its "the software was closed
+// because an error occurred" dialog after every exit out of the in-game menu, and the report it leaves names only
+// hbl - our module is already unloaded by then - so what has to be established first is whether this process reached
+// the end of main at all. The game's log cannot answer that: shutting it down is part of the exit. Hence a file of
+// its own, opened appended, written and fsynced per checkpoint, so the last line written is the last thing that ran.
+void traceExit(const char *pWhat, int result)
+{
+    std::FILE *pFile = std::fopen("exit-trace.log", "a");
+
+    if (pFile == nullptr)
+    {
+        return;
+    }
+
+    std::fprintf(pFile, "[exit] %s result=%d\n", pWhat, result);
+    std::fflush(pFile);
+#if defined(OPENYAMM_SWITCH)
+    // The dialog is the console's, and the console is what loses an unflushed buffer: the write has to reach the card
+    // before the process ends, not when the buffer fills.
+    fsync(fileno(pFile));
+#endif
+    std::fclose(pFile);
+}
+
 int main(int argc, char **argv)
 {
+    // One run, one trace: the checkpoints of the previous run would otherwise be read as this run's.
+    if (std::FILE *pFile = std::fopen("exit-trace.log", "w"))
+    {
+        std::fclose(pFile);
+    }
+
     SDL_SetAppMetadata("OpenYAMM", nullptr, "io.github.openyamm.OpenYAMM");
     // Before the engine touches bgfx: without a native window handle it takes the headless path and fails.
     OpenYAMM::Engine::setNativeWindowResolver(&resolveSwitchWindow);
@@ -207,6 +238,11 @@ int main(int argc, char **argv)
 #endif
 
     const int result = runWithSwitchArguments(argc, argv);
+    traceExit("runApplication returned", result);
     unmountRomfs();
+    traceExit("romfs unmounted", result);
+    // Written immediately before the return: reaching this line means the game itself finished, and whatever the
+    // console does after it is not ours.
+    traceExit("returning from main", result);
     return result;
 }

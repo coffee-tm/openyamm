@@ -1007,6 +1007,14 @@ private:
     float m_cameraOrthoScale;
     float m_mouseRotateSpeed = 0.0045f;
     RenderLayers m_renderLayers;
+    // [video] layer_sweep, profiling only: every few seconds one more layer goes off and the set in force is logged,
+    // so a run's per-second frame statistics can be read per configuration instead of guessed at. The layers the
+    // sweep started from are kept, and put back when it is over.
+    RenderLayers m_renderLayerSweepSaved;
+    float m_renderLayerSweepSeconds = 0.0f;
+    int m_renderLayerSweepStep = 0;
+    bool m_renderLayerSweepStarted = false;
+    void updateRenderLayerSweep(float deltaSeconds);
     bool m_showFilledTerrain;
     float m_lastFootstepX;
     float m_lastFootstepY;

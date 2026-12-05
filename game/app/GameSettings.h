@@ -333,6 +333,13 @@ struct GameSettings
     // into a slower one. A small number hands the backlog to later frames instead, running the simulation slower
     // rather than the frame longer.
     unsigned actorAiMaxSteps = 0;
+    // [performance] ai_step_hz: how often the outdoor actor simulation steps, in steps a second. It was written as
+    // 128 steps a second, which asks a single frame for up to twelve of them; a lower rate simulates the same second
+    // in fewer steps, so it costs the frame less AI without the simulation falling behind.
+    unsigned actorAiStepHz = 128;
+    // [video] layer_sweep: profiling only. Every few seconds the outdoor view turns off one more render layer and
+    // logs [RenderLayers], so one run says what grass, decorations, effects, water, sky and models each cost.
+    bool renderLayerSweep = false;
     bool hitchTrace = false;
     bool collisionTrace = false;
     bool gameplayTrace = false;

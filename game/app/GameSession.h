@@ -143,6 +143,9 @@ public:
     // pacing (drain the accumulator), a small number keeps a late frame from spending itself on steps. Settings'
     // [performance] max_ai_steps, applied at start.
     void setActorAiStepBudget(unsigned steps);
+    // How often the actor simulation steps, in steps a second ([performance] ai_step_hz). Longer steps simulate the
+    // same second in fewer of them, so this costs a frame less AI without the simulation running behind.
+    void setActorAiStepHz(unsigned stepsPerSecond);
     // Whose simulation a co-op session's world is (game/coop/CoopSession.h): this game's, which other games joined, or
     // another game's, whose world this one shows as a replica. A replica runs no monster AI, no map scripts and no
     // loot rolls: its map's state comes from the host, and what its player does goes to the host as commands.
@@ -655,6 +658,7 @@ private:
 
     // [performance] max_ai_steps: forwarded to the world runtime each frame the AI runs, so a world switch picks it up.
     unsigned m_actorAiStepBudget = 0;
+    unsigned m_actorAiStepHz = 128;
 
     struct TurnBasedFrameTraceState
     {

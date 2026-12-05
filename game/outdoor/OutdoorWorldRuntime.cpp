@@ -725,7 +725,10 @@ constexpr std::array<std::array<int, 3>, 6> EncounterDifficultyTierWeights = {{
 }};
 constexpr float GroundSnapHeight = 1.0f;
 constexpr float OeNonFlyingActorRadius = 40.0f;
-constexpr float ActorUpdateStepSeconds = 1.0f / 128.0f;
+// Not const: [performance] ai_step_hz moves it. Everything that reads it treats it as the length of one simulation
+// step, so a longer step simulates the same second in fewer steps rather than running time slower - which is the
+// difference between this knob and max_ai_steps, where the backlog is simply dropped to later frames.
+float ActorUpdateStepSeconds = 1.0f / 128.0f;
 constexpr bool OutdoorActorPathfindingEnabled = true;
 constexpr size_t OutdoorActorPathNodeLimit = 8000;
 constexpr size_t OutdoorActorPathPlanBudgetPerStep = 2;
@@ -7328,6 +7331,12 @@ const GameplayWorldMovementFrameDiagnostics *OutdoorWorldRuntime::lastWorldMovem
 void OutdoorWorldRuntime::setActorAiStepBudget(unsigned steps)
 {
     m_actorAiStepBudget = steps;
+}
+
+void OutdoorWorldRuntime::setActorAiStepHz(unsigned stepsPerSecond)
+{
+    m_actorAiStepHz = std::clamp(stepsPerSecond, 8u, 128u);
+    ActorUpdateStepSeconds = 1.0f / static_cast<float>(m_actorAiStepHz);
 }
 
 void OutdoorWorldRuntime::updateActorAi(float deltaSeconds)

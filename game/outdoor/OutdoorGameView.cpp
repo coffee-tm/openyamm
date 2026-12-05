@@ -2741,6 +2741,13 @@ void OutdoorGameView::render(int width, int height, const GameplayInputFrame &in
         return;
     }
 
+    // Not while the map is still being built: its frames are one long load, and a segment of those would report what
+    // the load cost rather than what the layer cost.
+    if (!preparingResources)
+    {
+        updateRenderLayerSweep(deltaSeconds);
+    }
+
 #if defined(OPENYAMM_SWITCH_MEMORY_PROBE)
     // The map load runs inside one frame, so the frame number that never advances and the last stage printed are
     // what separate "stuck uploading textures" from "stuck drawing the world".
@@ -4625,6 +4632,77 @@ void OutdoorGameView::setRenderLayers(const RenderLayers &layers)
     m_showDecorationBillboards = layers.decorationSprites;
     m_showActors = layers.actors;
     m_showSpriteObjects = layers.effects;
+}
+
+void OutdoorGameView::updateRenderLayerSweep(float deltaSeconds)
+{
+    // Three seconds a segment: long enough for a per-second frame report to fall entirely inside it, short enough
+    // that a standing player sees the whole sweep in under half a minute.
+    constexpr float IntervalSeconds = 3.0f;
+    // A finished sweep stops for good (-1); turning the setting off in Settings stops it too.
+    if (!m_gameSettings.renderLayerSweep || m_renderLayerSweepStep < 0)
+    {
+        return;
+    }
+
+    struct LayerSwitch
+    {
+        const char *name;
+        bool RenderLayers::*member;
+    };
+    // Counting up from expectations, not from certainty: grass and the sprite decorations are the layers that pay for
+    // their pixels, so the sweep spends its cheapest segments first and the most expensive one last, where the
+    // difference from the segment before it is unambiguous.
+    static const LayerSwitch Switches[] = {
+        {"water", &RenderLayers::water},
+        {"sky", &RenderLayers::sky},
+        {"bmodels", &RenderLayers::bmodels},
+        {"actors", &RenderLayers::actors},
+        {"decoration_models", &RenderLayers::decorationModels},
+        {"effects", &RenderLayers::effects},
+        {"decoration_sprites", &RenderLayers::decorationSprites},
+        {"grass", &RenderLayers::grass},
+    };
+    constexpr int SwitchCount = int(sizeof(Switches) / sizeof(Switches[0]));
+
+    if (!m_renderLayerSweepStarted)
+    {
+        m_renderLayerSweepStarted = true;
+        m_renderLayerSweepSaved = m_renderLayers;
+        m_renderLayerSweepSeconds = 0.0f;
+        std::cout << "[RenderLayers] sweep start: one more layer off every " << IntervalSeconds << "s\n";
+        return;
+    }
+
+    m_renderLayerSweepSeconds += deltaSeconds;
+
+    if (m_renderLayerSweepSeconds < IntervalSeconds)
+    {
+        return;
+    }
+
+    m_renderLayerSweepSeconds -= IntervalSeconds;
+
+    if (m_renderLayerSweepStep >= SwitchCount)
+    {
+        m_renderLayerSweepStep = -1;
+        setRenderLayers(m_renderLayerSweepSaved);
+        std::cout << "[RenderLayers] sweep done, every layer back on\n";
+        return;
+    }
+
+    RenderLayers layers = m_renderLayerSweepSaved;
+    std::ostringstream off;
+
+    for (int index = 0; index <= m_renderLayerSweepStep; ++index)
+    {
+        layers.*(Switches[index].member) = false;
+        off << (index == 0 ? "" : ",") << Switches[index].name;
+    }
+
+    setRenderLayers(layers);
+    std::cout << "[RenderLayers] sweep=" << m_renderLayerSweepStep + 1 << " off=" << off.str() << '\n';
+    ++m_renderLayerSweepStep;
 }
 
 void OutdoorGameView::setDebugSkyPreset(const std::string &presetName)

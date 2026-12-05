@@ -1169,6 +1169,7 @@ public:
     const GameplayWorldMovementFrameDiagnostics *lastWorldMovementFrameDiagnostics() const override;
     void updateActorAi(float deltaSeconds) override;
     void setActorAiStepBudget(unsigned steps) override;
+    void setActorAiStepHz(unsigned stepsPerSecond) override;
     void updateTurnBasedPausedActorAnimations(float deltaSeconds) override;
     size_t turnBasedPendingWorldActionCount() const override;
     void scareNearbyPeasants(float radius, float seconds) override;
@@ -2059,6 +2060,9 @@ private:
     // rest of the backlog in the accumulator, so a late frame runs the simulation slower instead of spending the whole
     // frame on steps - which is the only way to tell a slow step from too many steps without guessing.
     unsigned m_actorAiStepBudget = 0;
+    // Steps the simulation runs a second; the step in seconds is derived from it. 128 is the rate the outdoor AI was
+    // written against, so leaving the setting unset reproduces it exactly.
+    unsigned m_actorAiStepHz = 128;
     void logActorAiStepDiagnosticsIfNeeded();
     float m_mm9FoundPlayerAccumulatorSeconds = 0.0f;
     float m_actorAiTraceAccumulatorSeconds = 0.0f;

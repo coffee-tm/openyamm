@@ -11221,6 +11221,11 @@ void GameApplication::loadOrCreateSettings()
     std::cout << "[performance] max_ai_steps = " << m_settings.actorAiMaxSteps
               << (m_settings.actorAiMaxSteps == 0 ? " (engine pacing: drain the backlog in one frame)" : "")
               << '\n';
+    // [performance] ai_step_hz: the step length the whole outdoor simulation is timed against, echoed for the same
+    // reason - two runs of one binary are only comparable if the log says which rate each ran at.
+    m_gameSession.setActorAiStepHz(m_settings.actorAiStepHz);
+    std::cout << "[performance] ai_step_hz = " << m_settings.actorAiStepHz
+              << " (step " << (1000.0f / float(std::max(1u, m_settings.actorAiStepHz))) << " ms)" << '\n';
 }
 
 FirstPersonViewModel &GameApplication::activeViewModel()

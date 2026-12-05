@@ -2011,6 +2011,26 @@ std::optional<GameSettings> parseGameSettingsDocument(const IniDocument &documen
         }
     }
 
+    if (const std::optional<std::string> value = getIniValue(document, "performance", "ai_step_hz"))
+    {
+        int parsed = static_cast<int>(settings.actorAiStepHz);
+
+        if (parseIntValue(*value, parsed))
+        {
+            settings.actorAiStepHz = static_cast<unsigned>(std::clamp(parsed, 8, 128));
+        }
+    }
+
+    if (const std::optional<std::string> value = getIniValue(document, "video", "layer_sweep"))
+    {
+        bool parsed = settings.renderLayerSweep;
+
+        if (parseBoolValue(*value, parsed))
+        {
+            settings.renderLayerSweep = parsed;
+        }
+    }
+
     if (const std::optional<std::string> value = getIniValue(document, "logging", "hitch_trace"))
     {
         bool parsed = settings.hitchTrace;
@@ -2923,6 +2943,7 @@ std::vector<SettingsEntry> serializeGameSettings(const GameSettings &settings)
     // Its own section: it is not a logging switch and does not belong beside the traces.
     serializer.section("performance");
     serializer.add("max_ai_steps", settings.actorAiMaxSteps);
+    serializer.add("ai_step_hz", std::clamp(settings.actorAiStepHz, 8u, 128u));
     serializer.section("input");
 
     for (const KeyboardBindingDefinition &definition : keyboardBindingDefinitions())
@@ -2954,6 +2975,7 @@ std::vector<SettingsEntry> serializeGameSettings(const GameSettings &settings)
     serializer.add("warm_torch_light", boolValue(settings.warmTorchLight));
     serializer.add("tinting", boolValue(settings.tinting));
     serializer.add("shadows", boolValue(settings.shadows));
+    serializer.add("layer_sweep", boolValue(settings.renderLayerSweep));
     serializer.add("model_shadow_quality", std::clamp(settings.modelShadowQuality, 0, 3));
     serializer.add("model_lods", boolValue(settings.modelLods));
     serializer.add("creature_outlines", boolValue(settings.creatureOutlines));
