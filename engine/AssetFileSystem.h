@@ -88,6 +88,11 @@ public:
         const InstalledContentOptions &installedContentOptions
     );
     bool switchActiveWorld(const std::string &activeWorldId);
+    // Called as content packs are opened while mounting (archives opened so far, archives in the index). Opening a few
+    // hundred archives on the card is the longest silent stretch of a start, and the screen that reports it belongs to
+    // the application, not here: this file is shared with the map studio, which has no window.
+    using MountProgressCallback = std::function<void(std::size_t, std::size_t)>;
+    void setMountProgressCallback(MountProgressCallback callback);
     // Mounts these named mods (InstalledContentOptions::namedMods) in place of the current ones: everything is mounted
     // again, as by a world switch. The same list mounts nothing again.
     bool setNamedMods(const std::vector<std::string> &modIds);
@@ -218,6 +223,7 @@ private:
     std::filesystem::path m_basePath;
     std::filesystem::path m_developmentRoot;
     std::string m_activeWorldId;
+    MountProgressCallback m_mountProgressCallback;
     AssetScaleTier m_assetScaleTier;
     AssetScaleProfile m_assetScaleProfile;
     InstalledContentOptions m_installedContentOptions;

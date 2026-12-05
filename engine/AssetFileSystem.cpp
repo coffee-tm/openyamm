@@ -1,7 +1,5 @@
 #include "engine/AssetFileSystem.h"
 
-#include "engine/StartupSplash.h"
-
 #include <physfs.h>
 #if defined(__ANDROID__)
 #include <SDL3/SDL_system.h>
@@ -663,6 +661,11 @@ bool AssetFileSystem::switchActiveWorld(const std::string &activeWorldId)
     return initialize(basePath, assetRoot, assetScaleTier, assetScaleProfile, activeWorldId, installedContentOptions);
 }
 
+void AssetFileSystem::setMountProgressCallback(MountProgressCallback callback)
+{
+    m_mountProgressCallback = std::move(callback);
+}
+
 bool AssetFileSystem::setNamedMods(const std::vector<std::string> &modIds)
 {
     if (!isInitialized())
@@ -1097,16 +1100,11 @@ bool AssetFileSystem::mountPackagedAssetRoot(
 
             ++openedArchives;
 
-            // Every fourth archive: one present per four opens keeps the bar moving without spending a frame's wait on
-            // each of the sixty-five files.
-            if (0 == (openedArchives % 4) || openedArchives == totalArchives)
+            // Every fourth archive: reporting each one costs a redraw each, and nothing on that screen changes faster
+            // than a person reads it.
+            if (m_mountProgressCallback && (0 == (openedArchives % 4) || openedArchives == totalArchives))
             {
-                const std::string archiveProgress = "archive " + std::to_string(openedArchives) + " / "
-                    + std::to_string(totalArchives);
-                StartupSplash::progress(
-                    float(double(openedArchives) / double(totalArchives > 0 ? totalArchives : 1)),
-                    archiveProgress.c_str());
-                StartupSplash::pump();
+                m_mountProgressCallback(openedArchives, totalArchives);
             }
 
             return mounted;

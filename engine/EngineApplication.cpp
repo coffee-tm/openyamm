@@ -456,6 +456,16 @@ int EngineApplication::run() const
     StartupSplash::status("Opening the content archives");
     StartupSplash::pump();
 
+    // Opening the archives is the longest silent stretch of the start, and the file system reports each one it opens.
+    // What that report looks like is this side's business: AssetFileSystem is shared with the map studio, which has no
+    // window (and would otherwise have to link a splash it never draws).
+    assetFileSystem.setMountProgressCallback([](std::size_t opened, std::size_t total)
+    {
+        const std::string detail = "archive " + std::to_string(opened) + " / " + std::to_string(total);
+        StartupSplash::progress(float(total > 0 ? double(opened) / double(total) : 0.0), detail.c_str());
+        StartupSplash::pump();
+    });
+
     if (!initializeAssetFileSystem(assetFileSystem))
     {
         StartupSplash::status("The content is unusable; see openyamm.log");
