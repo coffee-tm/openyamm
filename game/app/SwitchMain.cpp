@@ -5,6 +5,7 @@
 #include "engine/NativeWindowResolver.h"
 
 #include <SDL3/SDL.h>
+#include <fcntl.h>
 #include <switch.h>
 #include <unistd.h>
 
@@ -166,21 +167,30 @@ int runWithSwitchArguments(int argc, char **argv)
 // its own, opened appended, written and fsynced per checkpoint, so the last line written is the last thing that ran.
 void traceExit(const char *pWhat, int result)
 {
-    std::FILE *pFile = std::fopen("exit-trace.log", "a");
+    char line[192];
+    const int formatted = std::snprintf(line, sizeof(line), "[exit] %s result=%d\n", pWhat, result);
 
-    if (pFile == nullptr)
+    if (formatted <= 0)
     {
         return;
     }
 
-    std::fprintf(pFile, "[exit] %s result=%d\n", pWhat, result);
-    std::fflush(pFile);
-#if defined(OPENYAMM_SWITCH)
+    // A descriptor rather than a FILE, for the reason the log file already writes this way: fileno() is the only
+    // way back from a FILE to a descriptor, and it is a POSIX function newlib keeps out of the global namespace
+    // under -std=c++20 (engine/LogFile.cpp). O_APPEND because the previous checkpoints are the trace.
+    const int descriptor = ::open("exit-trace.log", O_WRONLY | O_CREAT | O_APPEND, 0644);
+
+    if (descriptor < 0)
+    {
+        return;
+    }
+
     // The dialog is the console's, and the console is what loses an unflushed buffer: the write has to reach the card
     // before the process ends, not when the buffer fills.
-    fsync(fileno(pFile));
-#endif
-    std::fclose(pFile);
+    const std::size_t length = static_cast<std::size_t>(formatted) < sizeof(line) ? static_cast<std::size_t>(formatted) : sizeof(line) - 1;
+    static_cast<void>(::write(descriptor, line, length));
+    ::fsync(descriptor);
+    ::close(descriptor);
 }
 
 int main(int argc, char **argv)
