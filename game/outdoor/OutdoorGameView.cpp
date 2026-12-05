@@ -2755,7 +2755,10 @@ void OutdoorGameView::render(int width, int height, const GameplayInputFrame &in
         static int sPassTraceFramesLeft = 0;
         if (preparingResources)
         {
-            sPassTraceFramesLeft = 120;
+            // A breadcrumb is a filesystem write and there are a dozen a frame, which on this card cost more than
+            // the frame they describe: the load was reporting itself slower than it was. Six frames still catch the
+            // first world frame a load produces; the full trace belongs to a session that is being diagnosed.
+            sPassTraceFramesLeft = m_gameSettings.performanceTrace ? 120 : 6;
         }
         else if (sPassTraceFramesLeft > 0)
         {

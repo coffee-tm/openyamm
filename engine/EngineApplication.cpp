@@ -373,11 +373,18 @@ EngineApplication::EngineApplication(
 int EngineApplication::run() const
 {
 #if defined(OPENYAMM_SWITCH)
-    // A crash that takes the process down never flushes stdio: whatever sat in the last buffer is exactly the output
-    // that names the faulting stage, and it is the output that gets lost. Unbuffered costs a write per line and buys
-    // the last line before the fault.
-    std::setvbuf(stdout, nullptr, _IONBF, 0);
-    std::setvbuf(stderr, nullptr, _IONBF, 0);
+    // Unbuffered was chosen so a crash would not lose the line naming the stage it died in. On this console that
+    // choice costs far more than the line is worth: one write per line is one filesystem transaction per line, and
+    // the SD card charges tens of milliseconds for each. The loading breadcrumbs alone - a dozen lines a frame - were
+    // adding about 0.6 s to every frame of a map load, which is the "one frame per second for a minute" a player sees
+    // and reads as the port being slow.
+    //
+    // A block buffer folds a frame's lines into one transaction. The stage reports flush on their own (every two
+    // seconds), so a crash still leaves the last report on the card and loses at most the frames since it.
+    static char stdoutBuffer[8192];
+    static char stderrBuffer[1024];
+    std::setvbuf(stdout, stdoutBuffer, _IOFBF, sizeof(stdoutBuffer));
+    std::setvbuf(stderr, stderrBuffer, _IOFBF, sizeof(stderrBuffer));
 #endif
 
     if (!validateConfiguration())

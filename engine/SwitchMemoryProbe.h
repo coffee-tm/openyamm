@@ -141,7 +141,8 @@ inline int &frameTraceFramesLeft()
 
 inline void reportStage(const char *pWhat)
 {
-    const uint64_t total = processMemoryTotal();
+    // The ceiling is fixed for the life of the process, and asking the kernel for it costs a system call per stage.
+    static const uint64_t total = processMemoryTotal();
     std::cout << "[stage] " << pWhat;
     if (total != 0)
     {
@@ -152,7 +153,10 @@ inline void reportStage(const char *pWhat)
               << " texbytes=" << uploadedTextureBytes()
               << " sp=0x" << std::hex << static_cast<uint64_t>(stackPointer())
               << " tid=0x" << threadId() << std::dec
-              << std::endl;
+              << '\n';
+    // stdio runs a block buffer (see EngineApplication::run), so a stage report is the flush point: a crash leaves
+    // the last one on the card instead of losing everything since the buffer filled.
+    std::fflush(stdout);
 }
 
 inline const char *appletKind()
