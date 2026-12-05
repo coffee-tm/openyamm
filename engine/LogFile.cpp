@@ -173,6 +173,13 @@ bool LogFile::open(const std::filesystem::path &path)
             {
                 m_pOutputBuffer->setConsole(nullptr);
                 m_pErrorBuffer->setConsole(nullptr);
+
+                // Proof that the C stdio path really landed in this file. bgfx and Mesa report through it and through
+                // nothing else, so a redirect that silently failed would hide exactly the lines a renderer crash is
+                // diagnosed from, while leaving a log that looks complete. Written on the raw descriptor on purpose:
+                // going through stdio would prove nothing about stdio.
+                constexpr char captureLine[] = "[log] stderr reaches this file\n";
+                static_cast<void>(::write(2, captureLine, sizeof(captureLine) - 1));
             }
         }
 #endif

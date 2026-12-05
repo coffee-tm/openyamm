@@ -5,6 +5,7 @@
 #include "game/ui/GameplayHudGeometry.h"
 
 #include "engine/BgfxContext.h"
+#include "engine/SwitchMemoryProbe.h"
 #include "engine/Localization.h"
 #include "game/StringUtils.h"
 #include "game/content/ContentManifest.h"
@@ -2581,6 +2582,24 @@ void GameplayUiRuntime::submitWorldHudQuadBatch(std::span<const GameplayHudBatch
         bgfx::TransientVertexBuffer buffer;
         if (bgfx::getAvailTransientVertexBuffer(count, gameplayHudQuadVertexLayout()) != count)
         {
+#if defined(OPENYAMM_SWITCH_MEMORY_PROBE)
+            // Dropping the batch keeps the frame alive but leaves a hole where the quad was. It is also the shape of
+            // the failure behind the console's crash in the vertex translator: a draw whose vertices never got a
+            // buffer, which the driver then reads as a null pointer. Report the shortfall instead of hiding it, at the
+            // same two second rate the other per-frame probes use.
+            {
+                static uint64_t sLastShortfallMillis = 0;
+                const uint64_t nowMillis = SDL_GetTicks();
+                if (nowMillis - sLastShortfallMillis >= 2000)
+                {
+                    sLastShortfallMillis = nowMillis;
+                    const std::string line = "hud-quads short want=" + std::to_string(count)
+                        + " avail=" + std::to_string(
+                            bgfx::getAvailTransientVertexBuffer(count, gameplayHudQuadVertexLayout()));
+                    Engine::SwitchProbe::reportStage(line.c_str());
+                }
+            }
+#endif
             return;
         }
         bgfx::allocTransientVertexBuffer(&buffer, count, gameplayHudQuadVertexLayout());

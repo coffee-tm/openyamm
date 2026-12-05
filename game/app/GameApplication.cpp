@@ -11187,6 +11187,26 @@ void GameApplication::loadOrCreateSettings()
     m_engineApplication.setConfiguration(m_config);
     configureGameplayDebugTrace(m_settings.gameplayTrace, m_settings.gameplayTraceFile, m_settings.gameplayTraceAppend);
     configureGameplayCombatTrace(m_settings.combatTrace, m_settings.combatTraceFile, m_settings.combatTraceAppend);
+
+#if defined(OPENYAMM_SWITCH)
+    // Mesa reads these before EGL brings up a context, and this function runs before the window exists, so it is the
+    // last place they can be set. MESA_DEBUG makes every GL call check its arguments and print the call that failed,
+    // which is the only way a bad draw names itself before Mesa walks into the null vertex buffer it was handed. It
+    // also costs a check per call, so it follows performance_trace: a session that is being diagnosed, not every one.
+    if (m_settings.performanceTrace)
+    {
+        ::setenv("MESA_DEBUG", "1", 1);
+    }
+
+    // Shader compiles are cached on the card. Mesa's GLSL frontend is what turns a program into NIR on the console,
+    // and doing it once per process is why the first map of a session costs seconds more than the next one.
+    const std::filesystem::path mesaCacheDirectory = "sdmc:/switch/openyamm/cache/mesa";
+    std::error_code mesaCacheError;
+    std::filesystem::create_directories(mesaCacheDirectory, mesaCacheError);
+    const std::string mesaCachePath = mesaCacheDirectory.string();
+    ::setenv("MESA_SHADER_CACHE_DIR", mesaCachePath.c_str(), 1);
+    ::setenv("MESA_GLSL_CACHE_DIR", mesaCachePath.c_str(), 1);
+#endif
 }
 
 FirstPersonViewModel &GameApplication::activeViewModel()

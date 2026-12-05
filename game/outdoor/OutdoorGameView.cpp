@@ -3161,6 +3161,60 @@ void OutdoorGameView::render(int width, int height, const GameplayInputFrame &in
 #endif
     }
 
+    // A character page, spellbook, journal or chest covers the sides of the viewport with a reading surface, leaving
+    // only a strip of world between them. The grass, decoration billboards, sprite objects and particles in that strip
+    // repack and resubmit every frame, and they are what the frame rate fell into once the character screen was up.
+    // Fewer of those draws is also a smaller target for the vertex translator, which is where the console died on a
+    // null source buffer (OpenYAMM-Switch-排障进展.md §38). Terrain, bmodels, sky and actors stay, so the strip still
+    // shows the world it is a window onto. A load frame keeps everything: that is the frame a crash report describes.
+    struct WorldLayersBehindPageScope
+    {
+        OutdoorGameView &view;
+        const RenderLayers saved;
+        bool reduced = false;
+
+        WorldLayersBehindPageScope(OutdoorGameView &view, GameplayHudScreenState screen, bool allow)
+            : view(view)
+            , saved(view.renderLayers())
+        {
+            if (!allow)
+            {
+                return;
+            }
+
+            switch (screen)
+            {
+            case GameplayHudScreenState::Character:
+            case GameplayHudScreenState::Spellbook:
+            case GameplayHudScreenState::Journal:
+            case GameplayHudScreenState::Chest:
+                break;
+            default:
+                return;
+            }
+
+            RenderLayers layers = saved;
+            layers.grass = false;
+            layers.decorationModels = false;
+            layers.decorationSprites = false;
+            layers.effects = false;
+            view.setRenderLayers(layers);
+            reduced = true;
+        }
+
+        ~WorldLayersBehindPageScope()
+        {
+            if (reduced)
+            {
+                view.setRenderLayers(saved);
+            }
+        }
+    };
+
+    const GameplayHudScreenState hudScreenState =
+        m_gameSession.gameplayScreenRuntime().currentHudScreenState();
+    const WorldLayersBehindPageScope pageLayersScope(*this, hudScreenState, !preparingResources);
+
 #if defined(OPENYAMM_SWITCH_MEMORY_PROBE)
     Engine::SwitchProbe::reportPassStage("world-pass begin");
 #endif
@@ -3180,6 +3234,23 @@ void OutdoorGameView::render(int width, int height, const GameplayInputFrame &in
     captureFrameTimingStage(worldRenderStageNanoseconds);
 #if defined(OPENYAMM_SWITCH_MEMORY_PROBE)
     Engine::SwitchProbe::reportPassStage("world-pass done");
+
+    // What a page costs in draw calls, every two seconds rather than every frame. It answers two questions the crash
+    // report could not: whether the reduced layers took effect, and how many draws an inventory page adds over a
+    // plain gameplay frame.
+    {
+        static uint64_t sLastDrawReportMillis = 0;
+        const uint64_t nowMillis = SDL_GetTicks();
+        if (nowMillis - sLastDrawReportMillis >= 2000)
+        {
+            sLastDrawReportMillis = nowMillis;
+            const bgfx::Stats *pStats = bgfx::getStats();
+            const std::string drawLine = "draws=" + std::to_string(pStats != nullptr ? pStats->numDraw : 0u)
+                + " ui=" + std::to_string(static_cast<int>(hudScreenState))
+                + " reduced=" + (pageLayersScope.reduced ? "1" : "0");
+            Engine::SwitchProbe::reportStage(drawLine.c_str());
+        }
+    }
 #endif
 
     if (captureSavePreviewThisFrame)
