@@ -2,7 +2,7 @@
 
 #include <cstddef>
 
-namespace Engine
+namespace OpenYAMM::Engine
 {
 // The console shows nothing until the application draws, so every millisecond between NRO launch and the engine's
 // first frame is a black screen with no way to tell "starting" from "hung". This is a window that exists before any

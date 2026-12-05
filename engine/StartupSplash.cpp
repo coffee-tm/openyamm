@@ -8,7 +8,7 @@
 #include <SDL3/SDL.h>
 #endif
 
-namespace Engine
+namespace OpenYAMM::Engine
 {
 #if defined(OPENYAMM_SWITCH)
 namespace
