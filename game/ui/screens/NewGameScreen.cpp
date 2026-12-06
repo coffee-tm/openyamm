@@ -2539,11 +2539,16 @@ bool NewGameScreen::continentOffered(const std::string &continentKey) const
                    [](unsigned char character) { return char(std::tolower(character)); });
     // A continent of a world this installation lacks (Chedian without MM9), or one the chosen ruleset does not play in
     // (MAW's `worlds`), stays on screen, greyed out.
+    //
+    // Installed, not mounted: a release opens the active world's archives and only every world's tables and map files
+    // (AssetFileSystem::mountContentPacks), so a card whose map file is not on disk yet is not a world this
+    // installation lacks - starting there is what opens it (GameApplication::loadCurrentSessionMap ->
+    // activateWorldForMapFileName). Asking mounted-or-not greyed out every continent but the world the session started
+    // in, which is one card: a player who wanted to begin in Enroth could not choose it (2026-12-06).
     const MapStatsEntry *pMap = m_pGameData->mapStats().findByFileName(startMap);
     const auto rulesetIt = std::find_if(m_rulesets.begin(), m_rulesets.end(),
                                         [this](const RulesetDefinition &ruleset) { return ruleset.id == m_ruleset.id; });
-    return pMap != nullptr && isWorldPackageMounted(assetFileSystem(), pMap->worldId)
-        && assetFileSystem().exists("worlds/" + pMap->worldId + "/maps/" + startMap)
+    return pMap != nullptr && assetFileSystem().isWorldInstalled(pMap->worldId)
         && (rulesetIt == m_rulesets.end() || rulesetIt->supportsWorld(pMap->worldId));
 }
 

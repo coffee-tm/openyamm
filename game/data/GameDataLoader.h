@@ -300,6 +300,10 @@ private:
     ) const;
     // The world.yml manifests of the mounted worlds, read once per load; null when one cannot be read.
     const std::vector<WorldManifest> *mountedWorldManifests(const Engine::AssetFileSystem &assetFileSystem);
+    // The same for every installed world: a release mounts each world's tables pack, so the tables the pages that
+    // offer a trip into another world are composed from (map_stats, continent_settings, new_game_continents,
+    // town_portal_switch) can name that world's towns and continents before its archives are opened.
+    const std::vector<WorldManifest> *installedWorldManifests(const Engine::AssetFileSystem &assetFileSystem);
     // Adds the rows the mounted worlds contribute to tableName (world.yml tableContributions, mode append) after rows:
     // each row's id in idColumn lies in its world's range of the contribution's idDomain and is new. A row that leaves
     // worldIdColumn empty gets its world's id there. Nothing contributed leaves rows untouched.
@@ -308,14 +312,16 @@ private:
         const std::string &tableName,
         size_t idColumn,
         std::vector<std::vector<std::string>> &rows,
-        size_t worldIdColumn = SIZE_MAX);
+        size_t worldIdColumn = SIZE_MAX,
+        bool installedWorlds = false);
     // The same for a table keyed by a map file name in keyColumn (outdoor_travels, map_navigation, house_exits): a
     // row's map must have a map_stats row in its world's range of the contribution's idDomain and no row yet.
     bool appendWorldMapKeyedTableRows(
         const Engine::AssetFileSystem &assetFileSystem,
         const std::string &tableName,
         size_t keyColumn,
-        std::vector<std::vector<std::string>> &rows);
+        std::vector<std::vector<std::string>> &rows,
+        bool installedWorlds = false);
     // The shop and guild rows the mounted worlds add to house_rules (tableContributions `house_rules`, mode append):
     // each under an engine section, keyed by an id in the world's range of the contribution's idDomain.
     bool appendWorldHouseRuleRows(const Engine::AssetFileSystem &assetFileSystem);
@@ -341,6 +347,7 @@ private:
     std::string m_activeWorldId = "mm8";
     RulesetDefinition m_activeRuleset = standardRulesetDefinition();
     std::optional<std::vector<WorldManifest>> m_mountedWorldManifests;
+    std::optional<std::vector<WorldManifest>> m_installedWorldManifests;
     std::vector<NamedModManifest> m_namedMods;
     mutable std::set<std::string> m_appliedRulesetContributions;
     bool m_actorModelsEnabled = false;

@@ -5173,11 +5173,12 @@ void GameplayPartyOverlayRenderer::renderUtilitySpellOverlay(GameplayScreenRunti
                 return context.resolveHudLayoutElement(layoutId, width, height, pLayout->width, pLayout->height);
             };
         const auto renderTexture =
-            [&context](const std::string &textureName, const GameplayScreenRuntime::ResolvedHudLayoutElement &resolved)
+            [&context](const std::string &textureName,
+                const GameplayScreenRuntime::ResolvedHudLayoutElement &resolved) -> bool
             {
                 if (textureName.empty())
                 {
-                    return;
+                    return false;
                 }
 
                 const std::optional<GameplayScreenRuntime::HudTextureHandle> texture =
@@ -5185,10 +5186,11 @@ void GameplayPartyOverlayRenderer::renderUtilitySpellOverlay(GameplayScreenRunti
 
                 if (!texture.has_value())
                 {
-                    return;
+                    return false;
                 }
 
                 context.submitHudTexturedQuad(*texture, resolved.x, resolved.y, resolved.width, resolved.height);
+                return true;
             };
 
         std::string hoveredDestinationLabel;
@@ -5209,7 +5211,13 @@ void GameplayPartyOverlayRenderer::renderUtilitySpellOverlay(GameplayScreenRunti
             return;
         }
 
-        renderTexture(context.townPortalBackgroundTextureName(), *backgroundResolved);
+        // A page whose own chart is not in the card's open packs (a world other than the one in play: only its tables
+        // and maps are open, its art is not) keeps the chart's generic backdrop instead of drawing nothing, so its
+        // towns still sit on a map rather than on the page underneath the panel.
+        if (!renderTexture(context.townPortalBackgroundTextureName(), *backgroundResolved))
+        {
+            renderTexture("tpglobal", *backgroundResolved);
+        }
 
         const float townPortalScale = backgroundResolved->width / 640.0f;
 
@@ -5228,15 +5236,21 @@ void GameplayPartyOverlayRenderer::renderUtilitySpellOverlay(GameplayScreenRunti
             const std::optional<GameplayScreenRuntime::HudTextureHandle> texture =
                 context.gameplayUiRuntime().ensureHudTextureLoaded(destination.iconTextureName);
 
-            if (!texture.has_value())
+            // A town whose icon lives in a pack this session has not opened (another world's art - only its tables and
+            // maps are mounted): its place on the chart is a mark rather than a picture, or the page is a blank map
+            // and the town can only be found by sweeping the cursor across it. The table's own icon size draws and
+            // hits even when the texture is missing.
+            const uint32_t iconWidth = destination.iconWidth != 0
+                ? destination.iconWidth
+                : (texture.has_value() ? static_cast<uint32_t>(texture->width) : 0);
+            const uint32_t iconHeight = destination.iconHeight != 0
+                ? destination.iconHeight
+                : (texture.has_value() ? static_cast<uint32_t>(texture->height) : 0);
+
+            if (iconWidth == 0 || iconHeight == 0)
             {
                 continue;
             }
-
-            const uint32_t iconWidth =
-                destination.iconWidth != 0 ? destination.iconWidth : static_cast<uint32_t>(texture->width);
-            const uint32_t iconHeight =
-                destination.iconHeight != 0 ? destination.iconHeight : static_cast<uint32_t>(texture->height);
             const GameplayScreenRuntime::ResolvedHudLayoutElement drawResolved = {
                 backgroundResolved->x + static_cast<float>(destination.iconX) * townPortalScale,
                 backgroundResolved->y + static_cast<float>(destination.iconY) * townPortalScale,
@@ -5256,6 +5270,24 @@ void GameplayPartyOverlayRenderer::renderUtilitySpellOverlay(GameplayScreenRunti
 
             const bool isHovered = context.isPointerInsideResolvedElement(hitResolved, mouseX, mouseY);
 
+            // A mark at the town's place, at all times, when there is no icon to draw: 6 pixels of the page's scale,
+            // centred on the icon's box (an icon's box is the town's clickable area and too large to fill).
+            if (!texture.has_value())
+            {
+                const std::optional<GameplayScreenRuntime::HudTextureHandle> mark =
+                    context.gameplayUiRuntime().ensureSolidHudTextureLoaded("__town_portal_mark", 0xff60c8ffu);
+
+                if (mark.has_value())
+                {
+                    const float markSize = 6.0f * townPortalScale;
+                    context.submitHudTexturedQuad(*mark,
+                        drawResolved.x + (drawResolved.width - markSize) * 0.5f,
+                        drawResolved.y + (drawResolved.height - markSize) * 0.5f,
+                        markSize,
+                        markSize);
+                }
+            }
+
             if (hoveredDestinationLabel.empty() && isHovered)
             {
                 hoveredDestinationLabel = Engine::localize(destination.label);
@@ -5271,7 +5303,10 @@ void GameplayPartyOverlayRenderer::renderUtilitySpellOverlay(GameplayScreenRunti
                 continue;
             }
 
-            context.submitHudTexturedQuad(*texture, drawResolved.x, drawResolved.y, drawResolved.width, drawResolved.height);
+            if (texture.has_value())
+            {
+                context.submitHudTexturedQuad(*texture, drawResolved.x, drawResolved.y, drawResolved.width, drawResolved.height);
+            }
         }
 
         // Dimension Door's names under the portals, at all times, after every picture (one font run); the text style is

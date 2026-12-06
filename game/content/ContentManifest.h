@@ -345,6 +345,14 @@ bool loadMountedWorldManifests(
     std::vector<WorldManifest> &manifests,
     std::string &errorMessage);
 
+// The manifests of every installed world, whose tables packs a release mounts whether or not their maps and art are
+// open: the tables the pages that offer a trip into another world are composed from (New Game's continents, the Town
+// Portal's chart). Same checks as above.
+bool loadInstalledWorldManifests(
+    const Engine::AssetFileSystem &assetFileSystem,
+    std::vector<WorldManifest> &manifests,
+    std::string &errorMessage);
+
 // The worlds whose glow lists a map's face textures read (MapCompanionLoadOptions::surfaceGlowWorlds, D-55): every
 // mounted world, when Surface materials is off and the map's world declares surfaceGlowContent; else none.
 std::vector<std::string> surfaceGlowListWorlds(

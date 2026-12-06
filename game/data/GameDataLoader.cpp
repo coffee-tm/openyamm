@@ -1291,6 +1291,7 @@ bool GameDataLoader::loadInternal(
 {
     m_activeWorldId = normalizeWorldId(assetFileSystem.getActiveWorldId());
     m_mountedWorldManifests.reset();
+    m_installedWorldManifests.reset();
     m_loadedTables.clear();
     m_selectedMap.reset();
     m_selectedMapRenderSourcePixelsReleased = false;
@@ -2284,19 +2285,26 @@ bool GameDataLoader::loadMapStats(const Engine::AssetFileSystem &assetFileSystem
     constexpr size_t MapStatsWorldIdColumn = 34;
 
     if (!applyActiveRulesetTable(assetFileSystem, mapStatsPath, rows)
-        || !appendWorldTableRows(assetFileSystem, "map_stats", MapStatsIdColumn, rows, MapStatsWorldIdColumn)
+        || !appendWorldTableRows(
+            assetFileSystem, "map_stats", MapStatsIdColumn, rows, MapStatsWorldIdColumn, true)
         || !m_mapStats.loadFromRows(rows, DefaultWorldId))
     {
         return false;
     }
 
     std::vector<std::pair<std::string, std::string>> worldMapFiles;
+    std::vector<std::string> mapOwnerWorldIds = assetFileSystem.installedWorldIds();
 
-    for (const char *pWorldId : {"mm6", "mm7", "mm8"})
+    if (mapOwnerWorldIds.empty())
     {
-        for (const std::string &fileName : assetFileSystem.enumerate(std::string("worlds/") + pWorldId + "/maps"))
+        mapOwnerWorldIds = {"mm6", "mm7", "mm8"};
+    }
+
+    for (const std::string &worldId : mapOwnerWorldIds)
+    {
+        for (const std::string &fileName : assetFileSystem.enumerate("worlds/" + worldId + "/maps"))
         {
-            worldMapFiles.emplace_back(pWorldId, fileName);
+            worldMapFiles.emplace_back(worldId, fileName);
         }
     }
 
@@ -3794,7 +3802,8 @@ bool GameDataLoader::loadMergedBaseTables(const Engine::AssetFileSystem &assetFi
             const char *pContributionName,
             size_t contributionIdColumn,
             auto &table,
-            const char *pDisplayName) -> bool
+            const char *pDisplayName,
+            bool installedWorlds = false) -> bool
         {
             const std::string tablePath = engineDataTablePath(pFileName);
             std::vector<std::vector<std::string>> rows;
@@ -3805,7 +3814,8 @@ bool GameDataLoader::loadMergedBaseTables(const Engine::AssetFileSystem &assetFi
                 return false;
             }
 
-            if (!appendWorldTableRows(assetFileSystem, pContributionName, contributionIdColumn, rows))
+            if (!appendWorldTableRows(
+                    assetFileSystem, pContributionName, contributionIdColumn, rows, SIZE_MAX, installedWorlds))
             {
                 return false;
             }
@@ -3850,7 +3860,8 @@ bool GameDataLoader::loadMergedBaseTables(const Engine::AssetFileSystem &assetFi
     // the world's `continents` range): a world's card on the new-game screen.
     const auto appendWorldNewGameContinents = [this, &assetFileSystem]() -> bool
     {
-        const std::vector<WorldManifest> *pManifests = mountedWorldManifests(assetFileSystem);
+        // Every installed world's card, not only the world in play: the screen offers a start in any of them.
+        const std::vector<WorldManifest> *pManifests = installedWorldManifests(assetFileSystem);
 
         if (pManifests == nullptr)
         {
@@ -3893,7 +3904,9 @@ bool GameDataLoader::loadMergedBaseTables(const Engine::AssetFileSystem &assetFi
     const auto loadTownPortalTable = [this, &assetFileSystem]() -> bool
     {
         std::vector<std::vector<std::string>> rows;
-        const std::vector<WorldManifest> *pManifests = mountedWorldManifests(assetFileSystem);
+        // Every installed world's towns: the chart pages are the worlds a trip can reach, and a world's page is its own
+        // contribution (xeen's Cloudside and Darkside are its own two).
+        const std::vector<WorldManifest> *pManifests = installedWorldManifests(assetFileSystem);
 
         if (pManifests == nullptr
             || !loadTextTableRows(assetFileSystem, engineDataTablePath("town_portal_switch.txt"), rows))
@@ -4178,7 +4191,8 @@ bool GameDataLoader::loadMergedBaseTables(const Engine::AssetFileSystem &assetFi
             "continent_settings",
             0,
             m_mergedContinentSettingTable,
-            "Continent settings.txt")
+            "Continent settings.txt",
+            true)
         && loadBaseTable(
             "hw_water_textures.txt",
             m_mergedHardwareWaterTextureTable,
@@ -5287,14 +5301,37 @@ const std::vector<WorldManifest> *GameDataLoader::mountedWorldManifests(
     return &*m_mountedWorldManifests;
 }
 
+const std::vector<WorldManifest> *GameDataLoader::installedWorldManifests(
+    const Engine::AssetFileSystem &assetFileSystem)
+{
+    if (!m_installedWorldManifests)
+    {
+        std::vector<WorldManifest> manifests;
+        std::string manifestError;
+
+        if (!loadInstalledWorldManifests(assetFileSystem, manifests, manifestError))
+        {
+            std::cerr << "Failed to resolve the installed worlds' table contributions: " << manifestError << '\n';
+            return nullptr;
+        }
+
+        m_installedWorldManifests = std::move(manifests);
+    }
+
+    return &*m_installedWorldManifests;
+}
+
 bool GameDataLoader::appendWorldTableRows(
     const Engine::AssetFileSystem &assetFileSystem,
     const std::string &tableName,
     size_t idColumn,
     std::vector<std::vector<std::string>> &rows,
-    size_t worldIdColumn)
+    size_t worldIdColumn,
+    bool installedWorlds)
 {
-    const std::vector<WorldManifest> *pManifests = mountedWorldManifests(assetFileSystem);
+    const std::vector<WorldManifest> *pManifests = installedWorlds
+        ? installedWorldManifests(assetFileSystem)
+        : mountedWorldManifests(assetFileSystem);
 
     if (pManifests == nullptr)
     {
@@ -5417,9 +5454,12 @@ bool GameDataLoader::appendWorldMapKeyedTableRows(
     const Engine::AssetFileSystem &assetFileSystem,
     const std::string &tableName,
     size_t keyColumn,
-    std::vector<std::vector<std::string>> &rows)
+    std::vector<std::vector<std::string>> &rows,
+    bool installedWorlds)
 {
-    const std::vector<WorldManifest> *pManifests = mountedWorldManifests(assetFileSystem);
+    const std::vector<WorldManifest> *pManifests = installedWorlds
+        ? installedWorldManifests(assetFileSystem)
+        : mountedWorldManifests(assetFileSystem);
 
     if (pManifests == nullptr)
     {

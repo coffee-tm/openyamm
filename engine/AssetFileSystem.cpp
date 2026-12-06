@@ -1186,6 +1186,51 @@ bool AssetFileSystem::mountContentPacks(
         }
     }
 
+    // Every other installed world's tables pack. A pack that mounts its package root holds exactly that world's
+    // world.yml, data_tables and events, and those are what the base tables are composed from: a world's towns
+    // (town_portal_switch), its continents and their start maps (continent_settings, new_game_continents) and its map
+    // rows (map_stats). Two pages offer a trip into a world whose maps, art and models stay closed - New Game's
+    // continent cards and the Town Portal's chart - and without this pack a release showed one world on both (the
+    // active world's), xeen's towns nowhere at all (2026-12-06). The trip itself opens the rest of that world
+    // (GameApplication::activateWorldForMap -> switchActiveWorld). Marked tables-only, so a table this pack cannot
+    // answer (a world's sounds live in its audio pack, its decorations in its models) is not asked of it.
+    //
+    // A world's map files come with it, without their baked light (the lighting packs are textures and the largest of
+    // the maps ones): GameDataLoader::loadMapStats tells which world a map row belongs to by finding the file in
+    // worlds/<id>/maps, and engine's map_stats rows carry no world id of their own - only the active world's folder
+    // could be listed, so every other world's towns were the active world's as far as the chart knew, and a trip to
+    // one loaded the wrong world's tables.
+    m_tablesOnlyWorldIds.clear();
+
+    for (const AssetPackRecord &pack : index.packs)
+    {
+        if (!pack.language.empty() || pack.package.empty() || pack.package == "engine"
+            || pack.package == normalizedWorldId)
+        {
+            continue;
+        }
+
+        const std::string mount = normalizeVirtualPath(pack.mount);
+        const bool tablesPack = mount == "/worlds/" + pack.package;
+        const bool mapsPack = mount == "/worlds/" + pack.package + "/maps"
+            && pack.id.find(".maps.lighting.") == std::string::npos;
+
+        if (!tablesPack && !mapsPack)
+        {
+            continue;
+        }
+
+        if (!mountTimed(pack, true))
+        {
+            return false;
+        }
+
+        if (tablesPack)
+        {
+            m_tablesOnlyWorldIds.push_back(pack.package);
+        }
+    }
+
     // The interface language's fonts, sounds and videos in front of the game's (they replace files of the packs
     // above); the other languages' stay unmounted. A language whose packs were never downloaded has none here.
     const std::string &languageId = m_installedContentOptions.languageId;
@@ -2090,6 +2135,26 @@ bool AssetFileSystem::isWorldInstalled(const std::string &worldId) const
         != m_installedWorldIds.end();
 }
 
+bool AssetFileSystem::isWorldFullyMounted(const std::string &worldId) const
+{
+    const std::string normalizedWorldId = normalizePackageId(worldId, "");
+
+    if (normalizedWorldId.empty())
+    {
+        return false;
+    }
+
+    // Everything but the listed worlds is open: a development root mounts every world it has, and a release mounts
+    // every pack of its active world.
+    return std::find(m_tablesOnlyWorldIds.begin(), m_tablesOnlyWorldIds.end(), normalizedWorldId)
+        == m_tablesOnlyWorldIds.end();
+}
+
+const std::vector<std::string> &AssetFileSystem::installedWorldIds() const
+{
+    return m_installedWorldIds;
+}
+
 AssetScaleTier AssetFileSystem::getAssetScaleTier() const
 {
     return m_assetScaleTier;
@@ -2164,6 +2229,7 @@ void AssetFileSystem::shutdown()
     m_iconPackages.clear();
     m_searchMounts.clear();
     m_installedWorldIds.clear();
+    m_tablesOnlyWorldIds.clear();
     m_androidApkAssetRoot = false;
     m_languagePacksMissing = false;
     m_missingLanguageBytes.clear();

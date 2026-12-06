@@ -12,6 +12,7 @@
 #include <exception>
 #include <cstdint>
 #include <filesystem>
+#include <iostream>
 #include <optional>
 #include <string>
 #include <unordered_set>
@@ -993,7 +994,10 @@ std::optional<WorldManifest> loadWorldManifest(
 bool isWorldPackageMounted(const Engine::AssetFileSystem &assetFileSystem, const std::string &worldId)
 {
     const std::string normalizedWorldId = normalizeWorldId(worldId);
-    return !normalizedWorldId.empty() && assetFileSystem.exists("worlds/" + normalizedWorldId + "/world.yml");
+    // A release also mounts every installed world's tables pack, so its world.yml is readable while the world's maps,
+    // art and models are not: isWorldFullyMounted is the question a caller that needs more than tables asks.
+    return !normalizedWorldId.empty() && assetFileSystem.isWorldFullyMounted(normalizedWorldId)
+        && assetFileSystem.exists("worlds/" + normalizedWorldId + "/world.yml");
 }
 
 std::vector<std::string> surfaceGlowListWorlds(
@@ -1018,19 +1022,40 @@ std::vector<std::string> surfaceGlowListWorlds(
     return worlds;
 }
 
-bool loadMountedWorldManifests(
+namespace
+{
+// The worlds a session reads manifests for: those whose own archives are open (onlyOpenArchives), so a table that lives
+// beside their maps and models can be read as well, or every world the installation has, whose world.yml and data_tables
+// the release mounts for all of them. Sorted by id, with each world's dependency present.
+bool loadWorldManifests(
     const Engine::AssetFileSystem &assetFileSystem,
+    bool onlyOpenArchives,
+    bool lenientDependencies,
     std::vector<WorldManifest> &manifests,
     std::string &errorMessage)
 {
     manifests.clear();
     errorMessage.clear();
 
-    for (const std::string &worldPackageId : assetFileSystem.enumerate("worlds"))
+    std::vector<std::string> worldPackageIds = assetFileSystem.installedWorldIds();
+    bool fromIndex = !worldPackageIds.empty();
+
+    if (!fromIndex)
+    {
+        worldPackageIds = assetFileSystem.enumerate("worlds");
+    }
+
+    for (const std::string &worldPackageId : worldPackageIds)
     {
         const std::string normalizedPackageId = normalizeWorldId(worldPackageId);
 
         if (normalizedPackageId.empty())
+        {
+            continue;
+        }
+
+        // Every installed world's tables pack is mounted; only the active world's maps, art and models are.
+        if (onlyOpenArchives && !assetFileSystem.isWorldFullyMounted(normalizedPackageId))
         {
             continue;
         }
@@ -1086,6 +1111,16 @@ bool loadMountedWorldManifests(
         {
             if (!mountedPackageIds.contains(dependency))
             {
+                // A world named for the pages that offer a trip is optional: an installation can hold MM8 and Xeen and
+                // not MM6, and Xeen's card and chart pages are unknown content then, not a reason to refuse the game
+                // (the mounted scope stays strict - the world in play must have what its manifest needs).
+                if (lenientDependencies)
+                {
+                    std::cout << "[worlds] " << manifest.id << " left out: it needs " << dependency
+                              << ", which is not installed\n";
+                    break;
+                }
+
                 errorMessage = "mounted content package '" + manifest.id + "' requires missing package '"
                     + dependency + "'";
                 return false;
@@ -1093,7 +1128,42 @@ bool loadMountedWorldManifests(
         }
     }
 
+    if (lenientDependencies)
+    {
+        std::erase_if(
+            manifests,
+            [&mountedPackageIds](const WorldManifest &manifest)
+            {
+                for (const std::string &dependency : manifest.dependencies)
+                {
+                    if (!mountedPackageIds.contains(dependency))
+                    {
+                        return true;
+                    }
+                }
+
+                return false;
+            });
+    }
+
     return true;
+}
+}
+
+bool loadMountedWorldManifests(
+    const Engine::AssetFileSystem &assetFileSystem,
+    std::vector<WorldManifest> &manifests,
+    std::string &errorMessage)
+{
+    return loadWorldManifests(assetFileSystem, true, false, manifests, errorMessage);
+}
+
+bool loadInstalledWorldManifests(
+    const Engine::AssetFileSystem &assetFileSystem,
+    std::vector<WorldManifest> &manifests,
+    std::string &errorMessage)
+{
+    return loadWorldManifests(assetFileSystem, false, true, manifests, errorMessage);
 }
 
 WorldManifest loadActiveWorldManifestOrDefault(

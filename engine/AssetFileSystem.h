@@ -115,6 +115,12 @@ public:
     // (mountContentPacks), so a page that lists every world the player could travel to cannot ask mounted-or-not. A
     // development root mounts every world it has, and counts as installed.
     bool isWorldInstalled(const std::string &worldId) const;
+    // Whether this world's own archives are open, not just the pack holding its tables: its maps, art and models
+    // resolve. A release opens the active world's and every world's tables pack (mountContentPacks), so the two
+    // questions have different answers for the worlds a page offers a trip to; a development root has everything open.
+    bool isWorldFullyMounted(const std::string &worldId) const;
+    // The worlds the index lists, in its order (empty outside a release).
+    const std::vector<std::string> &installedWorldIds() const;
     AssetScaleTier getAssetScaleTier() const;
     AssetScaleTier getAssetScaleTier(AssetScaleCategory assetScaleCategory) const;
     AssetScaleTier getAssetScaleTierForVirtualPath(const std::string &virtualPath) const;
@@ -236,6 +242,9 @@ private:
     std::vector<SearchMount> m_searchMounts;
     // The worlds this installation ships: the release index's packages, or the folders a development root mounts.
     std::vector<std::string> m_installedWorldIds;
+    // Installed worlds whose tables pack is mounted but whose own archives are not (a release mounts those for every
+    // world and the rest only for the active one).
+    std::vector<std::string> m_tablesOnlyWorldIds;
     bool m_androidApkAssetRoot;
     bool m_languagePacksMissing = false;
     std::vector<std::pair<std::string, uint64_t>> m_missingLanguageBytes;
