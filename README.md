@@ -278,18 +278,24 @@ signed channel the other platforms use.
 
 ### Installing
 
-1. Copy `OpenYAMM.nro` to `SD:/switch/openyamm/OpenYAMM.nro`. The folder matters: the port keeps its
-   data beside the NRO and replaces that same file when it updates itself.
-2. Launch it from the homebrew menu. With no content installed the first start opens a download window
-   and fetches 211 packs into `assets/` (about 5.9 GB), so the console needs a network connection and
-   the card needs the free space before it starts.
-3. Play. Later starts go straight into the game. Once the card is installed and has run once, set
+1. Unzip `openyamm-switch.zip` from the release onto the card, so the result reads
+   `SD:/switch/openyamm/OpenYAMM.nro` and `SD:/switch/openyamm/runtime/shaders/` side by side. The
+   shaders are compiled binaries (`essl/*.bin`), and the game cannot start without them: a bare NRO
+   copied on its own is not enough.
+2. Start the homebrew menu with **title takeover**: on the HOME menu, hold **R** and open an installed
+   game. Do not start it from the album's applet mode, which is left with about 100 MB of memory and
+   runs out of it while the content loads.
+3. Launch OpenYAMM. With no content installed the first start opens a download window and fetches 211
+   packs into `assets/` (about 5.9 GB), so the console needs a network connection and the card needs
+   the free space before it starts.
+4. Play. Later starts go straight into the game. Once the card is installed and has run once, set
    `[logging] enabled=false` in `settings.ini` to stop the per-frame log writes; see [Logging](#logging)
    for what that costs when something goes wrong.
 
 ```text
 SD:/switch/openyamm/
   OpenYAMM.nro        this release
+  runtime/shaders/    146 compiled ESSL shaders, shipped in the zip
   assets/             game content, installed on first start
   settings.ini        written on the first run
   openyamm.log        this run's log, rewritten every start
@@ -307,6 +313,9 @@ separate releases:
 
 Content newer than the build cannot be mounted, so it is not offered. Copying a new `OpenYAMM.nro`
 over the old one works as well.
+
+The in-game update replaces `OpenYAMM.nro` only, because the shaders live beside it under `runtime/`.
+When a release says the shaders changed, unzip the new `openyamm-switch.zip` over the folder as well.
 
 The release carries MM4+MM5 (Xeen), VI, VII and VIII as five continents behind six worlds. The
 preview world (Hesper) adds the Web of Worlds page to the town portal; opt in with an empty file

@@ -262,16 +262,20 @@ Switch 版是一个 homebrew NRO，本身不带游戏内容：首次启动会从
 
 ### 安装
 
-1. 把 `OpenYAMM.nro` 复制到 `SD:/switch/openyamm/OpenYAMM.nro`。这个目录很重要：程序的数据放在 NRO 旁边，
-   自更新时替换的也是这同一个文件。
-2. 从 homebrew 菜单启动。若尚未安装内容，首次启动会打开下载窗口，把 211 个包下载到 `assets/`（约 5.9 GB），
+1. 把 release 里的 `openyamm-switch.zip` 解压到存储卡，解压后应同时存在
+   `SD:/switch/openyamm/OpenYAMM.nro` 与 `SD:/switch/openyamm/runtime/shaders/`。里面的 shader 是编译好的
+   二进制（`essl/*.bin`），**只拷一个 NRO 是起不来的**。
+2. 用 **title takeover** 方式进入 homebrew 菜单：在 HOME 主界面上**按住 R 不放**，再点一个已安装游戏的
+   图标。不要直接点相册进入——那是 applet 模式，只剩约 100 MB 内存，加载内容时就会耗尽。
+3. 启动 OpenYAMM。若尚未安装内容，首次启动会打开下载窗口，把 211 个包下载到 `assets/`（约 5.9 GB），
    因此主机需要联网，存储卡也要先留出足够空间。
-3. 开始游戏。之后每次启动直接进游戏。卡装好并且成功跑过一次后，在 `settings.ini` 里设置
+4. 开始游戏。之后每次启动直接进游戏。卡装好并且成功跑过一次后，在 `settings.ini` 里设置
    `[logging] enabled=false` 关掉逐帧写盘；关掉的代价见下文[日志](#日志)。
 
 ```text
 SD:/switch/openyamm/
   OpenYAMM.nro        本版本
+  runtime/shaders/    146 个编译好的 ESSL shader，随 zip 一起提供
   assets/             游戏内容，首次启动时安装
   settings.ini        首次运行时生成
   openyamm.log        本次运行的日志，每次启动重写
@@ -285,6 +289,9 @@ SD:/switch/openyamm/
 - 游戏内容，来自上游的签名通道：只下载卡上缺失或已变化的包。
 
 比当前构建更新的内容无法挂载，因此不会提示。直接用新的 `OpenYAMM.nro` 覆盖旧的也可以。
+
+游戏内更新只替换 `OpenYAMM.nro`，因为 shader 放在它旁边的 `runtime/` 里。若某个版本的说明写明 shader
+有变化，就把新的 `openyamm-switch.zip` 也解压覆盖过去。
 
 发行版包含 MM4+MM5（Xeen）、VI、VII、VIII，即六世界、五大陆。预览世界（Hesper）会为城镇传送门加上
 "世界之网"页；用一个空文件开启：
