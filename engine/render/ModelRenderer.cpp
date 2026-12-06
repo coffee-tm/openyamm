@@ -27,6 +27,20 @@ namespace
 {
 static_assert(sizeof(ModelVertex) == sizeof(float) * 8);
 
+// A draw whose vertex or index buffer never came into being is not a draw that can be skipped quietly or sent
+// anyway: GLES rejects the call (0x502, "an enabled attribute with no buffer bound") and the console's GL driver
+// faults while it is building that draw's vertex descriptors - the 2168-0002 data abort two runs left behind, both
+// at the same instruction, null + 0x38. Sending the mesh costs the process; skipping it costs a mesh. One line per
+// site, because the same failure repeats every frame once the allocation that made it has failed.
+void reportSkippedDraw(const char *pWhat, bool &reported)
+{
+    if (!reported)
+    {
+        reported = true;
+        std::cout << "[draw] skipped " << pWhat << ": its vertex or index buffer is not valid\n";
+    }
+}
+
 constexpr uint64_t OpaqueState = BGFX_STATE_WRITE_RGB | BGFX_STATE_WRITE_A | BGFX_STATE_WRITE_Z |
     BGFX_STATE_DEPTH_TEST_LEQUAL | BGFX_STATE_MSAA;
 constexpr uint64_t BlendState = BGFX_STATE_WRITE_RGB | BGFX_STATE_WRITE_A | BGFX_STATE_DEPTH_TEST_LEQUAL |
@@ -567,6 +581,13 @@ bool ModelRenderer::bindGeometry(const Draw &draw)
     bindSkin(draw);
     if (draw.pSkin != nullptr)
     {
+        if (!bgfx::isValid(draw.pPrimitive->skinnedVertexBuffer)
+            || !bgfx::isValid(draw.pPrimitive->indexBuffer))
+        {
+            static bool reported = false;
+            reportSkippedDraw("skinned model", reported);
+            return false;
+        }
         bgfx::setVertexBuffer(0, draw.pPrimitive->skinnedVertexBuffer);
     }
     else if (draw.pVertices != nullptr)
@@ -587,7 +608,12 @@ bool ModelRenderer::bindGeometry(const Draw &draw)
         }
         if (!bgfx::isValid(buffer.handle))
         {
-            throw std::runtime_error("Cannot allocate animated model vertex buffer");
+            // The animated buffer is allocated when the deformation changes, so this is the memory ceiling being
+            // reached mid-frame - the one place in the port where a failed allocation used to end the run: the
+            // throw reached std::terminate, which on the console is an abort with nothing printed.
+            static bool reported = false;
+            reportSkippedDraw("animated model", reported);
+            return false;
         }
         if (buffer.revision != draw.deformationRevision)
         {
@@ -598,6 +624,12 @@ bool ModelRenderer::bindGeometry(const Draw &draw)
     }
     else
     {
+        if (!bgfx::isValid(draw.pPrimitive->vertexBuffer) || !bgfx::isValid(draw.pPrimitive->indexBuffer))
+        {
+            static bool reported = false;
+            reportSkippedDraw("model", reported);
+            return false;
+        }
         bgfx::setVertexBuffer(0, draw.pPrimitive->vertexBuffer);
     }
     bgfx::setIndexBuffer(draw.pPrimitive->indexBuffer, 0, draw.pPrimitive->indexCount);
@@ -1158,6 +1190,13 @@ void ModelRenderer::submitInstancedSkinned(const std::vector<SkinnedRun> &runs, 
             bindStaticMaterial(*draw.pResources, *draw.pMaterial, draw.materialIndex, 0.0f, true);
             bindTextureScroll(*draw.pMaterial);
             bgfx::setTexture(5, m_skinSamplerHandle, m_jointPalette);
+            if (!bgfx::isValid(draw.pPrimitive->skinnedVertexBuffer)
+                || !bgfx::isValid(draw.pPrimitive->indexBuffer))
+            {
+                static bool reportedPrepass = false;
+                reportSkippedDraw("skinned prepass", reportedPrepass);
+                continue;
+            }
             bgfx::setVertexBuffer(0, draw.pPrimitive->skinnedVertexBuffer);
             bgfx::setIndexBuffer(draw.pPrimitive->indexBuffer, 0, draw.pPrimitive->indexCount);
             bgfx::setInstanceDataBuffer(&run.buffer);
@@ -1195,6 +1234,12 @@ void ModelRenderer::submitInstancedSkinned(const std::vector<SkinnedRun> &runs, 
         if (hasSunShadows())
         {
             bindSunShadows();
+        }
+        if (!bgfx::isValid(draw.pPrimitive->skinnedVertexBuffer) || !bgfx::isValid(draw.pPrimitive->indexBuffer))
+        {
+            static bool reportedSkinned = false;
+            reportSkippedDraw("skinned model pass", reportedSkinned);
+            continue;
         }
         bgfx::setVertexBuffer(0, draw.pPrimitive->skinnedVertexBuffer);
         bgfx::setIndexBuffer(draw.pPrimitive->indexBuffer, 0, draw.pPrimitive->indexCount);
@@ -2673,8 +2718,14 @@ void ModelRenderer::renderSunShadows(const ModelInstanceSystem &instances, uint1
                 }
                 const ModelMaterial &material = group.asset->materials[materialIndex];
                 // Camera-facing impostors would cast a camera-dependent shadow; far LODs simply cast none.
-                if (material.alphaMode == ModelAlphaMode::Blend || material.billboard)
+                if (material.alphaMode == ModelAlphaMode::Blend || material.billboard
+                    || !bgfx::isValid(primitive.vertexBuffer) || !bgfx::isValid(primitive.indexBuffer))
                 {
+                    static bool reportedShadow = false;
+                    if (material.alphaMode != ModelAlphaMode::Blend && !material.billboard)
+                    {
+                        reportSkippedDraw("shadow caster", reportedShadow);
+                    }
                     continue;
                 }
                 bindStaticMaterial(*batch.pResources, material, materialIndex, timeSeconds, true);

@@ -4438,6 +4438,20 @@ bool OutdoorRenderer::bindSurfaceMaterial(OutdoorGameView &view, int32_t arrayIn
 void OutdoorRenderer::submitResolvedBModelDrawGroup(OutdoorGameView &view,
     const OutdoorGameView::ResolvedBModelDrawGroup &group, uint16_t viewId, size_t frameIndex, uint32_t transform)
 {
+    // A group whose vertex buffer never came into being cannot be drawn: GLES answers the call with 0x502 ("an
+    // enabled attribute with no buffer bound") and the console's GL driver faults while building that draw's vertex
+    // descriptors, which is the 2168-0002 data abort. The static model renderer skips an invalid primitive the same
+    // way; a bmodel group had no such check because its buffer is made once, when the map loads.
+    if (!bgfx::isValid(group.vertexBufferHandle))
+    {
+        static bool reported = false;
+        if (!reported)
+        {
+            reported = true;
+            std::cout << "[draw] skipped bmodel group: its vertex buffer is not valid\n";
+        }
+        return;
+    }
     bgfx::setTransform(transform);
     bgfx::setVertexBuffer(0, group.vertexBufferHandle, 0, group.vertexCount);
     const bool meshShadows = view.m_modelRenderer.hasSunShadows();
@@ -5565,6 +5579,17 @@ void OutdoorRenderer::renderWorldPasses(OutdoorGameView &view, uint16_t viewWidt
                                     continue;
                                 }
 
+                                if (!bgfx::isValid(group.vertexBufferHandle))
+                                {
+                                    static bool reportedAnimated = false;
+                                    if (!reportedAnimated)
+                                    {
+                                        reportedAnimated = true;
+                                        std::cout << "[draw] skipped animated bmodel group: its vertex buffer is"
+                                                     " not valid\n";
+                                    }
+                                    continue;
+                                }
                                 ensureWorldSurfaceUniforms(MainViewId);
                                 ensureMainBModelLights(MainViewId);
                                 bgfx::setTransform(identityTransform);
