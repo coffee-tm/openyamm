@@ -1719,6 +1719,18 @@ void GameplayScreenController::renderSharedOverlays(
     }
     recordStage(&GameplayUiOverlayFramePerformanceDiagnostics::readableScrollNanoseconds);
 
+    // The pointer, after every panel this frame could put under it. It used to be the last thing
+    // GameplayUiOverlayOrchestrator::renderStandardOverlays did, which is last only among the overlays that function
+    // draws: the utility spell page - a fountain's travel chart, a spell's target page - is drawn above by this
+    // function, and it covered the crosshair. The log had said so all along: on the travel page the pointer overlay
+    // reported eight quads and a valid texture every frame, and none of them could be seen.
+    const GameplayInputFrame *pPointerFrame = context.currentGameplayInputFrame();
+    GameplayHudOverlaySupport::renderPointerOverlay(
+        context,
+        width,
+        height,
+        pPointerFrame != nullptr && pPointerFrame->pointerDrivenByGamepad);
+
     finishDiagnostics();
 }
 } // namespace OpenYAMM::Game

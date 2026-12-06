@@ -263,13 +263,9 @@ void GameplayUiOverlayOrchestrator::renderStandardOverlays(
             config.renderGameplayMouseLookOverlay);
         recordStage(&GameplayUiOverlayFramePerformanceDiagnostics::mouseLookNanoseconds);
 
-        // Last, so it sits above every panel the pointer can be aimed at.
-        const GameplayInputFrame *pPointerFrame = overlayContext.currentGameplayInputFrame();
-        GameplayHudOverlaySupport::renderPointerOverlay(
-            overlayContext,
-            width,
-            height,
-            pPointerFrame != nullptr && pPointerFrame->pointerDrivenByGamepad);
+        // The pointer is drawn by the caller, after the overlays it draws here and the ones it draws past this call:
+        // last in this function was still under the utility spell page, which is how a fountain's travel chart covered
+        // a crosshair the log said was submitted every frame (GameplayScreenController::renderSharedOverlays).
 
         finishDiagnostics();
         return;

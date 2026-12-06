@@ -89,6 +89,16 @@ const std::string &AssetReadStream::virtualPath() const
 
 namespace
 {
+// PhysFS is not built thread-safe here, and the port now reads on more than one thread: the model, effect, font and
+// environment loaders decode their files on the load workers that engine/ParallelFor hands out. A stream opened on one
+// worker while another seeks inside the same mounted archive reads the wrong bytes, which arrives as a corrupt texture
+// rather than an error. One lock around a whole read - open, read, close - is enough: decoding happens after it.
+std::mutex &readLock()
+{
+    static std::mutex lock;
+    return lock;
+}
+
 // Where a package's files live in the virtual tree: the engine at the root, a world under worlds/.
 std::string packageMountFolder(const std::string &package)
 {
@@ -1914,6 +1924,9 @@ std::unique_ptr<AssetReadStream> AssetFileSystem::openReadStream(const std::stri
 
 std::optional<std::vector<uint8_t>> AssetFileSystem::readBinaryFile(const std::string &virtualPath) const
 {
+    // The stream lives to the end of this block, so the archive is not open by anyone else until the read is done.
+    const std::lock_guard<std::mutex> readLockGuard(readLock());
+
     std::unique_ptr<AssetReadStream> pStream = openReadStream(virtualPath);
 
     if (pStream == nullptr)
