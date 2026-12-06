@@ -819,7 +819,7 @@ void GameplayPartyOverlayInputController::handleUtilitySpellOverlayInput(
     {
         if (!context.interactionState().closeOverlayLatch)
         {
-            context.utilitySpellOverlay() = {};
+            context.closeUtilitySpellOverlay();
             context.resetUtilitySpellOverlayInteractionState();
             context.setStatusBarEvent(Engine::tr("Spell cancelled"), 2.0f);
             latchGameplayMenuEscape(context);
@@ -859,7 +859,7 @@ void GameplayPartyOverlayInputController::handleUtilitySpellOverlayInput(
     {
         if (!context.ensureTownPortalDestinationsLoaded())
         {
-            context.utilitySpellOverlay() = {};
+            context.closeUtilitySpellOverlay();
             context.resetUtilitySpellOverlayInteractionState();
             context.setStatusBarEvent(Engine::tr("Town Portal destinations unavailable"));
             return;
@@ -1063,7 +1063,7 @@ void GameplayPartyOverlayInputController::handleUtilitySpellOverlayInput(
             {
                 if (target.type == GameplayUtilitySpellPointerTargetType::Close)
                 {
-                    context.utilitySpellOverlay() = {};
+                    context.closeUtilitySpellOverlay();
                     context.resetUtilitySpellOverlayInteractionState();
                     context.setStatusBarEvent(Engine::tr("Spell cancelled"), 2.0f);
                     return;
@@ -1258,7 +1258,7 @@ void GameplayPartyOverlayInputController::handleUtilitySpellOverlayInput(
             {
                 if (target.type == GameplayUtilitySpellPointerTargetType::Close)
                 {
-                    context.utilitySpellOverlay() = {};
+                    context.closeUtilitySpellOverlay();
                     context.resetUtilitySpellOverlayInteractionState();
                     context.setStatusBarEvent(Engine::tr("Spell cancelled"), 2.0f);
                     return;
@@ -1384,7 +1384,7 @@ void GameplayPartyOverlayInputController::handleUtilitySpellOverlayInput(
         {
             if (target.type == GameplayUtilitySpellPointerTargetType::Close)
             {
-                context.utilitySpellOverlay() = {};
+                context.closeUtilitySpellOverlay();
                 context.resetUtilitySpellOverlayInteractionState();
                 context.setStatusBarEvent(Engine::tr("Spell cancelled"), 2.0f);
                 return;
@@ -2627,7 +2627,7 @@ void GameplayPartyOverlayInputController::handleCharacterOverlayInput(
         {
             if (isInventorySpellTargetMode)
             {
-                context.utilitySpellOverlay() = {};
+                context.closeUtilitySpellOverlay();
             }
 
             context.closeCharacterScreen();
@@ -3844,7 +3844,7 @@ void GameplayPartyOverlayInputController::handleCharacterOverlayInput(
             {
                 if (isInventorySpellTargetMode)
                 {
-                    context.utilitySpellOverlay() = {};
+                    context.closeUtilitySpellOverlay();
                 }
 
                 if (isReadOnlyAdventurersInnView)

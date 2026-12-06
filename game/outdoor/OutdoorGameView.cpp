@@ -4209,8 +4209,10 @@ bool OutdoorGameView::movePartyToStartPoint(std::string_view startPointName)
         return false;
     }
 
+    // No name is the map's own party start, the place a load puts the party at (the same fallback the loader uses).
+    const std::string_view pointName = startPointName.empty() ? PartyStartDecorationName : startPointName;
     const std::optional<OutdoorPartyStartPoint> startPoint =
-        resolveOutdoorPartyStartPoint(*m_pAssetFileSystem, *m_pOutdoorMapData, startPointName);
+        resolveOutdoorPartyStartPoint(*m_pAssetFileSystem, *m_pOutdoorMapData, pointName);
 
     if (!startPoint)
     {
@@ -4226,6 +4228,18 @@ bool OutdoorGameView::movePartyToStartPoint(std::string_view startPointName)
 
     syncCameraToParty();
     return true;
+}
+
+bool OutdoorGameView::canMovePartyToStartPoint(std::string_view startPointName) const
+{
+    if (m_pAssetFileSystem == nullptr || m_pOutdoorMapData == nullptr || m_pOutdoorPartyRuntime == nullptr)
+    {
+        return false;
+    }
+
+    const std::string_view pointName = startPointName.empty() ? PartyStartDecorationName : startPointName;
+
+    return resolveOutdoorPartyStartPoint(*m_pAssetFileSystem, *m_pOutdoorMapData, pointName).has_value();
 }
 
 void OutdoorGameView::setCameraAngles(float yawRadians, float pitchRadians)

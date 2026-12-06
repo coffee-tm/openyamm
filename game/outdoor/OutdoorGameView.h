@@ -203,6 +203,9 @@ public:
     void setCameraAngles(float yawRadians, float pitchRadians);
     // Places the party on the map's named start decoration ("north start", ...); false when the map has none.
     bool movePartyToStartPoint(std::string_view startPointName);
+    // Whether that would land anywhere, asked before a move that would otherwise reload the whole map to reach a
+    // place in the map that is already loaded.
+    bool canMovePartyToStartPoint(std::string_view startPointName) const;
     void syncCameraToParty();
     void setCameraEyeHeight(float eyeHeight);
     void reopenMenuScreen();

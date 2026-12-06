@@ -3122,7 +3122,25 @@ void GameplayScreenRuntime::openUtilitySpellOverlay(
     size_t casterMemberIndex,
     bool lloydRecallMode)
 {
+    // The click that opens the page is not a click on the page: the pointer stays where the player left it, and a
+    // Town Portal's town is often under it (the same town they travelled to last time). With the release handler
+    // reading "pressed and released on the same target" as a click, the page opened with a click already in progress
+    // and travelled again as soon as the button came up. The latch is armed here, while that button is still down, so
+    // its release resolves against nothing. A page opened from a key or a spell button arms nothing.
+    const GameplayInputFrame *pFrame = currentGameplayInputFrame();
+
+    if (pFrame != nullptr && pFrame->leftMouseButton.held)
+    {
+        interactionState().utilitySpellClickLatch = true;
+        interactionState().utilitySpellPressedTarget = {};
+    }
+
     uiController().openUtilitySpellOverlay(mode, spellId, casterMemberIndex, lloydRecallMode);
+}
+
+void GameplayScreenRuntime::closeUtilitySpellOverlay()
+{
+    uiController().closeUtilitySpellOverlay();
 }
 
 void GameplayScreenRuntime::closeUtilitySpellOverlayAfterSpellResolution(uint32_t spellId)

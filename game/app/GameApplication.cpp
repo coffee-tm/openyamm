@@ -18187,11 +18187,22 @@ bool GameApplication::processPendingMapMove()
 
     // An ordinary move from a map itself leads to maps themselves.
     const std::string targetMapInstanceId = pendingMapMove->instanceId.value_or(std::string());
+    const bool targetIsTheCurrentMap =
+        !namesNoMap
+        && targetMapInstanceId == previousMapInstanceId
+        && sameMapFileName(*pendingMapMove->mapName, m_gameSession.currentMapFileName());
+    // A Town Portal that lands on a town of the map the party is already standing in is a place in that map: its
+    // start point. Asking for the start point used to send this down the reload path, which on the console tore the
+    // renderer down, rebuilt the map and could not upload the new textures - four minutes for a walk across town, and
+    // a black ground afterwards. It is a move within the map when the loaded map has that start point.
+    const bool startPointInTheLoadedMap =
+        pendingMapMove->useMapStartPosition
+        && m_pMapSceneRuntime != nullptr
+        && m_pMapSceneRuntime->kind() == SceneKind::Outdoor
+        && m_outdoorGameView.canMovePartyToStartPoint(pendingMapMove->startPointName);
     const bool isSameMapTeleport =
         namesNoMap
-        || (!pendingMapMove->useMapStartPosition
-            && targetMapInstanceId == previousMapInstanceId
-            && sameMapFileName(*pendingMapMove->mapName, m_gameSession.currentMapFileName()));
+        || (targetIsTheCurrentMap && (!pendingMapMove->useMapStartPosition || startPointInTheLoadedMap));
 
     // The guests' games say that the trip begins, before this game's autosave and map load hold it; only now that
     // the rules did not refuse it and it leads to another map.
@@ -18272,13 +18283,22 @@ bool GameApplication::processPendingMapMove()
             && m_pMapSceneRuntime->kind() == SceneKind::Outdoor
             && m_pOutdoorPartyRuntime != nullptr)
         {
-            // {keepHeight = true} within the map too: the party arrives at z in the air and falls (as across maps).
-            m_pOutdoorPartyRuntime->teleportTo(
-                static_cast<float>(pendingMapMove->x),
-                static_cast<float>(pendingMapMove->y),
-                static_cast<float>(pendingMapMove->z),
-                pendingMapMove->keepHeight
-            );
+            if (startPointInTheLoadedMap)
+            {
+                // A town's own arrival point inside the map the party is in, resolved against what is already
+                // loaded; the party also turns to face the way the map says it arrives.
+                m_outdoorGameView.movePartyToStartPoint(pendingMapMove->startPointName);
+            }
+            else
+            {
+                // {keepHeight = true} within the map too: the party arrives at z in the air and falls (as across maps).
+                m_pOutdoorPartyRuntime->teleportTo(
+                    static_cast<float>(pendingMapMove->x),
+                    static_cast<float>(pendingMapMove->y),
+                    static_cast<float>(pendingMapMove->z),
+                    pendingMapMove->keepHeight
+                );
+            }
         }
         else if (m_pMapSceneRuntime != nullptr && m_pMapSceneRuntime->kind() == SceneKind::Indoor)
         {

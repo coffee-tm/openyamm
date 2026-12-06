@@ -343,6 +343,9 @@ public:
         size_t casterMemberIndex,
         bool lloydRecallMode = false);
     void closeUtilitySpellOverlayAfterSpellResolution(uint32_t spellId);
+    // Closes the page and takes its hover line with it (the status bar read "Town Portal to X" over the 3D scene
+    // after the page was closed with Escape or its Close button, which emptied the overlay directly).
+    void closeUtilitySpellOverlay();
     // A message in the open dialog of the house (an Arcomage match's result in its tavern).
     void showHouseServiceMessage(uint32_t houseId, const std::string &message);
     bool tryAutoPlaceHeldInventoryItemOnPartyMember(size_t memberIndex, bool showFailureStatus);
