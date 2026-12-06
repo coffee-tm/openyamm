@@ -837,23 +837,108 @@ jobs:
           cat > dist/README.txt <<'EOR'
           OpenYAMM for Nintendo Switch
           ============================
-
-          Copy this whole folder to the SD card as  SD:/switch/openyamm/
-
+          OpenYAMM 3.10 - Switch port revision 22 - build 124
+          
+          
+          INSTALL / 安装
+          --------------
+          Unzip this archive so that the card reads / 把本压缩包解压成这样：
+          
             SD:/switch/openyamm/OpenYAMM.nro
-            SD:/switch/openyamm/runtime/shaders/essl/*.bin   (146 files)
-            SD:/switch/openyamm/assets/                      (game content, downloaded)
-
-          Start it with title takeover (hold R while opening the album), not in applet
-          mode: applet mode only has about 100 MB of memory.
-
-          The first start downloads the game content (about 2 GB) and shows a progress
-          screen. If it stops, the reason is written to:
-
-            SD:/switch/openyamm/bootstrap.log     (content download)
-            SD:/switch/openyamm/openyamm.log      (game)
-
-          Downloads resume: start the game again and it continues with the .part files.
+            SD:/switch/openyamm/runtime/shaders/essl/*.bin   146 compiled shaders
+            SD:/switch/openyamm/assets/                      game content, downloaded on first start
+          
+          The shaders are compiled binaries and the game cannot start without them: a bare NRO copied
+          on its own is not enough.
+          runtime/shaders 里是编译好的 shader 二进制，缺了它游戏起不来：只拷一个 NRO 是不够的。
+          
+          
+          START IT / 启动
+          ---------------
+          Use title takeover: on the HOME menu, hold R and open an installed game. That starts the
+          homebrew menu with the full memory of a game.
+          
+          请用 title takeover 方式启动：在 HOME 主界面上按住 R 不放，再点一个已安装游戏的图标。
+          
+          Do NOT start from the album (applet mode): applet mode has only about 100 MB of memory and
+          the game runs out of it while the content loads.
+          不要直接点相册进入（applet 模式）：那里只有约 100 MB 内存，加载内容时就会耗尽。
+          
+          
+          FIRST START / 首次启动
+          ---------------------
+          The first start downloads the game content (211 packs, about 5.9 GB) and shows a progress
+          window. It needs a network connection, and the card needs the free space before it starts.
+          
+          首次启动会打开下载窗口，把 211 个包（约 5.9 GB）下载到 assets/。需要联网，并先留足空间。
+          
+          The reason for a failure is written to / 失败原因写在这些文件里：
+            bootstrap.log    content download / 内容下载
+            openyamm.log     the game / 游戏本体
+          
+          
+          UPDATES / 更新
+          --------------
+          Settings > Updates > Check Now checks two separate things:
+          
+            - the port's own builds (new NRO, replaces itself on the next start)
+            - the game content (only the packs the card is missing or that changed)
+          
+          Content newer than the build cannot be mounted, so it is not offered.
+          
+          游戏内 Check Now 分两件独立的事：本 port 的构建（新 NRO，下次启动自行替换）与游戏内容
+          （只下缺失或变化的包）。比当前构建更新的内容无法挂载，因此不会提示。
+          
+          The in-game update replaces OpenYAMM.nro only. Shaders live in runtime/; if a release says
+          they changed, unzip the new archive over the folder as well.
+          游戏内更新只换 OpenYAMM.nro。shader 在 runtime/ 里；若版本说明写明 shader 有变化，
+          就把新压缩包也解压覆盖过去。
+          
+          
+          THE FIFTH TOWN-PORTAL PAGE / 传送第 5 页
+          ---------------------------------------
+          The preview world (Hesper) adds the Web of Worlds page. Opt in with an empty file
+          
+            SD:/switch/openyamm/preview_worlds.on
+          
+          or with include_preview_worlds=1 under [gameplay] in settings.ini, then Check Now.
+          That is 61 more packs (about 0.8 GB).
+          
+          预览世界（Hesper）会加上"世界之网"页。用一个空文件 preview_worlds.on 开启，
+          或在 settings.ini 的 [gameplay] 节写 include_preview_worlds=1，然后 Check Now。
+          会多下 61 个包（约 0.8 GB）。星球本身仍需在游戏内解锁。
+          
+          Want to switch it off again: delete the file (or the line).
+          要关掉：删掉那个文件（或那一行）。
+          
+          
+          PERFORMANCE: TURN THE LOG OFF / 性能：关掉日志
+          --------------------------------------------
+          A run writes openyamm.log, bootstrap.log and exit-trace.log, and the per-frame probes are real
+          writes on the card. Once the card is installed and has started once, add this to settings.ini:
+          
+            [logging]
+            enabled=false
+          
+          每次运行都会写 openyamm.log、bootstrap.log 与 exit-trace.log，逐帧探针在存储卡上是真实写入。
+          装好并成功启动过一次后，在 settings.ini 里加上上面两行把日志关掉。
+          
+          With enabled=false no log file is created at all, so a failed start or a failed content
+          download leaves nothing to diagnose from. Turn it back on before reporting a problem.
+          enabled=false 时不会生成任何日志，启动失败或下载失败就没有现场可查。反馈问题前请先打开。
+          
+          
+          KNOWN ISSUES / 已知问题
+          ----------------------
+          - Installing needs the network; an empty assets/ with no connection cannot start.
+            安装需要联网；assets/ 为空且无网络时无法启动。
+          - After a world switch, cutscenes play sound with no picture, and skipping one can crash: the
+            previous world's textures stay in the driver pool. The first world loads cleanly.
+            切换世界后过场有声无画，跳过可能崩溃：旧世界的贴图仍留在驱动池里。第一个世界加载正常。
+          
+          
+          README-zh-CN.md and README.md in the repository have the full notes.
+          仓库里的 README-zh-CN.md 与 README.md 有完整说明。
           EOR
           cd dist && zip -r ../openyamm-switch.zip .
 
