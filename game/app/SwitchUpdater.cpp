@@ -519,7 +519,9 @@ struct SwitchUpdater final : GameUpdater
     mutable Engine::UpdateStatus m_status;
     std::atomic<bool> m_cancel{false};
     std::atomic<bool> m_checkRunning{false};
-    std::atomic<bool> m_downloadRunning{false};
+    // Mutable because status() is const and reads it while writing the state it observed: std::atomic::store is not a
+    // const member function, so a flag that a const reader has to clear cannot be a plain one.
+    mutable std::atomic<bool> m_downloadRunning{false};
     std::string m_downloadUrl;
     std::string m_digest;
     // Where the content lives (sdmc:/switch/openyamm/assets), for the content check. Empty when the caller did not

@@ -1029,6 +1029,11 @@ void drawLine(SDL_Renderer *pRenderer, float x, float y, float scale, const std:
 }
 }
 
+// The state of the background content download. One instance, shared by the function that starts it, the one that
+// reports its progress and the one that stops it: three separate statics would be three different downloads' worth of
+// progress, and the game would watch a number that never moves.
+DownloadState gContentUpdateState;
+
 struct DownloadRequest
 {
     std::filesystem::path assetRoot;
@@ -1163,9 +1168,13 @@ void switchUpdateContentInBackground(const std::filesystem::path &assetRoot, con
     static Thread workerThread;
     static unsigned char workerStack[WorkerStackSize] __attribute__((aligned(0x1000)));
 
-    // The state outlives the call: the game polls it until the download finishes.
-    static DownloadState state;
+    DownloadState &state = gContentUpdateState;
+
+    // The request outlives the call: the worker thread reads it.
     static DownloadRequest request{assetRoot, &state, includePreview};
+    request.assetRoot = assetRoot;
+    request.pState = &state;
+    request.includePreview = includePreview;
 
     state.doneBytes.store(0);
     state.totalBytes.store(0);
@@ -1199,7 +1208,7 @@ void switchUpdateContentInBackground(const std::filesystem::path &assetRoot, con
 // The progress of the background content download, for the game to show.
 void switchContentUpdateProgress(ContentUpdateProgress &progress)
 {
-    static DownloadState state;
+    DownloadState &state = gContentUpdateState;
 
     progress.doneBytes = state.doneBytes.load();
     progress.totalBytes = state.totalBytes.load();
@@ -1215,8 +1224,7 @@ void switchContentUpdateProgress(ContentUpdateProgress &progress)
 
 void switchCancelContentUpdate()
 {
-    static DownloadState state;
-    state.cancel.store(true);
+    gContentUpdateState.cancel.store(true);
 }
 
 bool switchBootstrapContent(const std::filesystem::path &assetRoot)
