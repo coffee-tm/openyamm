@@ -1169,13 +1169,15 @@ ContentUpdateCheck switchCheckForContentUpdate(const std::filesystem::path &asse
         return check;
     }
 
-    // The channel is older than the card's content, or the same: nothing to do, and a replayed manifest cannot
-    // downgrade the card.
+    // The channel is older than the card's content: a replayed manifest cannot downgrade the card. The same release
+    // is not "nothing to do" any more: a card that took 3.10 without the preview world has the release but not its
+    // packs, and only the pack count below can tell. Refusing on equality meant enabling the preview world later
+    // never offered it again.
     const std::optional<int> againstInstalled = Engine::compareReleaseVersions(manifest->release, installed->release);
 
-    if (!againstInstalled || *againstInstalled <= 0)
+    if (!againstInstalled || *againstInstalled < 0)
     {
-        check.reason = "the card's content is current";
+        check.reason = "the card's content is newer than the channel publishes";
         blog("content check: %s", check.reason.c_str());
         return check;
     }
