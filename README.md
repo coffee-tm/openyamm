@@ -1,5 +1,7 @@
 # OpenYAMM
 
+**English** | [简体中文](README-zh-CN.md)
+
 OpenYAMM is Open Yet Another Might and Magic: a modern C++ reimplementation of
 Might and Magic VI, VII, and VIII, inspired by MMMerge and built on an engine
 that started from Might and Magic VIII.
