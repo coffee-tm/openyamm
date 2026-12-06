@@ -49,6 +49,17 @@ inline uint64_t &uploadedTextureCount()
     return count;
 }
 
+// What the driver is still holding, as bgfx counts it (textures created minus destroyed, a compressed texture charged
+// at its uncompressed equivalent). It is copied here once per frame instead of being read through bgfx::getStats() at
+// every report, because <bgfx/bgfx.h> is pulled into half the tree and a breadcrumb must not need it. The pool matters
+// because the console gives the CPU heap and every texture the same memory, and a load that dies with
+// GL_OUT_OF_MEMORY dies because this number had nowhere to go - see [world] lines around a world switch.
+inline uint64_t &driverTextureBytes()
+{
+    static uint64_t bytes = 0;
+    return bytes;
+}
+
 inline void noteTextureUpload(uint64_t bytes)
 {
     uploadedTextureBytes() += bytes;
@@ -151,12 +162,33 @@ inline void reportStage(const char *pWhat)
     }
     std::cout << " texcount=" << uploadedTextureCount()
               << " texbytes=" << uploadedTextureBytes()
+              // The driver-side pool, in the same units bgfx's own [GpuFrameResources] line prints. A stage that reports
+              // the same gputex_mb before and after a load released nothing, which is the reading a world switch needs.
+              << " gputex_mb=" << (driverTextureBytes() >> 20)
               << " sp=0x" << std::hex << static_cast<uint64_t>(stackPointer())
               << " tid=0x" << threadId() << std::dec
               << '\n';
     // stdio runs a block buffer (see EngineApplication::run), so a stage report is the flush point: a crash leaves
     // the last one on the card instead of losing everything since the buffer filled.
     std::fflush(stdout);
+}
+
+// [world] bracket around AssetFileSystem::switchActiveWorld: one line before the remount and one after, both naming
+// the driver-side pool. The caller passes bgfx's live reading (it already includes <bgfx/bgfx.h>); this header keeps
+// no renderer dependency, so a breadcrumb can be printed from anywhere. bgfx publishes that counter on submit, so
+// both lines usually read the same number inside one frame - their job is to bracket the switch in the log. Whether
+// the old world was released shows up in the [stage] gputex_mb of the following frames, not in this pair. Storing
+// the reading also refreshes the per-frame copy, so a [stage] later in this frame does not print a stale pool.
+inline void reportWorldSwitch(const char *pEvent, const char *pFromWorld, const char *pToWorld,
+                              uint64_t liveTextureBytes)
+{
+    driverTextureBytes() = liveTextureBytes;
+    std::cout << "[world] " << pEvent
+              << " from=" << pFromWorld << " to=" << pToWorld
+              << " gputex_bytes=" << liveTextureBytes
+              << " texcount=" << uploadedTextureCount()
+              << " texbytes=" << uploadedTextureBytes()
+              << '\n' << std::flush;
 }
 
 inline const char *appletKind()

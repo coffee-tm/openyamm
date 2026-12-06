@@ -864,6 +864,16 @@ int EngineApplication::run() const
         }
 #endif
 
+#if defined(OPENYAMM_SWITCH_MEMORY_PROBE)
+        // Hand the breadcrumbs the driver's texture reading once per frame. bgfx publishes it on submit, so a stage
+        // report inside a load frame prints the pool as that frame found it, and the frame after the load prints what
+        // the load left behind - which is how "the old world let go" is told apart from "the old world held on".
+        if (const bgfx::Stats *pMemoryStats = bgfx::getStats(); pMemoryStats != nullptr)
+        {
+            SwitchProbe::driverTextureBytes() = pMemoryStats->textureMemoryUsed;
+        }
+#endif
+
         float mouseWheelDelta = 0.0f;
         SDL_Event event;
         const uint64_t eventBeginTickCount = collectFrameTimings ? SDL_GetTicksNS() : 0;

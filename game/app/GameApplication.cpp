@@ -11232,6 +11232,32 @@ void GameApplication::loadOrCreateSettings()
     std::cout << "[video] decoration_cull_percent = " << m_settings.decorationCullPercent
               << (m_settings.decorationCullPercent <= 0 ? " (every decoration drawn)" : " (percent of the far clip)")
               << '\n';
+    // Which profile and which of the switches that decide outdoor cost actually took effect. INI overrides are applied
+    // on top of the profile defaults and the Switch build clamps a few of them, so the file alone cannot say what a
+    // run used; echo the loaded values once, where settings are finalized, instead of inferring them from frame times.
+    std::cout << "[settings] profile=" << m_settings.settingsProfileName
+              << " version=" << m_settings.settingsProfileVersion
+              << " resolution=" << m_settings.resolutionWidth << 'x' << m_settings.resolutionHeight
+              << " model_lods=" << (m_settings.modelLods ? "true" : "false")
+              << " view_distance=" << m_settings.viewDistance
+              << " terrain_subdivision=" << m_settings.terrainSubdivision
+              << " mesa_debug=" << (m_settings.mesaDebug ? "true" : "false")
+              << " decoration_cull_percent=" << m_settings.decorationCullPercent
+              << '\n' << std::flush;
+    // Which worlds the card actually carries. The travel chart is composed from the installed worlds' table
+    // contributions, so a four-page chart is a content question before it is a rendering one. The [mount] lines
+    // cannot answer it: a release mounts only the active world's packs, so xeen being absent there says nothing
+    // about whether its packs are in the index. This is the list the chart was built from.
+    if (m_pAssetFileSystem != nullptr)
+    {
+        const std::vector<std::string> &installed = m_pAssetFileSystem->installedWorldIds();
+        std::cout << "[content] installed_worlds=";
+        for (size_t index = 0; index < installed.size(); ++index)
+        {
+            std::cout << (index == 0 ? "" : ",") << installed[index];
+        }
+        std::cout << " count=" << installed.size() << '\n' << std::flush;
+    }
 }
 
 FirstPersonViewModel &GameApplication::activeViewModel()
@@ -11848,6 +11874,18 @@ bool GameApplication::activateWorldForMap(const MapStatsEntry &map)
 
     if (currentWorldId != targetWorldId)
     {
+#if defined(OPENYAMM_SWITCH_MEMORY_PROBE)
+        // Bracket the remount in the log with the driver's pool at each end. The switch is one synchronous call
+        // inside a frame and bgfx publishes the counter on submit, so both numbers usually match; the pair is the
+        // timestamp. What the old world actually released shows in the [stage] gputex_mb of the frames after it.
+        const auto worldTextureBytes = []() -> uint64_t
+        {
+            const bgfx::Stats *pStats = bgfx::getStats();
+            return pStats != nullptr ? static_cast<uint64_t>(pStats->textureMemoryUsed) : uint64_t(0);
+        };
+        Engine::SwitchProbe::reportWorldSwitch("begin", currentWorldId.c_str(), targetWorldId.c_str(),
+                                               worldTextureBytes());
+#endif
         if (!m_pAssetFileSystem->switchActiveWorld(targetWorldId))
         {
             std::cerr
@@ -11860,6 +11898,10 @@ bool GameApplication::activateWorldForMap(const MapStatsEntry &map)
                 << '\n';
             return false;
         }
+#if defined(OPENYAMM_SWITCH_MEMORY_PROBE)
+        Engine::SwitchProbe::reportWorldSwitch("end", currentWorldId.c_str(), targetWorldId.c_str(),
+                                               worldTextureBytes());
+#endif
 
         m_gameSession.gameplayScreenRuntime().clearSharedUiRuntime();
     }
