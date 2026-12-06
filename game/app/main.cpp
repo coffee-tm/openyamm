@@ -1,6 +1,7 @@
 #include "engine/ApplicationConfig.h"
 #include "engine/AssetFileSystem.h"
 #include "engine/AssetScaleTier.h"
+#include "engine/Diagnostics.h"
 #include "engine/LogFile.h"
 #include "engine/UserDataPaths.h"
 #include "engine/update/AppInstallation.h"
@@ -375,7 +376,8 @@ bool enterUserDataDirectory(
     return true;
 }
 
-void applySettingsConfigOverridesIfConfigured(
+// Returns the [logging] enabled switch, which the caller has to know before it opens a log at all.
+bool applySettingsConfigOverridesIfConfigured(
     OpenYAMM::Engine::ApplicationConfig &config,
     bool worldArgumentProvided,
     bool assetScaleArgumentProvided,
@@ -393,7 +395,7 @@ void applySettingsConfigOverridesIfConfigured(
         if (!settings)
         {
             std::cerr << "Failed to read settings from " << settingsPath.string() << ": " << error << '\n';
-            return;
+            return true;
         }
     }
 
@@ -423,6 +425,8 @@ void applySettingsConfigOverridesIfConfigured(
     config.verticalSync = settings->verticalSync;
     config.installedContent.acceptModifiedPacks = settings->keepModifiedPacks;
     config.installedContent.languageId = settings->language;
+
+    return settings->loggingEnabled;
 }
 
 // settings.ini in the user data folder (the working directory by then), or the defaults.
@@ -520,21 +524,32 @@ int runGame(int argc, char **argv, OpenYAMM::Engine::LogFile &logFile)
 
     const bool headlessCommand = !arguments.empty() && arguments[0].rfind("--headless-", 0) == 0;
 
+    // Read before the log is opened, because the switch is about the log file itself: whether a run keeps one, and
+    // whether the probes run at all, is a settings decision. This used to run after open(), which left a run that had
+    // logging turned off writing a full log until the first frame.
+    const bool logEnabled = applySettingsConfigOverridesIfConfigured(
+        config,
+        worldArgumentProvided,
+        assetScaleArgumentProvided,
+        assetRootArgumentProvided);
+    OpenYAMM::Engine::setDiagnosticsEnabled(logEnabled);
+
     // Headless commands are development tools that report on the console, and parallel runs would share one file.
     if (headlessCommand)
     {
         logFile.discard();
     }
+    else if (!logEnabled)
+    {
+        // No file and no console: the argument is that a player who turns logging off gets the probe cost back, and a
+        // console on a handheld is the same write. Headless runs above keep their output - it is their only output.
+        logFile.discard();
+        logFile.silence();
+    }
     else if (!logFile.open(LogFileName))
     {
         std::cerr << "Failed to create the log file " << LogFileName << '\n';
     }
-
-    applySettingsConfigOverridesIfConfigured(
-        config,
-        worldArgumentProvided,
-        assetScaleArgumentProvided,
-        assetRootArgumentProvided);
 
     if (headlessCommand)
     {

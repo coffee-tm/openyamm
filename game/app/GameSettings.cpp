@@ -932,6 +932,23 @@ std::optional<GameSettings> loadGameSettings(const std::filesystem::path &path, 
     return loadGameSettingsFromText(buffer.str(), error);
 }
 
+bool settingsRequestLogFile(const std::filesystem::path &path)
+{
+    std::error_code existsError;
+
+    if (!std::filesystem::exists(path, existsError))
+    {
+        return true;
+    }
+
+    std::string error;
+    const std::optional<GameSettings> settings = loadGameSettings(path, error);
+
+    // An unreadable file is not permission to go quiet: a run whose settings cannot be read is exactly the run whose
+    // log someone will want, and the loader falls back to the defaults anyway.
+    return settings.has_value() ? settings->loggingEnabled : true;
+}
+
 namespace
 {
 std::optional<GameSettings> parseGameSettingsDocument(const IniDocument &document, std::string &error)
@@ -1971,6 +1988,16 @@ std::optional<GameSettings> parseGameSettingsDocument(const IniDocument &documen
         }
     }
 
+    if (const std::optional<std::string> value = getIniValue(document, "logging", "enabled"))
+    {
+        bool parsed = settings.loggingEnabled;
+
+        if (parseBoolValue(*value, parsed))
+        {
+            settings.loggingEnabled = parsed;
+        }
+    }
+
     if (const std::optional<std::string> value = getIniValue(document, "logging", "fps_trace"))
     {
         bool parsed = settings.fpsTrace;
@@ -2935,6 +2962,10 @@ std::vector<SettingsEntry> serializeGameSettings(const GameSettings &settings)
     serializer.add("blaster_skill_scaling", blasterSkillScalingValue(settings.blasterSkillScaling));
     serializer.add("blaster_min_recovery", blasterMinimumRecoveryTicksValue(settings.blasterMinimumRecoveryTicks));
     serializer.section("logging");
+    // First in the section on purpose: it gates everything below it. False keeps no openyamm.log, no exit-trace.log
+    // and no bootstrap.log, and stops the probes before they format a line - the setting exists for players who want
+    // the writes and the probe cost gone, not just a smaller file.
+    serializer.add("enabled", boolValue(settings.loggingEnabled));
     serializer.add("indoor_visibility", boolValue(settings.logIndoorVisibility));
     serializer.add("indoor_pathfinding", boolValue(settings.logIndoorPathfinding));
     serializer.add("outdoor_pathfinding", boolValue(settings.logOutdoorPathfinding));

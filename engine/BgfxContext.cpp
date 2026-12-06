@@ -1,5 +1,6 @@
 #include "engine/BgfxContext.h"
 
+#include "engine/CrashLog.h"
 #include "engine/NativeWindowResolver.h"
 #include "engine/SwitchMemoryProbe.h"
 
@@ -97,8 +98,36 @@ public:
 
     void traceVargs(const char *pFilePath, uint16_t line, const char *pFormat, va_list argList) override
     {
-        std::fprintf(stderr, "bgfx trace [%s:%u] ", pFilePath != nullptr ? pFilePath : "?", line);
-        std::vfprintf(stderr, pFormat, argList);
+        // One line, one write. This used to be two - the prefix, then the body - and bgfx traces the renderer from its
+        // own thread while the game logs from the main one: the two writes could have another thread's line between
+        // them, and the last log came back with a texture line whose prefix had been overwritten by the line that
+        // followed it, and one truncated to "src/renderer_gl.cpp:6161]". A single call into stdio on an unbuffered
+        // stream is a single write, so a line can no longer be split.
+        char text[768];
+        const int prefix = std::snprintf(text, sizeof(text), "bgfx trace [%s:%u] ",
+                                         pFilePath != nullptr ? pFilePath : "?", line);
+
+        if (prefix <= 0)
+        {
+            return;
+        }
+
+        size_t length = size_t(prefix) < sizeof(text) ? size_t(prefix) : sizeof(text) - 1;
+
+        if (length + 1 < sizeof(text))
+        {
+            const int body = std::vsnprintf(text + length, sizeof(text) - length, pFormat, argList);
+
+            if (body > 0)
+            {
+                const size_t room = sizeof(text) - length - 1;
+                length += size_t(body) < room ? size_t(body) : room;
+            }
+        }
+
+        // The card as well as the colouring: the renderer's last GL call is the one worth having when a frame dies.
+        CrashLog::append(text, length);
+        std::fprintf(stderr, "%s", text);
     }
 
     void profilerBegin(const char *, uint32_t, const char *, uint16_t) override

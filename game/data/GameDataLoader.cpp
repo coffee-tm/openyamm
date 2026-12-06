@@ -3,6 +3,7 @@
 #include "game/render/SkyPresets.h"
 
 #include "game/arcomage/ArcomageLoader.h"
+#include "engine/Diagnostics.h"
 #include "engine/ImageAssetLoader.h"
 #include "engine/TextTable.h"
 #include "game/FaceEnums.h"
@@ -3511,28 +3512,41 @@ bool GameDataLoader::loadCharacterDollTable(const Engine::AssetFileSystem &asset
     // is empty: dropping the rows then leaves a party with no doll art at all - the character screen drew its background
     // and nothing else, and the equipment slots kept working because they do not go through this table. Kept in that
     // case, and the line says which case this run hit, since nothing else reports it.
-    std::cout << "[doll] characters=" << m_characterDollTable.characters().size()
-              << " rows=" << characterRows.size() << " types=" << dollTypeRows.size()
-              << " unmounted=[";
-    for (size_t index = 0; index < unmountedWorldIds.size(); ++index)
-    {
-        std::cout << (index == 0 ? "" : ",") << unmountedWorldIds[index];
-    }
-    std::cout << "]\n";
+    const bool reportDolls = OpenYAMM::Engine::diagnosticsEnabled();
 
-    if (unmountedWorldIds.empty() || charactersWithMountedWorld > 0)
+    if (reportDolls)
     {
-        for (const std::string &worldId : unmountedWorldIds)
+        std::cout << "[doll] characters=" << m_characterDollTable.characters().size()
+                  << " rows=" << characterRows.size() << " types=" << dollTypeRows.size()
+                  << " unmounted=[";
+        for (size_t index = 0; index < unmountedWorldIds.size(); ++index)
         {
-            m_characterDollTable.removeCharactersOfWorld(worldId);
+            std::cout << (index == 0 ? "" : ",") << unmountedWorldIds[index];
         }
-    }
-    else
-    {
-        std::cout << "[doll] no world reads as mounted: every character row kept, so the paperdoll still has art\n";
+        std::cout << "]\n";
     }
 
-    std::cout << "[doll] kept=" << m_characterDollTable.characters().size() << '\n';
+    // Every row is kept. The table is text - a character id, its doll type and the image paths for its layers - and
+    // nothing is loaded from it until a portrait is drawn, so the rows cost kilobytes and the branch below cost the
+    // art: on this save it removed 85 of 97 characters, because they belong to mm7, mm8 and mm9 and the player is
+    // standing in a later map whose world packs are the only ones mounted. The party's own members were among the
+    // removed rows, which is why the character screen drew its background and an empty portrait, while the equipment
+    // slots kept working - they do not go through this table.
+    //
+    // A character whose art lives in a pack that is not mounted still cannot be drawn, but that failure belongs to the
+    // composite, which reports the layer it could not load; deleting the row only made the same failure silent and
+    // permanent, because nothing ever puts the rows back.
+    if (reportDolls)
+    {
+        std::cout << "[doll] worlds unmounted=" << unmountedWorldIds.size()
+                  << " charactersWithMountedWorld=" << charactersWithMountedWorld
+                  << ": every row kept\n";
+    }
+
+    if (reportDolls)
+    {
+        std::cout << "[doll] kept=" << m_characterDollTable.characters().size() << '\n';
+    }
 
     return true;
 }

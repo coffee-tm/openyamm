@@ -1,5 +1,7 @@
 #include "game/app/SwitchContentBootstrap.h"
 
+#include "game/app/GameSettings.h"
+
 #include <switch.h>
 
 #include <curl/curl.h>
@@ -74,6 +76,13 @@ void openBootstrapLog(const std::filesystem::path &userDataRoot)
     std::lock_guard<std::mutex> lock(gLogMutex);
 
     if (gLog != nullptr)
+    {
+        return;
+    }
+
+    // [logging] enabled=false keeps no file here either: this is one of the three logs a run can leave, and it is the
+    // one written before the game's own switch is read. Answered from settings.ini directly for that reason.
+    if (!OpenYAMM::Game::settingsRequestLogFile(userDataRoot / "settings.ini"))
     {
         return;
     }

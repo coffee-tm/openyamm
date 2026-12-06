@@ -24,6 +24,10 @@ public:
     bool open(const std::filesystem::path &path);
     // Drops the held output and stops holding more, for runs that keep no log file.
     void discard();
+    // Points std::cout and std::cerr at a sink that keeps nothing: a run with logging turned off still reaches the
+    // probe sites, and this is what keeps their output off the card without deleting the calls. Checks that are
+    // cheap to make are also skipped by Engine::diagnosticsEnabled() before they format anything.
+    void silence();
 
 private:
     struct Sink
@@ -38,9 +42,11 @@ private:
     };
 
     class TeeBuffer;
+    class NullBuffer;
 
     Sink m_sink;
     std::unique_ptr<TeeBuffer> m_pOutputBuffer;
     std::unique_ptr<TeeBuffer> m_pErrorBuffer;
+    std::unique_ptr<NullBuffer> m_pNullBuffer;
 };
 }

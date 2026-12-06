@@ -346,6 +346,10 @@ struct GameSettings
     // Percent of the far clip, not metres: the port's world is 512 units to a 128-tile map, and a metre is not a unit
     // this codebase has. 0 keeps every placement, which is what a build with no profiling in mind does.
     int decorationCullPercent = 0;
+    // [logging] enabled: false keeps no log file of any kind and stops the port's probes before they format a line.
+    // It is read before the log is opened - the file itself is what the switch is about - so the entry point and the
+    // content bootstrapper read it through settingsRequestLogFile() below rather than through a loaded GameSettings.
+    bool loggingEnabled = true;
     bool hitchTrace = false;
     bool collisionTrace = false;
     bool gameplayTrace = false;
@@ -566,6 +570,10 @@ struct GameSettings
 inline constexpr uint32_t CurrentSettingsProfileVersion = 5;
 
 std::optional<GameSettings> loadGameSettings(const std::filesystem::path &path, std::string &error);
+// Whether a run should keep a log file, answered before anything is loaded: the entry point decides whether the file
+// is created at all, and the settings loader itself writes through that file. A file that is missing or unreadable
+// answers true - a run nobody configured keeps its log, which is the behaviour that predates the switch.
+bool settingsRequestLogFile(const std::filesystem::path &path);
 std::optional<std::string> getBakedLightingSetting(const GameSettings &settings, const std::string &name);
 bool setBakedLightingSetting(
     GameSettings &settings, const std::string &name, const std::string &value, std::string &error);

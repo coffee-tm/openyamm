@@ -47,7 +47,10 @@ constexpr KeyboardAction GamepadMenuAction = static_cast<KeyboardAction>(Keyboar
 constexpr float GamepadLookPixelsPerSecond = 900.0f;
 
 // Full deflection of the right stick moves the emulated cursor this many pixels per second at sensitivity 1.0.
-constexpr float GamepadCursorPixelsPerSecond = 1100.0f;
+// It was 1100, which crosses a 1280-pixel screen in 1.2 s - and the pointer moved 50 pixels in a single frame at the
+// console's 22 fps, so a button under it was never where the player aimed. 620 is the same deflections at roughly
+// six tenths of the speed; the player's own [controls] mouse_sensitivity scales it from there.
+constexpr float GamepadCursorPixelsPerSecond = 620.0f;
 // In cursor mode the left stick scrolls the list under the pointer instead of pushing the pointer itself: a menu is
 // hit-tested by position, so two sticks doing the same job left no way to scroll one.
 constexpr float GamepadWheelRowsPerSecond = 12.0f;
@@ -161,7 +164,11 @@ GamepadFrameResult mapGamepadFrame(
     // A screen, a dialog or a spell target is open: East is the console's cancel there instead of the action it holds.
     bool cancelOnEast = false,
     // That cancel already closed something and East is still down: the press belongs to the cancel, so it does nothing.
-    bool swallowEast = false);
+    bool swallowEast = false,
+    // [controls] mouse_sensitivity as a factor, because the cursor this drives is the same pointer the mouse moves: a
+    // player who slowed the mouse down meant this pointer too, and it used to read the look sensitivity instead, so
+    // the setting did nothing here and changing it slowed the 3D camera as well.
+    float cursorSensitivity = 1.0f);
 
 bool isGamepadSdlEvent(const SDL_Event &event);
 

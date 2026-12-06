@@ -1,5 +1,6 @@
 #include "game/outdoor/OutdoorWorldRuntime.h"
 
+#include "engine/Diagnostics.h"
 #include "engine/Localization.h"
 #include "game/coop/ReplicaWorldCalls.h"
 #include "game/maps/SaveSections.h"
@@ -14237,6 +14238,13 @@ void OutdoorWorldRuntime::updateMapActors(float deltaSeconds, float partyX, floa
 // goes into the AI or into its pacing.
 void OutdoorWorldRuntime::logActorAiStepDiagnosticsIfNeeded()
 {
+    // The timers above are a handful of clock reads per step and stay unconditional; the line they exist to print is
+    // the expensive half (formatting plus a write every second) and is what [logging] enabled=false removes.
+    if (!OpenYAMM::Engine::diagnosticsEnabled())
+    {
+        return;
+    }
+
     ActorAiStepDiagnostics &diagnostics = m_actorAiStepDiagnostics;
     const uint64_t now = SDL_GetTicksNS();
 

@@ -1,7 +1,9 @@
 #include "game/app/OpenYammMain.h"
+#include "game/app/GameSettings.h"
 #include "game/app/SwitchLanguageContent.h"
 #include "game/app/SwitchUpdater.h"
 
+#include "engine/CrashLog.h"
 #include "engine/NativeWindowResolver.h"
 
 #include <SDL3/SDL.h>
@@ -10,6 +12,8 @@
 #include <unistd.h>
 
 #include <cstdio>
+#include <cstdlib>
+#include <exception>
 #include <filesystem>
 #include <string>
 #include <string_view>
@@ -19,6 +23,119 @@
 #ifndef OPENYAMM_SWITCH_USER_DATA_DIR
 #define OPENYAMM_SWITCH_USER_DATA_DIR "sdmc:/switch/openyamm"
 #endif
+
+// The console hands a fault to a handler that runs on a stack of its own and never returns to the game, so the
+// register dump it carries is the only record of where the game died: the report the console shows afterwards names
+// the loader, because by then this module is gone. That is why the last run produced a log that simply stopped - the
+// last frame's lines were still in a buffer and nobody was left to write them.
+//
+// libnx declares this handler, the stack it runs on and the stack's size weak (nx/source/runtime/init.c), so these
+// replace them; the default stack is 0x400 bytes, a quarter of what the formatting below needs. The handler writes
+// crash.log beside openyamm.log and lets libnx show its dialog, which is what an unhandled fault did before.
+namespace
+{
+void writeFully(int descriptor, const char *pData, size_t count)
+{
+    while (count > 0)
+    {
+        const ssize_t written = ::write(descriptor, pData, count);
+
+        if (written <= 0)
+        {
+            return;
+        }
+
+        pData += written;
+        count -= static_cast<size_t>(written);
+    }
+}
+
+// No allocation, no locks, no std::string: this runs on the faulting thread, after whatever it was doing has already
+// failed once. A file per crash, truncated, beside the log it explains.
+void recordCrash(const char *pWhat, const ThreadExceptionDump *pDump)
+{
+    // A buffer, not a std::string: building one allocates, and this runs on a thread whose heap may be exactly what
+    // failed. The path is a literal plus this file's name, well inside 128 bytes.
+    char path[128];
+    std::snprintf(path, sizeof(path), "%s/crash.log", OPENYAMM_SWITCH_USER_DATA_DIR);
+
+    const int descriptor = ::open(path, O_WRONLY | O_CREAT | O_TRUNC, 0644);
+
+    if (descriptor < 0)
+    {
+        return;
+    }
+
+    char text[640];
+    int formatted = 0;
+
+    if (pDump != nullptr)
+    {
+        // pc is the instruction that faulted, lr the call that led to it, far the address it touched (an access fault
+        // fills it, a bad instruction does not), esr the kernel's reason. The first eight general registers cover an
+        // indirect call through a null pointer, which is the shape most of these take.
+        formatted = std::snprintf(text, sizeof(text),
+            "[crash] %s desc=0x%x pc=0x%llx lr=0x%llx sp=0x%llx fp=0x%llx far=0x%llx esr=0x%x pstate=0x%x\n"
+            "[crash] x0=0x%llx x1=0x%llx x2=0x%llx x3=0x%llx x4=0x%llx x5=0x%llx x6=0x%llx x7=0x%llx\n",
+            pWhat,
+            static_cast<unsigned>(pDump->error_desc),
+            static_cast<unsigned long long>(pDump->pc.x),
+            static_cast<unsigned long long>(pDump->lr.x),
+            static_cast<unsigned long long>(pDump->sp.x),
+            static_cast<unsigned long long>(pDump->fp.x),
+            static_cast<unsigned long long>(pDump->far.x),
+            static_cast<unsigned>(pDump->esr),
+            static_cast<unsigned>(pDump->pstate),
+            static_cast<unsigned long long>(pDump->cpu_gprs[0].x),
+            static_cast<unsigned long long>(pDump->cpu_gprs[1].x),
+            static_cast<unsigned long long>(pDump->cpu_gprs[2].x),
+            static_cast<unsigned long long>(pDump->cpu_gprs[3].x),
+            static_cast<unsigned long long>(pDump->cpu_gprs[4].x),
+            static_cast<unsigned long long>(pDump->cpu_gprs[5].x),
+            static_cast<unsigned long long>(pDump->cpu_gprs[6].x),
+            static_cast<unsigned long long>(pDump->cpu_gprs[7].x));
+    }
+    else
+    {
+        formatted = std::snprintf(text, sizeof(text), "[crash] %s: no register dump\n", pWhat);
+    }
+
+    if (formatted > 0)
+    {
+        const size_t length = static_cast<size_t>(formatted) < sizeof(text)
+            ? static_cast<size_t>(formatted) : sizeof(text) - 1;
+        writeFully(descriptor, text, length);
+    }
+
+    // The log's own tail, which the card may be missing: the faulting frame is usually in here and nowhere else.
+    OpenYAMM::Engine::CrashLog::writeTo(descriptor);
+
+    ::fsync(descriptor);
+    ::close(descriptor);
+}
+} // namespace
+
+extern "C"
+{
+alignas(16) u8 __nx_exception_stack[0x4000];
+u64 __nx_exception_stack_size = sizeof(__nx_exception_stack);
+
+void __libnx_exception_handler(ThreadExceptionDump *pDump)
+{
+    recordCrash("exception", pDump);
+}
+}
+
+namespace
+{
+// An uncaught exception reaches the console as an abort with nothing printed, which is the second way a run ends with
+// no record of where it went. Recording before the abort at least says that a throw, not a fault, ended it.
+void recordTerminate()
+{
+    recordCrash("terminate", nullptr);
+    std::abort();
+}
+} // namespace
 
 namespace
 {
@@ -165,8 +282,40 @@ int runWithSwitchArguments(int argc, char **argv)
 // hbl - our module is already unloaded by then - so what has to be established first is whether this process reached
 // the end of main at all. The game's log cannot answer that: shutting it down is part of the exit. Hence a file of
 // its own, opened appended, written and fsynced per checkpoint, so the last line written is the last thing that ran.
+// One file, one path. A relative name did not stay one file: the reset in main ran while the working directory was
+// still the launcher's - beside the NRO - and the checkpoints ran after it had moved into the user data folder, so
+// every run left an empty exit-trace.log beside the NRO next to the real one. Naming the absolute path makes both
+// ends point at the same file no matter what the launcher's directory was, and the stale copy is no longer recreated.
+const char *exitTracePath()
+{
+    static const std::string path = std::string(OPENYAMM_SWITCH_USER_DATA_DIR) + "/exit-trace.log";
+    return path.c_str();
+}
+
+// [logging] enabled, decided once before any checkpoint: with logging off this entry point writes no file either.
+// The value is read from settings.ini rather than from a loaded GameSettings because the file is the thing the switch
+// governs - the settings loader has not run yet at this point, and it writes through the very log being decided.
+bool exitTraceEnabled = true;
+
+void resetExitTrace()
+{
+    // O_TRUNC rather than remove(): the file has to exist from the first checkpoint on, and truncating is the only
+    // thing that keeps a previous run's checkpoints from reading as this run's.
+    const int descriptor = ::open(exitTracePath(), O_WRONLY | O_CREAT | O_TRUNC, 0644);
+
+    if (descriptor >= 0)
+    {
+        ::close(descriptor);
+    }
+}
+
 void traceExit(const char *pWhat, int result)
 {
+    if (!exitTraceEnabled)
+    {
+        return;
+    }
+
     char line[192];
     const int formatted = std::snprintf(line, sizeof(line), "[exit] %s result=%d\n", pWhat, result);
 
@@ -178,7 +327,7 @@ void traceExit(const char *pWhat, int result)
     // A descriptor rather than a FILE, for the reason the log file already writes this way: fileno() is the only
     // way back from a FILE to a descriptor, and it is a POSIX function newlib keeps out of the global namespace
     // under -std=c++20 (engine/LogFile.cpp). O_APPEND because the previous checkpoints are the trace.
-    const int descriptor = ::open("exit-trace.log", O_WRONLY | O_CREAT | O_APPEND, 0644);
+    const int descriptor = ::open(exitTracePath(), O_WRONLY | O_CREAT | O_APPEND, 0644);
 
     if (descriptor < 0)
     {
@@ -195,11 +344,9 @@ void traceExit(const char *pWhat, int result)
 
 int main(int argc, char **argv)
 {
-    // One run, one trace: the checkpoints of the previous run would otherwise be read as this run's.
-    if (std::FILE *pFile = std::fopen("exit-trace.log", "w"))
-    {
-        std::fclose(pFile);
-    }
+    // First statement in the process, and before the heap is used for anything: a fault anywhere after this point
+    // leaves a register dump behind.
+    std::set_terminate(&recordTerminate);
 
     SDL_SetAppMetadata("OpenYAMM", nullptr, "io.github.openyamm.OpenYAMM");
     // Before the engine touches bgfx: without a native window handle it takes the headless path and fails.
@@ -225,6 +372,15 @@ int main(int argc, char **argv)
     {
         unmountRomfs();
         return 2;
+    }
+
+    // One run, one trace, and now in the folder every checkpoint will write to: the checkpoints of the previous run
+    // would otherwise be read as this run's. Skipped entirely when logging is off, so no file is created at all.
+    exitTraceEnabled = OpenYAMM::Game::settingsRequestLogFile("settings.ini");
+
+    if (exitTraceEnabled)
+    {
+        resetExitTrace();
     }
 
 #if defined(OPENYAMM_SWITCH_ROMFS)

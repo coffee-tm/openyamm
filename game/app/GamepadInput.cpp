@@ -216,7 +216,8 @@ GamepadFrameResult mapGamepadFrame(
     bool cursorMode,
     bool layerActive,
     bool cancelOnEast,
-    bool swallowEast)
+    bool swallowEast,
+    float cursorSensitivity)
 {
     GamepadFrameResult result = {};
 
@@ -316,7 +317,7 @@ GamepadFrameResult mapGamepadFrame(
             // Menus hit-test the pointer, not the movement actions, so the D-pad has to move the cursor itself;
             // otherwise a menu can only be navigated with the right stick.
             const float cursorStep =
-                GamepadCursorPixelsPerSecond * std::max(settings.lookSensitivity, 0.0f) * std::max(deltaSeconds, 0.0f);
+                GamepadCursorPixelsPerSecond * cursorSensitivity * std::max(deltaSeconds, 0.0f);
 
             switch (definition.button)
             {
@@ -337,16 +338,24 @@ GamepadFrameResult mapGamepadFrame(
         || result.actionHeld[keyboardActionIndex(KeyboardAction::Left)]
         || result.actionHeld[keyboardActionIndex(KeyboardAction::Right)];
 
-    const float sensitivity = std::max(settings.lookSensitivity, 0.0f) * std::max(deltaSeconds, 0.0f);
+    const float deltaScale = std::max(deltaSeconds, 0.0f);
     const float rightX = applyDeadzone(state.rightX, deadzone);
     const float rightY = applyDeadzone(state.rightY, deadzone);
+    // Half a deflection moves a third of the pixels a full one does: a menu button is 40 pixels wide and the stick's
+    // linear response put the pointer past it before the player saw it move. The curve is the port's own; the look
+    // stick keeps its linear response, where it is the camera that should follow the thumb.
+    const auto shapeCursorAxis = [](float value)
+    {
+        const float magnitude = std::abs(value);
+        return std::copysign(magnitude * std::sqrt(magnitude), value);
+    };
 
     if (cursorMode)
     {
-        const float cursorScale = GamepadCursorPixelsPerSecond * sensitivity;
+        const float cursorScale = GamepadCursorPixelsPerSecond * cursorSensitivity * deltaScale;
         // += keeps any D-pad step collected above.
-        result.cursorDeltaX += rightX * cursorScale;
-        result.cursorDeltaY += rightY * cursorScale;
+        result.cursorDeltaX += shapeCursorAxis(rightX) * cursorScale;
+        result.cursorDeltaY += shapeCursorAxis(rightY) * cursorScale;
         // The left stick scrolls instead of walking the pointer: it used to add to the same delta the right stick
         // fed, so both sticks did the same thing and a list could not be scrolled at all without a scrollbar. A
         // wheel step is a row, not a pixel, so it goes to the wheel the menus already read.
@@ -354,7 +363,8 @@ GamepadFrameResult mapGamepadFrame(
     }
     else
     {
-        const float lookScale = GamepadLookPixelsPerSecond * sensitivity;
+        const float lookScale =
+            GamepadLookPixelsPerSecond * std::max(settings.lookSensitivity, 0.0f) * deltaScale;
         result.lookDeltaX = rightX * lookScale;
         result.lookDeltaY = rightY * lookScale * (settings.invertLookY ? -1.0f : 1.0f);
     }

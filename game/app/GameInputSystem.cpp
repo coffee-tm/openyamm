@@ -2,6 +2,7 @@
 
 #include "game/app/MobileJoystickDirection.h"
 
+#include "engine/Diagnostics.h"
 #include "engine/SwitchTrace.h"
 
 #include <SDL3/SDL.h>
@@ -1207,9 +1208,15 @@ void GameInputSystem::updateFromEngineInput(
             }
         }
 
+        // The pad's cursor is the same pointer the mouse moves, so it takes the same setting. It used to ride the look
+        // sensitivity, which meant the mouse slider did nothing here and lowering it to slow the cursor also slowed
+        // the camera. 0.15 is the floor: zero would leave a player with a cursor that never arrives.
+        const float gamepadCursorSensitivity =
+            std::clamp(static_cast<float>(std::clamp(settings.mouseSensitivity, 0, 100)) / 100.0f, 0.15f, 1.0f);
+
         GamepadFrameResult gamepad = mapGamepadFrame(
             m_gamepadInput.state(), settings.gamepad, gamepadDeltaSeconds, gamepadCursorMode, m_gamepadLayerActive,
-            modalUiOpen, m_gamepadCancelLatch && !modalUiOpen);
+            modalUiOpen, m_gamepadCancelLatch && !modalUiOpen, gamepadCursorSensitivity);
 
         if (m_gamepadBackTap)
         {
@@ -1236,14 +1243,18 @@ void GameInputSystem::updateFromEngineInput(
 
         // Probe: the travel page under the fountain drew no cursor while the stick still moved the pointer, and this
         // flag is the only thing that decides whether it is drawn. One line when it changes says which side to fix.
-        if (m_frame.pointerDrivenByGamepad != m_pointerDrivenByGamepadPrevious)
+        // [logging] enabled=false skips the state machine that exists only to report the change.
+        if (OpenYAMM::Engine::diagnosticsEnabled())
         {
-            m_pointerDrivenByGamepadPrevious = m_frame.pointerDrivenByGamepad;
-            std::cout << "[Pointer] pad-driven=" << (m_frame.pointerDrivenByGamepad ? 1 : 0)
-                      << " cursor_mode=" << (gamepadCursorMode ? 1 : 0)
-                      << " connected=" << (m_gamepadInput.state().connected ? 1 : 0)
-                      << " modal=" << (modalUiOpen ? 1 : 0)
-                      << " touch_controls=" << (mobileGameplayTouchControlsEnabled ? 1 : 0) << '\n';
+            if (m_frame.pointerDrivenByGamepad != m_pointerDrivenByGamepadPrevious)
+            {
+                m_pointerDrivenByGamepadPrevious = m_frame.pointerDrivenByGamepad;
+                std::cout << "[Pointer] pad-driven=" << (m_frame.pointerDrivenByGamepad ? 1 : 0)
+                          << " cursor_mode=" << (gamepadCursorMode ? 1 : 0)
+                          << " connected=" << (m_gamepadInput.state().connected ? 1 : 0)
+                          << " modal=" << (modalUiOpen ? 1 : 0)
+                          << " touch_controls=" << (mobileGameplayTouchControlsEnabled ? 1 : 0) << '\n';
+            }
         }
 
 #if defined(OPENYAMM_SWITCH) && OPENYAMM_SWITCH_TRACE

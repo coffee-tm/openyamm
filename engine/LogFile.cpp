@@ -1,4 +1,5 @@
 #include "engine/LogFile.h"
+#include "engine/CrashLog.h"
 
 #include <cstring>
 #include <cstdlib>
@@ -101,6 +102,10 @@ private:
             return;
         }
 
+        // The same bytes, into memory: the file can lose the last lines of a run that dies, and those lines are the
+        // whole point of the log (engine/CrashLog.h).
+        CrashLog::append(m_pending.data(), m_pending.size());
+
 #if defined(OPENYAMM_SWITCH)
         // Straight to the descriptor that open() handed to stdout and stderr. One description, one
         // offset: what Mesa and bgfx write through stdio and what the streams write here interleave in
@@ -140,6 +145,27 @@ private:
 
     std::streambuf *m_pConsole;
     Sink &m_sink;
+};
+
+// A buffer that answers every write with "accepted, wrote nothing". Chained to the real one instead of replacing it,
+// so the stream objects keep working (some code holds a reference to the buffer for the whole run).
+class LogFile::NullBuffer final : public std::streambuf
+{
+protected:
+    int overflow(int character) override
+    {
+        return traits_type::not_eof(character);
+    }
+
+    std::streamsize xsputn(const char *, std::streamsize count) override
+    {
+        return count;
+    }
+
+    int sync() override
+    {
+        return 0;
+    }
 };
 
 LogFile::LogFile()
@@ -277,5 +303,22 @@ void LogFile::discard()
     m_sink.held.clear();
     m_sink.held.shrink_to_fit();
     m_sink.holding = false;
+}
+
+void LogFile::silence()
+{
+    std::cout.flush();
+    std::cerr.flush();
+
+    if (!m_pNullBuffer)
+    {
+        m_pNullBuffer = std::make_unique<NullBuffer>();
+    }
+
+    // std::cout and std::cerr only. What Mesa and bgfx print goes through stdio (fprintf) rather than these streams,
+    // and a release build of them only prints on a failure - a console-side write is not the per-frame cost this
+    // switch exists to remove, and keeping those messages costs nothing until something is already wrong.
+    std::cout.rdbuf(m_pNullBuffer.get());
+    std::cerr.rdbuf(m_pNullBuffer.get());
 }
 }

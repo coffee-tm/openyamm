@@ -1,5 +1,6 @@
 #include "game/render/SpriteAtlasCache.h"
 
+#include "engine/Diagnostics.h"
 #include "engine/ImageAssetLoader.h"
 #include "engine/SwitchMemoryProbe.h"
 #include "game/render/TextureFiltering.h"
@@ -288,6 +289,23 @@ void SpriteAtlasCache::publishPage(Package &package, int index, PreparedSpriteAt
     bgfx::calcTextureSize(baseInfo, uint16_t(page.size[0]), uint16_t(page.size[1]), 1, false, true, 1, baseFormat);
     bgfx::calcTextureSize(maskInfo, uint16_t(page.size[0]), uint16_t(page.size[1]), 1, false, true, 1, maskFormat);
     const size_t gpuBytes = size_t(baseInfo.storageSize) + maskInfo.storageSize;
+
+    if (OpenYAMM::Engine::diagnosticsEnabled())
+    {
+        // One line per page, at the frame it is published, because the GL errors in the last log came from here: a
+        // page is created with a full mip chain and then uploaded with the part of it the cooked file carries, and a
+        // texture whose chain is only partly written fails every draw that samples it - which is what the renderer
+        // logged, twice, in the two frames a page was publishable. Whether the two counts agree is the question, and
+        // nothing else prints them.
+        std::cout << "[atlas] page=" << index << " size=" << page.size[0] << 'x' << page.size[1]
+                  << " created_mips=" << baseInfo.numMips
+                  << " cooked_mips=" << prepared.levels.size()
+                  << " base_fmt=" << static_cast<int>(baseFormat)
+                  << " mask_fmt=" << static_cast<int>(maskFormat)
+                  << " gpu_kb=" << (gpuBytes / 1024)
+                  << '\n';
+    }
+
     trim(gpuBytes);
     page.base = bgfx::createTexture2D(uint16_t(page.size[0]), uint16_t(page.size[1]), true, 1,
         baseFormat, BGFX_SAMPLER_U_CLAMP | BGFX_SAMPLER_V_CLAMP);

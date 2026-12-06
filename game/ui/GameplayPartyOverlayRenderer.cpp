@@ -1,5 +1,6 @@
 #include "game/ui/GameplayPartyOverlayRenderer.h"
 #include "game/ui/GameplayBattleOrders.h"
+#include "engine/Diagnostics.h"
 #include "engine/Localization.h"
 #include "engine/Utf8Text.h"
 #include "game/ui/CalendarText.h"
@@ -10622,7 +10623,8 @@ void GameplayPartyOverlayRenderer::renderCharacterOverlay(
                     static uint64_t lastPaperdollProbeNanoseconds = 0;
                     const uint64_t probeNowNanoseconds = SDL_GetTicksNS();
 
-                    if (probeNowNanoseconds - lastPaperdollProbeNanoseconds > 2000000000ull)
+                    if (OpenYAMM::Engine::diagnosticsEnabled()
+                        && probeNowNanoseconds - lastPaperdollProbeNanoseconds > 2000000000ull)
                     {
                         lastPaperdollProbeNanoseconds = probeNowNanoseconds;
                         std::cout << "[Paperdoll] shown layers=" << paperdollLayersLoaded << '/'
@@ -10638,7 +10640,8 @@ void GameplayPartyOverlayRenderer::renderCharacterOverlay(
                     static uint64_t lastPaperdollFailNanoseconds = 0;
                     const uint64_t probeNowNanoseconds = SDL_GetTicksNS();
 
-                    if (probeNowNanoseconds - lastPaperdollFailNanoseconds > 2000000000ull)
+                    if (OpenYAMM::Engine::diagnosticsEnabled()
+                        && probeNowNanoseconds - lastPaperdollFailNanoseconds > 2000000000ull)
                     {
                         lastPaperdollFailNanoseconds = probeNowNanoseconds;
                         std::cout << "[Paperdoll] texture upload failed composite="
@@ -10662,7 +10665,8 @@ void GameplayPartyOverlayRenderer::renderCharacterOverlay(
                 static uint64_t lastSkippedProbeNanoseconds = 0;
                 const uint64_t probeNowNanoseconds = SDL_GetTicksNS();
 
-                if (probeNowNanoseconds - lastSkippedProbeNanoseconds > 2000000000ull)
+                if (OpenYAMM::Engine::diagnosticsEnabled()
+                    && probeNowNanoseconds - lastSkippedProbeNanoseconds > 2000000000ull)
                 {
                     lastSkippedProbeNanoseconds = probeNowNanoseconds;
                     std::cout << "[Paperdoll] not composited use_native=" << (useNativePaperdollComposite ? 1 : 0)
