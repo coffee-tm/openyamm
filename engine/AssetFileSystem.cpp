@@ -1210,9 +1210,12 @@ bool AssetFileSystem::mountContentPacks(
             continue;
         }
 
+        // normalizeVirtualPath takes the leading slash off, so the comparison is made without it: against "/worlds/"
+        // it never matched, and no other world's tables pack was ever mounted (the travel chart showed four pages,
+        // 2026-12-06).
         const std::string mount = normalizeVirtualPath(pack.mount);
-        const bool tablesPack = mount == "/worlds/" + pack.package;
-        const bool mapsPack = mount == "/worlds/" + pack.package + "/maps"
+        const bool tablesPack = mount == "worlds/" + pack.package;
+        const bool mapsPack = mount == "worlds/" + pack.package + "/maps"
             && pack.id.find(".maps.lighting.") == std::string::npos;
 
         if (!tablesPack && !mapsPack)

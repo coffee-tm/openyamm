@@ -364,6 +364,11 @@ int main(int argc, char **argv)
     // ran, so a build downloaded last session can take its place here, before anything reads it.
     OpenYAMM::Game::switchSetApplicationPath(argc > 0 ? argv[0] : nullptr);
     OpenYAMM::Game::switchApplyPendingUpdate();
+
+    // Where the content lives, so that the update check can read the card's index and tell which content release
+    // the card carries. The build and the content are separate releases with separate channels, and a console can be
+    // on the newest build while carrying older content.
+    OpenYAMM::Game::switchUpdaterSetAssetRoot(switchAssetRoot().c_str());
     OpenYAMM::Game::setSwitchUpdaterFactory(&OpenYAMM::Game::createSwitchUpdater);
 
     const bool romfsReady = mountRomfs();

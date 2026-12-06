@@ -1,5 +1,7 @@
 #include "game/app/SwitchUpdater.h"
 
+#include "game/app/SwitchContentBootstrap.h"
+
 #if defined(OPENYAMM_SWITCH)
 
 #include <switch.h>
@@ -66,6 +68,8 @@ constexpr size_t WorkerStackSize = 768 * 1024;
 
 std::mutex gLogMutex;
 std::string gApplicationPath = DefaultApplicationPath;
+// Where the game's content lives, told by the loader like the application path: the card's index is read from it.
+std::string gAssetRoot;
 
 void log(const char *pFormat, ...)
 {
@@ -365,6 +369,16 @@ void switchSetApplicationPath(const char *pPath)
     gApplicationPath = path;
 }
 
+void switchUpdaterSetAssetRoot(const char *pPath)
+{
+    if (pPath == nullptr)
+    {
+        return;
+    }
+
+    gAssetRoot = pPath;
+}
+
 void switchApplyPendingUpdate()
 {
     std::error_code fileError;
@@ -405,6 +419,36 @@ struct SwitchUpdater final : GameUpdater
     Engine::UpdateStatus status() const override
     {
         std::lock_guard<std::mutex> lock(m_mutex);
+
+        // A content download runs on its own thread; its progress is the status while it runs.
+        if (m_contentUpdate && m_downloadRunning.load())
+        {
+            ContentUpdateProgress progress;
+            switchContentUpdateProgress(progress);
+
+            m_status.doneBytes = progress.doneBytes;
+            m_status.totalBytes = progress.totalBytes;
+            m_status.packCount = static_cast<size_t>(progress.totalPacks);
+
+            if (progress.failed)
+            {
+                m_status.state = Engine::UpdateState::Failed;
+                m_status.message = progress.message;
+                m_downloadRunning.store(false);
+            }
+            else if (progress.finished)
+            {
+                m_status.state = Engine::UpdateState::Ready;
+                m_status.message = "The game content " + m_status.release + " is installed.";
+                m_downloadRunning.store(false);
+            }
+            else
+            {
+                m_status.state = Engine::UpdateState::Downloading;
+                m_status.message = progress.message;
+            }
+        }
+
         return m_status;
     }
 
@@ -412,6 +456,12 @@ struct SwitchUpdater final : GameUpdater
     void cancel() override
     {
         m_cancel.store(true);
+
+        // A content download is stopped through the downloader, which keeps the packs it already fetched.
+        if (m_contentUpdate)
+        {
+            switchCancelContentUpdate();
+        }
     }
 
     bool updatesInGame() const override
@@ -422,6 +472,12 @@ struct SwitchUpdater final : GameUpdater
 
     bool restartIntoUpdate(std::string &error) override
     {
+        // The content is completed in place: there is no build to switch to, and nothing needs a restart.
+        if (m_contentUpdate)
+        {
+            return true;
+        }
+
         // Nothing downloaded means nothing to install.
         std::error_code fileError;
 
@@ -445,6 +501,10 @@ struct SwitchUpdater final : GameUpdater
     static void checkEntry(void *pArgument);
     static void downloadEntry(void *pArgument);
 
+    // The build is current, so the check looks at the content instead: the two are separate releases with separate
+    // channels, and a console can be on the newest build while carrying older content.
+    void checkContentAfterBuild();
+
     void setStatus(Engine::UpdateState state, std::string message)
     {
         std::lock_guard<std::mutex> lock(m_mutex);
@@ -454,12 +514,19 @@ struct SwitchUpdater final : GameUpdater
 
     std::string m_baseUrl;
     mutable std::mutex m_mutex;
-    Engine::UpdateStatus m_status;
+    // The status is read every frame and written by the check and the download, so it is mutable: the reader does not
+    // change what the writer means, it only sees it.
+    mutable Engine::UpdateStatus m_status;
     std::atomic<bool> m_cancel{false};
     std::atomic<bool> m_checkRunning{false};
     std::atomic<bool> m_downloadRunning{false};
     std::string m_downloadUrl;
     std::string m_digest;
+    // Where the content lives (sdmc:/switch/openyamm/assets), for the content check. Empty when the caller did not
+    // say: the check then reports nothing.
+    std::string m_assetRoot;
+    // Set when the last check found content to download rather than a build to install.
+    bool m_contentUpdate = false;
 };
 
 Thread gCheckThread;
@@ -609,8 +676,10 @@ void SwitchUpdater::checkEntry(void *pArgument)
 
     if (!newer)
     {
-        pThis->setStatus(Engine::UpdateState::UpToDate, "This is the newest version.");
-        pThis->m_checkRunning.store(false);
+        // The build is current. The game content is a separate thing with its own release number, and it has its
+        // own channel: a console can be on the newest build and still carry an older content release. The content
+        // check runs after this one, and only when the build has nothing to offer.
+        pThis->checkContentAfterBuild();
         return;
     }
 
@@ -628,10 +697,72 @@ void SwitchUpdater::checkEntry(void *pArgument)
     pThis->m_checkRunning.store(false);
 }
 
+// The build is current, so the check looks at the content. The two live in different places and are compared
+// separately: the port's releases on GitHub, upstream's content on the signed channel. A console can be on the
+// newest build and still carry 3.9's content while the channel publishes 3.10.
+void SwitchUpdater::checkContentAfterBuild()
+{
+    const std::string assetRoot = gAssetRoot;
+
+    if (assetRoot.empty())
+    {
+        setStatus(Engine::UpdateState::UpToDate, "This is the newest version.");
+        m_checkRunning.store(false);
+        return;
+    }
+
+    const ContentUpdateCheck content =
+        switchCheckForContentUpdate(std::filesystem::path{assetRoot}, OPENYAMM_SWITCH_VERSION);
+
+    {
+        std::lock_guard<std::mutex> lock(m_mutex);
+
+        if (content.available)
+        {
+            // The content is what the player sees, and it is what needs downloading. contentOnly says so: the build
+            // stays as it is, and the content is completed in place.
+            m_status.state = Engine::UpdateState::Available;
+            m_status.contentOnly = true;
+            m_status.release = content.channelRelease;
+            m_status.packCount = content.packCount;
+            m_status.notes = content.reason;
+            m_status.message = "The game content " + content.channelRelease + " is available (the card has "
+                + content.installedRelease + ").";
+            m_contentUpdate = true;
+        }
+        else
+        {
+            m_status.state = Engine::UpdateState::UpToDate;
+            m_status.message = "This is the newest version.";
+            m_status.notes = content.reason;
+            m_contentUpdate = false;
+        }
+    }
+
+    m_checkRunning.store(false);
+}
+
 void SwitchUpdater::startUpdate()
 {
     if (m_downloadRunning.load())
     {
+        return;
+    }
+
+    // A content update downloads the content, not a build: the build stays, and the content is completed in place.
+    if (m_contentUpdate)
+    {
+        const std::string assetRoot = gAssetRoot;
+
+        if (assetRoot.empty())
+        {
+            setStatus(Engine::UpdateState::Failed, "The content's location is unknown.");
+            return;
+        }
+
+        m_downloadRunning.store(true);
+        setStatus(Engine::UpdateState::Downloading, "Downloading the game content...");
+        switchUpdateContentInBackground(std::filesystem::path{assetRoot}, false);
         return;
     }
 

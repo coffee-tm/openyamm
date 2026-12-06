@@ -1036,10 +1036,187 @@ struct DownloadRequest
     bool includePreview = false;
 };
 
+// The card's index says which release its content is ("3.9"); the channel says which release it publishes
+// ("3.10"). Those two numbers are the whole check. The manifest is fetched and verified the same way the bootstrap
+// fetches it, because it is the same signed document - not a second source and not a second URL.
+ContentUpdateCheck switchCheckForContentUpdate(const std::filesystem::path &assetRoot,
+                                                 const std::string &buildUpstreamVersion)
+{
+    ContentUpdateCheck check;
+
+    std::string indexError;
+    const std::optional<Engine::AssetPackIndex> installed =
+        Engine::loadAssetPackIndex(assetRoot / Engine::AssetPackIndexFileName, indexError);
+
+    if (!installed)
+    {
+        check.reason = "no usable index (" + indexError + ")";
+        blog("content check: %s", check.reason.c_str());
+        return check;
+    }
+
+    check.installedRelease = installed->release;
+    blog("content check: installed release %s", installed->release.c_str());
+
+    // The build's own upstream version is what the content has to be mountable by. A build that does not name one
+    // (a development build) compares nothing: it takes what is there.
+    if (buildUpstreamVersion.empty())
+    {
+        check.reason = "this build names no upstream version";
+        blog("content check: %s", check.reason.c_str());
+        return check;
+    }
+
+    const std::string manifestUrl = std::string(UpdateBaseUrl) + ManifestRelativePath;
+    std::string manifestText;
+    std::string signatureText;
+    std::string error;
+
+    if (!httpGetText(manifestUrl, manifestText, error) || !httpGetText(manifestUrl + ".sig", signatureText, error))
+    {
+        check.reason = "cannot reach the content server (" + error + ")";
+        blog("content check: %s", check.reason.c_str());
+        return check;
+    }
+
+    if (!Engine::verifyManifestSignature(manifestText, signatureText, Engine::releaseManifestPublicKeys(), error))
+    {
+        check.reason = "the content list did not verify (" + error + ")";
+        blog("content check: %s", check.reason.c_str());
+        return check;
+    }
+
+    const std::optional<Engine::ReleaseManifest> manifest = Engine::parseReleaseManifest(manifestText, error);
+
+    if (!manifest)
+    {
+        check.reason = "the content list is unreadable (" + error + ")";
+        blog("content check: %s", check.reason.c_str());
+        return check;
+    }
+
+    check.channelRelease = manifest->release;
+    blog("content check: channel release %s", manifest->release.c_str());
+
+    // The channel is newer than this build: its content may need a newer build to mount it, so it is not offered.
+    // This is the half that keeps a console on 3.10 from being told to take 3.11's content.
+    const std::optional<int> againstBuild = Engine::compareReleaseVersions(manifest->release, buildUpstreamVersion);
+
+    if (againstBuild && *againstBuild > 0)
+    {
+        check.reason = "the channel publishes " + manifest->release + ", newer than this build's " + buildUpstreamVersion;
+        blog("content check: %s", check.reason.c_str());
+        return check;
+    }
+
+    // The channel is older than the card's content, or the same: nothing to do, and a replayed manifest cannot
+    // downgrade the card.
+    const std::optional<int> againstInstalled = Engine::compareReleaseVersions(manifest->release, installed->release);
+
+    if (!againstInstalled || *againstInstalled <= 0)
+    {
+        check.reason = "the card's content is current";
+        blog("content check: %s", check.reason.c_str());
+        return check;
+    }
+
+    // The packs the channel publishes that the card does not have: not listed at all, or listed with another file.
+    // The comparison is on the file and its digest, the same one the bootstrap downloads against.
+    for (const Engine::AssetPackRecord &pack : manifest->packs)
+    {
+        if (!pack.language.empty())
+        {
+            continue;
+        }
+
+        const Engine::AssetPackRecord *pOld = findInstalledPack(installed ? &*installed : nullptr, pack.id);
+
+        if (pOld == nullptr || pOld->file != pack.file || pOld->sha256 != pack.sha256)
+        {
+            ++check.packCount;
+        }
+    }
+
+    if (check.packCount == 0)
+    {
+        check.reason = "the card's content is current";
+        blog("content check: %s", check.reason.c_str());
+        return check;
+    }
+
+    check.available = true;
+    check.reason = "the channel publishes " + manifest->release + ", the card has " + installed->release;
+    blog("content check: %s (%zu packs)", check.reason.c_str(), check.packCount);
+    return check;
+}
+
 void runDownloadEntry(void *pArgument)
 {
     auto *pRequest = static_cast<DownloadRequest *>(pArgument);
     runDownload(pRequest->assetRoot, pRequest->pState, pRequest->includePreview);
+}
+
+// The same downloader the first-start installer uses, without its window: the game shows the progress itself, in
+// the update screen. runDownload reports through the state's atomics, so nothing in it needs a window of its own.
+void switchUpdateContentInBackground(const std::filesystem::path &assetRoot, const bool includePreview)
+{
+    static Thread workerThread;
+    static unsigned char workerStack[WorkerStackSize] __attribute__((aligned(0x1000)));
+
+    // The state outlives the call: the game polls it until the download finishes.
+    static DownloadState state;
+    static DownloadRequest request{assetRoot, &state, includePreview};
+
+    state.doneBytes.store(0);
+    state.totalBytes.store(0);
+    state.donePacks.store(0);
+    state.totalPacks.store(0);
+    state.cancel.store(false);
+    state.finished.store(false);
+    state.failed.store(false);
+    setMessage(state, "Checking the content server...");
+
+    const Result threadResult =
+        threadCreate(&workerThread, runDownloadEntry, &request, workerStack, sizeof(workerStack), 0x2C, -2);
+    blog("threadCreate (background content update): %08x", threadResult);
+
+    if (R_FAILED(threadResult))
+    {
+        fail(state, "The content download did not start.", "threadCreate failed");
+        return;
+    }
+
+    const Result startResult = threadStart(&workerThread);
+    blog("threadStart (background content update): %08x", startResult);
+
+    if (R_FAILED(startResult))
+    {
+        threadClose(&workerThread);
+        fail(state, "The content download did not start.", "threadStart failed");
+    }
+}
+
+// The progress of the background content download, for the game to show.
+void switchContentUpdateProgress(ContentUpdateProgress &progress)
+{
+    static DownloadState state;
+
+    progress.doneBytes = state.doneBytes.load();
+    progress.totalBytes = state.totalBytes.load();
+    progress.donePacks = state.donePacks.load();
+    progress.totalPacks = state.totalPacks.load();
+    progress.finished = state.finished.load();
+    progress.failed = state.failed.load();
+
+    std::lock_guard<std::mutex> lock(state.messageMutex);
+    progress.message = state.message;
+    progress.detail = state.detail;
+}
+
+void switchCancelContentUpdate()
+{
+    static DownloadState state;
+    state.cancel.store(true);
 }
 
 bool switchBootstrapContent(const std::filesystem::path &assetRoot)
