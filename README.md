@@ -269,6 +269,73 @@ screen imports saves from another installation folder and opens the data folder.
 everything the game prints, so a failed start or a crash can be diagnosed without a console; headless commands keep
 no log file.
 
+## Nintendo Switch
+
+The port is a homebrew NRO and ships without game content: the first start downloads it from the same
+signed channel the other platforms use.
+
+### Installing
+
+1. Copy `OpenYAMM.nro` to `SD:/switch/openyamm/OpenYAMM.nro`. The folder matters: the port keeps its
+   data beside the NRO and replaces that same file when it updates itself.
+2. Launch it from the homebrew menu. With no content installed the first start opens a download window
+   and fetches 211 packs into `assets/` (about 5.9 GB), so the console needs a network connection and
+   the card needs the free space before it starts.
+3. Play. Later starts go straight into the game. Once the card is installed and has run once, set
+   `[logging] enabled=false` in `settings.ini` to stop the per-frame log writes; see [Logging](#logging)
+   for what that costs when something goes wrong.
+
+```text
+SD:/switch/openyamm/
+  OpenYAMM.nro        this release
+  assets/             game content, installed on first start
+  settings.ini        written on the first run
+  openyamm.log        this run's log, rewritten every start
+```
+
+### Updating
+
+`Settings > Updates > Check Now` checks two separate things, because the build and the content are
+separate releases:
+
+- the port's own builds, on its GitHub releases: the new NRO is downloaded and the port replaces
+  itself on the next start;
+- the game content, on upstream's signed channel: only the packs the card is missing or that changed
+  are downloaded.
+
+Content newer than the build cannot be mounted, so it is not offered. Copying a new `OpenYAMM.nro`
+over the old one works as well.
+
+The release carries MM4+MM5 (Xeen), VI, VII and VIII as five continents behind six worlds. The
+preview world (Hesper) adds the Web of Worlds page to the town portal; opt in with an empty file
+
+```text
+SD:/switch/openyamm/preview_worlds.on
+```
+
+or with `include_preview_worlds=1` under `[gameplay]` in `settings.ini`, then Check Now. That is
+61 more packs (about 0.8 GB). The page's planets still need their own in-game unlocks.
+
+### Logging
+
+A run writes `openyamm.log`, `bootstrap.log` and `exit-trace.log`. The per-frame probes are real
+writes on the card, so a player can turn all of it off in `settings.ini`:
+
+```ini
+[logging]
+enabled=false
+```
+
+With `enabled=false` no log file is created at all, so a failed start or a failed content download
+leaves nothing to diagnose from. Keep it on until the card is installed and has run once, then turn
+it off for the extra frames, and turn it back on before reporting a problem.
+
+### Known issues
+
+- Installing needs the network: a card with an empty `assets/` and no connection cannot start.
+- A world switch keeps the previous world's textures in the driver pool. The first world loads
+  cleanly; switching to another and then skipping a cutscene can run out of memory and crash.
+
 ## Useful CMake Options
 
 ```text
