@@ -11915,6 +11915,21 @@ bool GameApplication::activateWorldForMap(const MapStatsEntry &map)
             m_gameSession.partyState()->setMm9HirelingTable(nullptr);
         }
 
+        // Everything the mounted packs contribute was composed for the world that has just been closed: its monsters
+        // (MM9's `monster_data`), its items, its spells. Only one world's archives are open at a time, so those tables
+        // are exactly as wrong for the new world as the world tables are - and one of them is read before any map
+        // loads: MM9's actors.yml names its own monsters, and a monster table still holding MM6's answers "unknown
+        // actor model descriptor: MM9 Dragonfly A" and the whole travel is refused (2026-12-06). Composing them again
+        // is what a start in this world does, and costs a table parse, not a map load.
+        m_commonGameDataLoaded = false;
+        m_commonGameDataLoadFailed = false;
+
+        if (!ensureCommonGameDataLoaded())
+        {
+            std::cerr << "GameApplication: failed to compose the tables of " << targetWorldId << '\n';
+            return false;
+        }
+
         if (!m_gameDataLoader.loadWorldScopedTables(*m_pAssetFileSystem))
         {
             std::cerr << "GameApplication: failed to load the world tables of " << targetWorldId << '\n';
