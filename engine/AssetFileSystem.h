@@ -111,6 +111,10 @@ public:
     std::vector<std::string> getSearchPaths() const;
     const std::filesystem::path &getDevelopmentRoot() const;
     const std::string &getActiveWorldId() const;
+    // Whether this installation ships the world at all, mounted or not: a release mounts the active world's packs only
+    // (mountContentPacks), so a page that lists every world the player could travel to cannot ask mounted-or-not. A
+    // development root mounts every world it has, and counts as installed.
+    bool isWorldInstalled(const std::string &worldId) const;
     AssetScaleTier getAssetScaleTier() const;
     AssetScaleTier getAssetScaleTier(AssetScaleCategory assetScaleCategory) const;
     AssetScaleTier getAssetScaleTierForVirtualPath(const std::string &virtualPath) const;
@@ -230,6 +234,8 @@ private:
     // Package-owned icon roots override user scale preferences after a content migration.
     std::vector<std::pair<std::string, AssetScaleTier>> m_iconPackages;
     std::vector<SearchMount> m_searchMounts;
+    // The worlds this installation ships: the release index's packages, or the folders a development root mounts.
+    std::vector<std::string> m_installedWorldIds;
     bool m_androidApkAssetRoot;
     bool m_languagePacksMissing = false;
     std::vector<std::pair<std::string, uint64_t>> m_missingLanguageBytes;

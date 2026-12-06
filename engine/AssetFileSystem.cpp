@@ -1129,6 +1129,24 @@ bool AssetFileSystem::mountContentPacks(
 {
     const std::string normalizedWorldId = normalizePackageId(activeWorldId, DefaultActiveWorldId);
 
+    // The worlds this installation has, whatever is mounted this session: a page that offers a trip to another world
+    // asks this, not whether that world's archives happen to be open. mountContentPacks mounts the active world's packs
+    // only, so mounted and installed are different questions and only the index knows the second one.
+    m_installedWorldIds.clear();
+
+    for (const AssetPackRecord &pack : index.packs)
+    {
+        if (!pack.language.empty() || pack.package.empty() || pack.package == "engine")
+        {
+            continue;
+        }
+
+        if (std::find(m_installedWorldIds.begin(), m_installedWorldIds.end(), pack.package) == m_installedWorldIds.end())
+        {
+            m_installedWorldIds.push_back(pack.package);
+        }
+    }
+
     // Opening an archive is one open() plus a central-directory read on the card's controller, and for a pack holding a
     // gigabyte of textures that is seconds, not milliseconds. The start used to report one total for all of them, which
     // named no culprit; this names each pack and what it cost, so the next start says which four are the thirty
@@ -2053,6 +2071,25 @@ const std::string &AssetFileSystem::getActiveWorldId() const
     return m_activeWorldId;
 }
 
+bool AssetFileSystem::isWorldInstalled(const std::string &worldId) const
+{
+    const std::string normalizedWorldId = normalizePackageId(worldId, "");
+
+    if (normalizedWorldId.empty())
+    {
+        return false;
+    }
+
+    // A development root or a single package mounts every world it has, so what is there is what is installed.
+    if (exists("worlds/" + normalizedWorldId + "/world.yml"))
+    {
+        return true;
+    }
+
+    return std::find(m_installedWorldIds.begin(), m_installedWorldIds.end(), normalizedWorldId)
+        != m_installedWorldIds.end();
+}
+
 AssetScaleTier AssetFileSystem::getAssetScaleTier() const
 {
     return m_assetScaleTier;
@@ -2126,6 +2163,7 @@ void AssetFileSystem::shutdown()
     m_installedContentOptions = {};
     m_iconPackages.clear();
     m_searchMounts.clear();
+    m_installedWorldIds.clear();
     m_androidApkAssetRoot = false;
     m_languagePacksMissing = false;
     m_missingLanguageBytes.clear();

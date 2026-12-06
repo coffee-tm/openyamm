@@ -110,6 +110,11 @@ const MapStatsEntry *findMapEntryById(const std::vector<MapStatsEntry> &mapEntri
 
 // A portal into a world this installation lacks (Chedian without MM9), or one the party's ruleset does not play in
 // (MAW's `worlds`), is not offered.
+//
+// Installed, not mounted: a release opens the active world's archives only and leaves the other five closed
+// (AssetFileSystem::mountContentPacks), and the Town Portal's chart still lists their towns - the trip is what opens
+// the world, not the page that offers it. Asking `isWorldPackageMounted` here dropped every continent but the party's
+// own, which is what the chart showed on a release: the towns of the world it was cast in and no other.
 bool destinationMapOffered(
     const MapStatsEntry *pMap,
     const Engine::AssetFileSystem *pAssetFileSystem,
@@ -117,7 +122,7 @@ bool destinationMapOffered(
 {
     return pMap != nullptr
         && (pMap->worldId.empty()
-            || ((pAssetFileSystem == nullptr || isWorldPackageMounted(*pAssetFileSystem, pMap->worldId))
+            || ((pAssetFileSystem == nullptr || pAssetFileSystem->isWorldInstalled(pMap->worldId))
                 && (pDataRepository == nullptr || pDataRepository->rulesetSupportsWorld(pMap->worldId))));
 }
 
