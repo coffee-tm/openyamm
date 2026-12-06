@@ -42,6 +42,15 @@ namespace OpenYAMM::Game
 {
 namespace
 {
+// The console's network is brought up exactly once per run. socketInitializeDefault is not
+// reference counted: the update check calls it to read the channel, and the download then
+// called it a second time and got 0xF59 back, which read as "this console has no network"
+// and stopped every content download before its first request (r21, 2026-12-06). curl's
+// global init has the same shape, so both live behind one gate.
+std::once_flag gNetworkOnce;
+Result gSocketResult = 0;
+bool gCurlReady = false;
+
 constexpr const char *UpdateBaseUrl = "https://jasicek.net/openyamm/updates/";
 constexpr const char *ManifestRelativePath = "channels/stable/android-arm64.json";
 constexpr const char *ManifestPlatform = "android-arm64";
@@ -122,6 +131,48 @@ void blog(const char *pFormat, ...)
     va_end(arguments);
 
     std::fputc('\n', gLog);
+}
+
+// Brings up sockets and curl once, whoever asks first, and reports the first failure to
+// everyone after it. Every caller that used to do this itself (the update check, the
+// downloader) has to come through here, or the second call fails on an already started
+// socket service and takes the download with it.
+bool ensureNetworkServices(std::string &error)
+{
+    std::call_once(gNetworkOnce, []()
+    {
+        gSocketResult = socketInitializeDefault();
+        blog("socketInitializeDefault: %08x", gSocketResult);
+
+        if (R_FAILED(gSocketResult))
+        {
+            return;
+        }
+
+        if (curl_global_init(CURL_GLOBAL_DEFAULT) != CURLE_OK)
+        {
+            blog("curl_global_init failed");
+            return;
+        }
+
+        gCurlReady = true;
+        blog("curl %s", curl_version());
+    });
+
+    if (R_FAILED(gSocketResult))
+    {
+        // The kernel's code, not a guess: "the console network services did not start".
+        error = "socketInitializeDefault failed";
+        return false;
+    }
+
+    if (!gCurlReady)
+    {
+        error = "curl_global_init failed";
+        return false;
+    }
+
+    return true;
 }
 
 
@@ -762,24 +813,14 @@ void runDownload(std::filesystem::path assetRoot, DownloadState *pState, bool in
     setMessage(*pState, "Checking the content server...");
 
     // Networking is brought up here, not before the window: a failure has to be
-    // readable on screen instead of closing the game with no explanation.
-    const Result socketResult = socketInitializeDefault();
-    blog("socketInitializeDefault: %08x", socketResult);
-
-    if (R_FAILED(socketResult))
+    // readable on screen instead of closing the game with no explanation. It is the one
+    // shared gate (ensureNetworkServices): the update check that ran a moment ago already
+    // started the socket service, and starting it twice is what stopped every download.
+    if (!ensureNetworkServices(error))
     {
-        fail(*pState, "The console network services did not start.", "socketInitializeDefault failed");
+        fail(*pState, "The console network services did not start.", error);
         return;
     }
-
-    if (curl_global_init(CURL_GLOBAL_DEFAULT) != CURLE_OK)
-    {
-        blog("curl_global_init failed");
-        fail(*pState, "The downloader did not start.", "curl_global_init failed");
-        return;
-    }
-
-    blog("curl %s", curl_version());
 
     const std::string manifestUrl = std::string(UpdateBaseUrl) + ManifestRelativePath;
     std::string manifestText;
@@ -1029,6 +1070,20 @@ void drawLine(SDL_Renderer *pRenderer, float x, float y, float scale, const std:
 }
 }
 
+// Public: the update screen checks the channel on the main thread and used to start the socket service itself, so the
+// download that followed started it a second time and died. It comes through the same gate now.
+bool switchEnsureNetwork(std::string &error)
+{
+    return ensureNetworkServices(error);
+}
+
+// Public: whether this card asked for the preview world (hesper) as well. The content check must count the same packs
+// the downloader would fetch, or it offers an update and then skips the packs it counted.
+bool switchPreviewWorldsEnabled(const std::filesystem::path &assetRoot)
+{
+    return previewWorldsEnabled(assetRoot.parent_path());
+}
+
 // The state of the background content download. One instance, shared by the function that starts it, the one that
 // reports its progress and the one that stops it: three separate statics would be three different downloads' worth of
 // progress, and the game would watch a number that never moves.
@@ -1126,10 +1181,14 @@ ContentUpdateCheck switchCheckForContentUpdate(const std::filesystem::path &asse
     }
 
     // The packs the channel publishes that the card does not have: not listed at all, or listed with another file.
-    // The comparison is on the file and its digest, the same one the bootstrap downloads against.
+    // The comparison is on the file and its digest, the same one the bootstrap downloads against. Only the worlds
+    // this card asked for are counted: the downloader fetches exactly those, and counting hesper for a card that did
+    // not ask for it offered an update that then installed nothing and reported success.
+    const bool includePreview = previewWorldsEnabled(assetRoot.parent_path());
+
     for (const Engine::AssetPackRecord &pack : manifest->packs)
     {
-        if (!pack.language.empty())
+        if (!pack.language.empty() || !wantsPackage(pack.package, includePreview))
         {
             continue;
         }
@@ -1167,8 +1226,28 @@ void switchUpdateContentInBackground(const std::filesystem::path &assetRoot, con
 {
     static Thread workerThread;
     static unsigned char workerStack[WorkerStackSize] __attribute__((aligned(0x1000)));
+    // True from threadStart until the worker has been joined and closed.
+    static bool workerLive = false;
 
     DownloadState &state = gContentUpdateState;
+
+    // A download is already running: one worker owns the state, and a second threadCreate on the same Thread and
+    // stack is what returned the kernel's 0xD401 ("invalid memory state") on the second click.
+    if (workerLive && !state.finished.load())
+    {
+        blog("content update already running");
+        return;
+    }
+
+    // The finished worker still holds its stack mapping. Closing it first is what lets the next threadCreate map
+    // the same static stack again.
+    if (workerLive)
+    {
+        threadWaitForExit(&workerThread);
+        threadClose(&workerThread);
+        workerLive = false;
+        blog("previous content update worker closed");
+    }
 
     // The request outlives the call: the worker thread reads it.
     static DownloadRequest request{assetRoot, &state, includePreview};
@@ -1202,7 +1281,10 @@ void switchUpdateContentInBackground(const std::filesystem::path &assetRoot, con
     {
         threadClose(&workerThread);
         fail(state, "The content download did not start.", "threadStart failed");
+        return;
     }
+
+    workerLive = true;
 }
 
 // The progress of the background content download, for the game to show.

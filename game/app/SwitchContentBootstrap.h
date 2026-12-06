@@ -50,6 +50,15 @@ struct ContentUpdateCheck
 ContentUpdateCheck switchCheckForContentUpdate(const std::filesystem::path &assetRoot,
                                                  const std::string &buildUpstreamVersion);
 
+// Starts the console's sockets and libcurl, once per run, and says why when it cannot. The update check and the
+// downloader both used to do this themselves; the second start fails on a service that is already running, and the
+// content download never made its first request (r21 bootstrap.log: socketInitializeDefault 00000f59).
+bool switchEnsureNetwork(std::string &error);
+
+// Whether the card asks for the preview world (hesper). The content check counts the packs the downloader would
+// fetch, so both read the same answer: settings.ini's include_preview_worlds, or a preview_worlds.on marker.
+bool switchPreviewWorldsEnabled(const std::filesystem::path &assetRoot);
+
 // The progress of a content update the game started, for the update screen to show. The download runs on its own
 // thread and keeps running after the call that started it.
 struct ContentUpdateProgress

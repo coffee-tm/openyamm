@@ -1381,6 +1381,13 @@ void GameInputSystem::updateFromEngineInput(
             }
         }
 
+        // The pad's Inspect button (Back + LT by default) is the right button held: the same inspect pause the mouse
+        // gives, so a console can look at a monster or an item in the 3D view at all.
+        if (actionHeld[keyboardActionIndex(KeyboardAction::Inspect)])
+        {
+            rightMouseButtonHeld = true;
+        }
+
         m_frame.relativeMouseX += gamepad.lookDeltaX;
         m_frame.relativeMouseY += gamepad.lookDeltaY;
     }

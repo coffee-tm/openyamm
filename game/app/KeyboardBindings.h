@@ -154,6 +154,10 @@ enum class KeyboardAction : uint8_t
     // On the inventory page and a shop's or chest's party inventory: the loot pouch's tab in the bags' place, or the
     // bags again (a player's request on Discord, 2026-11-26). G by default: the gather key acts only in play.
     LootPouch,
+    // The mouse's right button held: the party stops and whatever the pointer is over is inspected (the right-click
+    // inspect pause in GameSession). No key by default - a console has no right button, and this is the action the pad
+    // layer binds to drive it. Binding a key to "inspect" in [input] makes it work on a desktop keyboard too.
+    Inspect,
     Count
 };
 

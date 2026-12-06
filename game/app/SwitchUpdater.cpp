@@ -533,6 +533,9 @@ struct SwitchUpdater final : GameUpdater
 
 Thread gCheckThread;
 Thread gDownloadThread;
+// True from threadStart until the download thread has been joined and closed. A thread that ended but was never
+// closed keeps its stack mapped, and the next threadCreate on the same Thread returns the kernel's 0xD401.
+bool gDownloadThreadLive = false;
 unsigned char gCheckStack[WorkerStackSize] __attribute__((aligned(0x1000)));
 unsigned char gDownloadStack[WorkerStackSize] __attribute__((aligned(0x1000)));
 
@@ -578,18 +581,13 @@ void SwitchUpdater::checkEntry(void *pArgument)
         pThis->m_status.contentOnly = false;
     }
 
-    if (const Result socketResult = socketInitializeDefault(); R_FAILED(socketResult))
+    // One shared gate for sockets and curl (SwitchContentBootstrap): the check and the content download that follows
+    // it both used to start them, and the second start failed, which is why a detected content update never
+    // downloaded anything.
+    if (!switchEnsureNetwork(error))
     {
         pThis->setStatus(Engine::UpdateState::Failed, "The console network services did not start.");
-        log("socketInitializeDefault: %08x", socketResult);
-        pThis->m_checkRunning.store(false);
-        return;
-    }
-
-    if (curl_global_init(CURL_GLOBAL_DEFAULT) != CURLE_OK)
-    {
-        pThis->setStatus(Engine::UpdateState::Failed, "The downloader did not start.");
-        log("curl_global_init failed");
+        log("network init failed: %s", error.c_str());
         pThis->m_checkRunning.store(false);
         return;
     }
@@ -764,7 +762,10 @@ void SwitchUpdater::startUpdate()
 
         m_downloadRunning.store(true);
         setStatus(Engine::UpdateState::Downloading, "Downloading the game content...");
-        switchUpdateContentInBackground(std::filesystem::path{assetRoot}, false);
+        // The same worlds the check counted, preview included when the card asked for it: hesper's data carries the
+        // Web of Worlds table, so a town portal page set without it stops at the four continents.
+        switchUpdateContentInBackground(std::filesystem::path{assetRoot},
+                                        switchPreviewWorldsEnabled(std::filesystem::path{assetRoot}));
         return;
     }
 
@@ -777,6 +778,15 @@ void SwitchUpdater::startUpdate()
     m_cancel.store(false);
     m_downloadRunning.store(true);
     setStatus(Engine::UpdateState::Downloading, "Downloading the new build...");
+
+    // Join the previous download thread (one that ended: cancelled, or finished) before reusing its Thread and stack,
+    // or threadCreate fails and the screen says "Cannot start the download." for a download that never began.
+    if (gDownloadThreadLive)
+    {
+        threadWaitForExit(&gDownloadThread);
+        threadClose(&gDownloadThread);
+        gDownloadThreadLive = false;
+    }
 
     const Result created =
         threadCreate(&gDownloadThread, downloadEntry, this, gDownloadStack, sizeof(gDownloadStack), 0x2C, -2);
@@ -794,7 +804,10 @@ void SwitchUpdater::startUpdate()
         threadClose(&gDownloadThread);
         m_downloadRunning.store(false);
         setStatus(Engine::UpdateState::Failed, "Cannot start the download.");
+        return;
     }
+
+    gDownloadThreadLive = true;
 }
 
 void SwitchUpdater::downloadEntry(void *pArgument)

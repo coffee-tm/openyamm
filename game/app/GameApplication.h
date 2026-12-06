@@ -487,6 +487,10 @@ private:
     // The gameplay HUD's screen when the last frame's input was read: a window that opened from play since then is
     // given the click guard (GameInputSystem::guardClicksAfterWindowOpened).
     GameplayHudScreenState m_previousHudScreenStateForInput = GameplayHudScreenState::Gameplay;
+    // The utility spell page (Town Portal, Dimension Door) the last frame's input was read with, as
+    // GameplayUiController::UtilitySpellOverlayMode's value: a page that opened since then gets the same click guard as
+    // a window, or the click that cast the spell lands on the first town under the pointer.
+    int m_previousUtilitySpellOverlayModeForInput = 0;
     SpriteAtlasCache m_spriteAtlasCache;
     NativeSpriteTextureCache m_nativeSpriteCache;
     IndoorRenderer m_indoorRenderer;

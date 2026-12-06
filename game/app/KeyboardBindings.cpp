@@ -223,6 +223,10 @@ const std::array<KeyboardBindingDefinition, KeyboardActionCount> KeyboardBinding
         KeyboardBindingColumn::Left, 0, {InputBindingKind::Keyboard, SDL_SCANCODE_T, 0}, true},
     {KeyboardAction::LootPouch, "loot_pouch", Engine::trNoop("Loot Pouch"), KeyboardBindingPage::Hidden,
         KeyboardBindingColumn::Left, 0, {InputBindingKind::Keyboard, SDL_SCANCODE_G, 0}, true},
+    // The right button held, as an action a pad can drive: unbound on the keyboard (a desktop player has the button
+    // itself), bound to the pad's Inspect button in GamepadInput.
+    {KeyboardAction::Inspect, "inspect", Engine::trNoop("Inspect (Right Button)"), KeyboardBindingPage::Hidden,
+        KeyboardBindingColumn::Left, 0, {}, true},
 }};
 
 const std::array<KeyboardScancodeName, 98> KeyboardScancodeNames = {{

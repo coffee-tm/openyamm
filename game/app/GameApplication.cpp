@@ -17029,12 +17029,26 @@ void GameApplication::renderFrame(int width, int height, float mouseWheelDelta, 
 
     // A window that opened from play during the last frame (a pedestal, an NPC, a house, a chest) ignores the click
     // that opened it and, briefly, the next one.
+    const GameplayUiController::UtilitySpellOverlayMode utilityOverlayModeForInput =
+        m_gameSession.gameplayScreenRuntime().utilitySpellOverlayReadOnly().mode;
+
     if (pActiveScreenForInput == nullptr && m_previousHudScreenStateForInput == GameplayHudScreenState::Gameplay
         && hudScreenStateForInput != GameplayHudScreenState::Gameplay)
     {
         m_gameInputSystem.guardClicksAfterWindowOpened();
     }
 
+    // The same for a spell page that opens over play: Town Portal came up under a still held click or tap and read it
+    // as a click on the first town the pointer happened to be over, teleporting with nothing chosen. The page is not
+    // a HudScreenState, so it needs its own transition test.
+    if (m_previousUtilitySpellOverlayModeForInput
+            == static_cast<int>(GameplayUiController::UtilitySpellOverlayMode::None)
+        && utilityOverlayModeForInput != GameplayUiController::UtilitySpellOverlayMode::None)
+    {
+        m_gameInputSystem.guardClicksAfterWindowOpened();
+    }
+
+    m_previousUtilitySpellOverlayModeForInput = static_cast<int>(utilityOverlayModeForInput);
     m_previousHudScreenStateForInput = hudScreenStateForInput;
     const GameplayScreenState::PendingSpellTargetState &pendingSpellTargetForInput =
         m_gameSession.gameplayScreenState().pendingSpellTarget();

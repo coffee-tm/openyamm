@@ -43,7 +43,10 @@ const std::array<GamepadButtonDefinition, GamepadButtonCount> GamepadLayerButton
     {GamepadButton::North, "layer_y", "Y", KeyboardAction::Yell},
     {GamepadButton::LeftShoulder, "layer_lb", "LB", KeyboardAction::QuickLoad},
     {GamepadButton::RightShoulder, "layer_rb", "RB", KeyboardAction::QuickSave},
-    {GamepadButton::LeftTrigger, "layer_lt", "LT", KeyboardAction::CursorMode},
+    // The right button held, which a console has no way to press: the party stops and the thing under the cursor is
+    // inspected. Free Cursor was the old layer-LT action, and on a console the free cursor is automatic whenever a
+    // screen is open (GameInputSystem), so the slot bought nothing here.
+    {GamepadButton::LeftTrigger, "layer_lt", "LT", KeyboardAction::Inspect},
     {GamepadButton::RightTrigger, "layer_rt", "RT", KeyboardAction::DoubleSpeed},
     {GamepadButton::Start, "layer_start", "Start", KeyboardAction::Statistics},
     // The layer key itself: held, it opens the layer, and it has no action inside it.
