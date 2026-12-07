@@ -847,16 +847,23 @@ jobs:
             SD:/switch/openyamm/runtime/shaders/essl/*.bin   (146 files)
             SD:/switch/openyamm/assets/                      (game content, downloaded)
 
-          Start it with title takeover (hold R while opening the album), not in applet
-          mode: applet mode only has about 100 MB of memory.
+          Start it with title takeover (hold R while opening an installed game from the
+          HOME menu), not in applet mode: applet mode only has about 100 MB of memory.
 
-          The first start downloads the game content (about 2 GB) and shows a progress
-          screen. If it stops, the reason is written to:
+          The first start downloads the game content (211 packs, about 5.9 GB) and shows
+          a progress window. Downloads resume: start the game again and it continues
+          with the .part files.
+
+          The sixth page (Web of Worlds) is optional: create an empty file
+          SD:/switch/openyamm/preview_worlds.on, or set include_preview_worlds=1 under
+          [gameplay] in settings.ini, then Settings > Updates > Check Now. That is 61
+          more packs (about 0.8 GB, 6.65 GB in total).
+
+          Once the game has run once, set [logging] enabled=false in settings.ini to stop
+          the per-frame log writes. With it on, a failed start writes the reason to:
 
             SD:/switch/openyamm/bootstrap.log     (content download)
             SD:/switch/openyamm/openyamm.log      (game)
-
-          Downloads resume: start the game again and it continues with the .part files.
           EOR
           cd dist && zip -r ../openyamm-switch.zip .
 
@@ -897,8 +904,18 @@ jobs:
             Consoles compare the version and revision above, so a rebuild of the same pair (a different build number)
             does not ask anyone to update.
 
-            Copy OpenYAMM.nro over  SD:/switch/openyamm/OpenYAMM.nro, or use
-            Settings > Updates > Check Now inside the game.
-          files: dist/OpenYAMM.nro
+            Two downloads:
+
+            - openyamm-switch.zip is the whole folder: OpenYAMM.nro plus runtime/shaders. Unzip it onto
+              the card for a first install, so the result reads SD:/switch/openyamm/OpenYAMM.nro with
+              SD:/switch/openyamm/runtime/ next to it. A bare NRO will not start without the shaders.
+            - OpenYAMM.nro alone is for a card that already has the folder installed, and is what
+              Settings > Updates > Check Now downloads inside the game (it replaces the NRO only).
+
+            Start the app with title takeover: hold R and open an installed game from the HOME menu.
+            Applet mode (starting from the album) only has about 100 MB of memory and runs out.
+          files: |
+            dist/OpenYAMM.nro
+            openyamm-switch.zip
           overwrite_files: true
           make_latest: false
