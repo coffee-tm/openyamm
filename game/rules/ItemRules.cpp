@@ -356,7 +356,9 @@ bool ItemRules::questItem(const ItemDefinition &definition)
         "Weapon", "Weapon2", "Weapon1or2", "Missile", "WeaponW", "Armor", "Shield", "Helm", "Belt", "Cloak",
         "Gauntlets", "Boots", "Ring", "Amulet", "Gold", "Bottle", "Reagent", "Herb"};
 
-    return definition.itemId != 0 && definition.value == 0 && !definition.name.empty()
+    // A few quest items have a price (MM6's Lich Jar, MM7's statuettes): items.txt flags those QuestItem.
+    return definition.itemId != 0 && (definition.value == 0 || definition.hasContentFlag("QuestItem"))
+        && !definition.name.empty()
         && std::find(NoQuestItem.begin(), NoQuestItem.end(), definition.equipStat) == NoQuestItem.end();
 }
 
@@ -384,6 +386,27 @@ std::optional<std::string> ItemRules::wearRefusal(const InventoryItem &) const
 float ItemRules::shopServiceMultiplier(const ItemDefinition &, bool, float houseMultiplier) const
 {
     return houseMultiplier;
+}
+
+std::optional<int> ItemRules::shopServicePrice(const Party &, const HouseEntry &, bool) const
+{
+    return std::nullopt;
+}
+
+std::optional<int> ItemRules::shopSellPrice(const Party &, const HouseEntry &, int) const
+{
+    return std::nullopt;
+}
+
+bool ItemRules::skillClicksRepairAndIdentify() const
+{
+    return true;
+}
+
+std::optional<bool> ItemRules::identifyOutsideBags(
+    const Party &, InventoryItem &, const ItemDefinition &, std::string &) const
+{
+    return std::nullopt;
 }
 
 const ItemRules &standardItemRules()

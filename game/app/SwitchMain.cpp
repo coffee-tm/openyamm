@@ -352,7 +352,7 @@ int main(int argc, char **argv)
     // Before the engine touches bgfx: without a native window handle it takes the headless path and fails.
     OpenYAMM::Engine::setNativeWindowResolver(&resolveSwitchWindow);
     // SDL3 uses positional face buttons; setting the legacy SDL2 hint name as well keeps older SDL3 snapshots that
-    // still honour it consistent. GamepadInput swaps that diamond to the console's A/B layout on Switch.
+    // still honour it consistent. The pad's family decides where the diamond's A and B are.
     SDL_SetHint("SDL_GAMECONTROLLER_USE_BUTTON_LABELS", "0");
     // Same reason as the iOS path in DesktopMain: SDL replays every finger as a held left button, which the game reads
     // as the attack button, and the replay swamps the tap handling in GameInputSystem (a click needs a press edge; a

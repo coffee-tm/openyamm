@@ -17,7 +17,10 @@ add_library(openyamm_game STATIC
     render/SkyRenderer.cpp
     app/ScreenManager.cpp
     app/GameInputSystem.cpp
-    app/GamepadInput.cpp
+    app/GamepadBindings.cpp
+    app/GamepadDevices.cpp
+    app/GamepadMapper.cpp
+    app/GamepadNavigation.cpp
     app/ProfilingControl.cpp
     arcomage/ArcomageAi.cpp
     arcomage/ArcomageLoader.cpp
@@ -453,7 +456,7 @@ set_property(
 
 if (NOT OPENYAMM_RUNTIME_SHADER_PATH STREQUAL "")
     set(openyammBgfxShaderDir "${OPENYAMM_RUNTIME_SHADER_PATH}")
-elseif (ANDROID OR WIN32 OR APPLE OR OPENYAMM_SWITCH)
+elseif (ANDROID OR WIN32 OR APPLE)
     set(openyammBgfxShaderDir "runtime/shaders")
 else()
     set(openyammBgfxShaderDir "${OPENYAMM_RUNTIME_SHADER_DIR}")
@@ -591,103 +594,6 @@ if (OPENYAMM_BUILD_DESKTOP_EXECUTABLE)
         target_link_options(openyamm PRIVATE -static-libstdc++ -static-libgcc)
         target_link_options(openyamm_launcher PRIVATE -static-libstdc++ -static-libgcc)
     endif()
-endif()
-
-if (OPENYAMM_SWITCH)
-    # libnx headers for the libraries, not just the executable: the memory probe reads the applet type and the
-    # memory the console charges this process, and both live in <switch.h>. Without this include path every
-    # translation unit outside app/SwitchMain.cpp sees no switch.h and the probe silently reports nothing.
-    if (EXISTS "${DEVKITPRO}/libnx/include/switch.h")
-        target_include_directories(openyamm_engine PUBLIC "${DEVKITPRO}/libnx/include")
-        target_include_directories(openyamm_game PUBLIC "${DEVKITPRO}/libnx/include")
-        # The bring-up probe is compiled out of a shipping build (SwitchTrace.h). Its memory reading is not a
-        # breadcrumb: it is the only number that separates "the console ran out of RAM" from "something asked for
-        # more than the console has", and the last two crashes at bgfx::init could be either.
-        target_compile_definitions(openyamm_engine PUBLIC OPENYAMM_SWITCH_MEMORY_REPORT=1)
-    endif()
-
-    find_program(OPENYAMM_NACPTOOL nacptool REQUIRED PATHS "${DEVKITPRO}/tools/bin")
-    find_program(OPENYAMM_ELF2NRO elf2nro REQUIRED PATHS "${DEVKITPRO}/tools/bin")
-
-    add_executable(openyamm_switch
-        app/SwitchMain.cpp
-        # The chosen language's packs are fetched here, before the game starts; it is the only place in the Switch
-        # build that talks to the content channel outside the injected bootstrap, and it needs that target's curl.
-        app/SwitchLanguageContent.cpp
-        # The port's own self-updater: it fetches the NRO the port's CI publishes, which is the only build that can
-        # replace this one. It links curl, so it lives here and not in the game library.
-        app/SwitchUpdater.cpp
-    )
-
-    target_link_libraries(openyamm_switch
-        PRIVATE
-            openyamm_game
-            SDL3::SDL3
-            # The updater reads the release GitHub answers with, and yaml-cpp reads JSON as YAML. Both the engine and
-            # the game library link it PRIVATE, so its include directory stops there and this file would not compile
-            # without naming it here.
-            yaml-cpp::yaml-cpp
-            nx
-    )
-
-    target_include_directories(openyamm_switch PRIVATE ${CMAKE_SOURCE_DIR})
-    target_compile_features(openyamm_switch PRIVATE cxx_std_20)
-    set_target_properties(openyamm_switch PROPERTIES OUTPUT_NAME "openyamm")
-
-    target_compile_definitions(openyamm_switch PRIVATE
-        "OPENYAMM_SWITCH_USER_DATA_DIR=\"${OPENYAMM_SWITCH_USER_DATA_DIR}\""
-        "OPENYAMM_SWITCH_BUILD=${OPENYAMM_SWITCH_BUILD}"
-        "OPENYAMM_SWITCH_VERSION=\"${OPENYAMM_SWITCH_VERSION}\""
-        "OPENYAMM_SWITCH_REVISION=${OPENYAMM_SWITCH_REVISION}"
-        "OPENYAMM_SWITCH_SHA=\"${OPENYAMM_SWITCH_SHA}\""
-    )
-
-    set(OPENYAMM_SWITCH_EFFECTIVE_ASSET_ROOT "${OPENYAMM_SWITCH_ASSET_ROOT}")
-    if (NOT OPENYAMM_SWITCH_EFFECTIVE_ASSET_ROOT AND OPENYAMM_SWITCH_ROMFS_DIR)
-        set(OPENYAMM_SWITCH_EFFECTIVE_ASSET_ROOT "romfs:/")
-    endif()
-
-    if (OPENYAMM_SWITCH_EFFECTIVE_ASSET_ROOT)
-        target_compile_definitions(openyamm_switch PRIVATE
-            "OPENYAMM_SWITCH_ASSET_ROOT=\"${OPENYAMM_SWITCH_EFFECTIVE_ASSET_ROOT}\""
-        )
-    endif()
-
-    set(OPENYAMM_SWITCH_NACP "${CMAKE_BINARY_DIR}/OpenYAMM.nacp")
-    set(OPENYAMM_SWITCH_NRO "${CMAKE_BINARY_DIR}/OpenYAMM.nro")
-
-    add_custom_command(
-        OUTPUT "${OPENYAMM_SWITCH_NACP}"
-        COMMAND "${OPENYAMM_NACPTOOL}" --create "OpenYAMM" "OpenYAMM contributors" "${PROJECT_VERSION}" "${OPENYAMM_SWITCH_NACP}"
-        DEPENDS openyamm_switch
-        VERBATIM
-    )
-
-    set(OPENYAMM_SWITCH_NRO_FLAGS
-        "--icon=${CMAKE_SOURCE_DIR}/switch/icon.jpg"
-        "--nacp=${OPENYAMM_SWITCH_NACP}"
-    )
-
-    if (OPENYAMM_SWITCH_ROMFS_DIR)
-        list(APPEND OPENYAMM_SWITCH_NRO_FLAGS "--romfsdir=${OPENYAMM_SWITCH_ROMFS_DIR}")
-        target_compile_definitions(openyamm_switch PRIVATE OPENYAMM_SWITCH_ROMFS=1)
-
-        if (NOT OPENYAMM_SWITCH_EFFECTIVE_ASSET_ROOT MATCHES "^romfs:")
-            message(WARNING
-                "Switch ROMFS is embedded but OPENYAMM_SWITCH_ASSET_ROOT is '${OPENYAMM_SWITCH_EFFECTIVE_ASSET_ROOT}'. "
-                "The NRO will carry assets that the game may not read.")
-        endif()
-    endif()
-
-    add_custom_command(
-        OUTPUT "${OPENYAMM_SWITCH_NRO}"
-        COMMAND "${OPENYAMM_ELF2NRO}" "$<TARGET_FILE:openyamm_switch>" "${OPENYAMM_SWITCH_NRO}"
-            ${OPENYAMM_SWITCH_NRO_FLAGS}
-        DEPENDS openyamm_switch "${OPENYAMM_SWITCH_NACP}"
-        VERBATIM
-    )
-
-    add_custom_target(openyamm_switch_nro ALL DEPENDS "${OPENYAMM_SWITCH_NRO}")
 endif()
 
 # Host-side preparation shares the runtime format/filtering code, without requiring a graphics context.

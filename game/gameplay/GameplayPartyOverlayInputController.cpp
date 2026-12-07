@@ -1,4 +1,5 @@
 #include "game/gameplay/GameplayPartyOverlayInputController.h"
+#include "game/gameplay/GameplayGamepadTargets.h"
 #include "game/ui/GameplaySoloTalentsPage.h"
 #include "game/ui/GameplayWebOfWorlds.h"
 #include "engine/Localization.h"
@@ -535,16 +536,6 @@ void appendCharacterSkillUiRows(
     }
 }
 
-// "Water Magic 7 to 8: 3 skill points (8, shared with Fire Magic and Air Magic)" when the rules show raise costs.
-// What a pouch's button shows.
-std::string pouchHoverText(ItemPouch pouch)
-{
-    return pouch == ItemPouch::Crafting  ? Engine::tr("The party's crafting materials (Shift+B)")
-        : pouch == ItemPouch::Alchemy ? Engine::tr("The party's potions, bottles and reagents")
-        : pouch == ItemPouch::Quest   ? Engine::tr("The party's quest items")
-                                      : Engine::tr("New loot: what you leave here is trash");
-}
-
 // A hovered implant socket: its implant's name, else the socket's name and, while closed, that Implants opens it.
 std::string implantSocketHoverText(GameplayScreenRuntime &context, const Character &character, ImplantSocket socket)
 {
@@ -571,6 +562,7 @@ std::string implantSocketHoverText(GameplayScreenRuntime &context, const Charact
         : Engine::tr("{socket} socket: opens with the Implants skill", {{"socket", socketName}});
 }
 
+// "Water Magic 7 to 8: 3 skill points (8, shared with Fire Magic and Air Magic)" when the rules show raise costs.
 std::string skillRaiseCostHoverText(
     const Character &character,
     const std::string &canonicalSkill,
@@ -2409,6 +2401,15 @@ bool GameplayPartyOverlayInputController::toggleSkillRotation(GameplayScreenRunt
     return true;
 }
 
+bool GameplayPartyOverlayInputController::masteryHoldBackActive(GameplayScreenRuntime &context)
+{
+    const GameplayUiController::CharacterPage page = context.characterScreenReadOnly().page;
+    return context.characterScreenReadOnly().open
+        && (page == GameplayUiController::CharacterPage::Stats || page == GameplayUiController::CharacterPage::Skills)
+        && !context.isAdventurersInnCharacterSourceActive() && context.selectedCharacterScreenCharacter() != nullptr
+        && gameRulesFor(context.partyReadOnly()).skills.hasMasteryHoldBack();
+}
+
 void GameplayPartyOverlayInputController::handleCharacterOverlayInput(
     GameplayScreenRuntime &context,
     const GameplayInputFrame &input)
@@ -2513,6 +2514,19 @@ void GameplayPartyOverlayInputController::handleCharacterOverlayInput(
     {
         toggleSkillRotation(context);
     }
+
+    // H on the stats or skills page: Austerity's auto-mastery holds back the Spellstrike divisor masteries, or stops
+    // (MAW fc6125c9).
+    if (!isReadOnlyAdventurersInnView && !searchTyping && input.action(KeyboardAction::HoldBackMasteries).pressed
+        && masteryHoldBackActive(context) && pActiveCharacter != nullptr)
+    {
+        if (const std::optional<std::string> text =
+                gameRulesFor(context.partyReadOnly()).skills.toggleMasteryHoldBack(*pActiveCharacter))
+        {
+            context.setStatusBarEvent(*text);
+        }
+    }
+
     if (!input.leftMouseButton.held)
     {
         screen.scrollDragOffset.reset();
@@ -2695,6 +2709,16 @@ void GameplayPartyOverlayInputController::handleCharacterOverlayInput(
                 pInventoryGridLayout->width,
                 pInventoryGridLayout->height);
         };
+
+    // A gamepad's D-pad: the page buttons and Exit, and with an item in hand the doll and the bag.
+    addHudGamepadTargets(context, input,
+        {"CharacterStatsButton", "CharacterSkillsButton", "CharacterInventoryButton", "CharacterAwardsButton",
+            "CharacterExitButton"});
+
+    if (!isReadOnlyAdventurersInnView && context.heldInventoryItem().active)
+    {
+        addHudGamepadTargets(context, input, {"CharacterDollPanel", "CharacterInventoryGrid"});
+    }
 
     const auto findCharacterPointerTarget =
         [&context,
@@ -3643,7 +3667,7 @@ void GameplayPartyOverlayInputController::handleCharacterOverlayInput(
                 {{"tab", InventoryBagOverview::tabNumeral(hoveredCharacterTarget.bagButton)},
                   {"key", int64_t(hoveredCharacterTarget.bagButton + 1)}})
         : hoveredCharacterTarget.type == GameplayCharacterPointerTargetType::InventoryPouchButton
-            ? pouchHoverText(ItemPouch(hoveredCharacterTarget.bagButton))
+            ? GameplayHudOverlaySupport::pouchHoverText(ItemPouch(hoveredCharacterTarget.bagButton))
         : hoveredCharacterTarget.type == GameplayCharacterPointerTargetType::ImplantsButton
             ? Engine::localize(displaySkillName("Implants"), "skill")
         : hoveredCharacterTarget.type == GameplayCharacterPointerTargetType::ImplantSocket

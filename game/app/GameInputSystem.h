@@ -1,7 +1,9 @@
 #pragma once
 
-#include "game/app/GamepadInput.h"
 #include "game/app/GameSettings.h"
+#include "game/app/GamepadDevices.h"
+#include "game/app/GamepadMapper.h"
+#include "game/app/GamepadNavigation.h"
 #include "game/app/MobileJumpDoubleTapGesture.h"
 #include "game/gameplay/GameplayInputFrame.h"
 #include "game/gameplay/GameplayTouchControl.h"
@@ -31,10 +33,17 @@ public:
         bool mobileFlightControlsEnabled = false,
         bool mobileInspectControlEnabled = true,
         bool mobileLongPressInspectEnabled = false,
-        std::span<const GameplayTouchControl> touchControls = {},
-        // A screen, a dialog or a spell-targeting overlay is open: B is the console's cancel there, and only there.
-        bool modalUiOpen = false);
+        std::span<const GameplayTouchControl> touchControls = {});
 
+    // Whether the next frames are of play itself (no screen over it): there a right button bound to an action is that
+    // action's and the Inspect key inspects (issue #85). Screens keep the right button's right clicks.
+    void setRightButtonInPlay(bool inPlay);
+    // Starts or stops gamepad support (desktop builds; the gamepad setting). Off, no gamepad subsystem runs.
+    void setGamepadEnabled(bool enabled);
+    // A screen reads the pad's buttons itself (the settings page assigning one): they press nothing meanwhile.
+    void setGamepadButtonsCaptured(bool captured);
+    // Where the pad's pointer is while it drives one on a screen, for drawing it.
+    std::optional<std::array<float, 2>> gamepadPointer() const;
     const GameplayInputFrame &frame() const;
     GameplayInputFrame &frame();
     bool consumeMobileDebugConsoleToggleRequested();
@@ -50,6 +59,14 @@ public:
     static constexpr uint64_t ClickOpenedWindowNanoseconds = 500'000'000ULL;
 
 private:
+    GamepadFrameOutput updateGamepad(
+        int screenWidth,
+        int screenHeight,
+        float mouseX,
+        float mouseY,
+        const GameSettings &settings,
+        bool blockGameplayInput);
+
     enum class MobileTouchRole
     {
         None,
@@ -84,29 +101,16 @@ private:
     };
 
     GameplayInputFrame m_frame = {};
-    GamepadInput m_gamepadInput;
-    uint64_t m_lastGamepadFrameTickNanoseconds = 0;
-    bool m_previousGamepadEscapeHeld = false;
-    // Back is the layer key (GamepadLayerHoldNanoseconds): a short press is one tap, a long one holds the layer, and
-    // neither repeats while the button stays down.
-    bool m_gamepadLayerWasHeld = false;
-    uint64_t m_gamepadLayerPressNanoseconds = 0;
-    bool m_gamepadLayerActive = false;
-    // A tap that was released this frame and still owes its action: the inventory out of a menu, Escape inside one.
-    bool m_gamepadBackTap = false;
-    // What the pointer overlay was told last frame, so its input can be reported once when it changes.
-    bool m_pointerDrivenByGamepadPrevious = false;
-    // B was the cancel that closed a screen and is still held: the frame after it closed, the same held button would
-    // read as a fresh press and make the party jump. Held until B is released, so the press is spent where it started.
-    bool m_gamepadCancelLatch = false;
-    // The shoulder buttons scroll a menu (they are its only wheel); held state for their press edges.
-    bool m_previousGamepadWheelUpHeld = false;
-    bool m_previousGamepadWheelDownHeld = false;
+    GamepadDevices m_gamepadDevices;
+    GamepadMapper m_gamepadMapper;
+    // What the open screen can click, collected during the last frame for this frame's D-pad.
+    GamepadNavigationTargets m_gamepadTargets;
+    bool m_gamepadButtonsCaptured = false;
+    std::optional<std::array<float, 2>> m_gamepadPointer;
+    uint64_t m_lastGamepadFrameNanoseconds = 0;
+    std::optional<std::array<float, 2>> m_mobilePointerPosition;
+
 #if defined(OPENYAMM_SWITCH)
-    // The console has no mouse, so the emulated cursor's position has to live here: SDL_GetMouseState would report
-    // (0, 0) every frame and any movement the pad applied would be lost before the next one.
-    std::array<float, 2> m_gamepadCursorPosition = {0.0f, 0.0f};
-    bool m_gamepadCursorReady = false;
     // The touchscreen's finger, as the last finger event reported it (normalized), and whether it is down.
     bool m_switchTouchActive = false;
     float m_switchTouchX = 0.0f;
@@ -116,14 +120,9 @@ private:
     float m_switchTouchDownY = 0.0f;
     uint64_t m_switchTouchDownNanoseconds = 0;
     bool m_switchTouchDragging = false;
-    // A tap's click: the left button is down for the frame the finger lifts on, and up again on the next one, both at
-    // the point it lifted. Every widget in the game and in the menus activates on the release of a press that started
-    // inside it, so a press without its release did nothing but swing; the pointer must stay put for the release too,
-    // because otherwise it is back at the pad's cursor and the release lands outside the widget that was pressed.
     bool m_switchTouchClickPending = false;
     bool m_switchTouchClickReleasePending = false;
 #endif
-    std::optional<std::array<float, 2>> m_mobilePointerPosition;
     std::string m_pendingTextInput;
     std::array<uint16_t, SDL_SCANCODE_COUNT> m_pendingKeyboardPressCounts = {};
     std::array<bool, SDL_SCANCODE_COUNT> m_previousKeyboardHeld = {};
@@ -159,6 +158,9 @@ private:
     bool m_mobileDebugConsoleToggleRequested = false;
     bool m_previousLeftMouseButtonHeld = false;
     bool m_previousRightMouseButtonHeld = false;
+    bool m_rightButtonInPlay = false;
+    // The right button went down in play while an action has it: it stays that action's until let go.
+    bool m_rightButtonHeldAsAction = false;
     bool m_previousMiddleMouseButtonHeld = false;
     bool m_suppressLeftMouseButtonUntilReleased = false;
     bool m_suppressRightMouseButtonUntilReleased = false;

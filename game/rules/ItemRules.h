@@ -294,9 +294,9 @@ public:
     virtual std::optional<ItemPouch> pouch(const ItemDefinition &definition) const;
     // Whether the ruleset always has the pouches `pouch` names (the inventory's endless tabs). Standard: no.
     virtual bool hasPouches() const;
-    // A quest item: what is worth nothing and is no gear (keys, letters, message scrolls, trophies; the user,
-    // 2026-11-17), potions' bottles and reagents aside. Where quest items lie in a pouch this decides which they are:
-    // under a ruleset with pouches, and in a co-op session under any (Party::pouchFor).
+    // A quest item: what is worth nothing, or is flagged QuestItem in items.txt, and is no gear (keys, letters, message
+    // scrolls, trophies; the user, 2026-11-17), potions' bottles and reagents aside. Where quest items lie in a pouch
+    // this decides which they are: under a ruleset with pouches, and in a co-op session under any (Party::pouchFor).
     static bool questItem(const ItemDefinition &definition);
     // The pouch of the party's potions, bottles and reagents (alchemy) or of its quest items (quest), else none: MAW's
     // pouches but the crafting one, which Standard has too while the Gameplay setting Party pouches is on
@@ -311,6 +311,25 @@ public:
     // The shop's price multiplier for identifying or repairing the item (PriceCalculator, its house's multiplier
     // otherwise). Standard: the house's.
     virtual float shopServiceMultiplier(const ItemDefinition &itemDefinition, bool identify, float houseMultiplier) const;
+    // The gold a shop charges to identify (identify) or repair one item when the rules set it whatever the item is
+    // (MAW's Austerity: by the party's level and best Merchant). Standard: nothing, PriceCalculator prices it.
+    virtual std::optional<int> shopServicePrice(const Party &party, const HouseEntry &house, bool identify) const;
+    // What a shop pays for one unbroken item worth `itemValue` (more than 0) when the rules set it, before the house's
+    // resale cap (MAW's Austerity: the price without Merchant times the party's best Merchant). Standard: nothing,
+    // PriceCalculator prices it.
+    virtual std::optional<int> shopSellPrice(const Party &party, const HouseEntry &house, int itemValue) const;
+    // Whether clicking an item repairs or identifies it with the members' Repair Item and Identify Item skills
+    // (Party::canRepairItem, canIdentifyItem; hirelings always can). Standard: yes. MAW's Austerity: no, its
+    // regeneration tick rolls for what the party carries, and an item outside the bags gets one identify try.
+    virtual bool skillClicksRepairAndIdentify() const;
+    // The one identify try on an unidentified item in an open chest, a corpse or on the ground, when the party cannot
+    // identify it by click: true when it is identified now, false (with the status text) when not. Nothing when the
+    // rules give no such try (Standard): the click failed.
+    virtual std::optional<bool> identifyOutsideBags(
+        const Party &party,
+        InventoryItem &item,
+        const ItemDefinition &definition,
+        std::string &statusText) const;
 };
 
 const ItemRules &standardItemRules();

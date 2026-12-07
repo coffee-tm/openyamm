@@ -2,15 +2,11 @@
 
 #include "game/app/MobileJoystickDirection.h"
 
-#include "engine/Diagnostics.h"
-#include "engine/SwitchTrace.h"
-
 #include <SDL3/SDL.h>
 
 #include <algorithm>
 #include <cmath>
 #include <cstring>
-#include <iostream>
 #include <limits>
 #include <utility>
 
@@ -34,10 +30,9 @@ constexpr float MobileDebugConsoleGestureMaxHorizontalNormalized = 0.09f;
 constexpr uint64_t MobileLongPressInspectNanoseconds = 400'000'000ULL;
 
 #if defined(OPENYAMM_SWITCH)
-// A finger that lifts inside this window without straying further than the threshold is a tap, and a tap is a click.
-// Beyond it the finger was pressing and holding, which the game reads as a held left button; the threshold is in
-// screen pixels, so it means the same thing at both the handheld and the docked resolution. The two windows are the
-// same length on purpose: a press between them would be neither, and a press of 400 ms is a slow tap, not a hold.
+// A finger that lifts inside this window without straying past the threshold is a tap, and a tap is a click. Past it
+// the finger was pressing and holding, which the game reads as a held left button. The two windows are the same length
+// on purpose: a press between them would be neither, and a 400 ms press is a slow tap, not a hold.
 constexpr uint64_t SwitchTouchTapNanoseconds = 500'000'000ULL;
 constexpr uint64_t SwitchTouchHoldNanoseconds = 500'000'000ULL;
 constexpr float SwitchTouchDragThresholdPixels = 16.0f;
@@ -78,21 +73,60 @@ void suppressButtonWhileHeld(bool physicalHeld, bool &logicalHeld, bool &suppres
     suppressUntilReleased = false;
 }
 
+// The gamepad settings as the mapper takes them: 50 % turns the view about 230 degrees a second and moves the pointer
+// 1.1 screen heights a second at full deflection.
+GamepadMapperSettings gamepadMapperSettings(const GameSettings::GamepadSettings &gamepad)
+{
+    GamepadMapperSettings result;
+    result.deadZone = static_cast<float>(std::clamp(gamepad.deadZone, 5, 50)) / 100.0f;
+    result.lookPixelsPerSecond = 1800.0f * static_cast<float>(std::clamp(gamepad.lookSpeed, 0, 100)) / 100.0f;
+    result.pointerHeightsPerSecond = 2.2f * static_cast<float>(std::clamp(gamepad.pointerSpeed, 5, 100)) / 100.0f;
+    result.invertLook = gamepad.invertLookY;
+    return result;
+}
 } // namespace
 
 void GameInputSystem::handleSdlEvent(const SDL_Event &event)
 {
-    if (isGamepadSdlEvent(event))
+#if !defined(__ANDROID__) && !defined(OPENYAMM_IOS)
+    m_gamepadDevices.handleSdlEvent(event);
+
+    if (event.type == SDL_EVENT_GAMEPAD_REMOVED)
     {
-        m_gamepadInput.handleSdlEvent(event);
+        m_gamepadMapper.padRemoved();
+    }
+
+    if ((event.type == SDL_EVENT_MOUSE_BUTTON_DOWN || event.type == SDL_EVENT_MOUSE_BUTTON_UP)
+        && event.button.button >= SDL_BUTTON_LEFT && event.button.button <= SDL_BUTTON_RIGHT)
+    {
+        if (event.type == SDL_EVENT_MOUSE_BUTTON_DOWN)
+        {
+            m_lastMouseButtonDownNanoseconds = event.button.timestamp;
+            m_gamepadMapper.mouseUsed();
+        }
+
+        m_pendingMouseButtonEvents[event.button.button - SDL_BUTTON_LEFT].push_back(event.button);
         return;
     }
 
+    if (event.type == SDL_EVENT_MOUSE_MOTION)
+    {
+        m_pendingRelativeMouseX += event.motion.xrel;
+        m_pendingRelativeMouseY += event.motion.yrel;
+
+        // The mouse moved: the pointer is the mouse's again (the pad's pointer is the game's own, never warped, so
+        // every motion event is the mouse's).
+        if (event.motion.xrel != 0.0f || event.motion.yrel != 0.0f)
+        {
+            m_gamepadMapper.mouseUsed();
+        }
+    }
+#endif
+
 #if defined(OPENYAMM_SWITCH)
-    // The touchscreen is the second pointer next to the pad cursor: a finger puts the cursor where it lands. What it
-    // does with the left button is decided when it lifts, because a finger that is still down has not said yet whether
-    // it is a tap or a drag. Held for as long as the finger rested, it used to read as "the attack button is being
-    // held": every touch swung, and no icon in the HUD could be clicked, since a click needs a press edge.
+    // The touchscreen is the second pointer next to the pad's: a finger puts the pointer where it lands. What it does
+    // with the left button is decided when it lifts, because a finger still down has not said whether it is a tap or a
+    // drag: held, it would read as "the attack button is being held" and every touch would swing.
     if (event.type == SDL_EVENT_FINGER_DOWN)
     {
         m_switchTouchActive = true;
@@ -114,6 +148,7 @@ void GameInputSystem::handleSdlEvent(const SDL_Event &event)
             m_switchTouchX = event.tfinger.x;
             m_switchTouchY = event.tfinger.y;
         }
+
         return;
     }
 
@@ -136,26 +171,6 @@ void GameInputSystem::handleSdlEvent(const SDL_Event &event)
         }
 
         return;
-    }
-#endif
-
-#if !defined(__ANDROID__) && !defined(OPENYAMM_IOS) && !defined(OPENYAMM_SWITCH)
-    if ((event.type == SDL_EVENT_MOUSE_BUTTON_DOWN || event.type == SDL_EVENT_MOUSE_BUTTON_UP)
-        && event.button.button >= SDL_BUTTON_LEFT && event.button.button <= SDL_BUTTON_RIGHT)
-    {
-        if (event.type == SDL_EVENT_MOUSE_BUTTON_DOWN)
-        {
-            m_lastMouseButtonDownNanoseconds = event.button.timestamp;
-        }
-
-        m_pendingMouseButtonEvents[event.button.button - SDL_BUTTON_LEFT].push_back(event.button);
-        return;
-    }
-
-    if (event.type == SDL_EVENT_MOUSE_MOTION)
-    {
-        m_pendingRelativeMouseX += event.motion.xrel;
-        m_pendingRelativeMouseY += event.motion.yrel;
     }
 #endif
 
@@ -369,8 +384,7 @@ void GameInputSystem::updateFromEngineInput(
     bool mobileFlightControlsEnabled,
     bool mobileInspectControlEnabled,
     bool mobileLongPressInspectEnabled,
-    std::span<const GameplayTouchControl> touchControls,
-    bool modalUiOpen)
+    std::span<const GameplayTouchControl> touchControls)
 {
     m_frame = {};
     m_frame.turboMovementEnabled = settings.turboMovementEnabled;
@@ -412,70 +426,50 @@ void GameInputSystem::updateFromEngineInput(
     }
 
 #if defined(OPENYAMM_SWITCH)
-    // No mouse exists on the console: keep the emulated cursor where the pad left it. Reading the mouse here would
-    // return (0, 0) every frame and undo the movement applied below, and SDL's Switch mouse driver reports button
-    // states from an uninitialised struct when no mouse is attached, so its buttons are noise rather than input.
+    // There is no mouse on the console. SDL's Switch mouse driver reports button states out of an uninitialised struct
+    // when nothing is attached, so its buttons are noise, and SDL_GetMouseState would answer (0, 0) and undo the pad's
+    // cursor every frame. The pad's pointer and the finger below set the position instead.
     const SDL_MouseButtonFlags mouseButtons = 0;
-
-    if (!m_gamepadCursorReady && screenWidth > 0 && screenHeight > 0)
-    {
-        m_gamepadCursorPosition = {static_cast<float>(screenWidth) * 0.5f, static_cast<float>(screenHeight) * 0.5f};
-        m_gamepadCursorReady = true;
-    }
-
-    if ((m_switchTouchActive || m_switchTouchClickPending || m_switchTouchClickReleasePending) && screenWidth > 0
-        && screenHeight > 0)
-    {
-        // A finger overrides the pad cursor: it is where the player just pointed. A tap keeps the cursor there for
-        // both of its frames, since by then the finger has already lifted.
-        m_gamepadCursorPosition = {m_switchTouchX * static_cast<float>(screenWidth),
-            m_switchTouchY * static_cast<float>(screenHeight)};
-        m_gamepadCursorReady = true;
-    }
-
-    if (screenWidth > 0 && screenHeight > 0 && m_gamepadCursorReady)
-    {
-        m_gamepadCursorPosition[0] = std::clamp(m_gamepadCursorPosition[0], 0.0f, static_cast<float>(screenWidth - 1));
-        m_gamepadCursorPosition[1] = std::clamp(m_gamepadCursorPosition[1], 0.0f, static_cast<float>(screenHeight - 1));
-    }
-
-    m_frame.pointerX = m_gamepadCursorPosition[0];
-    m_frame.pointerY = m_gamepadCursorPosition[1];
+    const float pointerX = static_cast<float>(screenWidth) * 0.5f;
+    const float pointerY = static_cast<float>(screenHeight) * 0.5f;
 #else
     float pointerX = 0.0f;
     float pointerY = 0.0f;
     const SDL_MouseButtonFlags mouseButtons = SDL_GetMouseState(&pointerX, &pointerY);
+#endif
     m_frame.pointerX = pointerX;
     m_frame.pointerY = pointerY;
+
+    GamepadFrameOutput gamepad;
+#if !defined(__ANDROID__) && !defined(OPENYAMM_IOS)
+    gamepad = updateGamepad(screenWidth, screenHeight, pointerX, pointerY, settings, blockGameplayInput);
 #endif
 
-#if defined(OPENYAMM_SWITCH)
-    // A finger is not a held button: pressing means clicking. A tap turns into one frame of the left button at the
-    // point it landed (see handleSdlEvent), while a finger that stays down and moves, or simply stays down, holds the
-    // button so a list can still be dragged and a swing can still be held.
-    if (m_switchTouchActive)
+    if (!blockGameplayInput)
     {
-        const float movedX = (m_switchTouchX - m_switchTouchDownX) * static_cast<float>(screenWidth);
-        const float movedY = (m_switchTouchY - m_switchTouchDownY) * static_cast<float>(screenHeight);
-        const bool movedFar = movedX * movedX + movedY * movedY
-            > SwitchTouchDragThresholdPixels * SwitchTouchDragThresholdPixels;
-        const bool heldLong = SDL_GetTicksNS() - m_switchTouchDownNanoseconds > SwitchTouchHoldNanoseconds;
+        // Start, and B on a screen, are Escape.
+        if (gamepad.escapeHeld)
+        {
+            m_frame.keyboardHeld[SDL_SCANCODE_ESCAPE] = true;
+        }
 
-        m_switchTouchDragging = m_switchTouchDragging || movedFar || heldLong;
+        if (gamepad.escapePressed)
+        {
+            ++m_frame.keyboardPressCounts[SDL_SCANCODE_ESCAPE];
+        }
+
+        m_frame.mouseWheelDelta += gamepad.wheelDelta;
     }
 
-    const bool switchTouchHeld = m_switchTouchActive && m_switchTouchDragging;
-#endif
-
-    const bool physicalLeftMouseButtonHeld = (mouseButtons & SDL_BUTTON_LMASK) != 0;
-    const bool physicalRightMouseButtonHeld = (mouseButtons & SDL_BUTTON_RMASK) != 0;
+    // The pad's A and X on a screen are the left and right buttons.
+    const bool physicalLeftMouseButtonHeld = (mouseButtons & SDL_BUTTON_LMASK) != 0 || gamepad.leftClickHeld;
+    const bool physicalRightMouseButtonHeld = (mouseButtons & SDL_BUTTON_RMASK) != 0 || gamepad.rightClickHeld;
     const bool physicalMiddleMouseButtonHeld = (mouseButtons & SDL_BUTTON_MMASK) != 0;
     bool leftMouseButtonHeld = !blockGameplayInput && physicalLeftMouseButtonHeld;
 #if defined(OPENYAMM_SWITCH)
-    // A finger on the panel is a press of the left button: for the one frame a tap lasts, or for as long as a drag
-    // or a deliberate hold keeps it down.
-    leftMouseButtonHeld = leftMouseButtonHeld
-        || ((switchTouchHeld || m_switchTouchClickPending) && !blockGameplayInput);
+    // A finger on the panel is a press of the left button: for the one frame a tap lasts, or as long as a drag or a
+    // deliberate hold keeps it down.
+    leftMouseButtonHeld = leftMouseButtonHeld || ((switchTouchHeld || m_switchTouchClickPending) && !blockGameplayInput);
 #endif
     bool rightMouseButtonHeld = !blockGameplayInput && physicalRightMouseButtonHeld;
     bool middleMouseButtonHeld = !blockGameplayInput && physicalMiddleMouseButtonHeld;
@@ -521,15 +515,10 @@ void GameInputSystem::updateFromEngineInput(
     }
 #endif
 
-#if !defined(__ANDROID__) && !defined(OPENYAMM_IOS) && !defined(OPENYAMM_SWITCH)
+#if !defined(__ANDROID__) && !defined(OPENYAMM_IOS)
     // A quick click, such as a trackpad tap, can press and release between two frames, and the polled state then
     // misses it. Apply queued button events one per frame at their own positions: the UI derives clicks and drags
     // from the held state of consecutive frames.
-    //
-    // Not on the console: SDL's Switch mouse driver reads hidGetMouseStates into an uninitialised struct and ignores
-    // the count, so with no mouse attached it reports button changes from stack garbage every poll. Those events
-    // would drag the pointer back to SDL's mouse position (0, 0) and toggle the left button at random, which is why
-    // a tap neither reached the HUD nor stayed put long enough to be a click.
     const auto applyPendingMouseButton =
         [this, blockGameplayInput](size_t buttonIndex, bool suppressed, bool &held)
         {
@@ -571,6 +560,38 @@ void GameInputSystem::updateFromEngineInput(
         m_frame.pointerX = static_cast<float>(screenWidth) * 0.5f;
         m_frame.pointerY = static_cast<float>(screenHeight) * 0.5f;
     }
+
+    if (gamepad.pointer)
+    {
+        m_frame.pointerX = (*gamepad.pointer)[0];
+        m_frame.pointerY = (*gamepad.pointer)[1];
+    }
+
+#if defined(OPENYAMM_SWITCH)
+    // A finger overrides the pad's cursor: it is where the player just pointed. A tap keeps the cursor there for both
+    // of its frames, since by then the finger has already lifted.
+    if ((m_switchTouchActive || m_switchTouchClickPending || m_switchTouchClickReleasePending) && screenWidth > 0
+        && screenHeight > 0)
+    {
+        m_frame.pointerX = std::clamp(
+            m_switchTouchX * static_cast<float>(screenWidth), 0.0f, static_cast<float>(screenWidth - 1));
+        m_frame.pointerY = std::clamp(
+            m_switchTouchY * static_cast<float>(screenHeight), 0.0f, static_cast<float>(screenHeight - 1));
+    }
+
+    if (m_switchTouchActive)
+    {
+        const float movedX = (m_switchTouchX - m_switchTouchDownX) * static_cast<float>(screenWidth);
+        const float movedY = (m_switchTouchY - m_switchTouchDownY) * static_cast<float>(screenHeight);
+        const bool movedFar = movedX * movedX + movedY * movedY
+            > SwitchTouchDragThresholdPixels * SwitchTouchDragThresholdPixels;
+        const bool heldLong = SDL_GetTicksNS() - m_switchTouchDownNanoseconds > SwitchTouchHoldNanoseconds;
+
+        m_switchTouchDragging = m_switchTouchDragging || movedFar || heldLong;
+    }
+
+    const bool switchTouchHeld = m_switchTouchActive && m_switchTouchDragging;
+#endif
 #endif
 
 #if defined(__ANDROID__) || defined(OPENYAMM_IOS)
@@ -643,6 +664,56 @@ void GameInputSystem::updateFromEngineInput(
         }
 
         actionHeld[keyboardActionIndex(definition.action)] = held;
+    }
+
+    // The pad's actions add to the keyboard's. Its stick walks at its own speed unless a movement key also walks.
+    const bool keyboardWalks = actionHeld[keyboardActionIndex(KeyboardAction::Forward)]
+        || actionHeld[keyboardActionIndex(KeyboardAction::Backward)]
+        || actionHeld[keyboardActionIndex(KeyboardAction::Left)]
+        || actionHeld[keyboardActionIndex(KeyboardAction::Right)];
+
+    for (size_t actionIndex = 0; actionIndex < actionHeld.size(); ++actionIndex)
+    {
+        actionHeld[actionIndex] = actionHeld[actionIndex] || gamepad.actionHeld[actionIndex];
+    }
+
+    if (gamepad.movementSpeedScale && !keyboardWalks)
+    {
+        m_frame.movementSpeedScale = *gamepad.movementSpeedScale;
+    }
+
+    m_frame.gamepadLookX = gamepad.lookX;
+    m_frame.gamepadLookY = gamepad.lookY;
+
+    // A right button bound to an action (a player who walks with the mouse, issue #85) is that action's in play: it
+    // neither inspects, frees the cursor nor pauses the world there, and the Inspect key inspects instead. Screens keep
+    // its right clicks, but a press begun in play stays the action's until let go.
+    const bool rightButtonBound = std::any_of(keyboardBindingDefinitions().begin(),
+        keyboardBindingDefinitions().end(), [&settings](const KeyboardBindingDefinition &definition)
+        {
+            const InputBinding binding = settings.keyboard.binding(definition.action);
+            return definition.action != KeyboardAction::Inspect && binding.kind == InputBindingKind::MouseButton
+                && binding.mouseButton == SDL_BUTTON_RIGHT;
+        });
+
+    if (!physicalRightMouseButtonHeld && !rightMouseButtonHeld)
+    {
+        m_rightButtonHeldAsAction = false;
+    }
+
+    if (rightButtonBound && m_rightButtonInPlay && rightMouseButtonHeld)
+    {
+        m_rightButtonHeldAsAction = true;
+    }
+
+    if (m_rightButtonHeldAsAction)
+    {
+        rightMouseButtonHeld = false;
+    }
+
+    if (m_rightButtonInPlay && actionHeld[keyboardActionIndex(KeyboardAction::Inspect)])
+    {
+        rightMouseButtonHeld = true;
     }
 
 #if defined(__ANDROID__) || defined(OPENYAMM_IOS)
@@ -1131,273 +1202,6 @@ void GameInputSystem::updateFromEngineInput(
     static_cast<void>(touchControls);
 #endif
 
-    // Gamepad rides the same action, escape and mouse-look/cursor paths as keyboard and mouse.
-    const uint64_t gamepadFrameTickNanoseconds = SDL_GetTicksNS();
-    float gamepadDeltaSeconds = 1.0f / 60.0f;
-
-    if (m_lastGamepadFrameTickNanoseconds != 0 && gamepadFrameTickNanoseconds > m_lastGamepadFrameTickNanoseconds)
-    {
-        gamepadDeltaSeconds = std::min(
-            static_cast<float>(gamepadFrameTickNanoseconds - m_lastGamepadFrameTickNanoseconds) / 1000000000.0f,
-            0.1f);
-    }
-
-    m_lastGamepadFrameTickNanoseconds = gamepadFrameTickNanoseconds;
-
-    if (!blockGameplayInput)
-    {
-        SDL_Window *pGamepadWindow = SDL_GetMouseFocus();
-
-        if (pGamepadWindow == nullptr)
-        {
-            pGamepadWindow = SDL_GetKeyboardFocus();
-        }
-
-        // The cursor is free wherever the game is not capturing the pointer for mouse look. On mobile a visible HUD
-        // screen is the equivalent state and no relative mouse mode is available.
-#if defined(__ANDROID__) || defined(OPENYAMM_IOS) || defined(OPENYAMM_SWITCH)
-        const bool gamepadCursorMode = !mobileGameplayTouchControlsEnabled;
-#else
-        const bool gamepadCursorMode =
-            pGamepadWindow == nullptr || !SDL_GetWindowRelativeMouseMode(pGamepadWindow);
-#endif
-
-        // Back is the layer key, and one press means exactly one thing: tapped it is the inventory (or Escape in a
-        // menu), held it is the second table. Deciding that once, on the press, is what keeps a press that opened the
-        // inventory from closing it again on the next frame - the screen flipped back and forth for as long as the
-        // button stayed down.
-        {
-            const GamepadState &padState = m_gamepadInput.state();
-            const bool backHeld = padState.connected && padState.buttons[gamepadButtonIndex(GamepadButton::Back)];
-
-            m_gamepadBackTap = false;
-
-            if (backHeld)
-            {
-                if (!m_gamepadLayerWasHeld)
-                {
-                    m_gamepadLayerPressNanoseconds = gamepadFrameTickNanoseconds;
-                }
-
-                m_gamepadLayerActive =
-                    gamepadFrameTickNanoseconds - m_gamepadLayerPressNanoseconds >= GamepadLayerHoldNanoseconds;
-            }
-            else
-            {
-                m_gamepadBackTap = m_gamepadLayerWasHeld && !m_gamepadLayerActive;
-                m_gamepadLayerActive = false;
-            }
-
-            m_gamepadLayerWasHeld = backHeld;
-        }
-
-        // B is the cancel while something is open, and it stays spent until it is released: the frame the screen closes
-        // is one frame before the same held button would be read as a brand new jump press, which is the little hop that
-        // every cancel ended with. A latch and not a per-frame flag, because the release is what ends the press.
-        {
-            const GamepadState &padState = m_gamepadInput.state();
-            const bool eastHeld = padState.connected && padState.buttons[gamepadButtonIndex(GamepadButton::East)];
-
-            if (modalUiOpen && eastHeld)
-            {
-                m_gamepadCancelLatch = true;
-            }
-            else if (!eastHeld)
-            {
-                m_gamepadCancelLatch = false;
-            }
-        }
-
-        // The pad's cursor is the same pointer the mouse moves, so it takes the same setting. It used to ride the look
-        // sensitivity, which meant the mouse slider did nothing here and lowering it to slow the cursor also slowed
-        // the camera. 0.15 is the floor: zero would leave a player with a cursor that never arrives.
-        const float gamepadCursorSensitivity =
-            std::clamp(static_cast<float>(std::clamp(settings.mouseSensitivity, 0, 100)) / 100.0f, 0.15f, 1.0f);
-
-        GamepadFrameResult gamepad = mapGamepadFrame(
-            m_gamepadInput.state(), settings.gamepad, gamepadDeltaSeconds, gamepadCursorMode, m_gamepadLayerActive,
-            modalUiOpen, m_gamepadCancelLatch && !modalUiOpen, gamepadCursorSensitivity);
-
-        if (m_gamepadBackTap)
-        {
-            // The tap acts in the mode the button was pressed in: Escape closes a screen, the inventory action opens
-            // the character screen's inventory page in the world.
-            if (gamepadCursorMode)
-            {
-                gamepad.escapeHeld = true;
-            }
-            else
-            {
-                gamepad.actionHeld[keyboardActionIndex(KeyboardAction::Inventory)] = true;
-            }
-        }
-
-        m_gamepadInput.pruneIdleGamepads();
-
-        // A connected pad means nothing else draws the pointer: there is no system pointer on the console, so the HUD
-        // has to draw one. Cursor mode alone was not enough - it is off whenever touch controls are on, and that is
-        // exactly when the travel page under a fountain moved the pointer under the stick and showed nothing. A screen
-        // that is open and driven by the pad needs the cross as much as a menu does.
-        m_frame.pointerDrivenByGamepad =
-            m_gamepadInput.state().connected && (gamepadCursorMode || modalUiOpen);
-
-        // Probe: the travel page under the fountain drew no cursor while the stick still moved the pointer, and this
-        // flag is the only thing that decides whether it is drawn. One line when it changes says which side to fix.
-        // [logging] enabled=false skips the state machine that exists only to report the change.
-        if (OpenYAMM::Engine::diagnosticsEnabled())
-        {
-            if (m_frame.pointerDrivenByGamepad != m_pointerDrivenByGamepadPrevious)
-            {
-                m_pointerDrivenByGamepadPrevious = m_frame.pointerDrivenByGamepad;
-                std::cout << "[Pointer] pad-driven=" << (m_frame.pointerDrivenByGamepad ? 1 : 0)
-                          << " cursor_mode=" << (gamepadCursorMode ? 1 : 0)
-                          << " connected=" << (m_gamepadInput.state().connected ? 1 : 0)
-                          << " modal=" << (modalUiOpen ? 1 : 0)
-                          << " touch_controls=" << (mobileGameplayTouchControlsEnabled ? 1 : 0) << '\n';
-            }
-        }
-
-#if defined(OPENYAMM_SWITCH) && OPENYAMM_SWITCH_TRACE
-        // Switch bring-up trace: separates "SDL delivered no pad events" from "the pad state never changed" from
-        // "the game layer is not in cursor mode, so a menu cannot be walked with the stick".
-        {
-            static uint32_t switchTracePadFrame = 0;
-            static bool switchTracePadPreviousHeld = false;
-
-            const GamepadState &switchTracePadState = m_gamepadInput.state();
-            bool switchTracePadHeld = false;
-
-            for (bool held : switchTracePadState.buttons)
-            {
-                if (held)
-                {
-                    switchTracePadHeld = true;
-                    break;
-                }
-            }
-
-            if (0 == (switchTracePadFrame % 30) || switchTracePadHeld != switchTracePadPreviousHeld)
-            {
-                std::cout << "[pad] connected=" << switchTracePadState.connected
-                          << " enabled=" << settings.gamepad.enabled
-                          << " cursor_mode=" << gamepadCursorMode
-                          << " held=" << switchTracePadHeld
-                          << " lx=" << switchTracePadState.leftX
-                          << " ly=" << switchTracePadState.leftY
-                          << " rx=" << switchTracePadState.rightX
-                          << " ry=" << switchTracePadState.rightY
-                          << " ptr=" << m_frame.pointerX << "," << m_frame.pointerY
-                          << " escape=" << gamepad.escapeHeld
-                          << std::endl;
-            }
-
-            switchTracePadPreviousHeld = switchTracePadHeld;
-            ++switchTracePadFrame;
-        }
-#endif
-
-        if (gamepadCursorMode)
-        {
-            if ((gamepad.cursorDeltaX != 0.0f || gamepad.cursorDeltaY != 0.0f) && screenWidth > 0 && screenHeight > 0)
-            {
-                // Whole pixels: a pointer parked a fraction of a pixel from an edge or a widget border used to keep
-                // toggling between the two neighbours, which reads as a flickering highlight.
-                const float cursorX = std::clamp(
-                    std::round(m_frame.pointerX + gamepad.cursorDeltaX), 0.0f, static_cast<float>(screenWidth - 1));
-                const float cursorY = std::clamp(
-                    std::round(m_frame.pointerY + gamepad.cursorDeltaY), 0.0f, static_cast<float>(screenHeight - 1));
-                m_frame.pointerX = cursorX;
-                m_frame.pointerY = cursorY;
-
-#if defined(OPENYAMM_SWITCH)
-                m_gamepadCursorPosition = {cursorX, cursorY};
-#endif
-
-                if (pGamepadWindow != nullptr)
-                {
-                    SDL_WarpMouseInWindow(pGamepadWindow, cursorX, cursorY);
-                }
-            }
-
-            leftMouseButtonHeld = leftMouseButtonHeld || gamepad.cursorLeftHeld;
-            rightMouseButtonHeld = rightMouseButtonHeld || gamepad.cursorRightHeld;
-
-            // The left stick scrolls while the right stick points: a list under the cursor, a page, a map. The shoulder
-            // buttons keep their row jumps for the screens that only listen for the wheel.
-            if (gamepad.cursorWheelRows != 0.0f)
-            {
-                m_frame.mouseWheelDelta += gamepad.cursorWheelRows;
-            }
-
-            // Menus scroll with the mouse wheel and a console has none: the shoulder buttons stand in for it, a
-            // press moving several rows. Only here, in cursor mode, so gameplay keeps them for their bound actions.
-            const GamepadState &padState = m_gamepadInput.state();
-            const std::array<bool, GamepadButtonCount> &padButtons = padState.buttons;
-            const bool wheelUpHeld = padButtons[gamepadButtonIndex(GamepadButton::LeftShoulder)];
-            const bool wheelDownHeld = padButtons[gamepadButtonIndex(GamepadButton::RightShoulder)];
-            constexpr float WheelRowsPerPress = 5.0f;
-
-            if (!blockGameplayInput && wheelUpHeld != m_previousGamepadWheelUpHeld && wheelUpHeld)
-            {
-                m_frame.mouseWheelDelta += WheelRowsPerPress;
-            }
-            if (!blockGameplayInput && wheelDownHeld != m_previousGamepadWheelDownHeld && wheelDownHeld)
-            {
-                m_frame.mouseWheelDelta -= WheelRowsPerPress;
-            }
-
-            m_previousGamepadWheelUpHeld = wheelUpHeld;
-            m_previousGamepadWheelDownHeld = wheelDownHeld;
-        }
-
-        if (gamepad.escapeHeld)
-        {
-            m_frame.keyboardHeld[SDL_SCANCODE_ESCAPE] = true;
-
-            if (!m_previousGamepadEscapeHeld)
-            {
-                ++m_frame.keyboardPressCounts[SDL_SCANCODE_ESCAPE];
-            }
-        }
-
-        m_previousGamepadEscapeHeld = gamepad.escapeHeld;
-
-        for (const KeyboardBindingDefinition &definition : keyboardBindingDefinitions())
-        {
-            const size_t actionIndex = keyboardActionIndex(definition.action);
-
-            if (!gamepad.actionHeld[actionIndex])
-            {
-                continue;
-            }
-
-            actionHeld[actionIndex] = true;
-
-            const SDL_Scancode scancode = settings.keyboard.keyboardBinding(definition.action);
-
-            if (scancode > SDL_SCANCODE_UNKNOWN && scancode < SDL_SCANCODE_COUNT)
-            {
-                m_frame.keyboardHeld[scancode] = true;
-            }
-        }
-
-        // The pad's Inspect button (Back + LT by default) is the right button held: the same inspect pause the mouse
-        // gives, so a console can look at a monster or an item in the 3D view at all.
-        if (actionHeld[keyboardActionIndex(KeyboardAction::Inspect)])
-        {
-            rightMouseButtonHeld = true;
-        }
-
-        m_frame.relativeMouseX += gamepad.lookDeltaX;
-        m_frame.relativeMouseY += gamepad.lookDeltaY;
-    }
-    else
-    {
-        // While another input (chat line, debug console) takes every key the pad is not sampled; a release that
-        // happens in that window must not leave a stale "still held" edge for the next press.
-        m_previousGamepadEscapeHeld = false;
-    }
-
     m_frame.leftMouseButton = buildButtonState(leftMouseButtonHeld, m_previousLeftMouseButtonHeld);
     m_frame.rightMouseButton = buildButtonState(rightMouseButtonHeld, m_previousRightMouseButtonHeld);
     m_frame.middleMouseButton = buildButtonState(middleMouseButtonHeld, m_previousMiddleMouseButtonHeld);
@@ -1412,18 +1216,129 @@ void GameInputSystem::updateFromEngineInput(
         }
     }
 
-    m_previousKeyboardHeld = m_frame.keyboardHeld;
-    m_previousActionHeld = actionHeld;
-    m_previousLeftMouseButtonHeld = leftMouseButtonHeld;
-    m_previousRightMouseButtonHeld = rightMouseButtonHeld;
-    m_previousMiddleMouseButtonHeld = middleMouseButtonHeld;
-
 #if defined(OPENYAMM_SWITCH)
     // A tap's click is a press frame followed by a release frame: the UI sees a click it can activate on, and the world
     // sees one swing rather than a button that stays down for as long as the finger rests on the panel.
     m_switchTouchClickReleasePending = m_switchTouchClickPending;
     m_switchTouchClickPending = false;
 #endif
+
+    m_previousKeyboardHeld = m_frame.keyboardHeld;
+    m_previousActionHeld = actionHeld;
+    m_previousLeftMouseButtonHeld = leftMouseButtonHeld;
+    m_previousRightMouseButtonHeld = rightMouseButtonHeld;
+    m_previousMiddleMouseButtonHeld = middleMouseButtonHeld;
+}
+
+void GameInputSystem::setRightButtonInPlay(bool inPlay)
+{
+    m_rightButtonInPlay = inPlay;
+}
+
+void GameInputSystem::setGamepadEnabled(bool enabled)
+{
+#if !defined(__ANDROID__) && !defined(OPENYAMM_IOS)
+    m_gamepadDevices.setEnabled(enabled);
+
+    if (!m_gamepadDevices.connected())
+    {
+        m_gamepadMapper.reset();
+    }
+#else
+    static_cast<void>(enabled);
+#endif
+}
+
+void GameInputSystem::setGamepadButtonsCaptured(bool captured)
+{
+    m_gamepadButtonsCaptured = captured;
+}
+
+std::optional<std::array<float, 2>> GameInputSystem::gamepadPointer() const
+{
+    return m_gamepadPointer;
+}
+
+GamepadFrameOutput GameInputSystem::updateGamepad(
+    int screenWidth,
+    int screenHeight,
+    float mouseX,
+    float mouseY,
+    const GameSettings &settings,
+    bool blockGameplayInput)
+{
+    const uint64_t now = SDL_GetTicksNS();
+    const float deltaSeconds = m_lastGamepadFrameNanoseconds == 0 || now < m_lastGamepadFrameNanoseconds
+        ? 0.0f
+        : std::min(0.1f, static_cast<float>(static_cast<double>(now - m_lastGamepadFrameNanoseconds) * 1.0e-9));
+    m_lastGamepadFrameNanoseconds = now;
+    m_gamepadPointer.reset();
+
+    if (!m_gamepadDevices.connected())
+    {
+        m_gamepadTargets.clear();
+        return {};
+    }
+
+    const GamepadState state = m_gamepadDevices.poll();
+    GamepadMapperInput input;
+    input.pState = &state;
+    input.pBindings = &settings.gamepad.bindings;
+    input.inPlay = m_rightButtonInPlay;
+    input.buttonsCaptured = m_gamepadButtonsCaptured || blockGameplayInput;
+    input.screenWidth = screenWidth;
+    input.screenHeight = screenHeight;
+    input.mousePointerX = mouseX;
+    input.mousePointerY = mouseY;
+    input.deltaSeconds = deltaSeconds;
+    GamepadFrameOutput output = m_gamepadMapper.update(input, gamepadMapperSettings(settings.gamepad));
+
+    // The D-pad moves the pointer to the nearest button that way, among what the screen showed last frame.
+    if (output.pointer && output.navigation != 0)
+    {
+        for (const uint8_t direction :
+            {GamepadNavigateUp, GamepadNavigateDown, GamepadNavigateLeft, GamepadNavigateRight})
+        {
+            if ((output.navigation & direction) == 0)
+            {
+                continue;
+            }
+
+            // On a slider, left and right change its value: they are the arrow keys there.
+            if ((direction == GamepadNavigateLeft || direction == GamepadNavigateRight)
+                && m_gamepadTargets.adjustableAt((*output.pointer)[0], (*output.pointer)[1]))
+            {
+                if (!blockGameplayInput)
+                {
+                    ++m_frame.keyboardPressCounts[direction == GamepadNavigateLeft ? SDL_SCANCODE_LEFT
+                                                                                   : SDL_SCANCODE_RIGHT];
+                }
+
+                continue;
+            }
+
+            if (const std::optional<std::array<float, 2>> step = gamepadNavigationStep(
+                    m_gamepadTargets.targets(), (*output.pointer)[0], (*output.pointer)[1], direction))
+            {
+                m_gamepadMapper.setPointer((*step)[0], (*step)[1]);
+                output.pointer = step;
+            }
+        }
+    }
+
+    // Screens list their buttons whenever a pad is connected, so the first D-pad press already has somewhere to go.
+    m_gamepadTargets.clear();
+    m_frame.pGamepadTargets = &m_gamepadTargets;
+
+    if (output.pointer)
+    {
+        m_gamepadPointer = output.pointer;
+        m_frame.gamepadPointerActive = true;
+    }
+
+    m_frame.gamepadConnected = true;
+    m_frame.gamepadStyle = m_gamepadDevices.style();
+    return output;
 }
 
 const GameplayInputFrame &GameInputSystem::frame() const
@@ -1457,17 +1372,9 @@ void GameInputSystem::suppressMouseButtonsUntilReleased()
 void GameInputSystem::guardClicksAfterWindowOpened()
 {
     const uint64_t now = SDL_GetTicksNS();
-#if defined(OPENYAMM_SWITCH)
-    // No mouse to poll: the frame's own button is the pad cursor's click and the finger's tap. Polling SDL here would
-    // read the Switch mouse driver's uninitialised state, which holds the button often enough to suppress the next
-    // real press every time a window opens.
-    const bool buttonHeld = m_frame.leftMouseButton.held;
-    const bool recentClick = m_frame.leftMouseButton.pressed;
-#else
     const bool buttonHeld = SDL_GetMouseState(nullptr, nullptr) != 0;
     const bool recentClick = m_lastMouseButtonDownNanoseconds != 0
         && now - std::min(now, m_lastMouseButtonDownNanoseconds) <= ClickOpenedWindowNanoseconds;
-#endif
 
     if (!buttonHeld && !recentClick)
     {

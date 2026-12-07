@@ -2271,6 +2271,8 @@ bool hasOutdoorCameraMotionInput(const GameplayInputFrame &input)
 {
     return input.relativeMouseX != 0.0f
         || input.relativeMouseY != 0.0f
+        || input.gamepadLookX != 0.0f
+        || input.gamepadLookY != 0.0f
         || input.action(KeyboardAction::Forward).held
         || input.action(KeyboardAction::Backward).held
         || input.action(KeyboardAction::Left).held
@@ -4103,7 +4105,11 @@ void OutdoorGameView::syncGameplayMouseLookMode(SDL_Window *pWindow, bool enable
         m_lastGameplayMouseLookCursorSyncTicks = 0;
     }
 
-    if (effectiveEnabled)
+    // A gamepad's pointer is the game's own, drawn over everything (GameApplication::drawGamepadPointer): the
+    // system's cursor stays hidden meanwhile.
+    const GameplayInputFrame *pInput = m_gameSession.currentGameplayInputFrame();
+
+    if (effectiveEnabled || (pInput != nullptr && pInput->gamepadPointerActive))
     {
         SDL_HideCursor();
     }

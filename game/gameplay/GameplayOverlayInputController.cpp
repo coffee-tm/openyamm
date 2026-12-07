@@ -3,6 +3,7 @@
 #include "engine/PlatformServices.h"
 #include "engine/SaveTrace.h"
 #include "game/gameplay/GameplayOverlayInputController.h"
+#include "game/gameplay/GameplayGamepadTargets.h"
 
 #include "engine/Utf8Text.h"
 #include "game/debug/GameplayDebugTrace.h"
@@ -1160,6 +1161,8 @@ bool GameplayOverlayInputController::handleRestOverlayInput(
         return true;
     }
 
+    addHudGamepadTargets(view, input,
+        {"RestButton8Hours", "RestButtonUntilDawn", "RestButton1Hour", "RestButton5Minutes", "RestButtonExit"});
     const HudPointerState pointerState = pointerStateFromInput(input);
     const GameplayRestPointerTarget noneTarget = {};
     const auto resolveTarget =
@@ -2495,6 +2498,29 @@ bool GameplayOverlayInputController::handleJournalOverlayInput(
     // MAW's Open Auras key: the aura panel in the Journal's frame.
     const bool aurasShortcutPressed = !GameplayUiController::journalSearchActive(journalScreen)
         && input.action(KeyboardAction::OpenAuras).held && journalHasAuraPanel(view);
+
+    // A gamepad's D-pad: the zoom buttons, the tabs and Close down the right-hand column.
+    if (journalScreen.active && journalScreen.view != GameplayUiController::JournalView::Auras)
+    {
+        if (journalScreen.view == GameplayUiController::JournalView::Map)
+        {
+            addHudGamepadTargets(view, input, {"JournalMapZoomInButton", "JournalMapZoomOutButton"});
+        }
+
+        if (journalHasProgressTab(view))
+        {
+            addHudGamepadTargets(view, input,
+                {"JournalTabs5Map", "JournalTabs5Quests", "JournalTabs5Story", "JournalTabs5Notes",
+                    "JournalTabs5Progress"});
+        }
+        else
+        {
+            addHudGamepadTargets(view, input,
+                {"JournalMainViewMap", "JournalMainViewQuests", "JournalMainViewStory", "JournalMainViewNotes"});
+        }
+
+        addHudGamepadTargets(view, input, {"JournalCloseButton"});
+    }
 
     if (mapShortcutPressed)
     {
@@ -4389,8 +4415,10 @@ void GameplayOverlayInputController::handleDialogueOverlayInput(
         }
     }
 
+    // Set while the hit test runs only to list the screen's buttons for a gamepad's D-pad.
+    bool listGamepadTargets = false;
     const auto findDialoguePointerTarget =
-        [&view, isResidentSelectionMode, screenWidth, screenHeight](
+        [&view, &input, &listGamepadTargets, isResidentSelectionMode, screenWidth, screenHeight](
             float mouseX,
             float mouseY) -> GameplayDialoguePointerTarget
         {
@@ -4412,6 +4440,10 @@ void GameplayOverlayInputController::handleDialogueOverlayInput(
                 {
                     const std::optional<GameplayResolvedHudLayoutElement> rect =
                         view.resolveHudLayoutElement(pLayoutId, screenWidth, screenHeight, 0, 0);
+                    if (rect && listGamepadTargets)
+                    {
+                        input.addGamepadTarget(rect->x, rect->y, rect->width, rect->height);
+                    }
                     return rect && view.isPointerInsideResolvedElement(*rect, mouseX, mouseY);
                 };
 
@@ -4767,6 +4799,11 @@ void GameplayOverlayInputController::handleDialogueOverlayInput(
                             actionPressHeights[actionIndex] + pressAreaInsetY * 2.0f);
                         const float pressAreaY = rowY + (rowHeight - pressAreaHeight) * 0.5f;
 
+                        if (listGamepadTargets)
+                        {
+                            input.addGamepadTarget(rowX, pressAreaY, rowWidth, pressAreaHeight);
+                        }
+
                         if (mouseX >= rowX
                             && mouseX < rowX + rowWidth
                             && mouseY >= pressAreaY
@@ -4792,6 +4829,12 @@ void GameplayOverlayInputController::handleDialogueOverlayInput(
                     pGoodbyeLayout->height)
                 : std::nullopt;
 
+            if (resolvedGoodbye && listGamepadTargets)
+            {
+                input.addGamepadTarget(
+                    resolvedGoodbye->x, resolvedGoodbye->y, resolvedGoodbye->width, resolvedGoodbye->height);
+            }
+
             if (resolvedGoodbye
                 && mouseX >= resolvedGoodbye->x
                 && mouseX < resolvedGoodbye->x + resolvedGoodbye->width
@@ -4803,6 +4846,14 @@ void GameplayOverlayInputController::handleDialogueOverlayInput(
 
             return {};
         };
+
+    // A pointer far off the screen hits nothing, so the hit test walks every topic and lists it.
+    if (input.pGamepadTargets != nullptr)
+    {
+        listGamepadTargets = true;
+        findDialoguePointerTarget(-1.0e9f, -1.0e9f);
+        listGamepadTargets = false;
+    }
 
     const HudPointerState pointerState = {
         dialogMouseX,

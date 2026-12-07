@@ -179,6 +179,17 @@ void dropBagOverflow(GameplayScreenRuntime &context)
     }
 }
 
+// Whether the pointer is over the layout element id.
+bool pointerOverLayout(GameplayScreenRuntime &context, const GameplayInputFrame &input, const std::string &id)
+{
+    const GameplayScreenRuntime::HudLayoutElement *pLayout = context.findHudLayoutElement(id);
+    const std::optional<GameplayScreenRuntime::ResolvedHudLayoutElement> button = pLayout != nullptr
+        ? context.resolveHudLayoutElement(id, input.screenWidth, input.screenHeight, pLayout->width, pLayout->height)
+        : std::nullopt;
+    return button && input.pointerX >= button->x && input.pointerX < button->x + button->width
+        && input.pointerY >= button->y && input.pointerY < button->y + button->height;
+}
+
 // The bag buttons on a chest and over a shop's or chest's party inventory (rulesets with several bags): a click opens
 // that bag of the active member (GameplayPartyOverlayInputController::openNestedInventoryBag).
 void handleNestedInventoryBagButtons(GameplayScreenRuntime &context, const GameplayInputFrame &input)
@@ -194,20 +205,9 @@ void handleNestedInventoryBagButtons(GameplayScreenRuntime &context, const Gamep
     const int bagCount = pParty->rules().items.bagCount(*pParty);
     // The buttons name the bags of the open bag's tab.
     const int firstBag = InventoryBagOverview::firstBag(*pParty->activeMember());
-    const auto pressed = [&context, &input](const std::string &id)
-    {
-        const GameplayScreenRuntime::HudLayoutElement *pLayout = context.findHudLayoutElement(id);
-        const std::optional<GameplayScreenRuntime::ResolvedHudLayoutElement> button = pLayout != nullptr
-            ? context.resolveHudLayoutElement(id, input.screenWidth, input.screenHeight, pLayout->width,
-                  pLayout->height)
-            : std::nullopt;
-        return button && input.pointerX >= button->x && input.pointerX < button->x + button->width
-            && input.pointerY >= button->y && input.pointerY < button->y + button->height;
-    };
-
     for (int bag = firstBag; bagCount > 1 && bag < std::min(bagCount, firstBag + InventoryBagOverview::Bags); ++bag)
     {
-        if (pressed("ChestInventoryBag" + std::to_string(bag - firstBag + 1)))
+        if (pointerOverLayout(context, input, "ChestInventoryBag" + std::to_string(bag - firstBag + 1)))
         {
             GameplayPartyOverlayInputController::openNestedInventoryBag(context, bag);
             return;
@@ -218,7 +218,7 @@ void handleNestedInventoryBagButtons(GameplayScreenRuntime &context, const Gamep
     for (int tab = 0; GameplayHudOverlaySupport::nestedInventoryTabsShown(context)
              && tab < InventoryBags::tabCount(bagCount); ++tab)
     {
-        if (pressed("ChestInventoryBagTab" + std::to_string(tab + 1)))
+        if (pointerOverLayout(context, input, "ChestInventoryBagTab" + std::to_string(tab + 1)))
         {
             GameplayPartyOverlayInputController::openBagTab(context, tab);
             return;
@@ -234,12 +234,38 @@ void handleNestedInventoryBagButtons(GameplayScreenRuntime &context, const Gamep
     {
         const std::optional<ItemPouch> pouch = slots[slot];
 
-        if (overlay.active && pouch && pressed("ChestInventoryPouch" + std::to_string(slot + 1)))
+        if (overlay.active && pouch
+            && pointerOverLayout(context, input, "ChestInventoryPouch" + std::to_string(slot + 1)))
         {
             GameplayPartyOverlayInputController::togglePouchTab(context, *pouch);
             return;
         }
     }
+}
+
+// A hovered pouch button over a shop's or chest's party inventory names its pouch on the status bar, as on the
+// inventory page; the text goes when the pointer leaves the buttons.
+void handleNestedPouchHover(GameplayScreenRuntime &context, const GameplayInputFrame &input)
+{
+    const Party *pParty = context.partyReadOnly();
+
+    if (pParty == nullptr || !context.inventoryNestedOverlay().active)
+    {
+        return;
+    }
+
+    const std::array<std::optional<ItemPouch>, 4> slots = GameplayHudOverlaySupport::pouchButtons(*pParty);
+    std::string hoverText;
+
+    for (size_t slot = 0; slot < slots.size() && hoverText.empty(); ++slot)
+    {
+        if (slots[slot] && pointerOverLayout(context, input, "ChestInventoryPouch" + std::to_string(slot + 1)))
+        {
+            hoverText = GameplayHudOverlaySupport::pouchHoverText(*slots[slot]);
+        }
+    }
+
+    context.setStatusBarHoverText(hoverText);
 }
 
 // A pouch's tab over a shop's or chest's party inventory scrolls by rows: the wheel over the grid and its scrollbar.
@@ -798,8 +824,9 @@ void GameplayScreenController::applySharedItemInspectSkillInteraction(
                     : SpeechId::IdentifyGreatItem;
             playSingleReaction(speechId);
         }
-        else if (statusText == Engine::tr("Identify Failed"))
+        else if (!statusText.empty())
         {
+            // "Identify Failed", or the rules' word on a failed try outside the bags (MAW's Austerity).
             context.setStatusBarEvent(statusText);
             playSingleReaction(SpeechId::IdentifyFailItem);
         }
@@ -924,6 +951,7 @@ GameplayUiOverlayInputResult GameplayScreenController::handleSharedOverlayInput(
 {
     GameplayPartyOverlayInputController::openFirstBagsInOverview(context);
     handleNestedInventoryBagButtons(context, input);
+    handleNestedPouchHover(context, input);
     handleNestedPouchScroll(context, input);
     GameplayUiOverlayInputResult result = GameplayUiOverlayOrchestrator::handleStandardOverlayInput(
         context,
@@ -1253,7 +1281,9 @@ GameplayUiOverlayInputResult GameplayScreenController::handleStandardUiInput(
         && (input.isScancodeHeld(SDL_SCANCODE_M) || input.action(KeyboardAction::MapBook).held)
         && !(input.action(KeyboardAction::SkillManaShield).held
             && GameplayPartyOverlayInputController::skillSwitchForAction(context, KeyboardAction::SkillManaShield));
-    const bool storyShortcutPressed = !journalTyping && input.action(KeyboardAction::History).held;
+    const bool storyShortcutPressed = !journalTyping && input.action(KeyboardAction::History).held
+        && !(input.action(KeyboardAction::HoldBackMasteries).held
+            && GameplayPartyOverlayInputController::masteryHoldBackActive(context));
     const bool questsShortcutPressed = !journalTyping && input.action(KeyboardAction::QuestBook).held;
     const bool progressShortcutPressed =
         !journalTyping && input.action(KeyboardAction::OpenProgress).held && journalHasProgressTab(context);
@@ -1729,7 +1759,7 @@ void GameplayScreenController::renderSharedOverlays(
         context,
         width,
         height,
-        pPointerFrame != nullptr && pPointerFrame->pointerDrivenByGamepad);
+        pPointerFrame != nullptr && pPointerFrame->gamepadPointerActive);
 
     finishDiagnostics();
 }

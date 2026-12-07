@@ -2148,75 +2148,6 @@ std::optional<GameSettings> parseGameSettingsDocument(const IniDocument &documen
         }
     }
 
-    if (const std::optional<std::string> value = getIniValue(document, "gamepad", "enabled"))
-    {
-        parseBoolValue(*value, settings.gamepad.enabled);
-    }
-
-    if (const std::optional<std::string> value = getIniValue(document, "gamepad", "deadzone"))
-    {
-        float parsed = settings.gamepad.deadzone;
-
-        if (parseFloatValue(*value, parsed))
-        {
-            settings.gamepad.deadzone = std::clamp(parsed, 0.0f, 0.95f);
-        }
-    }
-
-    if (const std::optional<std::string> value = getIniValue(document, "gamepad", "look_sensitivity"))
-    {
-        float parsed = settings.gamepad.lookSensitivity;
-
-        if (parseFloatValue(*value, parsed))
-        {
-            settings.gamepad.lookSensitivity = std::clamp(parsed, 0.0f, 10.0f);
-        }
-    }
-
-    if (const std::optional<std::string> value = getIniValue(document, "gamepad", "invert_look_y"))
-    {
-        parseBoolValue(*value, settings.gamepad.invertLookY);
-    }
-
-    // The pad layout is versioned because a saved file carries the old one key by key, and the defaults it wrote are
-    // indistinguishable from a choice a player made. Layout 2 is the upstream action layout; a file from layout 1 (or
-    // from before there was a layout) is taken as "never chose", and the buttons are reset to the new defaults. The
-    // deadzone and look settings above are not part of the layout and are kept either way.
-    constexpr int GamepadLayout = 2;
-    int savedGamepadLayout = 0;
-
-    if (const std::optional<std::string> value = getIniValue(document, "gamepad", "layout"))
-    {
-        savedGamepadLayout = std::atoi(trimCopy(*value).c_str());
-    }
-
-    if (savedGamepadLayout < GamepadLayout)
-    {
-        settings.gamepad.actions = createDefaultGamepadActions();
-        settings.gamepad.layerActions = createDefaultGamepadLayerActions();
-    }
-
-    if (savedGamepadLayout >= GamepadLayout)
-    {
-        for (const GamepadButtonDefinition &definition : gamepadButtonDefinitions())
-        {
-            if (const std::optional<std::string> value =
-                    getIniValue(document, "gamepad", std::string(definition.iniKey)))
-            {
-                settings.gamepad.setAction(definition.button, parseGamepadActionName(trimCopy(*value)));
-            }
-        }
-
-        for (const GamepadButtonDefinition &definition : gamepadLayerButtonDefinitions())
-        {
-            if (const std::optional<std::string> value =
-                    getIniValue(document, "gamepad", std::string(definition.iniKey)))
-            {
-                settings.gamepad.setLayerAction(definition.button, parseGamepadActionName(trimCopy(*value)));
-            }
-        }
-    }
-
     for (const KeyboardBindingDefinition &definition : keyboardBindingDefinitions())
     {
         std::optional<std::string> value = getIniValue(document, "input", std::string(definition.iniKey));
@@ -2238,6 +2169,68 @@ std::optional<GameSettings> parseGameSettingsDocument(const IniDocument &documen
         if (binding.kind != InputBindingKind::None || name == inputBindingName(InputBinding{}))
         {
             settings.keyboard.setBinding(definition.action, binding);
+        }
+    }
+
+    if (const std::optional<std::string> value = getIniValue(document, "gamepad", "enabled"))
+    {
+        bool parsed = settings.gamepad.enabled;
+
+        if (parseBoolValue(*value, parsed))
+        {
+            settings.gamepad.enabled = parsed;
+        }
+    }
+
+    const std::array<std::pair<const char *, int *>, 3> gamepadPercentages = {{
+        {"look_speed", &settings.gamepad.lookSpeed},
+        {"pointer_speed", &settings.gamepad.pointerSpeed},
+        {"dead_zone", &settings.gamepad.deadZone},
+    }};
+
+    for (const auto &[pKey, pValue] : gamepadPercentages)
+    {
+        if (const std::optional<std::string> value = getIniValue(document, "gamepad", pKey))
+        {
+            int parsed = *pValue;
+
+            if (parseIntValue(*value, parsed))
+            {
+                *pValue = std::clamp(parsed, 0, 100);
+            }
+        }
+    }
+
+    if (const std::optional<std::string> value = getIniValue(document, "gamepad", "prompts");
+        value && validGamepadPromptsValue(*value))
+    {
+        settings.gamepad.prompts = *value;
+    }
+
+    // The menu's ranges.
+    settings.gamepad.pointerSpeed = std::clamp(settings.gamepad.pointerSpeed, 5, 100);
+    settings.gamepad.deadZone = std::clamp(settings.gamepad.deadZone, 5, 50);
+
+    if (const std::optional<std::string> value = getIniValue(document, "gamepad", "invert_look_y"))
+    {
+        bool parsed = settings.gamepad.invertLookY;
+
+        if (parseBoolValue(*value, parsed))
+        {
+            settings.gamepad.invertLookY = parsed;
+        }
+    }
+
+    for (const KeyboardBindingDefinition &definition : keyboardBindingDefinitions())
+    {
+        if (const std::optional<std::string> value =
+                getIniValue(document, "gamepad_input", std::string(definition.iniKey)))
+        {
+            // An unreadable name keeps the default.
+            if (const std::optional<GamepadBinding> binding = parseGamepadBindingName(*value))
+            {
+                settings.gamepad.setBinding(definition.action, *binding);
+            }
         }
     }
 
@@ -2994,20 +2987,16 @@ std::vector<SettingsEntry> serializeGameSettings(const GameSettings &settings)
 
     serializer.section("gamepad");
     serializer.add("enabled", boolValue(settings.gamepad.enabled));
-    serializer.add("deadzone", std::clamp(settings.gamepad.deadzone, 0.0f, 0.95f));
-    serializer.add("look_sensitivity", std::clamp(settings.gamepad.lookSensitivity, 0.0f, 10.0f));
+    serializer.add("look_speed", std::clamp(settings.gamepad.lookSpeed, 0, 100));
+    serializer.add("pointer_speed", std::clamp(settings.gamepad.pointerSpeed, 5, 100));
     serializer.add("invert_look_y", boolValue(settings.gamepad.invertLookY));
-    // See the reader: this is what lets a later layout replace the buttons instead of reloading the ones it wrote.
-    serializer.add("layout", 2);
+    serializer.add("dead_zone", std::clamp(settings.gamepad.deadZone, 5, 50));
+    serializer.add("prompts", validGamepadPromptsValue(settings.gamepad.prompts) ? settings.gamepad.prompts : "auto");
+    serializer.section("gamepad_input");
 
-    for (const GamepadButtonDefinition &definition : gamepadButtonDefinitions())
+    for (const KeyboardBindingDefinition &definition : keyboardBindingDefinitions())
     {
-        serializer.add(definition.iniKey, gamepadActionName(settings.gamepad.action(definition.button)));
-    }
-
-    for (const GamepadButtonDefinition &definition : gamepadLayerButtonDefinitions())
-    {
-        serializer.add(definition.iniKey, gamepadActionName(settings.gamepad.layerAction(definition.button)));
+        serializer.add(definition.iniKey, gamepadBindingName(settings.gamepad.binding(definition.action)));
     }
 
     serializer.section("video");
