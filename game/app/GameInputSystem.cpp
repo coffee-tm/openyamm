@@ -461,6 +461,23 @@ void GameInputSystem::updateFromEngineInput(
         m_frame.mouseWheelDelta += gamepad.wheelDelta;
     }
 
+#if defined(OPENYAMM_SWITCH)
+    // A finger that stays down and moves, or simply stays down, holds the left button: a drag can scroll a list and a
+    // held swing stays held. A tap is decided in handleSdlEvent, when the finger lifts.
+    if (m_switchTouchActive)
+    {
+        const float movedX = (m_switchTouchX - m_switchTouchDownX) * static_cast<float>(screenWidth);
+        const float movedY = (m_switchTouchY - m_switchTouchDownY) * static_cast<float>(screenHeight);
+        const bool movedFar = movedX * movedX + movedY * movedY
+            > SwitchTouchDragThresholdPixels * SwitchTouchDragThresholdPixels;
+        const bool heldLong = SDL_GetTicksNS() - m_switchTouchDownNanoseconds > SwitchTouchHoldNanoseconds;
+
+        m_switchTouchDragging = m_switchTouchDragging || movedFar || heldLong;
+    }
+
+    const bool switchTouchHeld = m_switchTouchActive && m_switchTouchDragging;
+#endif
+
     // The pad's A and X on a screen are the left and right buttons.
     const bool physicalLeftMouseButtonHeld = (mouseButtons & SDL_BUTTON_LMASK) != 0 || gamepad.leftClickHeld;
     const bool physicalRightMouseButtonHeld = (mouseButtons & SDL_BUTTON_RMASK) != 0 || gamepad.rightClickHeld;
@@ -579,18 +596,6 @@ void GameInputSystem::updateFromEngineInput(
             m_switchTouchY * static_cast<float>(screenHeight), 0.0f, static_cast<float>(screenHeight - 1));
     }
 
-    if (m_switchTouchActive)
-    {
-        const float movedX = (m_switchTouchX - m_switchTouchDownX) * static_cast<float>(screenWidth);
-        const float movedY = (m_switchTouchY - m_switchTouchDownY) * static_cast<float>(screenHeight);
-        const bool movedFar = movedX * movedX + movedY * movedY
-            > SwitchTouchDragThresholdPixels * SwitchTouchDragThresholdPixels;
-        const bool heldLong = SDL_GetTicksNS() - m_switchTouchDownNanoseconds > SwitchTouchHoldNanoseconds;
-
-        m_switchTouchDragging = m_switchTouchDragging || movedFar || heldLong;
-    }
-
-    const bool switchTouchHeld = m_switchTouchActive && m_switchTouchDragging;
 #endif
 #endif
 
