@@ -17158,8 +17158,7 @@ void GameApplication::renderFrame(int width, int height, float mouseWheelDelta, 
         mobileFlightControlsEnabled,
         mobileInspectControlEnabled,
         mobileLongPressInspectEnabled,
-        touchControls,
-        modalUiOpen);
+        touchControls);
     m_menuInputTourClockNanoseconds += uint64_t(double(realDeltaSeconds) * 1.0e9);
     m_menuInputTour.update(m_settings.menuInputTourPath, m_menuInputTourClockNanoseconds, m_gameInputSystem.frame(),
                            m_screenManager.activeScreen(), m_screenshotCaptureService, m_settings.keyboard.bindings,
