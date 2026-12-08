@@ -906,14 +906,29 @@ jobs:
 
             Two downloads:
 
-            - openyamm-switch.zip is the whole folder: OpenYAMM.nro plus runtime/shaders. Unzip it onto
-              the card for a first install, so the result reads SD:/switch/openyamm/OpenYAMM.nro with
+            - **openyamm-switch.zip** is the whole folder: OpenYAMM.nro plus runtime/shaders. Unzip it onto the card
+              for a first install, so the result reads SD:/switch/openyamm/OpenYAMM.nro with
               SD:/switch/openyamm/runtime/ next to it. A bare NRO will not start without the shaders.
-            - OpenYAMM.nro alone is for a card that already has the folder installed, and is what
+            - **OpenYAMM.nro** alone is for a card that already has the folder installed, and is what
               Settings > Updates > Check Now downloads inside the game (it replaces the NRO only).
 
-            Start the app with title takeover: hold R and open an installed game from the HOME menu.
-            Applet mode (starting from the album) only has about 100 MB of memory and runs out.
+            Start the app with title takeover: hold R and open an installed game from the HOME menu. Applet mode
+            (starting from the album) only has about 100 MB of memory and runs out while the content loads.
+
+            First start downloads the game content (211 packs, about 5.9 GB) and shows a progress window; restarts
+            resume from the .part files. The sixth page (Web of Worlds) is optional: create preview_worlds.on or set
+            include_preview_worlds=1 under [gameplay] in settings.ini, then Check Now - 61 more packs, about 0.8 GB.
+
+            ## Logs
+
+            Leave [logging] enabled=true for the first run after an update, and send openyamm.log if anything looks
+            off. Two lines matter:
+
+            - `[gl] errors=N last=0x...` - a frame where a graphics call failed.
+            - `[cache] atlas_resident_mb=... native_resident_mb=...` - printed after every map load; atlas_refused
+              rising means the sprite budget is below what a level needs.
+
+            Once it runs cleanly, set [logging] enabled=false in settings.ini to stop the per-frame writes.
           files: |
             dist/OpenYAMM.nro
             openyamm-switch.zip
