@@ -83,7 +83,12 @@ public:
         // enough. A resident figure that sits at the budget with refused climbing is the reading that says the
         // budget is under the working set; evicted climbing on its own means it is only just above it.
         size_t evictedPages = 0;
+        size_t evictedPackages = 0;
         size_t refusedLoads = 0;
+        // Loads turned away because the page had already been evicted and re-uploaded twice in the last second. That
+        // is the reading that separates "the budget is a little tight, one page cycles" from "the level draws more
+        // than the budget holds and every frame pays for it"; the second is worse than a missing sprite.
+        size_t throttledLoads = 0;
     };
     Statistics statistics() const;
     bool hasProgram() const { return bgfx::isValid(m_program); }
@@ -114,6 +119,12 @@ private:
         // a page has to be releasable on its own, or one level larger than the budget has nothing to give back.
         size_t gpuBytes = 0;
         uint64_t lastUse = 0;
+        // How many times the page has been freed, and the frame of the last one. A page freed and needed again on the
+        // next frame is the sign that the working set does not fit: re-uploading it every frame costs more than the
+        // sprite is worth, so load() stops asking after the second round trip and the sprite stays out until the
+        // level changes.
+        uint32_t evictCount = 0;
+        uint64_t evictFrame = 0;
     };
     struct Package
     {
@@ -124,13 +135,19 @@ private:
         uint64_t manifestHash = 0;
         std::string root;
         uint64_t lastUse = 0;
+        // The frame this package was last selected in. Whole-package eviction inside the current level sorts by this:
+        // a package nothing has drawn for a while is the one whose pages are cheapest to give back.
+        uint64_t lastFrameUse = 0;
         size_t gpuBytes = 0;
     };
     void releasePackage(Package &package, bool destroyGpu);
     void releasePage(Package &package, int index);
-    // Frees whole packages of other levels first, then single pages nothing used this frame. False when even that does
-    // not fit, so publishPage can refuse the page instead of handing the driver a texture it cannot back.
-    bool trim(size_t incomingBytes);
+    // Frees whole packages of other levels, then whole packages of this level nothing drew recently, then single
+    // pages nothing used this frame. False when even that does not fit, so publishPage can refuse the page instead of
+    // handing the driver a texture it cannot back. pPinned is the package being published: evicting it would pull the
+    // Page the caller is holding out from under it, so its pages are only ever freed one at a time.
+    bool trim(size_t incomingBytes, const Package *pPinned);
+    bool evictOldestPackage(const Package *pPinned);
     bool evictOldestPage();
     Package &findPackage(const Engine::AssetFileSystem &assets, const std::string &name);
     PreparedSpriteAtlasPage preparePage(const Engine::AssetFileSystem &assets,

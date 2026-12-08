@@ -174,17 +174,26 @@ bool httpGetText(const std::string &url, std::string &text, std::string &error)
     return true;
 }
 
-// "switch build 57" is what CI names the release; the number is the build, and the only ordering that matters.
+// The last run of digits in the name. CI used to call the release "switch build 57" and now calls it
+// "OpenYAMM 3.11 r1 (build 136)" - the digits are no longer at the end. Reading "everything after the last
+// non-digit" found nothing once the name ended in a ")" and answered -1, and every comparison against -1 means "not
+// newer", so the updater would have gone silent on a card that fell back to comparing build numbers.
 int buildNumberFromName(const std::string &name)
 {
-    const size_t digits = name.find_last_not_of("0123456789");
+    const size_t last = name.find_last_of("0123456789");
 
-    if (digits == std::string::npos || digits + 1 >= name.size())
+    if (last == std::string::npos)
     {
         return -1;
     }
 
-    return std::atoi(name.c_str() + digits + 1);
+    size_t first = last;
+    while (first > 0 && name[first - 1] >= '0' && name[first - 1] <= '9')
+    {
+        --first;
+    }
+
+    return std::atoi(name.c_str() + first);
 }
 
 // The identity a console compares: the upstream OpenYAMM release this port tracks, plus the port's revision of it.

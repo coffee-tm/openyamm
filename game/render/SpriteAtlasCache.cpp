@@ -28,6 +28,12 @@ struct SpriteAtlasBudgetExceeded
 {
 };
 
+// The page was just freed and is needed again: the level draws more than the budget holds. Separate from the budget
+// refusal because the answer is different - there is nothing left to free, and freeing it once more only buys a frame.
+struct SpriteAtlasThrottled
+{
+};
+
 // Retention cap per platform. Android keeps 256 MB because the atlas is what it caches most and a re-upload is a
 // hitch; the console has no swap and the driver's textures share the pool with the heap, so 128 MB is both the
 // retention target and the hard ceiling: past it a page is evicted, and if none can be, the page is not created.
@@ -41,6 +47,25 @@ constexpr size_t spriteAtlasBudget()
     return 768 * 1024 * 1024;
 #endif
 }
+
+// Where an eviction pass stops, as a share of the budget. Freeing exactly as much as the incoming page needs is what
+// turns a budget that is slightly under the working set into a page that goes out and comes back every second frame,
+// and every return is a read from the card plus a decode plus an upload in the middle of the frame that draws it.
+// Dropping to three quarters leaves that much room, so a pass runs once every few dozen frames instead of every frame.
+constexpr size_t spriteAtlasEvictionTarget(size_t budget, size_t incomingBytes)
+{
+    const size_t watermark = budget - budget / 4;
+    // A single page larger than the watermark can never fit under it; aiming at the page itself is the best a pass
+    // can do, and the caller still gets the exact budget check afterwards.
+    return incomingBytes > watermark ? incomingBytes : watermark;
+}
+
+// Two round trips is the limit for one page. The first eviction may be an honest one-off - the level needed a page
+// it had not drawn for a while - and it is paid. The second means the page is needed again a moment after it was
+// freed, so the working set does not fit and re-uploading it is pure cost. 60 frames is about a second at the rate
+// this port renders.
+constexpr uint64_t spriteAtlasThrottleFrames = 60;
+constexpr uint32_t spriteAtlasThrottleEvictions = 2;
 }
 
 SpriteAtlasCache::Statistics SpriteAtlasCache::statistics() const
@@ -69,6 +94,30 @@ void SpriteAtlasCache::beginLevel(const Engine::AssetFileSystem &assets, std::fu
         m_failed.clear();
         m_generation = assets.contentGeneration();
     }
+    // A page that cycled leaves with the level it did not fit in. Carrying its count over would throttle it on the
+    // next level, which has a different working set and may hold it comfortably.
+    for (auto &[name, package] : m_packages)
+    {
+        for (Page &page : package.pages)
+        {
+            page.evictCount = 0;
+            page.evictFrame = 0;
+        }
+        package.lastFrameUse = 0;
+    }
+    // The statistics reset below, so the level that just ended reports itself here rather than being folded into the
+    // next one. A whole map's worth of evictions and throttles is what says whether the budget fits that level, and
+    // the per-load [cache] line can only see the frames that follow the load.
+    if (Engine::diagnosticsEnabled()
+        && m_statistics.evictedPages + m_statistics.refusedLoads + m_statistics.throttledLoads > 0)
+    {
+        std::cout << "[atlas-level] evicted_pages=" << m_statistics.evictedPages
+                  << " evicted_packages=" << m_statistics.evictedPackages
+                  << " refused=" << m_statistics.refusedLoads
+                  << " throttled=" << m_statistics.throttledLoads
+                  << " resident_mb=" << (m_residentBytes >> 20)
+                  << " budget_mb=" << (spriteAtlasBudget() >> 20) << '\n';
+    }
     ++m_level;
     m_statistics = {};
     m_progress = std::move(progress);
@@ -94,20 +143,36 @@ void SpriteAtlasCache::releasePackage(Package &package, bool destroyGpu)
             }
         }
     }
+    if (package.gpuBytes != 0)
+    {
+        ++m_statistics.evictedPackages;
+    }
     m_residentBytes -= package.gpuBytes;
+    package.gpuBytes = 0;
 }
 
-bool SpriteAtlasCache::trim(size_t incomingBytes)
+bool SpriteAtlasCache::trim(size_t incomingBytes, const Package *pPinned)
 {
     const size_t budget = spriteAtlasBudget();
+    if (m_residentBytes + incomingBytes <= budget)
+    {
+        return true;
+    }
+    // Past the budget a pass frees down to the watermark, not down to what this one page needs, so the next pages of
+    // the same level do not each trigger another pass.
+    const size_t target = spriteAtlasEvictionTarget(budget, incomingBytes);
+
     // First the cheap move: a whole package of another level, which frees its lookup textures as well.
-    while (m_residentBytes + incomingBytes > budget)
+    while (m_residentBytes + incomingBytes > target)
     {
         auto oldest = m_packages.end();
         for (auto entry = m_packages.begin(); entry != m_packages.end(); ++entry)
         {
-            if (entry->second.lastUse != m_level
-                && (oldest == m_packages.end() || entry->second.lastUse < oldest->second.lastUse))
+            if (&entry->second == pPinned || entry->second.lastUse == m_level)
+            {
+                continue;
+            }
+            if (oldest == m_packages.end() || entry->second.lastUse < oldest->second.lastUse)
             {
                 oldest = entry;
             }
@@ -119,16 +184,72 @@ bool SpriteAtlasCache::trim(size_t incomingBytes)
         releasePackage(oldest->second, true);
         m_packages.erase(oldest);
     }
-    // Then pages of this level. Every package of the current level shares lastUse == m_level, so the pass above can
-    // never reach them; that is how one level grew past the budget until the driver stopped allocating.
-    while (m_residentBytes + incomingBytes > budget)
+    // Then a whole package of this level that nothing has drawn for a while. One package at a time beats one page:
+    // pages of a package are drawn together, so a level that is a little over the budget loses one sprite set instead
+    // of cycling a page of every set through the card.
+    while (m_residentBytes + incomingBytes > target)
+    {
+        if (!evictOldestPackage(pPinned))
+        {
+            break;
+        }
+    }
+    // Then single pages of this level. Every package of the current level shares lastUse == m_level, so the pass at
+    // the top can never reach them; that is how one level grew past the budget until the driver stopped allocating.
+    while (m_residentBytes + incomingBytes > target)
     {
         if (!evictOldestPage())
         {
-            return false;
+            break;
         }
     }
-    return true;
+    return m_residentBytes + incomingBytes <= budget;
+}
+
+bool SpriteAtlasCache::evictOldestPackage(const Package *pPinned)
+{
+    // Whole packages only while every page of the package is idle this frame: freeing one that the frame selected
+    // earlier would blank what it already drew.
+    Package *pOldest = nullptr;
+    for (auto &[name, package] : m_packages)
+    {
+        if (&package == pPinned || package.lastUse != m_level || package.gpuBytes == 0)
+        {
+            continue;
+        }
+        bool idle = true;
+        for (const Page &page : package.pages)
+        {
+            if (page.gpuBytes != 0 && page.lastUse >= m_frame)
+            {
+                idle = false;
+                break;
+            }
+        }
+        if (!idle)
+        {
+            continue;
+        }
+        if (pOldest == nullptr || package.lastFrameUse < pOldest->lastFrameUse)
+        {
+            pOldest = &package;
+        }
+    }
+    if (pOldest == nullptr)
+    {
+        return false;
+    }
+    // Find by pointer: erasing while holding the reference would invalidate it.
+    for (auto entry = m_packages.begin(); entry != m_packages.end(); ++entry)
+    {
+        if (&entry->second == pOldest)
+        {
+            releasePackage(entry->second, true);
+            m_packages.erase(entry);
+            return true;
+        }
+    }
+    return false;
 }
 
 bool SpriteAtlasCache::evictOldestPage()
@@ -182,6 +303,8 @@ void SpriteAtlasCache::releasePage(Package &package, int index)
         package.gpuBytes -= page.gpuBytes;
         page.gpuBytes = 0;
     }
+    page.evictFrame = m_frame;
+    ++page.evictCount;
     ++m_statistics.evictedPages;
 }
 
@@ -254,8 +377,25 @@ bool SpriteAtlasCache::load(const Engine::AssetFileSystem &assets, const std::st
         Page &page = package.pages[frame.page];
         page.lastUse = m_frame;
         package.lastUse = m_level;
+        package.lastFrameUse = m_frame;
         if (!bgfx::isValid(page.base))
         {
+            if (page.evictCount >= spriteAtlasThrottleEvictions
+                && m_frame - page.evictFrame <= spriteAtlasThrottleFrames)
+            {
+                // Paid for twice already. Uploading it a third time would be evicted again as soon as something else
+                // needs the room, and the cost of that cycle lands on the frame that draws it, which is worse than
+                // the sprite not being drawn at all.
+                ++m_statistics.throttledLoads;
+                // Bounded: this repeats every frame the sprite is drawn, and the count in the statistics carries the
+                // total anyway.
+                if (Engine::diagnosticsEnabled() && m_statistics.throttledLoads <= 4)
+                {
+                    std::cerr << "[SpriteAtlas] " << key << ": evicted " << page.evictCount << " times, last "
+                              << (m_frame - page.evictFrame) << " frames ago; leaving it out until the level changes\n";
+                }
+                throw SpriteAtlasThrottled{};
+            }
             publishPage(package, frame.page, preparePage(assets, package, frame.page,
                 bgfx::getCaps()->limits.maxTextureSize));
         }
@@ -296,6 +436,11 @@ bool SpriteAtlasCache::load(const Engine::AssetFileSystem &assets, const std::st
         texture.opacityMask = page.opacity.at(reference->frame);
         texture.atlas = true;
         return true;
+    }
+    catch (const SpriteAtlasThrottled &)
+    {
+        // Already counted where it was thrown, while the page and its eviction frame were in hand.
+        return false;
     }
     catch (const SpriteAtlasBudgetExceeded &)
     {
@@ -398,7 +543,7 @@ void SpriteAtlasCache::publishPage(Package &package, int index, PreparedSpriteAt
                   << '\n';
     }
 
-    if (!trim(gpuBytes))
+    if (!trim(gpuBytes, &package))
     {
         // Nothing idle is left to free and the page does not fit. Not creating it is the whole point of the cap: a
         // texture the driver cannot back is what turned a full heap into a dead session.

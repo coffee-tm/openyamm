@@ -383,7 +383,12 @@ int EngineApplication::run() const
     // A block buffer folds a frame's lines into one transaction. The stage reports flush on their own (every two
     // seconds), so a crash still leaves the last report on the card and loses at most the frames since it.
     static char stdoutBuffer[8192];
-    static char stderrBuffer[1024];
+    // The same size as stdout's, where it used to be 1 KB. A single diagnostics line on this port runs past a
+    // kilobyte, and a buffer smaller than the line splits it into several write()s - with the streams' own lines,
+    // which go to the same descriptor, landing between them. That is how a log came back with the beginning of one
+    // line and the end of another. A block that holds a whole line is what keeps the two paths from interleaving
+    // inside one (engine/LogFile.cpp explains the shared descriptor).
+    static char stderrBuffer[8192];
     std::setvbuf(stdout, stdoutBuffer, _IOFBF, sizeof(stdoutBuffer));
     std::setvbuf(stderr, stderrBuffer, _IOFBF, sizeof(stderrBuffer));
 #endif

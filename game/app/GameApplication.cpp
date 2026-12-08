@@ -14122,7 +14122,9 @@ void GameApplication::prepareGameplayRendering()
                   << " atlas_pages=" << atlas.residentPages
                   << " atlas_uploaded=" << atlas.uploadedPages
                   << " atlas_evicted=" << atlas.evictedPages
+                  << " atlas_evicted_packages=" << atlas.evictedPackages
                   << " atlas_refused=" << atlas.refusedLoads
+                  << " atlas_throttled=" << atlas.throttledLoads
                   << " atlas_peak_prepare_mb=" << (atlas.peakPreparationBytes >> 20)
                   << " native_resident_mb=" << (m_nativeSpriteCache.residentBytes() >> 20)
                   << " native_textures=" << m_nativeSpriteCache.uploadedTextures()
