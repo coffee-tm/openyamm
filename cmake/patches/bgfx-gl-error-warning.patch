@@ -11,7 +11,7 @@ diff --git a/src/renderer_gl.h b/src/renderer_gl.h
 +// submission ran out of memory instead of leaving only bgfx's own warning in the log.
 +extern "C" void openyammSwitchGlErrorRecord(unsigned int _error);
 +#	define OPENYAMM_GL_ERROR_HOOK_CALL(_error) \
-+	do { if (0 != (_error)) { openyammSwitchGlErrorRecord(unsigned int(_error)); } } while (0)
++	do { if (0 != (_error)) { openyammSwitchGlErrorRecord((unsigned int)(_error)); } } while (0)
 +#else
 +#	define OPENYAMM_GL_ERROR_HOOK_CALL(_error) BX_NOOP()
 +#endif
