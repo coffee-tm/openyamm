@@ -2,6 +2,7 @@
 
 #include <bgfx/bgfx.h>
 
+#include <cstdint>
 #include <memory>
 #include <optional>
 #include <string>
@@ -59,4 +60,14 @@ private:
     void *m_pMetalView = nullptr;
 #endif
 };
+
+#if defined(OPENYAMM_SWITCH)
+// bgfx runs every GL call on its own renderer thread, so a create that runs out of memory fails after the call site
+// has already returned. That rules out checking the handle right there - it reads as valid either way - so what is
+// kept here is the count of GL calls that failed: enough for a per-frame line, and enough to say whether a frame that
+// lost a model lost it to memory. Both read zero when bgfx's GL check is compiled out.
+uint64_t glErrorCount();
+unsigned int lastGlErrorCode();
+void reportGlErrors(const char *pContext);
+#endif
 }

@@ -20,6 +20,29 @@
 
 namespace OpenYAMM::Game
 {
+namespace
+{
+// Thrown when the budget could not be satisfied. Kept apart from the asset errors because it is not a defect: the
+// page is fine, it just does not fit this frame, and the caller has to retry rather than blacklist the sprite.
+struct SpriteAtlasBudgetExceeded
+{
+};
+
+// Retention cap per platform. Android keeps 256 MB because the atlas is what it caches most and a re-upload is a
+// hitch; the console has no swap and the driver's textures share the pool with the heap, so 128 MB is both the
+// retention target and the hard ceiling: past it a page is evicted, and if none can be, the page is not created.
+constexpr size_t spriteAtlasBudget()
+{
+#if defined(__ANDROID__)
+    return 256 * 1024 * 1024;
+#elif defined(OPENYAMM_SWITCH)
+    return 128 * 1024 * 1024;
+#else
+    return 768 * 1024 * 1024;
+#endif
+}
+}
+
 SpriteAtlasCache::Statistics SpriteAtlasCache::statistics() const
 {
     Statistics result = m_statistics;
@@ -74,17 +97,10 @@ void SpriteAtlasCache::releasePackage(Package &package, bool destroyGpu)
     m_residentBytes -= package.gpuBytes;
 }
 
-void SpriteAtlasCache::trim(size_t incomingBytes)
+bool SpriteAtlasCache::trim(size_t incomingBytes)
 {
-#if defined(__ANDROID__)
-    constexpr size_t budget = 256 * 1024 * 1024;
-#elif defined(OPENYAMM_SWITCH)
-    // The console has no swap and the driver's textures come out of the same pool as the heap. A library-applet
-    // launch has a few hundred megabytes for everything, so the desktop retention figure would starve the map.
-    constexpr size_t budget = 128 * 1024 * 1024;
-#else
-    constexpr size_t budget = 768 * 1024 * 1024;
-#endif
+    const size_t budget = spriteAtlasBudget();
+    // First the cheap move: a whole package of another level, which frees its lookup textures as well.
     while (m_residentBytes + incomingBytes > budget)
     {
         auto oldest = m_packages.end();
@@ -98,11 +114,75 @@ void SpriteAtlasCache::trim(size_t incomingBytes)
         }
         if (oldest == m_packages.end())
         {
-            break; // The active map's required resources stay pinned even if it exceeds the retention budget.
+            break;
         }
         releasePackage(oldest->second, true);
         m_packages.erase(oldest);
     }
+    // Then pages of this level. Every package of the current level shares lastUse == m_level, so the pass above can
+    // never reach them; that is how one level grew past the budget until the driver stopped allocating.
+    while (m_residentBytes + incomingBytes > budget)
+    {
+        if (!evictOldestPage())
+        {
+            return false;
+        }
+    }
+    return true;
+}
+
+bool SpriteAtlasCache::evictOldestPage()
+{
+    // Only pages nothing sampled this frame: the page just selected is what the frame draws, so freeing a page that
+    // was selected earlier in the same frame would blank a billboard mid-frame instead of a frame later.
+    Package *pOldest = nullptr;
+    int oldestIndex = -1;
+    for (auto &[name, package] : m_packages)
+    {
+        for (int index = 0; index < int(package.pages.size()); ++index)
+        {
+            const Page &page = package.pages[index];
+            if (page.gpuBytes == 0 || page.lastUse >= m_frame)
+            {
+                continue;
+            }
+            if (pOldest == nullptr || page.lastUse < pOldest->pages[oldestIndex].lastUse)
+            {
+                pOldest = &package;
+                oldestIndex = index;
+            }
+        }
+    }
+    if (pOldest == nullptr)
+    {
+        return false;
+    }
+    releasePage(*pOldest, oldestIndex);
+    return true;
+}
+
+void SpriteAtlasCache::releasePage(Package &package, int index)
+{
+    Page &page = package.pages[index];
+    if (bgfx::isValid(page.base))
+    {
+        bgfx::destroy(page.base);
+    }
+    if (bgfx::isValid(page.mask))
+    {
+        bgfx::destroy(page.mask);
+    }
+    page.base = BGFX_INVALID_HANDLE;
+    page.mask = BGFX_INVALID_HANDLE;
+    // The rectangle and opacity tables stay: they come from the cooked manifest, cost nothing on the device, and the
+    // page can be published again without re-reading them.
+    if (page.gpuBytes != 0)
+    {
+        m_residentBytes -= page.gpuBytes;
+        package.gpuBytes -= page.gpuBytes;
+        page.gpuBytes = 0;
+    }
+    ++m_statistics.evictedPages;
 }
 
 void SpriteAtlasCache::setProgram(bgfx::ProgramHandle program)
@@ -172,6 +252,8 @@ bool SpriteAtlasCache::load(const Engine::AssetFileSystem &assets, const std::st
             m_residentBytes += expected;
         }
         Page &page = package.pages[frame.page];
+        page.lastUse = m_frame;
+        package.lastUse = m_level;
         if (!bgfx::isValid(page.base))
         {
             publishPage(package, frame.page, preparePage(assets, package, frame.page,
@@ -214,6 +296,16 @@ bool SpriteAtlasCache::load(const Engine::AssetFileSystem &assets, const std::st
         texture.opacityMask = page.opacity.at(reference->frame);
         texture.atlas = true;
         return true;
+    }
+    catch (const SpriteAtlasBudgetExceeded &)
+    {
+        // Retryable on purpose: m_failed is only cleared when the content generation changes, so putting a budget
+        // refusal in there would hide the sprite for the rest of the session instead of until the next frame.
+        if (Engine::diagnosticsEnabled())
+        {
+            std::cerr << "[SpriteAtlas] " << key << ": budget full, retrying on a later frame\n";
+        }
+        return false;
     }
     catch (const std::exception &exception)
     {
@@ -306,7 +398,13 @@ void SpriteAtlasCache::publishPage(Package &package, int index, PreparedSpriteAt
                   << '\n';
     }
 
-    trim(gpuBytes);
+    if (!trim(gpuBytes))
+    {
+        // Nothing idle is left to free and the page does not fit. Not creating it is the whole point of the cap: a
+        // texture the driver cannot back is what turned a full heap into a dead session.
+        ++m_statistics.refusedLoads;
+        throw SpriteAtlasBudgetExceeded{};
+    }
     page.base = bgfx::createTexture2D(uint16_t(page.size[0]), uint16_t(page.size[1]), true, 1,
         baseFormat, BGFX_SAMPLER_U_CLAMP | BGFX_SAMPLER_V_CLAMP);
     page.mask = bgfx::createTexture2D(uint16_t(page.size[0]), uint16_t(page.size[1]), true, 1,
@@ -340,6 +438,8 @@ void SpriteAtlasCache::publishPage(Package &package, int index, PreparedSpriteAt
     Engine::SwitchProbe::reportTexture("sprite-atlas", uint64_t(page.size[0]), uint64_t(page.size[1]), 0,
                                        gpuBytes);
 #endif
+    page.gpuBytes = gpuBytes;
+    page.lastUse = m_frame;
     package.gpuBytes += gpuBytes;
     m_residentBytes += gpuBytes;
     ++m_statistics.uploadedPages;
@@ -375,7 +475,14 @@ void SpriteAtlasCache::preloadPackage(const Engine::AssetFileSystem &assets, con
         };
         std::deque<Pending> pending;
         const size_t workers = std::clamp(size_t(std::thread::hardware_concurrency() / 2), size_t(1), size_t(2));
+#if defined(OPENYAMM_SWITCH)
+        // Uncompressed bytes in flight. The decode workers hold whole pages of CPU heap before a single one reaches
+        // the driver, and here the heap and the texture pool are the same memory: at 256 MB two workers could hold a
+        // quarter of a gigabyte the texture budget never sees. Three pages in flight keep the upload fed.
+        constexpr size_t byteBudget = 64 * 1024 * 1024;
+#else
         constexpr size_t byteBudget = 256 * 1024 * 1024;
+#endif
         size_t pendingBytes = 0;
         size_t next = 0;
         const int maxTextureSize = bgfx::getCaps()->limits.maxTextureSize;
@@ -434,6 +541,15 @@ void SpriteAtlasCache::preloadPackage(const Engine::AssetFileSystem &assets, con
             load(assets, name, int16_t(id), texture);
         }
         package.preloaded = true;
+    }
+    catch (const SpriteAtlasBudgetExceeded &)
+    {
+        // The pages that did fit stay usable and the rest load on demand, so the package is left un-preloaded rather
+        // than marked failed.
+        if (Engine::diagnosticsEnabled())
+        {
+            std::cerr << "[SpriteAtlas] " << name << ": budget full while warming, leaving the rest for demand loads\n";
+        }
     }
     catch (const std::exception &exception)
     {

@@ -476,8 +476,22 @@ private:
         bgfx::DynamicVertexBufferHandle handle = BGFX_INVALID_HANDLE;
         uint32_t count = 0;
         uint64_t revision = 0;
+        // Bytes this buffer asks the driver for, counted here because the ceiling has to be enforced before the
+        // allocation: bgfx submits the create on the renderer thread, where a failure only warns.
+        size_t bytes = 0;
     };
     std::unordered_map<const std::vector<ModelVertex> *, DeformedBuffer> m_deformedVertexBuffers;
+    size_t m_deformedBufferBytes = 0;
+    // Live deformation data this renderer may hold. On the console it shares the pool with the texture budgets, and
+    // a deformed buffer is rebuilt from the pose data on demand, so refusing one costs a frame of that animation.
+    static constexpr size_t deformedBufferBudget()
+    {
+#if defined(OPENYAMM_SWITCH)
+        return 32 * 1024 * 1024;
+#else
+        return 128 * 1024 * 1024;
+#endif
+    }
     // Joint matrices of every skinned node in one RGBA32F texture (model_skin.sh): 128 joints per 512-texel row; a
     // skin keeps its rows while its instance lives and re-uploads them only when its pose changes.
     struct JointSlot

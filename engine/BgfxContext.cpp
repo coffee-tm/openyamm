@@ -15,6 +15,7 @@
 #endif
 
 #include <algorithm>
+#include <atomic>
 #include <cstdarg>
 #include <cstdint>
 #include <cstring>
@@ -36,6 +37,14 @@ constexpr size_t ScreenshotCaptureLimit = 8;
 std::vector<BgfxContext::ScreenshotCapture> g_screenshotCaptures;
 bool g_bgfxInitialized = false;
 NativeWindowResolver g_nativeWindowResolver = nullptr;
+
+#if defined(OPENYAMM_SWITCH)
+// Written from the renderer thread when a GL call fails, read from the game thread right after it submits the call.
+// Relaxed ordering is enough: the caller only asks whether the count moved while its own call was on the wire, and
+// the counter is a diagnostic, not a synchronisation point.
+std::atomic<uint64_t> g_glErrorCount{0};
+std::atomic<unsigned int> g_lastGlErrorCode{0};
+#endif
 
 bgfx::RendererType::Enum selectRendererType(bool useNoopRenderer)
 {
@@ -427,6 +436,32 @@ std::optional<BgfxContext::ScreenshotCapture> BgfxContext::consumeScreenshot(con
     g_screenshotCaptures.erase(found);
     return capture;
 }
+
+#if defined(OPENYAMM_SWITCH)
+// Called from bgfx's GL_CHECK macro (see the patch): one call per failed GL call, at the point the error is read.
+extern "C" void openyammSwitchGlErrorRecord(unsigned int error)
+{
+    g_glErrorCount.fetch_add(1, std::memory_order_relaxed);
+    g_lastGlErrorCode.store(error, std::memory_order_relaxed);
+}
+
+uint64_t glErrorCount()
+{
+    return g_glErrorCount.load(std::memory_order_relaxed);
+}
+
+unsigned int lastGlErrorCode()
+{
+    return g_lastGlErrorCode.load(std::memory_order_relaxed);
+}
+
+void reportGlErrors(const char *pContext)
+{
+    std::cerr << "[gl] " << (pContext != nullptr ? pContext : "?")
+              << " errors=" << glErrorCount()
+              << " last=0x" << std::hex << lastGlErrorCode() << std::dec << '\n';
+}
+#endif
 
 bgfx::PlatformData BgfxContext::resolvePlatformData(SDL_Window *pWindow)
 {

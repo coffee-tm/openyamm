@@ -358,7 +358,9 @@ using MapLoadProgressPump = std::function<void()>;
 
 struct MapAssetLoadSharedCache
 {
-#if defined(__ANDROID__)
+#if defined(__ANDROID__) || defined(OPENYAMM_SWITCH)
+    // Decoded map bitmaps, kept for the next screen that asks for them. Android runs the same content at 32 MB; the
+    // console was holding four times that, in CPU memory it never gives back until trimBitmapData runs again.
     static constexpr size_t BitmapRetentionBudget = 32 * 1024 * 1024;
 #else
     static constexpr size_t BitmapRetentionBudget = 128 * 1024 * 1024;

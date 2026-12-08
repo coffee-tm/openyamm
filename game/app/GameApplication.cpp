@@ -1,5 +1,6 @@
 #include "game/app/GameApplication.h"
 
+#include "engine/Diagnostics.h"
 #include "engine/SwitchMemoryProbe.h"
 
 #include "game/coop/CoopBodies.h"
@@ -14111,6 +14112,25 @@ void GameApplication::prepareGameplayRendering()
                   << " native_resident_bytes=" << m_nativeSpriteCache.residentBytes()
                   << " atlas_peak_preparation_jobs=" << atlas.peakPreparationJobs << '\n';
     }
+    if (Engine::diagnosticsEnabled())
+    {
+        // One line per map load, next to the [stage] lines: the three retention caches together are what decide
+        // whether the next texture allocation fits, and until now only two of them were ever printed, on a build flag
+        // a release build does not set.
+        const SpriteAtlasCache::Statistics atlas = m_spriteAtlasCache.statistics();
+        std::cout << "[cache] atlas_resident_mb=" << (atlas.residentBytes >> 20)
+                  << " atlas_pages=" << atlas.residentPages
+                  << " atlas_uploaded=" << atlas.uploadedPages
+                  << " atlas_evicted=" << atlas.evictedPages
+                  << " atlas_refused=" << atlas.refusedLoads
+                  << " atlas_peak_prepare_mb=" << (atlas.peakPreparationBytes >> 20)
+                  << " native_resident_mb=" << (m_nativeSpriteCache.residentBytes() >> 20)
+                  << " native_textures=" << m_nativeSpriteCache.uploadedTextures()
+#if defined(OPENYAMM_SWITCH_MEMORY_PROBE)
+                  << " gputex_mb=" << (Engine::SwitchProbe::driverTextureBytes() >> 20)
+#endif
+                  << '\n';
+    }
 }
 
 void GameApplication::completeLoadingOverlay()
@@ -16888,6 +16908,21 @@ void GameApplication::requestScreenshotFile()
 
 void GameApplication::renderFrame(int width, int height, float mouseWheelDelta, float deltaSeconds)
 {
+    // Before anything draws: both caches use the frame number to tell a texture this frame needs from one it can give
+    // back, and a load issued later in this frame must not free what was already selected for it.
+    m_spriteAtlasCache.beginFrame();
+    m_nativeSpriteCache.beginFrame();
+#if defined(OPENYAMM_SWITCH)
+    // One line for a frame whose submission ran into a GL error. bgfx reports those as warnings on its own thread
+    // (see the patch); this is the reading that says whether a frame that lost a model lost it to memory.
+    static uint64_t reportedGlErrors = 0;
+    const uint64_t glErrors = Engine::glErrorCount();
+    if (glErrors != reportedGlErrors)
+    {
+        reportedGlErrors = glErrors;
+        Engine::reportGlErrors("frame");
+    }
+#endif
     const float realDeltaSeconds = deltaSeconds;
     deltaSeconds *= m_settings.timeScale;
     if (m_loadingOverlayReadyToDismiss)

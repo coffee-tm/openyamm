@@ -280,6 +280,10 @@ function(openyamm_configure_bgfx_runtime)
         if (OPENYAMM_SWITCH AND OPENYAMM_SWITCH_TRACE)
             set(openyammBgfxDebug 1)
             target_compile_definitions(openyamm_bgfx PRIVATE BGFX_CONFIG_DEBUG_UNIFORM=0)
+            # Route every GL error bgfx sees to the game (see bgfx-gl-error-warning.patch). A call that fails only
+            # warns here, so without this a failed buffer allocation still looks like a valid handle and the draw is
+            # submitted against storage the driver never gave out.
+            target_compile_definitions(openyamm_bgfx PRIVATE OPENYAMM_GL_ERROR_HOOK=1)
             # A failed GL check arrives at BgfxContext::Callback::fatal as bgfx::Fatal::DebugCheck, which only aborts
             # when OPENYAMM_BGFX_ABORT_ON_CHECK is defined. Leaving it undefined is the useful default here: the call
             # and its file:line are printed and the frame carries on, instead of the renderer thread dying mid-frame.

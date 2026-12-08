@@ -34,7 +34,7 @@ const SpriteBillboardTexture *NativeSpriteTextureCache::find(
     {
         return nullptr;
     }
-    entry->second.lastUse = m_level;
+    entry->second.lastUse = m_frame;
     return &entry->second.texture;
 }
 
@@ -52,7 +52,7 @@ void NativeSpriteTextureCache::retain(SpriteBillboardTexture &texture, const std
         {
             bgfx::destroy(texture.textureHandle);
         }
-        existing->second.lastUse = m_level;
+        existing->second.lastUse = m_frame;
         texture = existing->second.texture;
         return;
     }
@@ -64,7 +64,10 @@ void NativeSpriteTextureCache::retain(SpriteBillboardTexture &texture, const std
         auto oldest = m_entries.end();
         for (auto entry = m_entries.begin(); entry != m_entries.end(); ++entry)
         {
-            if (entry->second.lastUse != m_level
+            // Entries of this level are candidates too, as long as this frame did not draw them: the picture is one
+            // texture per sprite, and a miss next frame re-uploads one image, which is cheaper than the driver
+            // failing to allocate.
+            if (entry->second.lastUse < m_frame
                 && (oldest == m_entries.end() || entry->second.lastUse < oldest->second.lastUse))
             {
                 oldest = entry;
@@ -72,14 +75,16 @@ void NativeSpriteTextureCache::retain(SpriteBillboardTexture &texture, const std
         }
         if (oldest == m_entries.end())
         {
-            break; // Required active textures stay pinned.
+            // Every entry was drawn this frame. Overshooting the budget by one frame's worth of billboards is the
+            // lesser evil here: the alternative is dropping a texture that is being drawn right now.
+            break;
         }
         bgfx::destroy(oldest->second.texture.textureHandle);
         m_residentBytes -= oldest->second.bytes;
         m_entries.erase(oldest);
     }
     texture.retained = true;
-    m_entries.emplace(textureKey, Entry{texture, m_level, info.storageSize});
+    m_entries.emplace(textureKey, Entry{texture, m_frame, info.storageSize});
     m_residentBytes += info.storageSize;
     ++m_uploadedTextures;
 }

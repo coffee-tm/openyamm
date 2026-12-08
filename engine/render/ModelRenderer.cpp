@@ -603,14 +603,31 @@ bool ModelRenderer::bindGeometry(const Draw &draw)
             if (bgfx::isValid(buffer.handle))
             {
                 bgfx::destroy(buffer.handle);
+                m_deformedBufferBytes -= buffer.bytes;
             }
-            buffer = {draw.instance, bgfx::createDynamicVertexBuffer(count, modelVertexLayout()), count, 0};
+            const size_t bytes = size_t(count) * sizeof(ModelVertex);
+            if (m_deformedBufferBytes + bytes > deformedBufferBudget())
+            {
+                // Refused before asking the driver, because the answer arrives too late to act on: bgfx runs the GL
+                // call on its own thread, a failed glBufferData there only warns, and the draw that follows is
+                // submitted with a handle whose storage was never allocated - the null dereference this port died on.
+                // A skipped model is the trade, and the next deformation change tries the allocation again.
+                buffer = {ModelInstanceHandle{}, BGFX_INVALID_HANDLE, 0, 0, 0};
+                static bool reportedBudget = false;
+                reportSkippedDraw("animated model (deformation budget)", reportedBudget);
+                return false;
+            }
+            buffer = {draw.instance, bgfx::createDynamicVertexBuffer(count, modelVertexLayout()), count, 0, bytes};
+            m_deformedBufferBytes += bytes;
         }
         if (!bgfx::isValid(buffer.handle))
         {
             // The animated buffer is allocated when the deformation changes, so this is the memory ceiling being
             // reached mid-frame - the one place in the port where a failed allocation used to end the run: the
-            // throw reached std::terminate, which on the console is an abort with nothing printed.
+            // throw reached std::terminate, which on the console is an abort with nothing printed. Giving the bytes
+            // back and clearing the slot lets the next frame try again instead of skipping this instance forever.
+            m_deformedBufferBytes -= buffer.bytes;
+            buffer = {ModelInstanceHandle{}, BGFX_INVALID_HANDLE, 0, 0, 0};
             static bool reported = false;
             reportSkippedDraw("animated model", reported);
             return false;
@@ -2517,6 +2534,7 @@ void ModelRenderer::destroyDeformedBuffers(bool destroyGpu)
         }
     }
     m_deformedVertexBuffers.clear();
+    m_deformedBufferBytes = 0;
     m_jointSlots.clear();
     m_jointRowsUsed.clear();
     m_jointPalette = BGFX_INVALID_HANDLE;
@@ -2807,6 +2825,7 @@ std::vector<ModelRenderer::Draw> ModelRenderer::collectDraws(const ModelInstance
             return false;
         }
         bgfx::destroy(entry.second.handle);
+        m_deformedBufferBytes -= entry.second.bytes;
         return true;
     });
     std::erase_if(m_jointSlots, [&](const auto &entry)

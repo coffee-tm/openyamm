@@ -79,9 +79,17 @@ public:
         size_t residentBytes = 0;
         size_t peakPreparationBytes = 0;
         size_t peakPreparationJobs = 0;
+        // Pages freed to stay inside the budget, and loads refused because even freeing every idle page was not
+        // enough. A resident figure that sits at the budget with refused climbing is the reading that says the
+        // budget is under the working set; evicted climbing on its own means it is only just above it.
+        size_t evictedPages = 0;
+        size_t refusedLoads = 0;
     };
     Statistics statistics() const;
     bool hasProgram() const { return bgfx::isValid(m_program); }
+    // Once per frame, before anything draws. A page touched after this call is pinned for the rest of the frame, so a
+    // load later in the same frame cannot free the texture the frame is about to sample.
+    void beginFrame() { ++m_frame; }
     void beginLevel(const Engine::AssetFileSystem &assets, std::function<void()> progress);
     void setProgram(bgfx::ProgramHandle program);
     void setOutlineProgram(bgfx::ProgramHandle program);
@@ -102,6 +110,10 @@ private:
         std::unordered_map<std::string, BillboardOpacityMask> opacity;
         std::unordered_map<std::string, std::array<int, 4>> rectangles;
         std::array<int, 2> size = {};
+        // Bytes this page holds in the driver, and the frame it was last selected in. The package keeps a total too:
+        // a page has to be releasable on its own, or one level larger than the budget has nothing to give back.
+        size_t gpuBytes = 0;
+        uint64_t lastUse = 0;
     };
     struct Package
     {
@@ -115,7 +127,11 @@ private:
         size_t gpuBytes = 0;
     };
     void releasePackage(Package &package, bool destroyGpu);
-    void trim(size_t incomingBytes);
+    void releasePage(Package &package, int index);
+    // Frees whole packages of other levels first, then single pages nothing used this frame. False when even that does
+    // not fit, so publishPage can refuse the page instead of handing the driver a texture it cannot back.
+    bool trim(size_t incomingBytes);
+    bool evictOldestPage();
     Package &findPackage(const Engine::AssetFileSystem &assets, const std::string &name);
     PreparedSpriteAtlasPage preparePage(const Engine::AssetFileSystem &assets,
         const Package &package, int index, int maxTextureSize) const;
@@ -124,6 +140,7 @@ private:
     std::unordered_set<std::string> m_failed;
     uint64_t m_generation = 0;
     uint64_t m_level = 0;
+    uint64_t m_frame = 0;
     size_t m_residentBytes = 0;
     Statistics m_statistics;
     std::function<void()> m_progress;

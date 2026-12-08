@@ -1,7 +1,31 @@
 diff --git a/src/renderer_gl.h b/src/renderer_gl.h
 --- a/src/renderer_gl.h
 +++ b/src/renderer_gl.h
-@@ -1195,7 +1195,14 @@
+@@ -1183,11 +1183,23 @@
+ 
+ 	const char* glEnumName(GLenum _enum);
+ 
++#if defined(OPENYAMM_GL_ERROR_HOOK)
++// Switch: a failed GL call only warns here (see the block below), so a caller cannot tell a buffer it failed to
++// allocate from one that worked. Every error is handed to the game, which counts them and can report that a frame's
++// submission ran out of memory instead of leaving only bgfx's own warning in the log.
++extern "C" void openyammSwitchGlErrorRecord(unsigned int _error);
++#	define OPENYAMM_GL_ERROR_HOOK_CALL(_error) \
++	do { if (0 != (_error)) { openyammSwitchGlErrorRecord(unsigned int(_error)); } } while (0)
++#else
++#	define OPENYAMM_GL_ERROR_HOOK_CALL(_error) BX_NOOP()
++#endif
++
+ #define _GL_CHECK(_check, _call)                                                                    \
+ 	BX_MACRO_BLOCK_BEGIN                                                                \
+ 		/*BX_TRACE(#_call);*/                                                           \
+ 		_call;                                                                          \
+ 		GLenum gl_err = glGetError();                                                   \
++		OPENYAMM_GL_ERROR_HOOK_CALL(gl_err);                                            \
+ 		_check(0 == gl_err, #_call "; GL error 0x%x: %s", gl_err, glEnumName(gl_err) ); \
+ 		BX_UNUSED(gl_err);                                                              \
+ 	BX_MACRO_BLOCK_END
+@@ -1195,7 +1207,14 @@
  #define IGNORE_GL_ERROR_CHECK(...) BX_NOOP()
  
  #if BGFX_CONFIG_DEBUG
