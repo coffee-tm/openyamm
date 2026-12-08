@@ -1393,12 +1393,14 @@ std::optional<FontSource> resolveFontSource(
                     ? int(std::lround(float(descriptor["baseline"].as<int>(0)) * rasterHeight / logicalHeight))
                     : 0;
                 // The atlas's pixels depend on the font file, its characters and weight and the raster height, not
-                // on the face (a CJK pack draws every face with one font). Logical and display sizes are released
-                // apart (releaseRasterSizes), so they never share an atlas.
+                // on the face (a CJK pack draws every face with one font) and not on whether the caller asked in
+                // logical or in display pixels: the same face at the same raster height rasterizes the same glyphs,
+                // so both requests share one atlas. Rasterizing it costs ~26 MB, and the map the game enters asks
+                // for the size the loading screen already built.
                 source.unicodeAtlasKey = descriptor["file"].as<std::string>("") + "|"
                     + descriptor["characters_file"].as<std::string>("") + "|"
                     + descriptor["weight"].as<std::string>("") + "|"
-                    + descriptor["glyph_scale"].as<std::string>("1") + (pixelHeight > 0 ? "|pixels|" : "|logical|")
+                    + descriptor["glyph_scale"].as<std::string>("1") + "|"
                     + std::to_string(rasterHeight);
             }
         }
@@ -1675,18 +1677,13 @@ const GameplayHudFontData *SharedFontCache::find(const std::string &fontName, in
 
 void SharedFontCache::releaseRasterSizes()
 {
+    // A Unicode atlas is shared by every size that draws from it (unicodeFontFromAtlas copies its handles), so it
+    // goes only through release(true): destroying it here would leave the faces still holding it dangling, which is
+    // what a texSubImage or a draw of theirs reports as GL_INVALID_OPERATION. A face that is a view of an atlas is
+    // dropped without a destroy; only the bitmap faces own their textures.
     std::erase_if(sharedFontStore().fonts, [](const auto &entry)
     {
-        if (entry.second->rasterPixelHeight == 0)
-        {
-            return false;
-        }
-        destroyFontTextures(*entry.second);
-        return true;
-    });
-    std::erase_if(sharedFontStore().unicodeAtlases, [](const auto &entry)
-    {
-        if (entry.second->rasterPixelHeight == 0)
+        if (entry.second->rasterPixelHeight == 0 || entry.second->sharedTextures)
         {
             return false;
         }

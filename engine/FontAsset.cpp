@@ -562,7 +562,10 @@ std::optional<FontAtlasImage> loadTrueTypeFontAtlas(const AssetFileSystem &asset
     const int rasterHeight =
         unicode ? unicodeRasterHeight(pixelHeight, logicalHeight, maxRasterHeight) : atlas.fontHeight;
     baseline = int(std::lround(float(baseline) * rasterHeight / logicalHeight));
-    atlas.atlasPadding = int(std::ceil(8.0f * atlas.fontHeight / logicalHeight)) + 1;
+    // The padding rides the raster height, not the requested display height: a logical request (32 px face drawn at
+    // 48) and a display-pixel request (48) rasterize the same glyphs at the same size, and the atlas they share must
+    // lay them out identically. For the bitmap faces the two are the same number.
+    atlas.atlasPadding = int(std::ceil(8.0f * rasterHeight / logicalHeight)) + 1;
     const std::optional<std::vector<uint8_t>> bytes = assetFileSystem.readBinaryFile("fonts/truetype/" + file);
     FreeTypeFace font;
     atlas.atlasScale = 1;
