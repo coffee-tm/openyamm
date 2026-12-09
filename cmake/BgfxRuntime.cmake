@@ -1,7 +1,11 @@
 include_guard(GLOBAL)
 
 option(OPENYAMM_GL_UNIFORM_CACHE "Skip unchanged desktop OpenGL uniform uploads." ON)
-option(OPENYAMM_SWITCH_TRACE "Switch bring-up: build bgfx with its debug checks so a failing GL call prints file:line." ON)
+# Switch: bgfx's debug checks read glGetError after every GL call. On the console each of those is a driver round trip,
+# and with ~260 draws a frame it cost about 0.15 ms per submission - 38 ms of a 74 ms frame, whether the view held 60k
+# triangles or 240k. Kept as an option for diagnosis; the release build uses OPENYAMM_GL_ERROR_SAMPLING instead, which
+# reads the same error flag once every 256 calls (see the bgfx-gl-error-warning patch).
+option(OPENYAMM_SWITCH_TRACE "Switch bring-up: build bgfx with its debug checks so a failing GL call prints file:line." OFF)
 
 # The checks above report every failed GL call. Whether the process then stops is a separate decision: on the console
 # one unsupported call (glBeginQuery(GL_SAMPLES_PASSED) on a GLES 3.0 context) aborted the renderer thread and the
@@ -292,6 +296,11 @@ function(openyamm_configure_bgfx_runtime)
             else()
                 target_compile_definitions(openyamm_bgfx PRIVATE OPENYAMM_BGFX_GL_ERRORS_ARE_WARNINGS=1)
             endif()
+        elseif (OPENYAMM_SWITCH)
+            # No debug checks: every GL call goes straight to the driver, so the per-call glGetError that made a draw
+            # cost 0.15 ms is gone. The patch samples the same error flag once every 256 calls instead, which keeps
+            # "[gl] errors=" and its last code meaningful at one round trip per frame.
+            target_compile_definitions(openyamm_bgfx PRIVATE OPENYAMM_GL_ERROR_SAMPLING=1)
         endif()
 
         # Diagnostic builds: bgfx checks every GL call and stops at the first GL error with the call and source line.

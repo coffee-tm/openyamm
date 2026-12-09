@@ -27,6 +27,16 @@ on:
         required: false
         default: switch/next
         type: string
+      switch_trace:
+        # Diagnosis only: bgfx reads glGetError after every GL call, which costs about 0.15 ms per draw on the console
+        # (38 ms of a frame at 260 draws). Leave it off for a build meant to be played.
+        description: 'Per-call bgfx/GL checks (slow; only to locate a failing GL call)'
+        required: false
+        default: 'OFF'
+        type: choice
+        options:
+          - 'OFF'
+          - 'ON'
   # A push to the port's branch builds and publishes without anyone clicking Run workflow, which is how this branch is
   # meant to be used. The release keeps the version in switch-version.txt, so a rebuild of the same pair is published
   # but no console is told to update: only a hand-bumped revision reaches players.
@@ -638,6 +648,7 @@ jobs:
           cmake -S . -B build-switch \
             -DCMAKE_TOOLCHAIN_FILE="$ROOT/switch-toolchain/switch.cmake" \
             -DOPENYAMM_SWITCH=ON \
+            -DOPENYAMM_SWITCH_TRACE=${{ github.event.inputs.switch_trace || 'OFF' }} \
             -DOPENYAMM_HOST_SHADERC="$ROOT/build-switch-host/openyamm_shaderc" \
             -DOPENYAMM_BUILD_TESTS=OFF \
             -DOPENYAMM_BUILD_DESKTOP_EXECUTABLE=OFF \

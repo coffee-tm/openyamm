@@ -1,15 +1,17 @@
 diff --git a/src/renderer_gl.h b/src/renderer_gl.h
 --- a/src/renderer_gl.h
 +++ b/src/renderer_gl.h
-@@ -1183,11 +1183,23 @@
+@@ -1183,23 +1183,68 @@ namespace bgfx { namespace gl
  
  	const char* glEnumName(GLenum _enum);
  
-+#if defined(OPENYAMM_GL_ERROR_HOOK)
++#if defined(OPENYAMM_GL_ERROR_HOOK) || defined(OPENYAMM_GL_ERROR_SAMPLING)
 +// Switch: a failed GL call only warns here (see the block below), so a caller cannot tell a buffer it failed to
 +// allocate from one that worked. Every error is handed to the game, which counts them and can report that a frame's
 +// submission ran out of memory instead of leaving only bgfx's own warning in the log.
 +extern "C" void openyammSwitchGlErrorRecord(unsigned int _error);
++#endif
++#if defined(OPENYAMM_GL_ERROR_HOOK)
 +#	define OPENYAMM_GL_ERROR_HOOK_CALL(_error) \
 +	do { if (0 != (_error)) { openyammSwitchGlErrorRecord((unsigned int)(_error)); } } while (0)
 +#else
@@ -25,7 +27,31 @@ diff --git a/src/renderer_gl.h b/src/renderer_gl.h
  		_check(0 == gl_err, #_call "; GL error 0x%x: %s", gl_err, glEnumName(gl_err) ); \
  		BX_UNUSED(gl_err);                                                              \
  	BX_MACRO_BLOCK_END
-@@ -1195,7 +1207,14 @@
+ 
++#if defined(OPENYAMM_GL_ERROR_SAMPLING)
++// The release build never reads glGetError - every call goes straight to the driver - so nothing would notice a
++// submission that failed. Reading it once every 256 calls still catches one (the error flag stays set until it is
++// read) and costs a driver round trip per frame instead of one per call, which is what made a console frame spend
++// about 150 us in each of its 260 draws.
++inline void openyammSwitchGlErrorSample()
++{
++	static uint32_t s_callCount = 0;
++	if (0 == (++s_callCount & 255u))
++	{
++		const GLenum error = glGetError();
++		if (0 != error)
++		{
++			openyammSwitchGlErrorRecord((unsigned int)(error));
++		}
++	}
++}
++// Ahead of the call, so the value of _call survives in a comma expression: a sample reads whatever the previous 256
++// calls left behind, one call late, which is enough to say that a frame's submission went wrong.
++#	define OPENYAMM_GL_ERROR_SAMPLE_CALL() openyammSwitchGlErrorSample()
++#else
++#	define OPENYAMM_GL_ERROR_SAMPLE_CALL() BX_NOOP()
++#endif
++
  #define IGNORE_GL_ERROR_CHECK(...) BX_NOOP()
  
  #if BGFX_CONFIG_DEBUG
@@ -40,4 +66,10 @@ diff --git a/src/renderer_gl.h b/src/renderer_gl.h
 +#	endif
  #	define GL_CHECK_I(_call) _GL_CHECK(IGNORE_GL_ERROR_CHECK, _call)
  #else
- #	define GL_CHECK(_call)   _call
+-#	define GL_CHECK(_call)   _call
+-#	define GL_CHECK_I(_call) _call
++#	define GL_CHECK(_call)   (OPENYAMM_GL_ERROR_SAMPLE_CALL(), _call)
++#	define GL_CHECK_I(_call) (OPENYAMM_GL_ERROR_SAMPLE_CALL(), _call)
+ #endif // BGFX_CONFIG_DEBUG
+ 
+ #define GL_IMPORT_TYPEDEFS 1
