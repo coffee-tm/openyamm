@@ -30,7 +30,9 @@
 
 #if defined(OPENYAMM_SWITCH_MEMORY_PROBE)
 
+#include <chrono>
 #include <cstdint>
+#include <cstdio>
 #include <iostream>
 
 namespace OpenYAMM::Engine::SwitchProbe
@@ -150,11 +152,35 @@ inline int &frameTraceFramesLeft()
     return frames;
 }
 
+// Milliseconds since this counter was first touched. The log has more than one writer - bgfx traces from its own
+// thread, the breadcrumbs here from the main thread - so the order two lines appear in says nothing about when they
+// happened; against the card's block-buffered stdio it says even less. The number does, and it is what turns a wall of
+// lines into a timeline. Relative, not wall clock: the origin is the first line that asked, which is early in startup.
+inline uint64_t elapsedMilliseconds()
+{
+    static const auto origin = std::chrono::steady_clock::now();
+    const auto now = std::chrono::steady_clock::now();
+    return static_cast<uint64_t>(std::chrono::duration_cast<std::chrono::milliseconds>(now - origin).count());
+}
+
+// The reading of the previous [stage] line, so each one also says what the step before it cost. A stage that reports
+// dt_ms=11000 is the stage that took the time; the ones around it are innocent.
+inline uint64_t &lastStageMilliseconds()
+{
+    static uint64_t milliseconds = 0;
+    return milliseconds;
+}
+
 inline void reportStage(const char *pWhat)
 {
     // The ceiling is fixed for the life of the process, and asking the kernel for it costs a system call per stage.
     static const uint64_t total = processMemoryTotal();
-    std::cout << "[stage] " << pWhat;
+    const uint64_t nowMilliseconds = elapsedMilliseconds();
+    const uint64_t sinceLastStageMilliseconds = nowMilliseconds - lastStageMilliseconds();
+    lastStageMilliseconds() = nowMilliseconds;
+    std::cout << "[stage] " << pWhat
+              << " t_ms=" << nowMilliseconds
+              << " dt_ms=" << sinceLastStageMilliseconds;
     if (total != 0)
     {
         std::cout << " used_mb=" << (processMemoryUsed() / (1024 * 1024))

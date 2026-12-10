@@ -10,6 +10,7 @@
 
 #include <algorithm>
 #include <cctype>
+#include <chrono>
 #include <cstdlib>
 #include <cmath>
 #include <iomanip>
@@ -394,6 +395,10 @@ std::optional<FontAtlasImage> buildUnicodeAtlas(
     std::vector<RenderedGlyph> glyphs;
     glyphs.reserve(points.size());
     size_t missing = 0;
+    // Building a CJK face means rendering every character of its list once (3737 of them here) and then filling a
+    // 4096-wide atlas pixel by pixel. That is seconds of the console's CPU, and it happens inside one frame, so the
+    // line below has to say how much of the frame this face cost and where inside the build it went.
+    const auto atlasBuildBegin = std::chrono::steady_clock::now();
     for (const uint32_t point : points)
     {
         if (FT_Get_Char_Index(face, point) == 0)
@@ -428,6 +433,7 @@ std::optional<FontAtlasImage> buildUnicodeAtlas(
         }
         glyphs.push_back(std::move(glyph));
     }
+    const auto atlasRenderDone = std::chrono::steady_clock::now();
 
     FontAtlasImage image;
     FontAtlas &atlas = image.atlas;
@@ -438,6 +444,7 @@ std::optional<FontAtlasImage> buildUnicodeAtlas(
     atlas.rasterHeight = rasterHeight;
     atlas.layoutScale = float(displayHeight) / float(rasterHeight);
     const auto [width, height] = packGlyphShelves(glyphs, atlas.atlasPadding, atlas.unicodeGlyphPlacements);
+    const auto atlasPackDone = std::chrono::steady_clock::now();
     if (width == 0)
     {
         error = "Unicode font atlas exceeds the texture limit: " + name;
@@ -470,8 +477,17 @@ std::optional<FontAtlasImage> buildUnicodeAtlas(
             }
         }
     }
+    const auto millisecondsBetween = [](const auto &begin, const auto &end)
+    {
+        return std::chrono::duration_cast<std::chrono::milliseconds>(end - begin).count();
+    };
+    const long long renderMilliseconds = millisecondsBetween(atlasBuildBegin, atlasRenderDone);
+    const long long packMilliseconds = millisecondsBetween(atlasRenderDone, atlasPackDone);
     std::cout << "Unicode font: " << name << " raster=" << rasterHeight << " glyphs=" << glyphs.size()
-              << " missing=" << missing << " atlas=" << width << 'x' << height << '\n';
+              << " missing=" << missing << " atlas=" << width << 'x' << height
+              << " ms=" << millisecondsBetween(atlasBuildBegin, std::chrono::steady_clock::now())
+              << " render_ms=" << renderMilliseconds
+              << " pack_ms=" << packMilliseconds << '\n';
     return image;
 }
 }

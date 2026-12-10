@@ -13591,6 +13591,9 @@ bool GameApplication::logFramePerformanceDiagnostics(uint32_t currentTick)
     const GameplayUiRuntime::HudDrawListStats hudStats = m_gameSession.gameplayUiRuntime().hudDrawListStats();
     const uint64_t frames = std::max<uint64_t>(diagnostics.frames, 1);
     std::cout << "[GameFramePerf]"
+#if defined(OPENYAMM_SWITCH_MEMORY_PROBE)
+              << " t_ms=" << Engine::SwitchProbe::elapsedMilliseconds()
+#endif
               << " frames=" << diagnostics.frames
               << " active_screen_frames=" << diagnostics.activeScreenFrames
               << " gameplay_world_frames=" << diagnostics.gameplayWorldFrames
@@ -13672,6 +13675,9 @@ void GameApplication::logFrameHitchDiagnostics(const FramePerformanceDiagnostics
         m_pMapSceneRuntime != nullptr ? sceneKindName(m_pMapSceneRuntime->kind()) : "none";
 
     std::cout << "[GameFrameHitchDetail]"
+#if defined(OPENYAMM_SWITCH_MEMORY_PROBE)
+              << " t_ms=" << Engine::SwitchProbe::elapsedMilliseconds()
+#endif
               << " map=\"" << m_gameSession.currentMapFileName() << "\""
               << " scene=" << pSceneKind
               << " total_us=" << nanosecondsToMicroseconds(diagnostics.totalNanoseconds)
@@ -16988,12 +16994,38 @@ void GameApplication::renderFrame(int width, int height, float mouseWheelDelta, 
         ++m_framePerformanceDiagnostics.frames;
     }
 
+    // Where a frame that runs long actually went. Each phase this frame opens is also closed with a name, so the two
+    // numbers a slow frame prints name a phase rather than a field: phase_us is the phase that just ended, gap_us is
+    // the stretch before it that no phase timer covered - the work between two timers, which is exactly the part that
+    // used to come out as "untracked" and could not be acted on. Both only print when one of them is over a tenth of a
+    // second, so a frame at 20 fps stays silent and a load says who cost what.
+    constexpr uint64_t slowPhaseMicroseconds = 100 * 1000;
+    uint64_t lastPhaseEndTickCount = frameBeginTickCount;
+    const char *pLastPhaseName = "frame-begin";
     const auto recordFrameDiagnostics =
-        [&](uint64_t &field, uint64_t beginTickCount)
+        [&](uint64_t &field, uint64_t beginTickCount, const char *pPhaseName)
     {
+        const uint64_t endTickCount = SDL_GetTicksNS();
         if (collectFrameDiagnostics)
         {
-            field += SDL_GetTicksNS() - beginTickCount;
+            field += endTickCount - beginTickCount;
+#if defined(OPENYAMM_SWITCH_MEMORY_PROBE)
+            const uint64_t phaseMicroseconds = (endTickCount - beginTickCount) / 1000;
+            const uint64_t gapMicroseconds =
+                beginTickCount > lastPhaseEndTickCount ? (beginTickCount - lastPhaseEndTickCount) / 1000 : 0;
+            if (phaseMicroseconds >= slowPhaseMicroseconds || gapMicroseconds >= slowPhaseMicroseconds)
+            {
+                std::cout << "[frame-slow] t_ms=" << Engine::SwitchProbe::elapsedMilliseconds()
+                          << " phase=" << pPhaseName
+                          << " phase_us=" << phaseMicroseconds
+                          << " gap_us=" << gapMicroseconds
+                          << " gap_after=" << pLastPhaseName
+                          << " frame_us=" << ((endTickCount - frameBeginTickCount) / 1000)
+                          << '\n' << std::flush;
+            }
+#endif
+            lastPhaseEndTickCount = endTickCount;
+            pLastPhaseName = pPhaseName;
         }
     };
     const auto finishFrameDiagnostics =
@@ -17001,7 +17033,23 @@ void GameApplication::renderFrame(int width, int height, float mouseWheelDelta, 
     {
         if (collectFrameDiagnostics)
         {
-            m_framePerformanceDiagnostics.totalNanoseconds += SDL_GetTicksNS() - frameBeginTickCount;
+            const uint64_t frameEndTickCount = SDL_GetTicksNS();
+#if defined(OPENYAMM_SWITCH_MEMORY_PROBE)
+            // The tail: everything after the last phase ended, which is where a report's own formatting and the
+            // submission of a load's last buffer land.
+            const uint64_t tailMicroseconds =
+                frameEndTickCount > lastPhaseEndTickCount ? (frameEndTickCount - lastPhaseEndTickCount) / 1000 : 0;
+            if (tailMicroseconds >= slowPhaseMicroseconds)
+            {
+                std::cout << "[frame-slow] t_ms=" << Engine::SwitchProbe::elapsedMilliseconds()
+                          << " phase=frame-end"
+                          << " gap_us=" << tailMicroseconds
+                          << " gap_after=" << pLastPhaseName
+                          << " frame_us=" << ((frameEndTickCount - frameBeginTickCount) / 1000)
+                          << '\n' << std::flush;
+            }
+#endif
+            m_framePerformanceDiagnostics.totalNanoseconds += frameEndTickCount - frameBeginTickCount;
             FramePerformanceDiagnostics currentFrameDiagnostics = {};
             currentFrameDiagnostics.frames =
                 m_framePerformanceDiagnostics.frames - frameDiagnosticsAtStart->frames;
@@ -17085,14 +17133,14 @@ void GameApplication::renderFrame(int width, int height, float mouseWheelDelta, 
     {
         recordFrameDiagnostics(
             m_framePerformanceDiagnostics.pendingDebugMapJumpNanoseconds,
-            pendingDebugMapJumpBeginTickCount);
+            pendingDebugMapJumpBeginTickCount, "pending-debug-jump");
         finishFrameDiagnostics();
         return;
     }
 
     recordFrameDiagnostics(
         m_framePerformanceDiagnostics.pendingDebugMapJumpNanoseconds,
-        pendingDebugMapJumpBeginTickCount);
+        pendingDebugMapJumpBeginTickCount, "pending-debug-jump");
 
     const uint64_t debugConsoleBeginTickCount = collectFrameDiagnostics ? SDL_GetTicksNS() : 0;
     beginDebugConsoleFrame();
@@ -17102,7 +17150,7 @@ void GameApplication::renderFrame(int width, int height, float mouseWheelDelta, 
     const bool debugConsoleFreezesGameplay = m_debugConsole.freezesGameplay() && !coopSession;
     recordFrameDiagnostics(
         m_framePerformanceDiagnostics.debugConsoleBeginNanoseconds,
-        debugConsoleBeginTickCount);
+        debugConsoleBeginTickCount, "debug-console-begin");
 
     const uint64_t inputBeginTickCount = collectFrameDiagnostics ? SDL_GetTicksNS() : 0;
     if (m_gameSession.consumeRelativeMouseMotionResetRequest())
@@ -17204,7 +17252,7 @@ void GameApplication::renderFrame(int width, int height, float mouseWheelDelta, 
                                runTourConsoleLine(line, "Menu tour console: ");
                            });
     m_gameSession.bindCurrentGameplayInputFrame(&m_gameInputSystem.frame());
-    recordFrameDiagnostics(m_framePerformanceDiagnostics.inputNanoseconds, inputBeginTickCount);
+    recordFrameDiagnostics(m_framePerformanceDiagnostics.inputNanoseconds, inputBeginTickCount, "input");
 
     if (debugConsoleFreezesGameplay)
     {
@@ -17280,7 +17328,9 @@ void GameApplication::renderFrame(int width, int height, float mouseWheelDelta, 
         handleCompletedEventMovieScreen();
         handleCompletedWinGameScreen();
         handleCompletedArcomageScreen();
-        recordFrameDiagnostics(m_framePerformanceDiagnostics.activeScreenNanoseconds, activeScreenBeginTickCount);
+        recordFrameDiagnostics(
+            m_framePerformanceDiagnostics.activeScreenNanoseconds,
+            activeScreenBeginTickCount, "active-screen");
 
         if (collectFrameDiagnostics)
         {
@@ -17289,12 +17339,12 @@ void GameApplication::renderFrame(int width, int height, float mouseWheelDelta, 
 
         const uint64_t audioBeginTickCount = collectFrameDiagnostics ? SDL_GetTicksNS() : 0;
         m_gameAudioSystem.update(0.0f, 0.0f, 0.0f, deltaSeconds);
-        recordFrameDiagnostics(m_framePerformanceDiagnostics.audioNanoseconds, audioBeginTickCount);
+        recordFrameDiagnostics(m_framePerformanceDiagnostics.audioNanoseconds, audioBeginTickCount, "audio");
         const uint64_t debugConsoleRenderBeginTickCount = collectFrameDiagnostics ? SDL_GetTicksNS() : 0;
         renderDebugConsoleFrame(width, height);
         recordFrameDiagnostics(
             m_framePerformanceDiagnostics.debugConsoleRenderNanoseconds,
-            debugConsoleRenderBeginTickCount);
+            debugConsoleRenderBeginTickCount, "debug-console-render");
         finishFrameDiagnostics();
         return;
     }
@@ -17315,15 +17365,17 @@ void GameApplication::renderFrame(int width, int height, float mouseWheelDelta, 
             handleCompletedWinGameScreen();
         }
 
-        recordFrameDiagnostics(m_framePerformanceDiagnostics.pendingStateNanoseconds, pendingStateBeginTickCount);
+        recordFrameDiagnostics(
+            m_framePerformanceDiagnostics.pendingStateNanoseconds,
+            pendingStateBeginTickCount, "pending-state");
         const uint64_t audioBeginTickCount = collectFrameDiagnostics ? SDL_GetTicksNS() : 0;
         m_gameAudioSystem.update(0.0f, 0.0f, 0.0f, deltaSeconds);
-        recordFrameDiagnostics(m_framePerformanceDiagnostics.audioNanoseconds, audioBeginTickCount);
+        recordFrameDiagnostics(m_framePerformanceDiagnostics.audioNanoseconds, audioBeginTickCount, "audio");
         const uint64_t debugConsoleRenderBeginTickCount = collectFrameDiagnostics ? SDL_GetTicksNS() : 0;
         renderDebugConsoleFrame(width, height);
         recordFrameDiagnostics(
             m_framePerformanceDiagnostics.debugConsoleRenderNanoseconds,
-            debugConsoleRenderBeginTickCount);
+            debugConsoleRenderBeginTickCount, "debug-console-render");
         finishFrameDiagnostics();
         return;
     }
@@ -17337,15 +17389,17 @@ void GameApplication::renderFrame(int width, int height, float mouseWheelDelta, 
             handleCompletedWinGameScreen();
         }
 
-        recordFrameDiagnostics(m_framePerformanceDiagnostics.pendingStateNanoseconds, pendingStateBeginTickCount);
+        recordFrameDiagnostics(
+            m_framePerformanceDiagnostics.pendingStateNanoseconds,
+            pendingStateBeginTickCount, "pending-state");
         const uint64_t audioBeginTickCount = collectFrameDiagnostics ? SDL_GetTicksNS() : 0;
         m_gameAudioSystem.update(0.0f, 0.0f, 0.0f, deltaSeconds);
-        recordFrameDiagnostics(m_framePerformanceDiagnostics.audioNanoseconds, audioBeginTickCount);
+        recordFrameDiagnostics(m_framePerformanceDiagnostics.audioNanoseconds, audioBeginTickCount, "audio");
         const uint64_t debugConsoleRenderBeginTickCount = collectFrameDiagnostics ? SDL_GetTicksNS() : 0;
         renderDebugConsoleFrame(width, height);
         recordFrameDiagnostics(
             m_framePerformanceDiagnostics.debugConsoleRenderNanoseconds,
-            debugConsoleRenderBeginTickCount);
+            debugConsoleRenderBeginTickCount, "debug-console-render");
         finishFrameDiagnostics();
         return;
     }
@@ -17359,15 +17413,17 @@ void GameApplication::renderFrame(int width, int height, float mouseWheelDelta, 
             handleCompletedWinGameScreen();
         }
 
-        recordFrameDiagnostics(m_framePerformanceDiagnostics.pendingStateNanoseconds, pendingStateBeginTickCount);
+        recordFrameDiagnostics(
+            m_framePerformanceDiagnostics.pendingStateNanoseconds,
+            pendingStateBeginTickCount, "pending-state");
         const uint64_t audioBeginTickCount = collectFrameDiagnostics ? SDL_GetTicksNS() : 0;
         m_gameAudioSystem.update(0.0f, 0.0f, 0.0f, deltaSeconds);
-        recordFrameDiagnostics(m_framePerformanceDiagnostics.audioNanoseconds, audioBeginTickCount);
+        recordFrameDiagnostics(m_framePerformanceDiagnostics.audioNanoseconds, audioBeginTickCount, "audio");
         const uint64_t debugConsoleRenderBeginTickCount = collectFrameDiagnostics ? SDL_GetTicksNS() : 0;
         renderDebugConsoleFrame(width, height);
         recordFrameDiagnostics(
             m_framePerformanceDiagnostics.debugConsoleRenderNanoseconds,
-            debugConsoleRenderBeginTickCount);
+            debugConsoleRenderBeginTickCount, "debug-console-render");
         finishFrameDiagnostics();
         return;
     }
@@ -17379,15 +17435,17 @@ void GameApplication::renderFrame(int width, int height, float mouseWheelDelta, 
             pActiveScreen->renderFrame(width, height, m_gameInputSystem.frame(), deltaSeconds);
         }
 
-        recordFrameDiagnostics(m_framePerformanceDiagnostics.pendingStateNanoseconds, pendingStateBeginTickCount);
+        recordFrameDiagnostics(
+            m_framePerformanceDiagnostics.pendingStateNanoseconds,
+            pendingStateBeginTickCount, "pending-state");
         const uint64_t audioBeginTickCount = collectFrameDiagnostics ? SDL_GetTicksNS() : 0;
         m_gameAudioSystem.update(0.0f, 0.0f, 0.0f, deltaSeconds);
-        recordFrameDiagnostics(m_framePerformanceDiagnostics.audioNanoseconds, audioBeginTickCount);
+        recordFrameDiagnostics(m_framePerformanceDiagnostics.audioNanoseconds, audioBeginTickCount, "audio");
         const uint64_t debugConsoleRenderBeginTickCount = collectFrameDiagnostics ? SDL_GetTicksNS() : 0;
         renderDebugConsoleFrame(width, height);
         recordFrameDiagnostics(
             m_framePerformanceDiagnostics.debugConsoleRenderNanoseconds,
-            debugConsoleRenderBeginTickCount);
+            debugConsoleRenderBeginTickCount, "debug-console-render");
         finishFrameDiagnostics();
         return;
     }
@@ -17409,7 +17467,9 @@ void GameApplication::renderFrame(int width, int height, float mouseWheelDelta, 
         }
     }
 
-    recordFrameDiagnostics(m_framePerformanceDiagnostics.pendingStateNanoseconds, pendingStateBeginTickCount);
+    recordFrameDiagnostics(
+        m_framePerformanceDiagnostics.pendingStateNanoseconds,
+        pendingStateBeginTickCount, "pending-state");
     const float gameSpeed = gameplaySpeed();
     const float scaledGameplayDeltaSeconds = deltaSeconds * gameSpeed;
     m_gameSession.setGameSpeed(gameSpeed);
@@ -17428,7 +17488,9 @@ void GameApplication::renderFrame(int width, int height, float mouseWheelDelta, 
             m_gameplayController.advanceTurnBasedGameMinutes(turnBasedGameMinutes);
         }
 
-        recordFrameDiagnostics(m_framePerformanceDiagnostics.gameplayUpdateNanoseconds, gameplayUpdateBeginTickCount);
+        recordFrameDiagnostics(
+            m_framePerformanceDiagnostics.gameplayUpdateNanoseconds,
+            gameplayUpdateBeginTickCount, "gameplay-update");
     }
 
     const uint64_t pendingPromptBeginTickCount = collectFrameDiagnostics ? SDL_GetTicksNS() : 0;
@@ -17438,7 +17500,9 @@ void GameApplication::renderFrame(int width, int height, float mouseWheelDelta, 
         updatePendingInputPrompt();
         processPendingDimensionDoorOverlay();
     }
-    recordFrameDiagnostics(m_framePerformanceDiagnostics.pendingStateNanoseconds, pendingPromptBeginTickCount);
+    recordFrameDiagnostics(
+        m_framePerformanceDiagnostics.pendingStateNanoseconds,
+        pendingPromptBeginTickCount, "pending-state");
 
     IGameplayWorldRuntime *pWorldRuntime = m_gameSession.activeWorldRuntime();
 
@@ -17472,7 +17536,9 @@ void GameApplication::renderFrame(int width, int height, float mouseWheelDelta, 
         {
             const uint64_t worldUpdateBeginTickCount = collectFrameDiagnostics ? SDL_GetTicksNS() : 0;
             pWorldRuntime->updateWorld(scaledGameplayDeltaSeconds);
-            recordFrameDiagnostics(m_framePerformanceDiagnostics.worldUpdateNanoseconds, worldUpdateBeginTickCount);
+            recordFrameDiagnostics(
+                m_framePerformanceDiagnostics.worldUpdateNanoseconds,
+                worldUpdateBeginTickCount, "world-update");
         }
 
         const uint64_t postWorldBeginTickCount = collectFrameDiagnostics ? SDL_GetTicksNS() : 0;
@@ -17481,7 +17547,9 @@ void GameApplication::renderFrame(int width, int height, float mouseWheelDelta, 
         {
             return;
         }
-        recordFrameDiagnostics(m_framePerformanceDiagnostics.postWorldNanoseconds, postWorldBeginTickCount);
+        recordFrameDiagnostics(
+            m_framePerformanceDiagnostics.postWorldNanoseconds,
+            postWorldBeginTickCount, "post-world");
         const uint64_t renderWorldBeginTickCount = collectFrameDiagnostics ? SDL_GetTicksNS() : 0;
         const float worldRenderDeltaSeconds = gameplayWorldPaused ? deltaSeconds : scaledGameplayDeltaSeconds;
         m_cinematicGrading.begin(width, height, m_settings.cinematicGrading, m_settings.cinematicStrength,
@@ -17494,7 +17562,9 @@ void GameApplication::renderFrame(int width, int height, float mouseWheelDelta, 
         pWorldRuntime->renderWorld(width, height, m_gameInputSystem.frame(), worldRenderDeltaSeconds);
         renderFirstPersonViewModel(*pWorldRuntime, width, height, worldRenderDeltaSeconds);
         m_cinematicGrading.submit();
-        recordFrameDiagnostics(m_framePerformanceDiagnostics.renderWorldNanoseconds, renderWorldBeginTickCount);
+        recordFrameDiagnostics(
+            m_framePerformanceDiagnostics.renderWorldNanoseconds,
+            renderWorldBeginTickCount, "render-world");
         const uint64_t renderGameplayUiBeginTickCount = collectFrameDiagnostics ? SDL_GetTicksNS() : 0;
         if (m_renderHud)
         {
@@ -17502,7 +17572,7 @@ void GameApplication::renderFrame(int width, int height, float mouseWheelDelta, 
         }
         recordFrameDiagnostics(
             m_framePerformanceDiagnostics.renderGameplayUiNanoseconds,
-            renderGameplayUiBeginTickCount);
+            renderGameplayUiBeginTickCount, "render-ui");
 
         if (collectFrameDiagnostics)
         {
@@ -17524,12 +17594,14 @@ void GameApplication::renderFrame(int width, int height, float mouseWheelDelta, 
         {
             GAMEPLAY_DEBUG_TRACE("menu_action action=new_game source=gameplay_menu");
             openNewGameScreen("gameplay_menu");
-            recordFrameDiagnostics(m_framePerformanceDiagnostics.postWorldNanoseconds, postRenderBeginTickCount);
+            recordFrameDiagnostics(
+                m_framePerformanceDiagnostics.postWorldNanoseconds,
+                postRenderBeginTickCount, "post-world");
             const uint64_t debugConsoleRenderBeginTickCount = collectFrameDiagnostics ? SDL_GetTicksNS() : 0;
             renderDebugConsoleFrame(width, height);
             recordFrameDiagnostics(
                 m_framePerformanceDiagnostics.debugConsoleRenderNanoseconds,
-                debugConsoleRenderBeginTickCount);
+                debugConsoleRenderBeginTickCount, "debug-console-render");
             finishFrameDiagnostics();
             return;
         }
@@ -17538,17 +17610,21 @@ void GameApplication::renderFrame(int width, int height, float mouseWheelDelta, 
         {
             GAMEPLAY_DEBUG_TRACE("menu_action action=load_game source=gameplay_menu");
             openLoadGameScreen(true, "gameplay_menu");
-            recordFrameDiagnostics(m_framePerformanceDiagnostics.postWorldNanoseconds, postRenderBeginTickCount);
+            recordFrameDiagnostics(
+                m_framePerformanceDiagnostics.postWorldNanoseconds,
+                postRenderBeginTickCount, "post-world");
             const uint64_t debugConsoleRenderBeginTickCount = collectFrameDiagnostics ? SDL_GetTicksNS() : 0;
             renderDebugConsoleFrame(width, height);
             recordFrameDiagnostics(
                 m_framePerformanceDiagnostics.debugConsoleRenderNanoseconds,
-                debugConsoleRenderBeginTickCount);
+                debugConsoleRenderBeginTickCount, "debug-console-render");
             finishFrameDiagnostics();
             return;
         }
 
-        recordFrameDiagnostics(m_framePerformanceDiagnostics.postWorldNanoseconds, postRenderBeginTickCount);
+        recordFrameDiagnostics(
+            m_framePerformanceDiagnostics.postWorldNanoseconds,
+            postRenderBeginTickCount, "post-world");
         const uint64_t audioBeginTickCount = collectFrameDiagnostics ? SDL_GetTicksNS() : 0;
 
         if (m_pMapSceneRuntime->kind() == SceneKind::Outdoor && m_pOutdoorPartyRuntime != nullptr)
@@ -17572,41 +17648,47 @@ void GameApplication::renderFrame(int width, int height, float mouseWheelDelta, 
             m_gameAudioSystem.update(0.0f, 0.0f, 0.0f, deltaSeconds);
         }
 
-        recordFrameDiagnostics(m_framePerformanceDiagnostics.audioNanoseconds, audioBeginTickCount);
+        recordFrameDiagnostics(m_framePerformanceDiagnostics.audioNanoseconds, audioBeginTickCount, "audio");
         const uint64_t postAudioBeginTickCount = collectFrameDiagnostics ? SDL_GetTicksNS() : 0;
 
         if (processPendingCompletionCertificate())
         {
-            recordFrameDiagnostics(m_framePerformanceDiagnostics.postWorldNanoseconds, postAudioBeginTickCount);
+            recordFrameDiagnostics(
+                m_framePerformanceDiagnostics.postWorldNanoseconds,
+                postAudioBeginTickCount, "post-world");
             const uint64_t debugConsoleRenderBeginTickCount = collectFrameDiagnostics ? SDL_GetTicksNS() : 0;
             renderDebugConsoleFrame(width, height);
             recordFrameDiagnostics(
                 m_framePerformanceDiagnostics.debugConsoleRenderNanoseconds,
-                debugConsoleRenderBeginTickCount);
+                debugConsoleRenderBeginTickCount, "debug-console-render");
             finishFrameDiagnostics();
             return;
         }
 
         if (processPendingEventMovie())
         {
-            recordFrameDiagnostics(m_framePerformanceDiagnostics.postWorldNanoseconds, postAudioBeginTickCount);
+            recordFrameDiagnostics(
+                m_framePerformanceDiagnostics.postWorldNanoseconds,
+                postAudioBeginTickCount, "post-world");
             const uint64_t debugConsoleRenderBeginTickCount = collectFrameDiagnostics ? SDL_GetTicksNS() : 0;
             renderDebugConsoleFrame(width, height);
             recordFrameDiagnostics(
                 m_framePerformanceDiagnostics.debugConsoleRenderNanoseconds,
-                debugConsoleRenderBeginTickCount);
+                debugConsoleRenderBeginTickCount, "debug-console-render");
             finishFrameDiagnostics();
             return;
         }
 
         if (processPendingReturnToMainMenu())
         {
-            recordFrameDiagnostics(m_framePerformanceDiagnostics.postWorldNanoseconds, postAudioBeginTickCount);
+            recordFrameDiagnostics(
+                m_framePerformanceDiagnostics.postWorldNanoseconds,
+                postAudioBeginTickCount, "post-world");
             const uint64_t debugConsoleRenderBeginTickCount = collectFrameDiagnostics ? SDL_GetTicksNS() : 0;
             renderDebugConsoleFrame(width, height);
             recordFrameDiagnostics(
                 m_framePerformanceDiagnostics.debugConsoleRenderNanoseconds,
-                debugConsoleRenderBeginTickCount);
+                debugConsoleRenderBeginTickCount, "debug-console-render");
             finishFrameDiagnostics();
             return;
         }
@@ -17615,22 +17697,26 @@ void GameApplication::renderFrame(int width, int height, float mouseWheelDelta, 
 
         if (processPendingQuickSaveInput())
         {
-            recordFrameDiagnostics(m_framePerformanceDiagnostics.postWorldNanoseconds, postAudioBeginTickCount);
+            recordFrameDiagnostics(
+                m_framePerformanceDiagnostics.postWorldNanoseconds,
+                postAudioBeginTickCount, "post-world");
             const uint64_t debugConsoleRenderBeginTickCount = collectFrameDiagnostics ? SDL_GetTicksNS() : 0;
             renderDebugConsoleFrame(width, height);
             recordFrameDiagnostics(
                 m_framePerformanceDiagnostics.debugConsoleRenderNanoseconds,
-                debugConsoleRenderBeginTickCount);
+                debugConsoleRenderBeginTickCount, "debug-console-render");
             finishFrameDiagnostics();
             return;
         }
 
-        recordFrameDiagnostics(m_framePerformanceDiagnostics.postWorldNanoseconds, postAudioBeginTickCount);
+        recordFrameDiagnostics(
+            m_framePerformanceDiagnostics.postWorldNanoseconds,
+            postAudioBeginTickCount, "post-world");
         const uint64_t debugConsoleRenderBeginTickCount = collectFrameDiagnostics ? SDL_GetTicksNS() : 0;
         renderDebugConsoleFrame(width, height);
         recordFrameDiagnostics(
             m_framePerformanceDiagnostics.debugConsoleRenderNanoseconds,
-            debugConsoleRenderBeginTickCount);
+            debugConsoleRenderBeginTickCount, "debug-console-render");
         finishFrameDiagnostics();
         return;
     }
@@ -17639,7 +17725,7 @@ void GameApplication::renderFrame(int width, int height, float mouseWheelDelta, 
     renderDebugConsoleFrame(width, height);
     recordFrameDiagnostics(
         m_framePerformanceDiagnostics.debugConsoleRenderNanoseconds,
-        debugConsoleRenderBeginTickCount);
+        debugConsoleRenderBeginTickCount, "debug-console-render");
     finishFrameDiagnostics();
 }
 

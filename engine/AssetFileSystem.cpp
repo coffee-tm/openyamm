@@ -1401,13 +1401,18 @@ bool AssetFileSystem::mountContentPacks(
     // gigabyte of textures that is seconds, not milliseconds. The start used to report one total for all of them, which
     // named no culprit; this names each pack and what it cost, so the next start says which four are the thirty
     // seconds. Cheap on its own and cheap to leave on: sixty-five lines go through the buffered sink in one write each.
-    const auto mountTimed = [&mountPack](const AssetPackRecord &pack, bool appendToPath) -> bool
+    const auto mountTimed = [&mountPack, runningMilliseconds = 0LL](const AssetPackRecord &pack,
+                                                                     bool appendToPath) mutable -> bool
     {
         const std::chrono::steady_clock::time_point begin = std::chrono::steady_clock::now();
         const bool mounted = mountPack(pack, appendToPath);
         const long long milliseconds =
             std::chrono::duration_cast<std::chrono::milliseconds>(std::chrono::steady_clock::now() - begin).count();
-        std::cout << "[mount] " << pack.id << " ms=" << milliseconds << '\n';
+        runningMilliseconds += milliseconds;
+        // total_ms is the running price of this mounting pass: the pairing with a [world] begin/end bracket says what
+        // one world switch costs in pack opens, where a per-pack number leaves the reader adding sixty-five lines up.
+        std::cout << "[mount] " << pack.id << " ms=" << milliseconds
+                  << " total_ms=" << runningMilliseconds << '\n';
         return mounted;
     };
 
