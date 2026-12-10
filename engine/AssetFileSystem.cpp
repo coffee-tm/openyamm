@@ -1401,8 +1401,10 @@ bool AssetFileSystem::mountContentPacks(
     // gigabyte of textures that is seconds, not milliseconds. The start used to report one total for all of them, which
     // named no culprit; this names each pack and what it cost, so the next start says which four are the thirty
     // seconds. Cheap on its own and cheap to leave on: sixty-five lines go through the buffered sink in one write each.
-    const auto mountTimed = [&mountPack, runningMilliseconds = 0LL](const AssetPackRecord &pack,
-                                                                     bool appendToPath) mutable -> bool
+    // Not const: the lambda carries a running total across calls, so its operator() has to be mutable, and a mutable
+    // lambda cannot be called through a const object.
+    auto mountTimed = [&mountPack, runningMilliseconds = 0LL](const AssetPackRecord &pack,
+                                                              bool appendToPath) mutable -> bool
     {
         const std::chrono::steady_clock::time_point begin = std::chrono::steady_clock::now();
         const bool mounted = mountPack(pack, appendToPath);
