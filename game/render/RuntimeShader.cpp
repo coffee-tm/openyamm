@@ -3,6 +3,8 @@
 #include "engine/SwitchTrace.h"
 
 #include <SDL3/SDL.h>
+#include <chrono>
+#include <cstdint>
 #include <filesystem>
 #include <fstream>
 #include <iostream>
@@ -24,6 +26,44 @@ bool shaderExists(const std::filesystem::path &path)
     std::error_code error;
     return std::filesystem::exists(path, error);
 }
+
+#if defined(OPENYAMM_SWITCH)
+// Where Mesa was told to keep compiled shaders (GameApplication points both cache variables here before the window
+// exists). Counting the files is the only way to tell a cache that works from one that silently does not: a driver
+// built without the disk cache reports no error, it simply compiles again, and the card stays empty. A directory that
+// never grows while [shader-cost] reports seconds says the seconds will be paid on every map of every session.
+void reportShaderCacheIfChanged(const char *pWhen)
+{
+    static uint64_t lastFiles = ~uint64_t(0);
+    static uint64_t lastBytes = ~uint64_t(0);
+
+    const std::filesystem::path directory = "sdmc:/switch/openyamm/cache/mesa";
+    std::error_code error;
+    uint64_t files = 0;
+    uint64_t bytes = 0;
+    if (std::filesystem::exists(directory, error))
+    {
+        for (const std::filesystem::directory_entry &entry : std::filesystem::recursive_directory_iterator(directory, error))
+        {
+            if (!entry.is_regular_file(error))
+            {
+                continue;
+            }
+            ++files;
+            bytes += static_cast<uint64_t>(entry.file_size(error));
+        }
+    }
+
+    if (files == lastFiles && bytes == lastBytes)
+    {
+        return;
+    }
+    lastFiles = files;
+    lastBytes = bytes;
+    std::cout << "[shader-cache] " << pWhen << " files=" << files << " bytes=" << bytes
+              << (files == 0 ? " (nothing written: every map compiles from scratch)" : "") << std::endl;
+}
+#endif
 }
 
 std::filesystem::path getShaderPath(bgfx::RendererType::Enum rendererType, const char *pShaderName)
@@ -121,7 +161,10 @@ std::filesystem::path getShaderPath(bgfx::RendererType::Enum rendererType, const
 
 bgfx::ProgramHandle loadRuntimeProgram(const char *pVertexShaderName, const char *pFragmentShaderName)
 {
-    const auto loadShader = [](const char *pName) -> bgfx::ShaderHandle
+    // The two halves of a load cost very different things: createShader is where the driver compiles the GLSL text
+    // (Mesa's frontend and NIR on the console), createProgram is where it links the pair. Timing them together would
+    // hide a 2 s compile behind a 10 ms link, so both are kept.
+    const auto loadShader = [](const char *pName, uint64_t &bytesLoaded, int64_t &compileMilliseconds) -> bgfx::ShaderHandle
     {
         const std::filesystem::path path = getShaderPath(bgfx::getRendererType(), pName);
         std::ifstream stream(path, std::ios::binary);
@@ -131,19 +174,37 @@ bgfx::ProgramHandle loadRuntimeProgram(const char *pVertexShaderName, const char
             std::cerr << "Failed to read shader: " << path << '\n';
             return BGFX_INVALID_HANDLE;
         }
+        bytesLoaded = uint64_t(bytes.size());
 #if defined(OPENYAMM_SWITCH) && OPENYAMM_SWITCH_TRACE
         // Printed before the driver sees the source: on the Switch build the ESSL programs are GLSL text that the
         // driver compiles at createShader, and that compiler is the deepest call chain in the load, so the last line
         // here names the shader whose compilation did not come back.
         std::cout << "[shader] " << pName << " " << bytes.size() << " B" << std::endl;
 #endif
-        return bgfx::createShader(bgfx::copy(bytes.data(), uint32_t(bytes.size())));
+        const auto compileBegin = std::chrono::steady_clock::now();
+        const bgfx::ShaderHandle handle = bgfx::createShader(bgfx::copy(bytes.data(), uint32_t(bytes.size())));
+#if defined(OPENYAMM_SWITCH)
+        compileMilliseconds = std::chrono::duration_cast<std::chrono::milliseconds>(
+            std::chrono::steady_clock::now() - compileBegin).count();
+#else
+        (void)compileBegin;
+#endif
+        return handle;
     };
 #if defined(OPENYAMM_SWITCH) && OPENYAMM_SWITCH_TRACE
     std::cout << "[prog] " << pVertexShaderName << '+' << pFragmentShaderName << std::endl;
 #endif
-    const bgfx::ShaderHandle vertex = loadShader(pVertexShaderName);
-    const bgfx::ShaderHandle fragment = loadShader(pFragmentShaderName);
+#if defined(OPENYAMM_SWITCH)
+    // The reading before this program: the pair of lines around a compile is what says whether the card's cache grew.
+    reportShaderCacheIfChanged("before");
+#endif
+    const auto programBegin = std::chrono::steady_clock::now();
+    uint64_t vertexBytes = 0;
+    uint64_t fragmentBytes = 0;
+    int64_t vertexCompileMilliseconds = 0;
+    int64_t fragmentCompileMilliseconds = 0;
+    const bgfx::ShaderHandle vertex = loadShader(pVertexShaderName, vertexBytes, vertexCompileMilliseconds);
+    const bgfx::ShaderHandle fragment = loadShader(pFragmentShaderName, fragmentBytes, fragmentCompileMilliseconds);
     if (!bgfx::isValid(vertex) || !bgfx::isValid(fragment))
     {
         if (bgfx::isValid(vertex))
@@ -156,10 +217,26 @@ bgfx::ProgramHandle loadRuntimeProgram(const char *pVertexShaderName, const char
         }
         return BGFX_INVALID_HANDLE;
     }
+    const auto linkBegin = std::chrono::steady_clock::now();
     const bgfx::ProgramHandle program = bgfx::createProgram(vertex, fragment, true);
+    const int64_t linkMilliseconds = std::chrono::duration_cast<std::chrono::milliseconds>(
+        std::chrono::steady_clock::now() - linkBegin).count();
 #if defined(OPENYAMM_SWITCH) && OPENYAMM_SWITCH_TRACE
     std::cout << "[prog] ok " << pVertexShaderName << '+' << pFragmentShaderName
               << " valid=" << (bgfx::isValid(program) ? 1 : 0) << std::endl;
+#endif
+#if defined(OPENYAMM_SWITCH)
+    // One line per program, always, because the total is what decides whether a map's first load is worth attacking:
+    // 40 programs at 300 ms each is twelve seconds that no draw-call work can reach. The four numbers separate a
+    // compile (cache miss) from a link, and a second run of the same map that still reports large vs_ms/fs_ms is a
+    // cache that is not being read.
+    const int64_t totalMilliseconds = std::chrono::duration_cast<std::chrono::milliseconds>(
+        std::chrono::steady_clock::now() - programBegin).count();
+    std::cout << "[shader-cost] " << pVertexShaderName << '+' << pFragmentShaderName
+              << " vs_bytes=" << vertexBytes << " fs_bytes=" << fragmentBytes
+              << " vs_ms=" << vertexCompileMilliseconds << " fs_ms=" << fragmentCompileMilliseconds
+              << " link_ms=" << linkMilliseconds << " total_ms=" << totalMilliseconds << std::endl;
+    reportShaderCacheIfChanged("after");
 #endif
     return program;
 }
