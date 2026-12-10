@@ -7,13 +7,18 @@
 
 #include <algorithm>
 #include <array>
+#include <atomic>
 #include <cctype>
 #include <chrono>
 #include <cstdint>
+#include <cstdio>
+#include <cstdlib>
+#include <cstring>
 #include <fstream>
 #include <iostream>
 #include <memory>
 #include <mutex>
+#include <new>
 #include <sstream>
 #include <unordered_map>
 #include <unordered_set>
@@ -342,6 +347,251 @@ bool packageDirectoryExistsForTier(
 bool isZipArchivePath(const std::filesystem::path &path)
 {
     return std::filesystem::is_regular_file(path) && toLowerAscii(path.extension().string()) == ".zip";
+}
+
+// A pack's central directory is parsed one entry at a time: 46 bytes of header, then the name, each a separate read
+// through the devoptab. On the card that costs about 2.2 ms an entry regardless of size - engine.audio.0 holds 4164
+// entries in 250 KB of directory and took 9.3 s to mount, while a boot mounts 35,669 entries in 79 s to move 2.4 MB.
+// It is the number of reads that hurts, not the bytes. This stream is the fix: a PHYSFS_Io the ZIP handler can use
+// unchanged, which refills a window with one read and serves the small reads out of it. A stream opened for a file
+// inside the archive duplicates the window only when a read is smaller than it, so a texture loaded in one go costs
+// no buffer at all.
+constexpr PHYSFS_sint64 BufferedArchiveWindowBytes = 64 * 1024;
+
+struct BufferedArchiveStream
+{
+    std::FILE *pFile = nullptr;
+    std::string path;
+    PHYSFS_sint64 offset = 0;
+    PHYSFS_sint64 length = 0;
+    std::unique_ptr<char[]> pWindow;
+    PHYSFS_sint64 windowStart = 0;
+    PHYSFS_sint64 windowBytes = 0;
+};
+
+std::atomic<uint64_t> bufferedArchiveReadCalls{0};
+std::atomic<uint64_t> bufferedArchiveReadBytes{0};
+
+PHYSFS_Io *createBufferedArchiveIo(const std::string &path, std::string &error);
+
+int bufferedArchiveSeekTo(const BufferedArchiveStream &stream, PHYSFS_sint64 offset)
+{
+    if (offset < 0 || offset > stream.length)
+    {
+        return 0;
+    }
+
+    return std::fseek(stream.pFile, static_cast<long>(offset), SEEK_SET) == 0 ? 1 : 0;
+}
+
+PHYSFS_sint64 bufferedArchiveRead(PHYSFS_Io *pIo, void *pBuffer, PHYSFS_uint64 len)
+{
+    BufferedArchiveStream *pStream = static_cast<BufferedArchiveStream *>(pIo->opaque);
+
+    if (pStream == nullptr || pStream->pFile == nullptr || pBuffer == nullptr)
+    {
+        return -1;
+    }
+
+    char *pOut = static_cast<char *>(pBuffer);
+    PHYSFS_uint64 remaining = len;
+
+    while (remaining > 0)
+    {
+        // Inside the window: no read at all. This is the whole point - the directory is walked one entry after the next.
+        if (pStream->pWindow != nullptr && pStream->offset >= pStream->windowStart
+            && pStream->offset < pStream->windowStart + pStream->windowBytes)
+        {
+            const PHYSFS_sint64 available = pStream->windowStart + pStream->windowBytes - pStream->offset;
+            const PHYSFS_sint64 take = static_cast<PHYSFS_sint64>(
+                std::min<PHYSFS_uint64>(static_cast<PHYSFS_uint64>(available), remaining));
+
+            std::memcpy(
+                pOut,
+                pStream->pWindow.get() + static_cast<std::size_t>(pStream->offset - pStream->windowStart),
+                static_cast<std::size_t>(take));
+
+            pStream->offset += take;
+            pOut += take;
+            remaining -= static_cast<PHYSFS_uint64>(take);
+            continue;
+        }
+
+        // A read at least as large as the window is its own block: read straight into the caller's buffer.
+        if (remaining >= static_cast<PHYSFS_uint64>(BufferedArchiveWindowBytes))
+        {
+            if (bufferedArchiveSeekTo(*pStream, pStream->offset) == 0)
+            {
+                return -1;
+            }
+
+            const std::size_t read = std::fread(pOut, 1, static_cast<std::size_t>(remaining), pStream->pFile);
+            bufferedArchiveReadCalls.fetch_add(1, std::memory_order_relaxed);
+            bufferedArchiveReadBytes.fetch_add(read, std::memory_order_relaxed);
+            pStream->offset += static_cast<PHYSFS_sint64>(read);
+            remaining -= read;
+
+            if (read == 0)
+            {
+                return std::ferror(pStream->pFile) != 0 ? -1 : static_cast<PHYSFS_sint64>(len - remaining);
+            }
+
+            continue;
+        }
+
+        if (pStream->pWindow == nullptr)
+        {
+            pStream->pWindow = std::make_unique<char[]>(static_cast<std::size_t>(BufferedArchiveWindowBytes));
+        }
+
+        if (bufferedArchiveSeekTo(*pStream, pStream->offset) == 0)
+        {
+            return -1;
+        }
+
+        const std::size_t read =
+            std::fread(pStream->pWindow.get(), 1, static_cast<std::size_t>(BufferedArchiveWindowBytes), pStream->pFile);
+
+        bufferedArchiveReadCalls.fetch_add(1, std::memory_order_relaxed);
+        bufferedArchiveReadBytes.fetch_add(read, std::memory_order_relaxed);
+
+        if (read == 0)
+        {
+            pStream->windowStart = 0;
+            pStream->windowBytes = 0;
+            return std::ferror(pStream->pFile) != 0 ? -1 : static_cast<PHYSFS_sint64>(len - remaining);
+        }
+
+        pStream->windowStart = pStream->offset;
+        pStream->windowBytes = static_cast<PHYSFS_sint64>(read);
+    }
+
+    return static_cast<PHYSFS_sint64>(len);
+}
+
+int bufferedArchiveSeek(PHYSFS_Io *pIo, PHYSFS_uint64 offset)
+{
+    BufferedArchiveStream *pStream = static_cast<BufferedArchiveStream *>(pIo->opaque);
+
+    if (pStream == nullptr || offset > static_cast<PHYSFS_uint64>(pStream->length))
+    {
+        return 0;
+    }
+
+    // The file position itself is set lazily, when the next read needs it: a seek that lands inside the window must
+    // not cost a system call either.
+    pStream->offset = static_cast<PHYSFS_sint64>(offset);
+    return 1;
+}
+
+PHYSFS_sint64 bufferedArchiveTell(PHYSFS_Io *pIo)
+{
+    const BufferedArchiveStream *pStream = static_cast<BufferedArchiveStream *>(pIo->opaque);
+    return pStream == nullptr ? -1 : pStream->offset;
+}
+
+PHYSFS_sint64 bufferedArchiveLength(PHYSFS_Io *pIo)
+{
+    const BufferedArchiveStream *pStream = static_cast<BufferedArchiveStream *>(pIo->opaque);
+    return pStream == nullptr ? -1 : pStream->length;
+}
+
+PHYSFS_Io *bufferedArchiveDuplicate(PHYSFS_Io *pIo)
+{
+    const BufferedArchiveStream *pStream = static_cast<BufferedArchiveStream *>(pIo->opaque);
+
+    if (pStream == nullptr)
+    {
+        return nullptr;
+    }
+
+    std::string error;
+    PHYSFS_Io *pDuplicate = createBufferedArchiveIo(pStream->path, error);
+
+    if (pDuplicate == nullptr)
+    {
+        return nullptr;
+    }
+
+    static_cast<BufferedArchiveStream *>(pDuplicate->opaque)->offset = pStream->offset;
+    return pDuplicate;
+}
+
+int bufferedArchiveFlush(PHYSFS_Io *)
+{
+    return 1;
+}
+
+void bufferedArchiveDestroy(PHYSFS_Io *pIo)
+{
+    if (pIo == nullptr)
+    {
+        return;
+    }
+
+    BufferedArchiveStream *pStream = static_cast<BufferedArchiveStream *>(pIo->opaque);
+
+    if (pStream != nullptr)
+    {
+        if (pStream->pFile != nullptr)
+        {
+            std::fclose(pStream->pFile);
+        }
+
+        delete pStream;
+    }
+
+    std::free(pIo);
+}
+
+PHYSFS_Io *createBufferedArchiveIo(const std::string &path, std::string &error)
+{
+    std::error_code sizeError;
+    const std::uintmax_t length = std::filesystem::file_size(path, sizeError);
+
+    if (sizeError)
+    {
+        error = "cannot size " + path;
+        return nullptr;
+    }
+
+    std::FILE *pFile = std::fopen(path.c_str(), "rb");
+
+    if (pFile == nullptr)
+    {
+        error = "cannot open " + path;
+        return nullptr;
+    }
+
+    PHYSFS_Io *pIo = static_cast<PHYSFS_Io *>(std::calloc(1, sizeof(PHYSFS_Io)));
+    BufferedArchiveStream *pStream = new (std::nothrow) BufferedArchiveStream();
+
+    if (pIo == nullptr || pStream == nullptr)
+    {
+        std::fclose(pFile);
+        std::free(pIo);
+        delete pStream;
+        error = "no memory for " + path;
+        return nullptr;
+    }
+
+    pStream->pFile = pFile;
+    pStream->path = path;
+    pStream->length = static_cast<PHYSFS_sint64>(length);
+
+    // version 0 is the only layout this build targets; physfs refuses a stream that claims anything else.
+    pIo->version = 0;
+    pIo->opaque = pStream;
+    pIo->read = bufferedArchiveRead;
+    pIo->write = nullptr;
+    pIo->seek = bufferedArchiveSeek;
+    pIo->tell = bufferedArchiveTell;
+    pIo->length = bufferedArchiveLength;
+    pIo->duplicate = bufferedArchiveDuplicate;
+    pIo->flush = bufferedArchiveFlush;
+    pIo->destroy = bufferedArchiveDestroy;
+
+    return pIo;
 }
 
 bool legacyDirectoryExistsForTier(
@@ -1623,11 +1873,56 @@ bool AssetFileSystem::mountSearchRootAt(
         return false;
     }
 
-    if (!PHYSFS_mount(assetRoot.string().c_str(), mountPoint.c_str(), appendToPath ? 1 : 0))
+    // A pack is a zip: mounting it the plain way makes the ZIP handler walk its central directory one entry at a time,
+    // which on the card costs 2.2 ms an entry and made a boot spend 79 s reading 2.4 MB. Handing it the block-buffered
+    // stream above turns that into a handful of reads per pack. A directory, or anything the archiver refuses, still
+    // goes through PHYSFS_mount exactly as before.
+    const std::string archiveName = assetRoot.string();
+    const bool archiveIsZip = isZipArchivePath(assetRoot);
+    bool mounted = false;
+    bool buffered = false;
+    const uint64_t readsBefore = bufferedArchiveReadCalls.load(std::memory_order_relaxed);
+    const uint64_t bytesBefore = bufferedArchiveReadBytes.load(std::memory_order_relaxed);
+
+    if (archiveIsZip)
+    {
+        std::string ioError;
+
+        if (PHYSFS_Io *pIo = createBufferedArchiveIo(archiveName, ioError))
+        {
+            if (PHYSFS_mountIo(pIo, archiveName.c_str(), mountPoint.c_str(), appendToPath ? 1 : 0))
+            {
+                mounted = true;
+                buffered = true;
+            }
+            else
+            {
+                // A failed mount leaves the stream to us: on failure physfs neither takes it nor destroys it.
+                pIo->destroy(pIo);
+                std::cerr << "[mountio] buffered mount refused " << assetRoot << ": "
+                          << PHYSFS_getErrorByCode(PHYSFS_getLastErrorCode()) << '\n';
+            }
+        }
+        else
+        {
+            std::cerr << "[mountio] " << ioError << '\n';
+        }
+    }
+
+    if (!mounted && !PHYSFS_mount(archiveName.c_str(), mountPoint.c_str(), appendToPath ? 1 : 0))
     {
         std::cerr << "PHYSFS_mount failed for " << assetRoot << " at " << mountPoint << ": "
                   << PHYSFS_getErrorByCode(PHYSFS_getLastErrorCode()) << '\n';
         return false;
+    }
+
+    if (archiveIsZip)
+    {
+        // What the next start has to say: how many reads of the card the mount cost, and whether the stream was used.
+        const uint64_t reads = bufferedArchiveReadCalls.load(std::memory_order_relaxed) - readsBefore;
+        const uint64_t bytes = bufferedArchiveReadBytes.load(std::memory_order_relaxed) - bytesBefore;
+        std::cout << "[mountio] " << assetRoot.filename().string() << (buffered ? " mode=buffered" : " mode=plain")
+                  << " reads=" << reads << " kb=" << (bytes / 1024) << '\n';
     }
 
     SearchMount searchMount;
