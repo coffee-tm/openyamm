@@ -11264,6 +11264,15 @@ void GameApplication::loadOrCreateSettings()
     const std::string mesaCachePath = mesaCacheDirectory.string();
     ::setenv("MESA_SHADER_CACHE_DIR", mesaCachePath.c_str(), 1);
     ::setenv("MESA_GLSL_CACHE_DIR", mesaCachePath.c_str(), 1);
+
+    // A map load on the card takes minutes and the log says which part: with this on, every stage of the load prints
+    // its own delta ([MapLoadTiming], read through mapLoadTimingEnabled in this file). The switch is the one that
+    // already means "I want to know where the time went", so a run asking for a performance trace gets the stage
+    // deltas as well; setenv without overwrite keeps a value someone set explicitly.
+    if (m_settings.performanceTrace)
+    {
+        ::setenv("OPENYAMM_MAP_LOAD_TIMING", "1", 0);
+    }
 #endif
 
     // [performance] max_ai_steps: read here, where a restart is the way settings change anyway, and echoed so the log

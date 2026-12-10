@@ -70,11 +70,24 @@ inline void noteTextureUpload(uint64_t bytes)
 
 // One line per upload, so the last line before a GL_OUT_OF_MEMORY abort names the texture that did not fit and how
 // much was already resident. Printing lives here rather than at the call sites: they do not all include <iostream>.
+//
+// dt_ms is the time since the previous upload, which is the price of that one texture: read, decode and the driver's
+// upload all happen between two of these lines, so the interval attributes a load's textures without a timer at every
+// call site. A load that spends its time uploading says so here; one that does not leaves the intervals small.
 inline void reportTexture(const char *pWhat, uint64_t width, uint64_t height, uint64_t levels, uint64_t bytes)
 {
+    static uint64_t lastUploadNanoseconds = 0;
+    const uint64_t nowNanoseconds =
+        static_cast<uint64_t>(std::chrono::duration_cast<std::chrono::nanoseconds>(
+            std::chrono::steady_clock::now().time_since_epoch()).count());
+    const uint64_t sincePreviousMilliseconds =
+        lastUploadNanoseconds == 0 ? 0 : (nowNanoseconds - lastUploadNanoseconds) / 1000000;
+    lastUploadNanoseconds = nowNanoseconds;
+
     noteTextureUpload(bytes);
     std::cout << "[tex] " << pWhat << ' ' << width << 'x' << height
               << " levels=" << levels << " bytes=" << bytes
+              << " dt_ms=" << sincePreviousMilliseconds
               << " texbytes=" << uploadedTextureBytes() << std::endl;
 }
 

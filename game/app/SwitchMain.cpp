@@ -415,5 +415,10 @@ int main(int argc, char **argv)
     // Written immediately before the return: reaching this line means the game itself finished, and whatever the
     // console does after it is not ours.
     traceExit("returning from main", result);
+    // The log is block buffered, and the exit path ends in the homebrew loader, which unmaps this NRO and either
+    // reloads hbmenu or panics on the way: a tail still in the buffer is lost exactly when it is wanted, which is why
+    // a quit that ends in a panic left no shutdown lines at all (146's log stopped at the last frame print). One
+    // flush here keeps the end of a run, and costs a single write when nothing is pending.
+    std::fflush(nullptr);
     return result;
 }

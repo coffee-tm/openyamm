@@ -4,7 +4,10 @@
 #include <algorithm>
 #include <array>
 #include <charconv>
+#include <iostream>
+#include <mutex>
 #include <stdexcept>
+#include <unordered_set>
 
 namespace OpenYAMM::Game
 {
@@ -451,7 +454,25 @@ std::string menuSettingValue(const GameSettings &settings, std::string_view id)
     {
         return std::to_string(settings.resolutionWidth) + "x" + std::to_string(settings.resolutionHeight);
     }
-    throw std::invalid_argument("Unknown menu setting: " + std::string(id));
+    // A setting the catalog knows and this build does not is a content/build skew, not a bug in the caller: the
+    // content channel ships independently of the binaries, and a page added after a release names ids only a newer
+    // build has. Returning an empty value leaves the page's row blank; throwing ended the process instead - it took
+    // the exit path down (a quit reached this through the settings, "Unknown menu setting: gamepad", and the console
+    // called it a crash). Warned once per id so a log stays readable, and never again for the same one.
+    static std::mutex warnedIdsMutex;
+    static std::unordered_set<std::string> warnedIds;
+
+    {
+        std::lock_guard<std::mutex> lock(warnedIdsMutex);
+
+        if (warnedIds.insert(std::string(id)).second)
+        {
+            std::cerr << "MenuSettingsModel: setting \"" << std::string(id)
+                      << "\" is not known to this build; the page that asks for it shows it empty.\n";
+        }
+    }
+
+    return std::string();
 }
 
 bool setMenuSettingValue(GameSettings &settings, std::string_view id, const std::string &value)

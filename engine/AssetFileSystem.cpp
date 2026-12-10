@@ -563,6 +563,12 @@ PHYSFS_Io *createBufferedArchiveIo(const std::string &path, std::string &error)
         return nullptr;
     }
 
+    // Unbuffered on purpose: the window below already is the buffer, and a stdio buffer underneath it would split
+    // every 64 KB refill into libc-sized reads. newlib's is 1 KB, which on the card's devoptab is one filesystem IPC
+    // per kilobyte - the exact cost this stream exists to remove. An unbuffered FILE turns each of our reads into one
+    // read() of the size we asked for, and leaves the large-read path a single syscall too.
+    std::setvbuf(pFile, nullptr, _IONBF, 0);
+
     PHYSFS_Io *pIo = static_cast<PHYSFS_Io *>(std::calloc(1, sizeof(PHYSFS_Io)));
     BufferedArchiveStream *pStream = new (std::nothrow) BufferedArchiveStream();
 
