@@ -5343,6 +5343,7 @@ const std::vector<WorldManifest> *GameDataLoader::installedWorldManifests(
     }
 
     return &*m_installedWorldManifests;
+}
 
 const std::vector<WorldManifest> *GameDataLoader::loadedWorldManifests() const
 {
