@@ -5070,8 +5070,34 @@ void OutdoorRenderer::renderWorldPasses(OutdoorGameView &view, uint16_t viewWidt
     view.m_modelRenderer.setGlowView(glowView);
     view.m_worldFxRenderResources.setGlowView(glowView);
     view.m_skyCameraPosition = {cameraPosition.x, cameraPosition.y, cameraPosition.z};
+#if defined(OPENYAMM_SWITCH_MEMORY_PROBE)
+    // This stretch was 39 s on the first world frame and printed nothing between "pass enter" and "pass atmosphere",
+    // so the four calls are breadcrumbed apart. Each one either touches no texture at all (no [tex] line, texcount
+    // flat) or is the only thing in the window, which is what says whether the time is a page upload or work that
+    // never reaches bgfx. Only the first frames are breadcrumbed: the cost is in the load, and a write per call per
+    // frame would cost more than it explains.
+    static int sSkyWindowProbesLeft = 4;
+    const bool skyWindowProbe = sSkyWindowProbesLeft > 0;
+    if (skyWindowProbe)
+    {
+        --sSkyWindowProbesLeft;
+        Engine::SwitchProbe::reportPassStage("pass world-view prepared");
+    }
+#endif
     syncLandShadePages(view);
+#if defined(OPENYAMM_SWITCH_MEMORY_PROBE)
+    if (skyWindowProbe)
+    {
+        Engine::SwitchProbe::reportPassStage("pass land-shade synced");
+    }
+#endif
     updateWeather(view, pAtmosphereState);
+#if defined(OPENYAMM_SWITCH_MEMORY_PROBE)
+    if (skyWindowProbe)
+    {
+        Engine::SwitchProbe::reportPassStage("pass weather updated");
+    }
+#endif
     updateEnhancedSky(view, pAtmosphereState);
 #if defined(OPENYAMM_SWITCH_MEMORY_PROBE)
     Engine::SwitchProbe::reportPassStage("pass atmosphere");

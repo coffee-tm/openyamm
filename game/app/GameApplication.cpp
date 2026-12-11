@@ -11303,6 +11303,12 @@ void GameApplication::loadOrCreateSettings()
               << " terrain_subdivision=" << m_settings.terrainSubdivision
               << " mesa_debug=" << (m_settings.mesaDebug ? "true" : "false")
               << " decoration_cull_percent=" << m_settings.decorationCullPercent
+              // The environment, not the setting: this line is printed after the block above sets it, and the last
+              // build proved the two can disagree - performance_trace was on (every [frame-slow] line) while not one
+              // [MapLoadTiming] stage appeared, which no reading of the file can explain. Echoing what getenv now
+              // returns makes the next run say which side decided.
+              << " map_load_timing=" << (mapLoadTimingEnabled() ? "true" : "false")
+              << " performance_trace=" << (m_settings.performanceTrace ? "true" : "false")
               << '\n' << std::flush;
     // Which worlds the card actually carries. The travel chart is composed from the installed worlds' table
     // contributions, so a four-page chart is a content question before it is a rendering one. The [mount] lines
@@ -13561,7 +13567,17 @@ uint32_t GameApplication::renderLoadingOverlayProgress(int progressPercent)
     SDL_PumpEvents();
     m_gameSession.gameplayUiRuntime().flushHudDrawList();
     drawLoadingOverlay();
-    return bgfx::frame();
+#if defined(OPENYAMM_SWITCH_MEMORY_PROBE)
+    // The loading bar is drawn once per reported step, and each draw ends in bgfx::frame(), which is the only place
+    // in the load that can block on the driver rather than on our own code. Two breadcrumbs say which of the two the
+    // minutes belong to: a gap between them is the driver and the GPU, a gap before the first is the load itself.
+    Engine::SwitchProbe::reportStage("loading overlay submitted");
+#endif
+    const uint32_t frameIdentifier = bgfx::frame();
+#if defined(OPENYAMM_SWITCH_MEMORY_PROBE)
+    Engine::SwitchProbe::reportStage("loading overlay frame returned");
+#endif
+    return frameIdentifier;
 }
 
 bool GameApplication::logFramePerformanceDiagnostics(uint32_t currentTick)
@@ -14058,6 +14074,9 @@ void GameApplication::prepareGameplayRendering()
     {
         throw std::runtime_error("Unable to allocate loading render target");
     }
+#if defined(OPENYAMM_SWITCH_MEMORY_PROBE)
+    Engine::SwitchProbe::reportStage("warm: target created");
+#endif
     const GameplayInputFrame idleInput = {};
     m_gameSession.bindCurrentGameplayInputFrame(&idleInput);
     // The map's actor models (MapAssetLoader's model descriptors) load here, under the loading screen, and the passes
@@ -14068,6 +14087,12 @@ void GameApplication::prepareGameplayRendering()
     {
         return;
     }
+#if defined(OPENYAMM_SWITCH_MEMORY_PROBE)
+    // The 73 s of silence sat between the end of the map build and the first "outdoor-render preparing", and this is
+    // the only work in between that loads anything: the map's actor models, parsed here so the warm render can upload
+    // them. If the gap lands on this line, the models are the load, not the textures.
+    Engine::SwitchProbe::reportStage("warm: actor models ready");
+#endif
     // Run presentation only. Input, game time, events and indoor mechanisms remain stopped.
     // A second submission exercises resources discovered by the first real HUD/world render.
     for (int pass = 0; pass < 2; ++pass)
@@ -14095,7 +14120,13 @@ void GameApplication::prepareGameplayRendering()
         m_gameSession.renderGameplayUi(width, height);
         bgfx::setViewFrameBuffer(2, target);
         renderLoadingOverlayProgress(100);
+#if defined(OPENYAMM_SWITCH_MEMORY_PROBE)
+        Engine::SwitchProbe::reportStage(pass == 0 ? "warm: pass 0 done" : "warm: pass 1 done");
+#endif
     }
+#if defined(OPENYAMM_SWITCH_MEMORY_PROBE)
+    Engine::SwitchProbe::reportStage("warm: both passes submitted");
+#endif
     const uint64_t requiredCaps = BGFX_CAPS_TEXTURE_BLIT | BGFX_CAPS_TEXTURE_READ_BACK;
     if ((bgfx::getCaps()->supported & requiredCaps) == requiredCaps)
     {
@@ -14113,6 +14144,12 @@ void GameApplication::prepareGameplayRendering()
         {
             // Keep presenting the overlay until the warm render's GPU readback has completed.
         }
+#if defined(OPENYAMM_SWITCH_MEMORY_PROBE)
+        // This spin presents overlay frames until the warm render's readback comes back, and each frame waits for
+        // vsync: the gap here is the GPU still working through the load's uploads, which is a different fix from a
+        // gap in our own code.
+        Engine::SwitchProbe::reportStage("warm: gpu readback done");
+#endif
     }
     if (mapLoadTimingEnabled())
     {
@@ -14201,6 +14238,9 @@ bool GameApplication::applyCurrentSessionToRuntime(bool initializeView)
         }
 
         applyCurrentSettingsToActiveRuntime();
+#if defined(OPENYAMM_SWITCH_MEMORY_PROBE)
+        Engine::SwitchProbe::reportStage("start: settings applied");
+#endif
     }
     else if (m_pMapSceneRuntime->kind() == SceneKind::Indoor && initializeView && m_gameSession.cameraAnglesValid())
     {
@@ -16677,6 +16717,9 @@ bool GameApplication::startNewSession(std::optional<uint32_t> rosterId, bool ini
         }
     }
 
+#if defined(OPENYAMM_SWITCH_MEMORY_PROBE)
+    Engine::SwitchProbe::reportStage("start: map load returned");
+#endif
     if (m_pMapSceneRuntime == nullptr)
     {
         std::cerr
@@ -16686,10 +16729,25 @@ bool GameApplication::startNewSession(std::optional<uint32_t> rosterId, bool ini
     }
 
     applyCurrentSettingsToActiveRuntime();
+#if defined(OPENYAMM_SWITCH_MEMORY_PROBE)
+    Engine::SwitchProbe::reportStage("start: settings applied");
+#endif
     applyMapStartDestination(startupDestination);
+#if defined(OPENYAMM_SWITCH_MEMORY_PROBE)
+    Engine::SwitchProbe::reportStage("start: start destination applied");
+#endif
     applyStartupDebugSettingsToActiveRuntime();
+#if defined(OPENYAMM_SWITCH_MEMORY_PROBE)
+    Engine::SwitchProbe::reportStage("start: debug start applied");
+#endif
 
     synchronizeSessionFromRuntime();
+#if defined(OPENYAMM_SWITCH_MEMORY_PROBE)
+    // Between "map load: outdoor branch returning" and the first "outdoor-render preparing" the log was empty for
+    // 73 s on both runs. These breadcrumbs and the two around the overlay's bgfx::frame() split that silence into
+    // "still inside the load", "the driver", and "our own post-load steps" - the only three things it can be.
+    Engine::SwitchProbe::reportStage("start: session synced");
+#endif
     return true;
 }
 
