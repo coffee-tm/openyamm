@@ -38,6 +38,7 @@
 #include "game/fx/EffectRenderer.h"
 #include "game/fx/MistWisps.h"
 #include "game/render/ShieldDomeRenderer.h"
+#include "game/render/SpellAreaMarkerRenderer.h"
 #include "game/tables/MapStats.h"
 #include "game/tables/MonsterTable.h"
 #include "game/events/EventRuntime.h"
@@ -212,6 +213,8 @@ public:
     float cameraPitchRadians() const;
     // Width over height of the last drawn view; 4:3 before the first frame.
     float viewAspectRatio() const;
+    // The view's vertical field of view in degrees: the player's setting, a cinematic's while one draws.
+    float viewVerticalFovDegrees() const { return m_viewVerticalFovDegrees; }
     bool canActivateGameplayWorldHit(const GameplayWorldHit &hit) const;
     bool activateGameplayWorldHit(const GameplayWorldHit &hit);
     void setWorldPostProcessing(CinematicGrading *pPostProcessing) { m_pPostProcessing = pPostProcessing; }
@@ -664,6 +667,9 @@ private:
         uint16_t viewId,
         const GameplayContextActionState *pContextActionState);
     void renderFxSegmentProjectiles(uint16_t viewId, const float *pViewMatrix);
+    // The ground marker of a spell waiting for its point (Arcane Cage, Warding Rune), flat on the floor under the
+    // cursor or the point chosen on a touch screen.
+    void renderPendingSpellAreaMarker(GameSession &gameSession, uint16_t viewId);
     // Smoke from the decorations whose row emits it (decoration_data Flags EmitSmoke, the engine's `smoke`, sprite
     // 0) in the visible sectors, as outdoors (D-51: XD-16's trap tell). No MM6-MM9 BLV places one.
     void emitDecorationSmoke(const std::vector<uint8_t> &visibleSectorMask);
@@ -1170,6 +1176,7 @@ private:
     WorldFxRenderResources m_worldFxRenderResources;
     EffectRenderer m_effectRenderer;
     ShieldDomeRenderer m_shieldDomeRenderer;
+    SpellAreaMarkerRenderer m_spellAreaMarkerRenderer;
     Engine::ModelRenderer m_modelRenderer;
     Engine::ModelRenderLighting m_eyeModelLighting;
     bool m_hasEyeModelLighting = false;
@@ -1190,7 +1197,9 @@ private:
     float m_cameraPositionZ;
     float m_cameraYawRadians;
     float m_cameraPitchRadians;
-    // This frame's view: a playing cinematic's field of view (60 otherwise) and the camera shake, set by render().
+    // The player's field of view (video.field_of_view), and this frame's view: a playing cinematic's field of view
+    // (the player's otherwise) and the camera shake, set by render(). Between frames the view holds the player's.
+    float m_gameplayVerticalFovDegrees = 60.0f;
     float m_viewVerticalFovDegrees = 60.0f;
     float m_viewShakeYawRadians = 0.0f;
     float m_viewShakePitchRadians = 0.0f;

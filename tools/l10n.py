@@ -815,12 +815,45 @@ def extract_world_tables(template):
                             template.add(world.name, value.strip(), f"{relative(path)}:{line}")
 
 
+def extract_news_topics(template):
+    """npc_news.txt's third column is mostly a designer's note, but for the news that
+    news_topics_profession.txt names as a topic it is the label of a profession NPC's dialogue option
+    (NpcDialogTable::getNewsTopic, localized in EventDialogContent): only those rows are extracted."""
+    news_path = ENGINE / "data_tables" / "npc_news.txt"
+    topics_path = ENGINE / "data_tables" / "news_topics_profession.txt"
+    if not news_path.is_file() or not topics_path.is_file():
+        return
+    topic_ids = set()
+    for _, row in parse_table(read_text(topics_path))[1:]:
+        # "#, Profession name, Monday topic, Monday text, ...": the topic ids are the even columns from 2.
+        topic_ids.update(int(cell) for cell in row[2::2] if cell.strip().isdigit())
+    for line, row in parse_table(read_text(news_path))[1:]:
+        if len(row) > 2 and row[0].strip().isdigit() and int(row[0]) in topic_ids:
+            value = row[2].strip()
+            if is_text(value) and not value.startswith("Default change me"):
+                template.add("engine", value, f"{relative(news_path)}:{line}")
+
+
+def extract_voice_names(template):
+    """The named voice sets (MM9's personalities: "Assertive") by character_voices.txt's Name row, which the party
+    creation shows in the context "voice" (NewGameScreen::voiceLabel)."""
+    path = ENGINE / "data_tables" / "character_voices.txt"
+    if not path.is_file():
+        return
+    for line, row in parse_table(read_text(path)):
+        if row and row[0].strip() == "Name":
+            for name in dict.fromkeys(cell.strip() for cell in row[1:] if cell.strip()):
+                template.add("engine", name, f"{relative(path)}:{line}", context="voice")
+
+
 def extract_tables(template):
     extract_world_tables(template)
     for name, (skip, columns) in TABLE_TEXT_COLUMNS.items():
         path = ENGINE / "data_tables" / name
         if path.is_file():
             extract_table(template, path, skip, columns)
+    extract_news_topics(template)
+    extract_voice_names(template)
     for ruleset in sorted((ENGINE / "rulesets").iterdir()):
         if not ruleset.is_dir():
             continue
@@ -922,7 +955,8 @@ def extract_yaml_values(template, path, domain, shown):
 
 
 WEB_OF_WORLDS_TEXT_KEYS = {"name", "subtitle", "epithet", "cleared_epithet", "status", "cleared_status", "label",
-                           "travel", "cleared_name", "message", "locked_hint", "open_hint", "text"}
+                           "travel", "cleared_name", "message", "cleared_message", "progress_label", "locked_hint",
+                           "open_hint", "text"}
 
 
 def item_set_display_name(set_id):
@@ -1099,8 +1133,11 @@ def cmd_update(arguments):
                        if not entry.obsolete and any(entry.msgstr)]
         already_obsolete = [(domain, entry) for domain, (_, entries) in files.items() for entry in entries
                             if entry.obsolete and entry.msgid not in template_texts]
-        by_key, by_text = {}, {}
+        # A file keeps its own translation of a text (Hesper's "Cabinet" is not Xeen's); only a text new to the
+        # file takes another file's.
+        by_domain_key, by_key, by_text = {}, {}, {}
         for domain, entry in old_entries:
+            by_domain_key.setdefault((domain, entry.key), entry)
             by_key.setdefault(entry.key, entry)
             by_text.setdefault(entry.msgid, entry)
         used = set()
@@ -1112,7 +1149,8 @@ def cmd_update(arguments):
                 entry = Entry(template_entry.msgid, template_entry.context, template_entry.plural)
                 entry.references = list(template_entry.references)
                 entry.comments = list(template_entry.comments)
-                old = by_key.get(entry.key) or by_text.get(entry.msgid)
+                old = (by_domain_key.get((domain, entry.key)) or by_key.get(entry.key)
+                       or by_text.get(entry.msgid))
                 if old is not None and (old.plural is None) == (entry.plural is None):
                     entry.msgstr = list(old.msgstr)
                     entry.flags = set(old.flags)

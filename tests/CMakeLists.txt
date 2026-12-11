@@ -153,6 +153,7 @@ add_executable(openyamm_unit_tests
     Mm9SkillTrainerTests.cpp
     Mm9TransportRouteTests.cpp
     Mm9QuestMarkerTests.cpp
+    QuestHandInMarkerTests.cpp
     MapItemSourceTests.cpp
     DecorationModelPlacementTests.cpp
     TalkPortraitTests.cpp
@@ -178,6 +179,9 @@ add_executable(openyamm_unit_tests
     WaterRenderingTests.cpp
     PartyRegressionTests.cpp
     TechnologySkillTests.cpp
+    ArcaneSchoolTests.cpp
+    ArcaneSpellTests.cpp
+    TimeStopScreenEffectTests.cpp
     ImplantTests.cpp
     PathMapTests.cpp
     PathPlannerTests.cpp
@@ -320,6 +324,8 @@ add_executable(openyamm_unit_tests
     ../game/gameplay/JournalQuestRuntime.cpp
     ../game/gameplay/MasteryTeacherDialog.cpp
     ../game/gameplay/TrainerDirectory.cpp
+    ../game/gameplay/HouseDoors.cpp
+    ../game/gameplay/QuestHandInMarkers.cpp
     ../game/gameplay/NpcFollowerRuntime.cpp
     ../game/gameplay/ReputationRuntime.cpp
     ../game/gameplay/StealingRuntime.cpp
@@ -330,6 +336,7 @@ add_executable(openyamm_unit_tests
     ../game/gameplay/TravelRuntime.cpp
     ../game/gameplay/CorpseLootRuntime.cpp
     ../game/gameplay/GameplayLootFilter.cpp
+    ../game/gameplay/ArcaneWorldEffects.cpp
     ../game/gameplay/MonsterDeathExplosion.cpp
     ../game/gameplay/SavePreviewImage.cpp
     ../game/maps/MapAssetLoader.cpp
@@ -338,6 +345,7 @@ add_executable(openyamm_unit_tests
     ../game/maps/DecorationModelManifest.cpp
     ../game/maps/MapDecorationTextures.cpp
     ../game/maps/MapLayoutIdentity.cpp
+    ../game/maps/MapStateCarryOver.cpp
     ../game/maps/SaveGame.cpp
     ../game/indoor/IndoorTerrainSurface.cpp
     ../game/render/TerrainMaterialConfig.cpp
@@ -349,6 +357,7 @@ add_executable(openyamm_unit_tests
     ../game/indoor/IndoorLightReach.cpp
     ../game/indoor/IndoorPortalVisibility.cpp
     ../game/fx/ParticleRecipes.cpp
+    ../game/fx/TimeStopScreenEffect.cpp
     ../game/fx/ProjectileEffectBindings.cpp
     ../game/fx/ProjectileModelBindings.cpp
     ../game/tables/ItemModelBindings.cpp
@@ -373,6 +382,7 @@ add_executable(openyamm_unit_tests
     ../game/items/ItemRuntime.cpp
     ../game/items/WorldItemShape.cpp
     ../game/party/Party.cpp
+    ../game/party/SpellCooldowns.cpp
     ../game/party/CampaignState.cpp
     ../game/party/BattleOrders.cpp
     ../game/party/PlaythroughNames.cpp
@@ -407,6 +417,7 @@ add_executable(openyamm_unit_tests
     ../game/tables/MapEntranceTable.cpp
     ../game/tables/PotionEffectTable.cpp
     ../game/rules/CombatRules.cpp
+    ../game/rules/ArcaneSpellRules.cpp
     ../game/rules/CrowdControlDiminishing.cpp
     ../game/rules/ExperienceRules.cpp
     ../game/rules/GameRules.cpp
@@ -588,6 +599,10 @@ add_executable(openyamm_runtime_tests
     OutdoorLightingProbeRuntimeTests.cpp
     OutdoorEventSpellProjectileTests.cpp
     OutdoorClassicMechanismTests.cpp
+    MawSync37601b87SpellRuntimeTests.cpp
+    MawSync37601b87RepairIdentifyRuntimeTests.cpp
+    MawSync37601b87SpellstrikeRuntimeTests.cpp
+    HeldHourRuntimeTests.cpp
     MonsterModifierWorldTests.cpp
     StealingInputRuntimeTests.cpp
     HoverReachTests.cpp

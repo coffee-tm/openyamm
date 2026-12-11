@@ -223,6 +223,29 @@ TEST_CASE("repeated voice line interval defaults off, validates its steps and pe
     std::filesystem::remove(path);
 }
 
+TEST_CASE("map music defaults to the world's rule, validates its modes and persists")
+{
+    const std::filesystem::path path = std::filesystem::temp_directory_path() / "openyamm-map-music-settings.ini";
+    std::string error;
+    GameSettings settings = GameSettings::createDefault();
+    CHECK(settings.mapMusic == MapMusicMode::World);
+    CHECK(menuSettingValue(settings, "map_music") == "world");
+
+    for (const std::string value : {"once", "repeat", "world"})
+    {
+        REQUIRE(setMenuSettingValue(settings, "map_music", value));
+        CHECK(menuSettingValue(settings, "map_music") == value);
+        REQUIRE(saveGameSettings(path, settings, error));
+        const std::optional<GameSettings> loaded = loadGameSettings(path, error);
+        REQUIRE_MESSAGE(loaded.has_value(), error.c_str());
+        CHECK(menuSettingValue(*loaded, "map_music") == value);
+    }
+
+    CHECK_FALSE(setMenuSettingValue(settings, "map_music", "loop"));
+    CHECK(settings.mapMusic == MapMusicMode::World);
+    std::filesystem::remove(path);
+}
+
 TEST_CASE("enemy health menu settings validate modes and preserve other options")
 {
     GameSettings settings = GameSettings::createDefault();
@@ -318,6 +341,36 @@ TEST_CASE("the quicksaves kept setting defaults to three, validates one to twent
     const std::optional<GameSettings> loaded = loadGameSettings(path, error);
     REQUIRE(loaded);
     CHECK(loaded->quickSaveSlots == 7);
+    std::filesystem::remove(path);
+}
+
+TEST_CASE("the field of view defaults to the originals' 60 degrees, validates 50 to 90 and persists (issue 130)")
+{
+    GameSettings settings = GameSettings::createDefault();
+    CHECK(settings.fieldOfViewDegrees == 60);
+    REQUIRE(setMenuSettingValue(settings, "field_of_view", "50"));
+    REQUIRE(setMenuSettingValue(settings, "field_of_view", "90"));
+    REQUIRE(setMenuSettingValue(settings, "field_of_view", "75"));
+    for (const std::string value : {"49", "91", "-60", "75deg", ""})
+    {
+        CHECK_FALSE(setMenuSettingValue(settings, "field_of_view", value));
+    }
+    CHECK(menuSettingValue(settings, "field_of_view") == "75");
+    const std::filesystem::path path = std::filesystem::temp_directory_path() / "openyamm-field-of-view-settings.ini";
+    std::string error;
+    REQUIRE(saveGameSettings(path, settings, error));
+    std::optional<GameSettings> loaded = loadGameSettings(path, error);
+    REQUIRE(loaded);
+    CHECK(loaded->fieldOfViewDegrees == 75);
+
+    // A hand-edited file out of range loads clamped.
+    {
+        std::ofstream file(path, std::ios::trunc);
+        file << "[video]\nfield_of_view=140\n";
+    }
+    loaded = loadGameSettings(path, error);
+    REQUIRE(loaded);
+    CHECK(loaded->fieldOfViewDegrees == 90);
     std::filesystem::remove(path);
 }
 
@@ -626,4 +679,60 @@ TEST_CASE("auto-walk, the free cursor and a solo run's weapon cycling have their
             }
         }
     }
+}
+
+TEST_CASE("HUD size: the groups follow the global size until given their own, which ignores it, and persist")
+{
+    GameSettings settings = GameSettings::createDefault();
+    CHECK(menuSettingValue(settings, "hud_size") == "100");
+    CHECK_FALSE(menuSettingFollowsGlobal(settings, "hud_size"));
+    for (const char *pGroup : {"party_bar_size", "top_bar_size", "minimap_size"})
+    {
+        CHECK(menuSettingFollowsGlobal(settings, pGroup));
+        CHECK(menuSettingValue(settings, pGroup) == "100");
+    }
+
+    REQUIRE(setMenuSettingValue(settings, "hud_size", "80"));
+    CHECK(menuSettingValue(settings, "minimap_size") == "80");
+    REQUIRE(setMenuSettingValue(settings, "minimap_size", "130"));
+    CHECK_FALSE(menuSettingFollowsGlobal(settings, "minimap_size"));
+    REQUIRE(setMenuSettingValue(settings, "hud_size", "60"));
+    CHECK(menuSettingValue(settings, "minimap_size") == "130");
+    CHECK(menuSettingValue(settings, "top_bar_size") == "60");
+    for (const std::string value : {"49", "151", "120junk", "", "global"})
+    {
+        CHECK_FALSE(setMenuSettingValue(settings, "hud_size", value));
+    }
+    for (const std::string value : {"49", "151", "x", ""})
+    {
+        CHECK_FALSE(setMenuSettingValue(settings, "party_bar_size", value));
+    }
+
+    const std::filesystem::path path = std::filesystem::temp_directory_path() / "openyamm_hud_size_settings.ini";
+    std::string error;
+    REQUIRE(saveGameSettings(path, settings, error));
+    const std::optional<GameSettings> loaded = loadGameSettings(path, error);
+    REQUIRE_MESSAGE(loaded, error);
+    CHECK(loaded->hudSize == 60);
+    CHECK(loaded->minimapSize == 130);
+    CHECK_FALSE(loaded->partyBarSize.has_value());
+    CHECK_FALSE(loaded->topBarSize.has_value());
+
+    // Reset: the group follows the HUD size again.
+    REQUIRE(setMenuSettingValue(settings, "minimap_size", "global"));
+    CHECK(menuSettingFollowsGlobal(settings, "minimap_size"));
+    CHECK(menuSettingValue(settings, "minimap_size") == "60");
+
+    {
+        std::ofstream file(path);
+        file << "[profile]\nname=desktop\nversion=5\n"
+             << "[gameplay]\nhud_size=500\nparty_bar_size=10\ntop_bar_size=global\nminimap_size=75\n";
+    }
+    const std::optional<GameSettings> bounded = loadGameSettings(path, error);
+    REQUIRE_MESSAGE(bounded, error);
+    CHECK(bounded->hudSize == MaxHudSize);
+    CHECK(bounded->partyBarSize == MinHudSize);
+    CHECK_FALSE(bounded->topBarSize.has_value());
+    CHECK(bounded->minimapSize == 75);
+    std::filesystem::remove(path);
 }

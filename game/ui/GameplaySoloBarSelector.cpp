@@ -509,6 +509,15 @@ void GameplaySoloBarSelector::close(GameplayScreenRuntime &context)
     selector.pointerLatch = latch;
 }
 
+bool GameplaySoloBarSelector::wantsTextInput(const GameplayScreenRuntime &context)
+{
+#if defined(__ANDROID__) || defined(OPENYAMM_IOS)
+    return state(context).open && state(context).searchFocused;
+#else
+    return state(context).open;
+#endif
+}
+
 bool GameplaySoloBarSelector::armed(const GameplayScreenRuntime &context)
 {
     return state(context).armed;
@@ -557,9 +566,26 @@ bool GameplaySoloBarSelector::handleBarInput(GameplayScreenRuntime &context, con
     }
 
     const bool ctrl = input.isScancodeHeld(SDL_SCANCODE_LCTRL) || input.isScancodeHeld(SDL_SCANCODE_RCTRL);
+    // A finger on the bar is a pointer of its own: Android plays under mouse look, where the cursor is not free
+    // (issue #115).
+    const bool tapAllowed = pointerAllowed || input.mobileHudTouch;
+
+    // A long press on a key opens its selector, touch's Ctrl+click (issue #115).
+    if (allowed && context.soloHud() && !selector.open && input.mobileLongPress && input.rightMouseButton.pressed)
+    {
+        if (const std::optional<size_t> slot =
+                GameplaySoloHud::barSlotAt(context, width, height, input.pointerX, input.pointerY))
+        {
+            selector.pointerLatch = true;
+            selector.clickedSlot.reset();
+            disarm(context);
+            open(context, *slot);
+            return true;
+        }
+    }
 
     // A plain click on a key uses it; the click stays the bar's, so the world does not attack or interact as well.
-    if (allowed && pointerAllowed && context.soloHud() && !selector.open && !ctrl && input.leftMouseButton.pressed)
+    if (allowed && tapAllowed && context.soloHud() && !selector.open && !ctrl && input.leftMouseButton.pressed)
     {
         if (const std::optional<size_t> slot =
                 GameplaySoloHud::barSlotAt(context, width, height, input.pointerX, input.pointerY))
@@ -771,6 +797,9 @@ void GameplaySoloBarSelector::handleInput(GameplayScreenRuntime &context, const 
         return;
     }
 
+    // A tap on the search field brings up a touch screen's keyboard; a tap anywhere else in the window lets it go.
+    selector.searchFocused = inside(*frame, searchRect(), x, y);
+
     if (selector.hoveredRow)
     {
         const SoloBarSelectorEntry &entry = selector.entries[selector.rows[*selector.hoveredRow].entry];
@@ -889,14 +918,20 @@ void GameplaySoloBarSelector::render(GameplayScreenRuntime &context, int width, 
     painter.frame(painter.rect(close.x, close.y, close.width, close.height), ChipOnBorder);
     painter.text("Fondamento", 9, abgr(0xe8d1a4), Engine::tr("Close"), close.x + close.width / 2, close.y + 2.5f, 1);
 
-    // The search field: always typing.
+    // The search field: always typing with a keyboard; on a touch screen once tapped.
     const GameplayObsidianRect search = searchRect();
     painter.fill(painter.rect(search.x, search.y, search.width, search.height), abgr(0x0b1212));
     painter.frame(painter.rect(search.x, search.y, search.width, search.height), ChipOnBorder);
-    const bool caret = SDL_GetTicks() / 500 % 2 == 0;
+    const bool typing = wantsTextInput(context);
+    const bool caret = typing && SDL_GetTicks() / 500 % 2 == 0;
     if (selector.search.empty())
     {
-        painter.text(TextFont, 8, Muted, Engine::tr("Type to search"), search.x + 5, search.y + 3);
+#if defined(__ANDROID__) || defined(OPENYAMM_IOS)
+        const std::string hint = typing ? std::string(caret ? "|" : "") : Engine::tr("Tap to search");
+#else
+        const std::string hint = Engine::tr("Type to search");
+#endif
+        painter.text(TextFont, 8, Muted, hint, search.x + 5, search.y + 3);
     }
     else
     {
@@ -992,9 +1027,12 @@ void GameplaySoloBarSelector::render(GameplayScreenRuntime &context, int width, 
     painter.frame(emptyBox, ChipOnBorder);
     painter.text("Fondamento", 8.5f, current.kind == ActionBarSlotKind::Empty ? abgr(0x8c8670) : abgr(0xe8d1a4),
         Engine::tr("Empty this key"), empty.x + empty.width / 2, empty.y + 3, 1);
-    painter.text(TextFont, 7, Muted,
-        painter.fitted(TextFont, 7, Engine::tr("Click to put it on key {key}", {{"key", key}}),
-            PanelWidth - empty.width - 3 * Pad),
+#if defined(__ANDROID__) || defined(OPENYAMM_IOS)
+    const std::string hint = Engine::tr("Tap to put it on key {key}", {{"key", key}});
+#else
+    const std::string hint = Engine::tr("Click to put it on key {key}", {{"key", key}});
+#endif
+    painter.text(TextFont, 7, Muted, painter.fitted(TextFont, 7, hint, PanelWidth - empty.width - 3 * Pad),
         PanelWidth - Pad, empty.y + 3.5f, 2);
 }
 
@@ -1019,13 +1057,25 @@ std::string GameplaySoloBarSelector::barHoverText(GameplayScreenRuntime &context
 
     const ActionBarSlot &held = pMember->actionBar[*slot];
 
+    const std::optional<SoloBarSelectorEntry> entry = held.kind == ActionBarSlotKind::Empty
+        ? std::nullopt
+        : entryFor(context, *pParty, *pMember, held);
+#if defined(__ANDROID__) || defined(OPENYAMM_IOS)
+    // A touch screen has no Ctrl: a long press on a key opens its selector.
+    if (held.kind == ActionBarSlotKind::Empty)
+    {
+        return Engine::tr("Hold: choose what goes on this key");
+    }
+
+    return entry ? Engine::tr("{name} (tap: use, hold: change this key)", {{"name", entry->name}}) : std::string();
+#else
     if (held.kind == ActionBarSlotKind::Empty)
     {
         return Engine::tr("Ctrl+click: choose what goes on this key");
     }
 
-    const std::optional<SoloBarSelectorEntry> entry = entryFor(context, *pParty, *pMember, held);
     return entry ? Engine::tr("{name} (click: use, Ctrl+click: change this key)", {{"name", entry->name}})
                  : std::string();
+#endif
 }
 }

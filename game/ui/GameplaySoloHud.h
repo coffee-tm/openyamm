@@ -22,7 +22,7 @@ namespace GameplaySoloHud
 {
 // The danger round the active member, as the party portraits' aggro diamonds tell it: blue in turn-based combat, red
 // with a hostile in melee range, yellow within the yellow alert range, else green; unlit while the member cannot act.
-// A glow round the portrait and the minimap shows it.
+// A glow round the portrait and the minimap shows it; off a solo run the party HUD's minimap glows the same.
 enum class SoloAlert
 {
     Unlit,
@@ -74,6 +74,9 @@ struct CounterHit
 };
 
 std::optional<CounterHit> counterAt(GameplayScreenRuntime &context, int width, int height, float x, float y);
+// Whether a point (screen pixels) is on the unit frame's weapon socket, while the member carries a bow: a click or tap
+// there swaps the melee weapon and the bow, as the swap key does (a touch screen has no wheel).
+bool weaponSocketAt(GameplayScreenRuntime &context, int width, int height, float x, float y);
 // The bar slot (Character::actionBar index, 0-9) whose key (KeyboardAction::ActionBar1-10, the number keys 1-0 by
 // default) is held, Shift and Ctrl up; the first held wins.
 std::optional<size_t> heldBarSlot(const GameplayInputFrame &input);

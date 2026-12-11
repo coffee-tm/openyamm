@@ -21,6 +21,7 @@
 #include "game/tables/RosterTable.h"
 #include "game/tables/SpellTable.h"
 #include "game/party/SpellSchool.h"
+#include "game/rules/ArcaneSpellRules.h"
 #include "game/rules/GameRules.h"
 #include "game/party/SpellIds.h"
 #include "game/party/WorldSpells.h"
@@ -464,11 +465,12 @@ void applyMagicalPrimaryStatResourceBonuses(
     member.magicalBonuses.maxSpellPoints += adjustedMaxSpellPoints - baseMaxSpellPoints;
 }
 
-// Negative HP stays: an unconscious member wakes only when healed above 0 (SKL-1).
+// Negative HP stays: an unconscious member wakes only when healed above 0 (SKL-1). A condition's lower maximum keeps
+// what the member has above it (GameMechanics::characterHealthCeiling).
 void clampCurrentResourcesToMaximum(Character &member)
 {
-    member.health = std::min(member.health, currentMaximumHealth(member));
-    member.spellPoints = std::clamp(member.spellPoints, 0, currentMaximumSpellPoints(member));
+    member.health = std::min(member.health, GameMechanics::characterHealthCeiling(member));
+    member.spellPoints = std::clamp(member.spellPoints, 0, GameMechanics::characterSpellPointsCeiling(member));
 }
 
 void grantSeedSkill(Character &character, const std::string &skillName, uint32_t level = 1)
@@ -489,9 +491,9 @@ void grantSeedSkill(Character &character, const std::string &skillName, uint32_t
     character.skills[skill.name] = skill;
 }
 
-const std::array<const char *, 12> &seedSpellSkillNames()
+const std::array<const char *, 13> &seedSpellSkillNames()
 {
-    static const std::array<const char *, 12> skillNames = {
+    static const std::array<const char *, 13> skillNames = {
         "FireMagic",
         "AirMagic",
         "WaterMagic",
@@ -501,6 +503,7 @@ const std::array<const char *, 12> &seedSpellSkillNames()
         "BodyMagic",
         "LightMagic",
         "DarkMagic",
+        "ArcaneMagic",
         "DarkElfAbility",
         "VampireAbility",
         "DragonAbility"
@@ -2674,6 +2677,18 @@ void Party::setLastOutdoorMapFileName(const std::string &mapFileName)
     m_lastOutdoorMapFileName = mapFileName;
 }
 
+void refreshDailySpellCasts(Character &caster, float gameMinutes)
+{
+    const int32_t today = ArcaneSpell::dailySpellDay(gameMinutes);
+
+    if (caster.dailySpellDay != today)
+    {
+        caster.dailySpellDay = today;
+        caster.armageddonCastsToday = 0;
+        caster.timeStopCastsToday = 0;
+    }
+}
+
 std::function<bool(const SpellEntry &)> spellKnownBy(const Character &character)
 {
     return [&character](const SpellEntry &entry)
@@ -3696,7 +3711,8 @@ bool Party::applyDamageToMember(
     size_t memberIndex,
     int damage,
     const std::string &status,
-    bool allowUnconscious)
+    bool allowUnconscious,
+    DamageFeel feel)
 {
     // The source the combat controller named for this hit only (setIncomingDamageSource).
     const std::optional<std::pair<StatDamageTakenKind, std::string>> incomingSource = m_incomingDamageSource;
@@ -3736,6 +3752,12 @@ bool Party::applyDamageToMember(
         const bool wasUnconscious = member.conditions.test(static_cast<size_t>(CharacterCondition::Unconscious));
         member.health -= damage;
         pushSelfTextEvent({SelfTextEvent::Kind::Damage, memberIndex, damage});
+
+        if (feel == DamageFeel::Blow)
+        {
+            m_feltDamageTotal += uint64_t(damage);
+        }
+
         const bool preservationActive =
             m_characterBuffs[memberIndex][static_cast<size_t>(CharacterBuffId::Preservation)].active();
         updateMemberIncapacitatedCondition(member, preservationActive, m_gameMinutes);
@@ -5035,8 +5057,11 @@ void Party::restAndHealAll()
         member.conditionStartGameMinutes[static_cast<size_t>(CharacterCondition::Weak)] = 0.0f;
         member.recoverySecondsRemaining = 0.0f;
 
-        member.health = currentMaximumHealth(member);
-        member.spellPoints = currentMaximumSpellPoints(member);
+        // Poison and disease stay through a rest: their lower maxima keep HP and SP above them.
+        member.health = std::max(
+            currentMaximumHealth(member), std::min(member.health, GameMechanics::characterHealthCeiling(member)));
+        member.spellPoints = std::max(currentMaximumSpellPoints(member),
+            std::min(member.spellPoints, GameMechanics::characterSpellPointsCeiling(member)));
 
         if (member.conditions.test(static_cast<size_t>(CharacterCondition::Zombie)))
         {
@@ -6232,6 +6257,16 @@ void Party::setMm9LootInOlderWorlds(bool active)
 bool Party::mm9LootInOlderWorlds() const
 {
     return m_mm9LootInOlderWorlds;
+}
+
+void Party::setOwnGameLoot(bool active)
+{
+    m_ownGameLoot = active;
+}
+
+bool Party::ownGameLoot() const
+{
+    return m_ownGameLoot;
 }
 
 int32_t Party::formationCell(size_t combatantIndex) const
@@ -8545,6 +8580,14 @@ void Party::advanceTimedStates(float deltaSeconds)
 
     bool buffsChanged = false;
     bool itemsChanged = false;
+
+    // The members' spell cooldowns run in the world's time (SpellCooldowns.h): a rest and a turn-based turn run
+    // them too.
+    for (Character &member : m_members)
+    {
+        advanceSpellCooldowns(member, deltaSeconds / GameSecondsPerCooldownSecond);
+    }
+
     constexpr float GameSecondsPerWeek = 7.0f * 24.0f * 60.0f * 60.0f;
     const float previousRegenerationTick =
         std::floor(m_periodicEffectElapsedGameSeconds / OeFiveGameMinuteTickGameSeconds);
@@ -8862,7 +8905,7 @@ void Party::updateRegeneration(float deltaSeconds)
             else if (healthAmount < 0)
             {
                 member.healthRegenAccumulator -= static_cast<float>(healthAmount);
-                applyDamageToMember(memberIndex, -healthAmount, "");
+                applyDamageToMember(memberIndex, -healthAmount, "", false, DamageFeel::Drain);
             }
         }
 
@@ -9366,7 +9409,8 @@ void Party::adjustMemberHealth(size_t memberIndex, int amount)
         return;
     }
 
-    pMember->health = std::min(pMember->health + amount, effectiveMaximumHealth(*pMember));
+    // HP above a condition's lower maximum stays; a gain only fills up to the maximum.
+    pMember->health = std::min(pMember->health + amount, std::max(pMember->health, effectiveMaximumHealth(*pMember)));
 
     if (isHirelingCombatant(memberIndex))
     {

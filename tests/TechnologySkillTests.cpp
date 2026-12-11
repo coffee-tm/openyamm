@@ -164,7 +164,7 @@ TEST_CASE("technology skills are appended after the classic skill ids")
         "IdentifyMonster", "Armsmaster", "Stealing", "Alchemy", "Learning", "Throwing"};
     const std::vector<std::string> allSkills = allCanonicalSkillNames();
 
-    REQUIRE_EQ(allSkills.size(), 49u);
+    REQUIRE_EQ(allSkills.size(), 50u);
     CHECK(std::equal(classicSkills.begin(), classicSkills.end(), allSkills.begin()));
     CHECK_EQ(FirstTechnologySkillId, 40u);
     CHECK_EQ(skillNameForSkillId(40).value_or(""), "EnergyGuns");
@@ -175,7 +175,17 @@ TEST_CASE("technology skills are appended after the classic skill ids")
     CHECK_EQ(skillNameForSkillId(47).value_or(""), "Retaliation");
     // Implants (once the technology skill Cybernetics) came after MAW's skills.
     CHECK_EQ(skillNameForSkillId(ImplantsSkillId).value_or(""), "Implants");
-    CHECK_FALSE(skillNameForSkillId(49).has_value());
+    // Arcane Magic, the tenth magic school, came after Implants.
+    CHECK_EQ(skillNameForSkillId(ArcaneMagicSkillId).value_or(""), "ArcaneMagic");
+    CHECK_EQ(ArcaneMagicSkillId, 49u);
+    CHECK_FALSE(skillNameForSkillId(50).has_value());
+    CHECK_EQ(canonicalSkillName("Arcane"), "ArcaneMagic");
+    CHECK_EQ(canonicalSkillName("arcane"), "ArcaneMagic");
+    CHECK_EQ(canonicalSkillName("Arcane Magic"), "ArcaneMagic");
+    CHECK_EQ(displaySkillName("ArcaneMagic"), "Arcane Magic");
+    CHECK_FALSE(isTechnologySkill("ArcaneMagic"));
+    CHECK_FALSE(isRulesetSkill("ArcaneMagic"));
+    CHECK_FALSE(isTaughtOnlySkill("ArcaneMagic"));
     CHECK_FALSE(isTechnologySkill("Implants"));
     CHECK_FALSE(isRulesetSkill("Implants"));
     CHECK(isTaughtOnlySkill("Implants"));
@@ -227,7 +237,7 @@ TEST_CASE("the sheet's skill groups are unchanged and Technology shows only with
         std::vector<std::string>{"LeatherArmor", "ChainArmor", "PlateArmor", "Shield", "Dodging", "Cover", "Retaliation",
             "ManaShield"});
     CHECK_EQ(skillSheetGroupSkillNames(SkillSheetGroup::Misc).size(), implantsAvailable() ? 13u : 12u);
-    CHECK_EQ(skillSheetGroupSkillNames(SkillSheetGroup::Magic).size(), 12u);
+    CHECK_EQ(skillSheetGroupSkillNames(SkillSheetGroup::Magic).size(), 13u);
     CHECK_EQ(skillSheetGroupSkillNames(SkillSheetGroup::Technology),
         std::vector<std::string>{"EnergyGuns", "EnergyBlades", "ShieldTech", "Hacking"});
 
@@ -746,6 +756,104 @@ TEST_CASE("an item of Power adds five worn levels (OY-199)")
     member.level = 10;
     ItemEnchantRuntime::applySpecialEnchantBonus(member, SpecialItemEnchantKind::Power);
     CHECK_EQ(member.equippedLevelBonus, 5);
+}
+
+TEST_CASE("an item's HalfLearnedSkill<School> flag adds half the learned school skill (Xeen's Solaris, D-247)")
+{
+    CHECK_EQ(itemHalfLearnedSkillFlagSkill("HalfLearnedSkillDarkMagic"), "DarkMagic");
+    CHECK(itemHalfLearnedSkillFlagSkill("HalfLearnedSkillSword").empty());
+    CHECK_EQ(itemHalfLearnedSkillFlagSkill("HalfLearnedSkillWaterMagic"), "WaterMagic");
+    CHECK(itemHalfLearnedSkillFlagSkill("HalfMissileDamage").empty());
+
+    Character member = {};
+    member.skills["LightMagic"] = {"LightMagic", 10, SkillMastery::Expert};
+    ItemContentEffect effect = {};
+    effect.flags = {"HalfLearnedSkillLightMagic", "HalfLearnedSkillMindMagic"};
+    ItemEnchantRuntime::applyContentEffect(effect, member, WeaponDamageScope::AllAttacks);
+    CHECK_EQ(member.itemSkillBonuses["LightMagic"], 5);
+    // No Mind Magic learned: nothing to raise.
+    CHECK_EQ(member.itemSkillBonuses.count("MindMagic"), 0u);
+}
+
+TEST_CASE("a worn item's hit-point drain spares a Lich, as Ethric's Staff does (Xeen's Marrow, D-247)")
+{
+    ItemContentEffect effect = {};
+    effect.healthRegenPerSecond = -1.0f;
+    effect.spellRegenPerSecond = 1.0f;
+
+    Character living = {};
+    living.className = "Sorcerer";
+    ItemEnchantRuntime::applyContentEffect(effect, living, WeaponDamageScope::AllAttacks);
+    CHECK_EQ(living.healthRegenPerSecond, doctest::Approx(-1.0f));
+
+    Character lich = {};
+    lich.className = "Lich";
+    ItemEnchantRuntime::applyContentEffect(effect, lich, WeaponDamageScope::AllAttacks);
+    CHECK_EQ(lich.healthRegenPerSecond, doctest::Approx(0.0f));
+    CHECK_EQ(lich.spellRegenPerSecond, doctest::Approx(1.0f));
+}
+
+TEST_CASE("an item row's elemental_damage rolls each hit in its element, with Earth (Xeen's relics, D-249)")
+{
+    OpenYAMM::Engine::AssetFileSystem assetFileSystem;
+    const std::filesystem::path sourceRoot = OPENYAMM_SOURCE_DIR;
+    REQUIRE(assetFileSystem.initialize(sourceRoot, sourceRoot / "assets_dev", OpenYAMM::Engine::AssetScaleTier::X1));
+    std::vector<std::vector<std::string>> itemRows =
+        rowsFromText(*assetFileSystem.readTextFile("engine/data_tables/items.txt"));
+    const std::vector<std::vector<std::string>> randomItemRows =
+        rowsFromText(*assetFileSystem.readTextFile("engine/data_tables/random_items.txt"));
+    itemRows.push_back(rowsFromText(
+        "12817\txeen_item_12817\tInferno\t30000\tWeapon2\tSword\t4d6\t17\tRelic\t0\tInferno\t0\t0\t0\t0\t0"
+        "\tA sword.\txeen\txeen:item/inferno\t12817\tUnique\t6\t\t\t\txeen:item_effect/inferno\n").front());
+    std::vector<std::string> row(41);
+    row[0] = "12817";
+    row[1] = "xeen:item_effect/inferno";
+    row[40] = "Fire:20-40|Earth:10-10";
+    const auto loadWithEffect = [&](ItemTable &table, std::string &errorMessage)
+    {
+        REQUIRE(table.load(assetFileSystem, itemRows, randomItemRows));
+        return table.loadContentEffectRows({row}, errorMessage);
+    };
+    ItemTable itemTable = {};
+    std::string errorMessage;
+    REQUIRE_MESSAGE(loadWithEffect(itemTable, errorMessage), errorMessage);
+    REQUIRE_EQ(itemTable.get(12817)->contentEffect.elementalDamage.size(), 2u);
+
+    Character swordsman = {};
+    swordsman.equipment.mainHand = 12817;
+    const ElementalDamageRange range = ItemEnchantRuntime::characterAttackElementalDamageRange(
+        swordsman, CharacterAttackMode::Melee, &itemTable, nullptr);
+    CHECK_EQ(range.minimum.fire, 20);
+    CHECK_EQ(range.maximum.fire, 40);
+    CHECK_EQ(range.minimum.earth, 10);
+    CHECK_EQ(range.maximum.earth, 10);
+    CHECK_EQ(range.maximum.total(), 50);
+
+    std::mt19937 rng(7);
+    for (int hit = 0; hit < 20; ++hit)
+    {
+        const ElementalDamageBonuses rolled = ItemEnchantRuntime::rollCharacterAttackElementalDamage(
+            swordsman, CharacterAttackMode::Melee, &itemTable, nullptr, rng);
+        CHECK((rolled.fire >= 20 && rolled.fire <= 40));
+        CHECK_EQ(rolled.earth, 10);
+    }
+
+    for (const char *pBad : {"Energy:10-20", "Fire:20", "Fire:40-20", "Fire"})
+    {
+        ItemTable other = {};
+        row[40] = pBad;
+        CHECK_FALSE(loadWithEffect(other, errorMessage));
+    }
+}
+
+TEST_CASE("an item's InsanityImmunity flag keeps its wearer sane (Xeen's Tranquility, D-249)")
+{
+    ItemContentEffect effect = {};
+    effect.flags = {"InsanityImmunity", "FearImmunity"};
+    Character member = {};
+    ItemEnchantRuntime::applyContentEffect(effect, member, WeaponDamageScope::AllAttacks);
+    CHECK(member.magicalConditionImmunities.test(static_cast<size_t>(CharacterCondition::Insane)));
+    CHECK(member.magicalConditionImmunities.test(static_cast<size_t>(CharacterCondition::Fear)));
 }
 
 TEST_CASE("characters age with the calendar and with magical ageing (OY-349)")

@@ -81,6 +81,16 @@ std::string lowerTrimmed(std::string_view text)
 }
 } // namespace
 
+GamepadButton swapFaceButtons(GamepadButton button, bool swapped)
+{
+    if (!swapped)
+    {
+        return button;
+    }
+
+    return button == GamepadButton::A ? GamepadButton::B : button == GamepadButton::B ? GamepadButton::A : button;
+}
+
 GamepadBindings createDefaultGamepadBindings()
 {
     GamepadBindings bindings = {};
@@ -99,7 +109,8 @@ GamepadBindings createDefaultGamepadBindings()
     bind(KeyboardAction::Combat, GamepadButton::LeftShoulder);
     bind(KeyboardAction::CharCycle, GamepadButton::RightShoulder);
     bind(KeyboardAction::Rest, GamepadButton::LeftStick);
-    bind(KeyboardAction::Pass, GamepadButton::RightStick);
+    // Inspect is a held right mouse button: the monster's level and stats, a ground item's identification.
+    bind(KeyboardAction::Inspect, GamepadButton::RightStick);
     bind(KeyboardAction::QuickItem1, GamepadButton::DpadUp);
     bind(KeyboardAction::QuickItemWheel, GamepadButton::DpadDown);
     bind(KeyboardAction::ScrollPopup, GamepadButton::DpadLeft);
@@ -107,10 +118,12 @@ GamepadBindings createDefaultGamepadBindings()
     bind(KeyboardAction::Inventory, GamepadButton::Back);
 
     // The second layer, with Back held.
-    bind(KeyboardAction::QuickRef, GamepadButton::A, true);
-    bind(KeyboardAction::History, GamepadButton::B, true);
-    bind(KeyboardAction::GatherLoot, GamepadButton::X, true);
-    bind(KeyboardAction::Yell, GamepadButton::Y, true);
+    // The four quick spells (MMMerge's extra quick spells; the keyboard's F5-F8) on the face buttons. Quick reference,
+    // History, Yell and Auto walk have no pad button by default; the Keyboard tab binds them again.
+    bind(KeyboardAction::QuickSpell1, GamepadButton::A, true);
+    bind(KeyboardAction::QuickSpell2, GamepadButton::B, true);
+    bind(KeyboardAction::QuickSpell3, GamepadButton::X, true);
+    bind(KeyboardAction::QuickSpell4, GamepadButton::Y, true);
     bind(KeyboardAction::QuickLoad, GamepadButton::LeftShoulder, true);
     bind(KeyboardAction::QuickSave, GamepadButton::RightShoulder, true);
     bind(KeyboardAction::QuestBook, GamepadButton::LeftTrigger, true);
@@ -119,10 +132,8 @@ GamepadBindings createDefaultGamepadBindings()
     bind(KeyboardAction::FlyDown, GamepadButton::DpadDown, true);
     bind(KeyboardAction::Land, GamepadButton::DpadLeft, true);
     bind(KeyboardAction::AlwaysRun, GamepadButton::DpadRight, true);
-    bind(KeyboardAction::AutoWalk, GamepadButton::LeftStick, true);
-    // Back + right stick inspects: the right button held, the pause that shows what the pointer is over. A console
-    // has no right button and no other route to it, and centring the view is reachable by binding it instead.
-    bind(KeyboardAction::Inspect, GamepadButton::RightStick, true);
+    bind(KeyboardAction::GatherLoot, GamepadButton::LeftStick, true);
+    bind(KeyboardAction::Pass, GamepadButton::RightStick, true);
     bind(KeyboardAction::Statistics, GamepadButton::Start, true);
     return bindings;
 }
@@ -219,8 +230,11 @@ std::optional<GamepadButton> parseGamepadButtonName(std::string_view name)
     return buttonFromSettingsName(lowerTrimmed(name));
 }
 
-std::string gamepadButtonDisplayName(GamepadButton button, GamepadStyle style)
+std::string gamepadButtonDisplayName(GamepadButton button, GamepadStyle style, bool swapAb)
 {
+    // A button that sits where the other face button is printed shows that button's name.
+    button = swapFaceButtons(button, swapAb);
+
     switch (button)
     {
     case GamepadButton::DpadUp:
@@ -249,14 +263,14 @@ std::string gamepadButtonDisplayName(GamepadButton button, GamepadStyle style)
     return name.size() > 3 ? Engine::trc("gamepad button", name) : std::string(name);
 }
 
-std::string gamepadBindingDisplayName(GamepadBinding binding, GamepadStyle style)
+std::string gamepadBindingDisplayName(GamepadBinding binding, GamepadStyle style, bool swapAb)
 {
     if (!binding.bound())
     {
         return Engine::tr("Unbound");
     }
 
-    const std::string button = gamepadButtonDisplayName(binding.button, style);
+    const std::string button = gamepadButtonDisplayName(binding.button, style, swapAb);
     return binding.layer ? gamepadButtonDisplayName(GamepadLayerButton, style) + " + " + button : button;
 }
 } // namespace OpenYAMM::Game

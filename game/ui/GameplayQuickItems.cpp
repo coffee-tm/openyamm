@@ -962,10 +962,11 @@ std::string carrierNames(const Party &party, const std::vector<size_t> &carriers
 // The school a scroll's spell belongs to, as its skill names it ("FireMagic"), and that school's colour.
 std::optional<std::pair<std::string, uint32_t>> scrollSchool(const ItemTable &itemTable, uint32_t itemId)
 {
-    static const std::array<std::pair<const char *, uint32_t>, 9> Schools = {{
+    static const std::array<std::pair<const char *, uint32_t>, 10> Schools = {{
         {"FireMagic", abgr(0xff8a4a)}, {"AirMagic", abgr(0xbfe3ff)}, {"WaterMagic", abgr(0x5aa8ff)},
         {"EarthMagic", abgr(0xb9935a)}, {"SpiritMagic", abgr(0xf0e6b0)}, {"MindMagic", abgr(0xc49aff)},
         {"BodyMagic", abgr(0x7fe0a0)}, {"LightMagic", abgr(0xfff3c0)}, {"DarkMagic", abgr(0x9a7fb0)},
+        {"ArcaneMagic", abgr(0xaa64ff)},
     }};
     const ItemDefinition *pDefinition = itemTable.get(itemId);
     const std::optional<uint32_t> spellId =
@@ -1617,6 +1618,31 @@ bool handlePopupInput(GameplayScreenRuntime &context, const GameplayInputFrame &
 
     const size_t maxScroll = popupMaxScroll(*layout, listed);
     state.quickItemPopupScroll = std::min(state.quickItemPopupScroll, maxScroll);
+
+    // D-pad targets for a pad: the listed rows in view, Close and the potion popup's Upkeep switch.
+    const auto addTarget = [&input](const Box &box)
+    {
+        if (box.width > 0 && box.height > 0)
+        {
+            input.addGamepadTarget(box.x, box.y, box.width, box.height);
+        }
+    };
+
+    for (size_t index = 0; index < listed; ++index)
+    {
+        if (const std::optional<Box> box = popupEntryBox(*layout, index, state.quickItemPopupScroll))
+        {
+            addTarget(*box);
+        }
+    }
+
+    addTarget(layout->close);
+
+    if (kind == QuickItemPopupKind::Potions)
+    {
+        addTarget(layout->upkeepTab);
+    }
+
     const float x = input.pointerX;
     const float y = input.pointerY;
     std::optional<size_t> under;

@@ -14,6 +14,7 @@
 #include "game/fx/EffectRenderer.h"
 #include "game/fx/MistWisps.h"
 #include "game/render/ShieldDomeRenderer.h"
+#include "game/render/SpellAreaMarkerRenderer.h"
 #include "game/outdoor/OutdoorCollisionData.h"
 #include "game/outdoor/OutdoorDistantSea.h"
 #include "game/outdoor/OutdoorLightingRuntime.h"
@@ -200,6 +201,8 @@ public:
     float cameraPitchRadians() const;
     // Width over height of the last drawn view; 4:3 before the first frame.
     float viewAspectRatio() const;
+    // The view's vertical field of view in degrees: the player's setting, a cinematic's while one draws.
+    float viewVerticalFovDegrees() const { return m_viewVerticalFovDegrees; }
     void setCameraAngles(float yawRadians, float pitchRadians);
     // Places the party on the map's named start decoration ("north start", ...); false when the map has none.
     bool movePartyToStartPoint(std::string_view startPointName);
@@ -216,6 +219,13 @@ public:
     bool executeEventHooks(EventRuntimeHookKind kind);
     bool ensureMonsterVisualResources(int16_t monsterId);
     const SpriteFrameTable *actorSpriteFrameTable() const;
+    // The drawn terrain is smoothed and departs, by at most about 32 units, from the native triangles that creatures,
+    // the party and items rest on. drawnTerrainDeparture: drawn minus native height at a point of bare land (0 on
+    // water, without the materials terrain and on maps without terrain). terrainGroundLift: how far a creature with
+    // its feet at footZ is drawn above them so that it stands on the drawn ground: the departure, fading out over the
+    // first 128 units above the native ground, and 0 on a BModel floor. Both are draw-only.
+    float drawnTerrainDeparture(float x, float y) const;
+    float terrainGroundLift(std::optional<size_t> actorIndex, float x, float y, float footZ) const;
 
 private:
     friend struct GameApplicationTestAccess;
@@ -557,18 +567,6 @@ public:
 
     using HeldInventoryItemState = GameplayUiController::HeldInventoryItemState;
 
-    struct SpellAreaPreviewCacheState
-    {
-        bool valid = false;
-        uint32_t spellId = 0;
-        float targetX = 0.0f;
-        float targetY = 0.0f;
-        float targetZ = 0.0f;
-        float radius = 0.0f;
-        float lastRefreshElapsedTime = -1000.0f;
-        std::vector<TexturedTerrainVertex> vertices;
-    };
-
     using SpellbookPointerTarget = GameplaySpellbookPointerTarget;
 
     using SpellbookState = GameplayUiController::SpellbookState;
@@ -768,7 +766,6 @@ private:
     bgfx::ProgramHandle m_hudTintedProgramHandle = BGFX_INVALID_HANDLE;
     // The HUD draw list's program: the texture times the vertex colour.
     bgfx::ProgramHandle m_hudDrawListProgramHandle = BGFX_INVALID_HANDLE;
-    bgfx::ProgramHandle m_spellAreaPreviewProgramHandle;
     bgfx::ProgramHandle m_outdoorLitBillboardProgramHandle;
     bgfx::ProgramHandle m_outdoorTexturedFogProgramHandle;
     bgfx::ProgramHandle m_outdoorTexturedFogShadowProgramHandle = BGFX_INVALID_HANDLE;
@@ -876,10 +873,6 @@ private:
     bgfx::UniformHandle m_outdoorFogDistancesUniformHandle;
     bgfx::UniformHandle m_outdoorCameraPositionUniformHandle;
     bgfx::UniformHandle m_secretPulseParamsUniformHandle;
-    bgfx::UniformHandle m_spellAreaPreviewParams0UniformHandle;
-    bgfx::UniformHandle m_spellAreaPreviewParams1UniformHandle;
-    bgfx::UniformHandle m_spellAreaPreviewColorAUniformHandle;
-    bgfx::UniformHandle m_spellAreaPreviewColorBUniformHandle;
     float m_elapsedTime;
     float m_framesPerSecond;
     float m_lastOutdoorFxLightUniformUpdateElapsedTime = -1.0f;
@@ -910,6 +903,7 @@ private:
     WorldFxRenderResources m_worldFxRenderResources;
     EffectRenderer m_effectRenderer;
     ShieldDomeRenderer m_shieldDomeRenderer;
+    SpellAreaMarkerRenderer m_spellAreaMarkerRenderer;
     Engine::ModelRenderer m_modelRenderer;
     Engine::ModelRenderLighting m_eyeModelLighting;
     bool m_hasEyeModelLighting = false;
@@ -1007,7 +1001,8 @@ private:
     float m_cameraTargetZ;
     float m_cameraYawRadians;
     float m_cameraPitchRadians;
-    // This frame's view: a playing cinematic's field of view (60 otherwise) and the camera shake, set by render().
+    // This frame's view: a playing cinematic's field of view (the player's video.field_of_view otherwise) and the
+    // camera shake, set by render(). Between frames the view holds the player's.
     float m_viewVerticalFovDegrees = 60.0f;
     float m_viewShakeYawRadians = 0.0f;
     float m_viewShakePitchRadians = 0.0f;
@@ -1054,7 +1049,6 @@ private:
     std::optional<size_t> m_lastAdventurersInnPortraitClickedIndex;
     uint64_t m_lastMeteorShowerImpactSoundTicks = 0;
     uint64_t m_lastStarburstImpactSoundTicks = 0;
-    SpellAreaPreviewCacheState m_spellAreaPreviewCache;
     bool m_cachedHoverInspectHitValid;
     uint64_t m_lastHoverInspectUpdateNanoseconds;
     InspectHit m_cachedHoverInspectHit;

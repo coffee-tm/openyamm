@@ -28,6 +28,8 @@
 #include "game/ui/GameplayDebugOverlayRenderer.h"
 #include "game/ui/GameplayDialogueRenderer.h"
 #include "game/ui/GameplayFormationBuilder.h"
+#include "game/ui/GameplayMenuRing.h"
+#include "game/ui/GameplayModalOverlays.h"
 #include "game/ui/GameplaySoloBarSelector.h"
 #include "game/ui/GameplayHudOverlaySupport.h"
 #include "game/ui/GameplayUiSkin.h"
@@ -199,6 +201,7 @@ constexpr const char *MagicSkillNames[] = {
     "BodyMagic",
     "LightMagic",
     "DarkMagic",
+    "ArcaneMagic",
 };
 
 constexpr const char *ArmorSkillNames[] = {
@@ -1790,6 +1793,7 @@ bool IndoorGameView::tryCastSpellRequest(
         resolvedRequest.viewPitchRadians = m_pIndoorRenderer->cameraPitchRadians();
         resolvedRequest.viewAspectRatio =
             static_cast<float>(std::max(m_lastRenderWidth, 1)) / static_cast<float>(std::max(m_lastRenderHeight, 1));
+        resolvedRequest.viewVerticalFovDegrees = m_pIndoorRenderer->viewVerticalFovDegrees();
     }
 
     GameplayScreenRuntime &screenRuntime = m_gameSession.gameplayScreenRuntime();
@@ -2324,9 +2328,8 @@ void IndoorGameView::updateItemInspectOverlayState(int width, int height, const 
     IndoorWorldRuntime *pWorldRuntime =
         m_pIndoorSceneRuntime != nullptr ? &m_pIndoorSceneRuntime->worldRuntime() : nullptr;
 
-    // The loot summary and the formation builder cover the world.
-    if (pWorldRuntime == nullptr || screenRuntime.lootSummaryOverlayReadOnly().active
-        || GameplayFormationBuilder::isOpen(screenRuntime) || GameplaySoloBarSelector::isOpen(screenRuntime))
+    // A window over play covers the world.
+    if (pWorldRuntime == nullptr || GameplayModalOverlays::anyOpen(screenRuntime))
     {
         return;
     }

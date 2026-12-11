@@ -2,8 +2,11 @@
 #include "engine/Localization.h"
 
 #include "game/ui/GameplayFormationBuilder.h"
+#include "game/ui/GameplayMenuRing.h"
+#include "game/ui/GameplayModalOverlays.h"
 #include "game/ui/GameplaySoloBarSelector.h"
 #include "game/ui/GameplayQuickItems.h"
+#include "game/gameplay/GameplayHudInputController.h"
 
 #include "game/gameplay/GameplayHeldItemController.h"
 #include "game/audio/GameAudioSystem.h"
@@ -180,8 +183,7 @@ void updateWorldItemHoverLabel(
 #if defined(__ANDROID__) || defined(OPENYAMM_IOS)
 bool usesMobileGroundTargetConfirm(uint32_t spellId)
 {
-    return isSpellId(spellId, SpellId::MeteorShower)
-        || isSpellId(spellId, SpellId::Starburst);
+    return GameplaySpellService::usesGroundTargetMarker(spellId);
 }
 #endif
 
@@ -2348,16 +2350,19 @@ GameplayInteractionController::updateWorldInteractionFrame(
     const bool inspectModeActive = pWorldRuntime != nullptr && pWorldRuntime->worldInspectModeActive();
     const bool pendingSpellCancelPressed = input.isScancodeHeld(SDL_SCANCODE_ESCAPE);
     // A click on the quick item ring is its own: Attack on the left button must not attack as well.
-    // So is the solo bar selector's (the Ctrl click that opened it, the click that closed it).
-    const bool keyboardUsePressed = input.action(KeyboardAction::Trigger).held
-        && !GameplayQuickItems::takesPointerAction(runtime, KeyboardAction::Trigger)
-        && !GameplaySoloBarSelector::takesPointerAction(runtime, KeyboardAction::Trigger);
-    const bool usePressed = input.action(KeyboardAction::Use).held
-        && !GameplayQuickItems::takesPointerAction(runtime, KeyboardAction::Use)
-        && !GameplaySoloBarSelector::takesPointerAction(runtime, KeyboardAction::Use);
-    const bool attackPressed = input.action(KeyboardAction::Attack).held
-        && !GameplayQuickItems::takesPointerAction(runtime, KeyboardAction::Attack)
-        && !GameplaySoloBarSelector::takesPointerAction(runtime, KeyboardAction::Attack);
+    // So is the solo bar selector's (the Ctrl click that opened it, the click that closed it), and a portrait's
+    // (the Classic scheme's Use on the left button would talk to the NPC behind the basebar, issue #97).
+    const auto pointerTakesAction = [&runtime](KeyboardAction action)
+    {
+        return GameplayQuickItems::takesPointerAction(runtime, action)
+            || GameplaySoloBarSelector::takesPointerAction(runtime, action)
+            || GameplayHudInputController::portraitTakesPointerAction(runtime, action);
+    };
+    const bool keyboardUsePressed =
+        input.action(KeyboardAction::Trigger).held && !pointerTakesAction(KeyboardAction::Trigger);
+    const bool usePressed = input.action(KeyboardAction::Use).held && !pointerTakesAction(KeyboardAction::Use);
+    const bool attackPressed =
+        input.action(KeyboardAction::Attack).held && !pointerTakesAction(KeyboardAction::Attack);
     const bool leftMousePressed = input.leftMouseButton.held && !GameplayQuickItems::takesPointer(runtime)
         && !GameplaySoloBarSelector::takesPointer(runtime);
     const bool rightMousePressed = input.rightMouseButton.held;
@@ -2659,8 +2664,7 @@ GameplayInteractionController::updateWorldInteractionFrame(
         runtime.clearContextActionState();
 #endif
         // Use puts the held item (such as one taken from a loot bag) into the packs instead of dropping it.
-        if (input.action(KeyboardAction::Use).pressed
-            && !GameplayQuickItems::takesPointerAction(runtime, KeyboardAction::Use))
+        if (input.action(KeyboardAction::Use).pressed && !pointerTakesAction(KeyboardAction::Use))
         {
             runtime.tryStowHeldInventoryItemInParty();
             worldInteractionInputState.heldInventoryDropLatch = false;
@@ -2852,7 +2856,8 @@ GameplayInteractionController::updateWorldInteractionFrame(
     bool attackPressedNow = pointerPolicy.attackPressed;
     // The smart left click: the left button's Attack (Modern) or Use (Classic) uses what is under the cursor or
     // crosshair when Use could act on it, and attacks otherwise. The choice is made on the press and kept while the
-    // button is held, so a held attack keeps striking; the other action keeps its own key.
+    // button is held, so a held attack keeps striking; the other action keeps its own key. A gamepad's own button
+    // for the action is not the left button and keeps its meaning (issue 124).
 #if defined(__ANDROID__) || defined(OPENYAMM_IOS)
     const bool smartClickEnabled = false;
 #else
@@ -2890,8 +2895,11 @@ GameplayInteractionController::updateWorldInteractionFrame(
 
         const bool smartUse = smartClick == SmartClick::Use;
         const bool smartAttack = smartClick == SmartClick::Attack;
-        activationPressed = leftUses ? smartUse : activationPressed || smartUse;
-        attackPressedNow = leftAttacks ? smartAttack : attackPressedNow || smartAttack;
+        const bool padUse = activationPressed && input.gamepadActions[keyboardActionIndex(KeyboardAction::Use)].held;
+        const bool padAttack =
+            attackPressedNow && input.gamepadActions[keyboardActionIndex(KeyboardAction::Attack)].held;
+        activationPressed = leftUses ? smartUse || padUse : activationPressed || smartUse;
+        attackPressedNow = leftAttacks ? smartAttack || padAttack : attackPressedNow || smartAttack;
     }
 
     const bool worldAttackPressed =
@@ -3256,8 +3264,9 @@ GameplayInteractionController::updateWorldInteractionFrame(
         }
     }
 
-    // The quick item ring or popup hides the world's hover text: its plate would lie over the ring's lowest slot.
-    if (GameplayQuickItems::needsCursor(runtime) || GameplayFormationBuilder::isOpen(runtime))
+    // The quick item ring or popup hides the world's hover text (its plate would lie over the ring's lowest slot), as
+    // does a window over play.
+    if (GameplayQuickItems::needsCursor(runtime) || GameplayModalOverlays::anyOpen(runtime))
     {
         runtime.clearWorldStatusBarHoverText();
         runtime.setWorldItemHoverLabel({}, 0, 0, 0);

@@ -69,9 +69,12 @@ enum class CombatDamageType
     Dark,
     Energy,
     Irresistible,
+    // The Arcane school's damage (spells 133-143): resisted by the average of the nine magic resistances, an immunity
+    // counting as 200 (monsterArcaneResistance). Appended after Irresistible: saves and co-op messages store the value.
+    Arcane,
 };
 
-constexpr size_t CombatDamageTypeCount = size_t(CombatDamageType::Irresistible) + 1;
+constexpr size_t CombatDamageTypeCount = size_t(CombatDamageType::Arcane) + 1;
 
 // The original engine's stun: the hit reaction and a few ticks of recovery, with a knockback (rulesets whose crowd
 // control comes from paralysis use it for the stun itself).
@@ -82,13 +85,14 @@ struct ElementalDamageBonuses
     int fire = 0;
     int air = 0;
     int water = 0;
+    int earth = 0;
     int body = 0;
     int light = 0;
     int dark = 0;
 
     int total() const
     {
-        return fire + air + water + body + light + dark;
+        return fire + air + water + earth + body + light + dark;
     }
 
     ElementalDamageBonuses &operator+=(const ElementalDamageBonuses &other)
@@ -96,6 +100,7 @@ struct ElementalDamageBonuses
         fire += other.fire;
         air += other.air;
         water += other.water;
+        earth += other.earth;
         body += other.body;
         light += other.light;
         dark += other.dark;
@@ -123,6 +128,11 @@ struct MonsterDamageResistances
     int dark = 0;
     int physical = 0;
 };
+
+// The Arcane school's resistance (SPELLBOOK_EXPANSION_STUDY.md section 4): the nine magic resistances (not physical)
+// averaged, each counted at most 200, so an immunity (Imm, 200) weighs 200 and no monster is immune to Arcane. The
+// ruleset's resistance step then applies as for any school.
+int arcaneResistanceFromMagicResistances(const MonsterDamageResistances &resistances);
 
 struct CharacterAttackProfile
 {
@@ -292,6 +302,22 @@ public:
     static int calculateEffectiveCharacterMaxSpellPoints(
         const Character &character,
         const ClassMultiplierTable *pClassMultiplierTable = nullptr);
+    // The most HP (SP) a character may keep: the effective maximum, or the maximum without the stat-determining
+    // condition when that is higher. A condition's lower maximum never takes current HP or SP away (MM6-MM8).
+    static int characterHealthCeiling(
+        const Character &character,
+        const ClassMultiplierTable *pClassMultiplierTable = nullptr);
+    static int characterSpellPointsCeiling(
+        const Character &character,
+        const ClassMultiplierTable *pClassMultiplierTable = nullptr);
+    // The condition that sets the primary stats, as in MM6-MM8: the first active one of Eradicated, Petrified, Dead,
+    // Zombie, Unconscious, Asleep, Paralyzed, Disease and Poison from severe to weak (disease first), Insane, Drunk,
+    // Afraid, Weak and Cursed (MM8-Rel.exe 0x48fd30). Only this one changes them; nothing when none is active.
+    static std::optional<CharacterCondition> statDeterminingCondition(const Character &character);
+    // The per cent of a primary stat's own value (raw stat id 0x20-0x26 or 0x27-0x2D) the stat-determining condition
+    // leaves, from the originals' table: Poison and Disease lower the physical stats, Insane doubles Might, Drunk
+    // doubles Luck. Bonuses from potions, items and spells are added afterwards and are not scaled.
+    static int conditionStatPercent(const Character &character, uint32_t rawStatId);
     static void refreshCharacterBaseResources(
         Character &character,
         bool restoreCurrentToMaximum = false,

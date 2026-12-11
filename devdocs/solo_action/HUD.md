@@ -283,6 +283,18 @@ Built as layout A behind a Skills / Talents switch, not as a separate page: see 
   from 4:3 to 21:9 (`GameplayHudGeometryTests`, "solo action bar on touch screens"). Desktop keeps the left column.
 - A long press shows the tooltip. Dragging and assigning happen in the spellbook and special-skills screens, not on
   the bar.
+- **Built 2026-12-09** (issue #115: a tap on a key did nothing). Android plays under the Modern controls' mouse look,
+  where the bar took a click only from the free cursor; a finger on the HUD now counts as a free pointer
+  (`GameplayInputFrame::mobileHudTouch`). The bar's keys are a long-press touch zone (`GameplayTouchRole::HudLongPress`):
+  a tap uses the key on release, as a left click does (no hold-to-repeat on touch), also while the other thumb holds
+  the movement stick; a still finger for 0.4 s opens the key's slot selector, touch's Ctrl+click
+  (`GameplayInputFrame::mobileLongPress`). The open selector takes every touch. The Inspect button and a tap still
+  inspect a key. The hover hint reads "{name} (tap: use, hold: change this key)".
+- **2026-12-10** (the user's phone test): the open slot selector brings up the on-screen keyboard only when its search
+  field is tapped ("Tap to search"; `GameplaySoloBarSelector::wantsTextInput`). The whole unit frame is a HUD touch
+  zone, and a tap (or click) on its weapon socket swaps the melee weapon and the bow, the socket showing the weapon in
+  hand. Holding the touch Attack button repeats as the Attack key held does. A solo hero without MM9 hirelings has no
+  formation button (`GameplayFormationBuilder::available`), so the combat log's tab takes its slot.
 - The unit frame and buff rows use the desktop layout. A tap on a buff opens its inspect view.
 
 ## Scale, localization, performance
@@ -488,13 +500,12 @@ The user moved the bar to the left after seeing the 2 × 5 bar in game, and appr
 as a small plate on the minimap's lower rim, between the zoom buttons, as WoW shows its time. Everything below applies
 only while `GameplayScreenRuntime::soloHud()` holds; party games are unchanged (`native/left_party_unchanged.png`).
 
-- **Top right.** `OutdoorTopBar` and its children shift to the top-right corner. `OutdoorMinimapFrame`, its tabs, the
-  follower panel and MM9's hireling rail drop by `SoloTopRightDrop` (16 units), which puts the minimap's rim just under
-  the bar. All of this happens in `GameplayScreenRuntime::resolveHudLayoutElement`'s solo walk over each element's
-  owners, so every child, hover and click follows.
-- **Clock.** `ObsidianMinimapClock` resolves to a 40 × 11 unit plate centred on the circle's lower edge, with its text at
-  0.62 of its scale. The plate draws with the label (`GameplayUiRenderer`), over the minimap. Its own layout element
-  resolves empty so the layout pass does not draw it under the circle.
+- **Top right (superseded 2026-12-07).** The solo top bar in the top-right corner, the minimap dropped 16 units under
+  it and the clock plate on the minimap's lower rim are gone: a solo run uses the party HUD's minimap cluster
+  (issue #94, `game/ui/MinimapClusterLayout.h`): gold · time · food on one plate over the minimap and the five
+  commands as studs on its right rim, the minimap at its party place. The user asked for it in solo play too
+  ("it would unclutter a lot"). Party buffs stay in the unit frame's rows (no medallions) and the movement
+  indicators beside the frame's box.
 - **Unit frame.** It sits in the freed top-left corner (`SoloUnitFrame` at 7.47, 6.4 units).
 - **Potion and scroll buttons.** Two round sockets sit on the medallion's upper-left rim
   (`SoloUnitFrameLayout::scrollSocket`, `potionSocket`) and mirror the coin. `GameplayQuickItems::itemButtonAnchor`

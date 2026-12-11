@@ -43,6 +43,7 @@
 #include <optional>
 #include <thread>
 #include <unordered_map>
+#include <span>
 #include <vector>
 
 namespace OpenYAMM::Game
@@ -240,7 +241,7 @@ bool contextActionHighlightsOutdoorDecoration(const GameplayWorldHit *pHit, size
 
 uint32_t computeClearDistanceFogColorAbgr(const OutdoorWorldRuntime &worldRuntime)
 {
-    const uint8_t brightness = outdoorClearDistanceFogBrightness(worldRuntime.gameMinutes());
+    const uint8_t brightness = outdoorClearDistanceFogBrightness(worldRuntime.shownGameMinutes());
     return makeAbgr(brightness, brightness, brightness);
 }
 
@@ -1418,10 +1419,13 @@ void OutdoorBillboardRenderer::prepareKeyboardInteractionBillboardCache(
                 const float worldWidth = static_cast<float>(pTexture->width) * spriteScale;
                 const float worldHeight = static_cast<float>(pTexture->height) * spriteScale;
                 const float halfWidth = worldWidth * 0.5f;
+                // Where the sprite is drawn: standing on the drawn ground (OutdoorGameView::terrainGroundLift).
+                const float groundLift = view.terrainGroundLift(actorIndex, pActorState->preciseX,
+                    pActorState->preciseY, pActorState->preciseZ);
                 const bx::Vec3 center = spriteBillboardCenter(
                     static_cast<float>(pActorState->x),
                     static_cast<float>(pActorState->y),
-                    static_cast<float>(pActorState->z),
+                    static_cast<float>(pActorState->z) + groundLift,
                     cameraRight, cameraUp, *pTexture, spriteScale, resolvedTexture.mirrored);
                 const bx::Vec3 right = {
                     cameraRight.x * halfWidth,
@@ -2475,8 +2479,8 @@ void OutdoorBillboardRenderer::renderActorPreviewBillboards(
     const float actorViewAspectRatio =
         static_cast<float>(std::max(view.m_lastRenderWidth, 1))
         / static_cast<float>(std::max(view.m_lastRenderHeight, 1));
-    constexpr float ActorViewVerticalTangent = 0.57735026919f;
-    const float actorViewHorizontalTangent = ActorViewVerticalTangent * actorViewAspectRatio;
+    const float actorViewVerticalTangent = std::tan(view.m_viewVerticalFovDegrees * Pi / 360.0f);
+    const float actorViewHorizontalTangent = actorViewVerticalTangent * actorViewAspectRatio;
 
     // Offers a hostile actor whose body is in view (its centre relative to the camera and half extents) a health bar.
     const auto considerActorHealthBar =
@@ -2492,7 +2496,7 @@ void OutdoorBillboardRenderer::renderActorPreviewBillboards(
 
             if (centerDepth <= BillboardNearDepth
                 || std::abs(bx::dot(centerDelta, cameraRight)) > centerDepth * actorViewHorizontalTangent + halfWidth
-                || std::abs(bx::dot(centerDelta, cameraUp)) > centerDepth * ActorViewVerticalTangent + halfHeight)
+                || std::abs(bx::dot(centerDelta, cameraUp)) > centerDepth * actorViewVerticalTangent + halfHeight)
             {
                 return;
             }
@@ -2546,6 +2550,15 @@ void OutdoorBillboardRenderer::renderActorPreviewBillboards(
                 return;
             }
 
+            // The body stands on the drawn ground (OutdoorGameView::terrainGroundLift), its health bar and quest
+            // marker with it; the world model's pose takes the same lift.
+            const float groundLift = pRuntimeActor != nullptr
+                ? view.terrainGroundLift(runtimeActorIndex, pRuntimeActor->preciseX, pRuntimeActor->preciseY,
+                    pRuntimeActor->preciseZ)
+                : view.terrainGroundLift(std::nullopt, static_cast<float>(actorX), static_cast<float>(actorY),
+                    static_cast<float>(actorZ));
+            const float drawnDeltaZ = deltaZ + groundLift;
+
             const bool contextHighlighted =
                 runtimeActorIndex.has_value()
                 && contextActionHighlightsActor(pContextActionHit, *runtimeActorIndex);
@@ -2581,7 +2594,8 @@ void OutdoorBillboardRenderer::renderActorPreviewBillboards(
                 view.m_worldFxSystem.setActorModelOutline(drawItem.actorIndex, hoveredOutlineColorAbgr);
                 drawItem.x = static_cast<float>(actorX);
                 drawItem.y = static_cast<float>(actorY);
-                drawItem.z = static_cast<float>(actorZ) - view.m_worldFxSystem.actorCorpseSinkDepth(*runtimeActorIndex);
+                drawItem.z = static_cast<float>(actorZ) + groundLift
+                    - view.m_worldFxSystem.actorCorpseSinkDepth(*runtimeActorIndex);
                 drawItem.distanceSquared = distanceSquared;
                 drawItem.cameraDepth = deltaX * cameraForward.x + deltaY * cameraForward.y + deltaZ * cameraForward.z;
                 const float standingTop = view.m_worldFxSystem.actorModelStandingTop(*runtimeActorIndex)
@@ -2591,7 +2605,7 @@ void OutdoorBillboardRenderer::renderActorPreviewBillboards(
                 if (pRuntimeActor != nullptr)
                 {
                     considerActorHealthBar(drawItem, *pRuntimeActor, *runtimeActorIndex,
-                        {deltaX, deltaY, deltaZ + standingTop * 0.5f}, static_cast<float>(actorRadius),
+                        {deltaX, deltaY, drawnDeltaZ + standingTop * 0.5f}, static_cast<float>(actorRadius),
                         standingTop * 0.5f);
                 }
 
@@ -2690,7 +2704,7 @@ void OutdoorBillboardRenderer::renderActorPreviewBillboards(
             drawItem.x = static_cast<float>(actorX);
             drawItem.y = static_cast<float>(actorY);
             // A slain creature's sprite sinks into the ground before its loot satchel appears.
-            drawItem.z = static_cast<float>(actorZ)
+            drawItem.z = static_cast<float>(actorZ) + groundLift
                 - (runtimeActorIndex ? view.m_worldFxSystem.actorCorpseSinkDepth(*runtimeActorIndex) : 0.0f);
             drawItem.heightScale =
                 pRuntimeActor != nullptr && sourceBillboardHeight > 0
@@ -2727,7 +2741,7 @@ void OutdoorBillboardRenderer::renderActorPreviewBillboards(
             {
                 const float worldWidth = static_cast<float>(pTexture->width) * previewScale;
                 considerActorHealthBar(drawItem, *pRuntimeActor, *runtimeActorIndex,
-                    spriteBillboardCenter(deltaX, deltaY, deltaZ, cameraRight, cameraUp, *pTexture, previewScale,
+                    spriteBillboardCenter(deltaX, deltaY, drawnDeltaZ, cameraRight, cameraUp, *pTexture, previewScale,
                         resolvedTexture.mirrored),
                     worldWidth * 0.5f, worldHeight * 0.5f);
             }
@@ -3568,18 +3582,33 @@ void OutdoorBillboardRenderer::renderActorPreviewBillboards(
         {Mm9QuestMarkerState::Trainer},
     }};
 
+    // House doors with a quest hand-in (QuestHandInMarkers.h), not in the water's reflection.
+    const std::span<const QuestMarkerDoor> doorMarkers = pReflection == nullptr
+        ? std::span<const QuestMarkerDoor>(view.m_gameSession.questMarkerDoors())
+        : std::span<const QuestMarkerDoor>();
+    const auto doorMarkerDistance = [&cameraPosition](const QuestMarkerDoor &marker)
+    {
+        return std::hypot(marker.door.x - cameraPosition.x, marker.door.y - cameraPosition.y,
+            marker.door.z - cameraPosition.z);
+    };
     const bool hasVisibleQuestMarker =
         view.settingsSnapshot().questMarkers
-        && std::any_of(
-            drawItems.begin(),
-            drawItems.end(),
-            [&view](const BillboardDrawItem &drawItem)
-            {
-                return drawItem.actor
-                    && drawItem.actorIndex != static_cast<size_t>(-1)
-                    && questMarkerAlpha(std::sqrt(drawItem.distanceSquared)) > 0
-                    && !questMarkerTextureName(view.m_gameSession.questMarkerForActor(drawItem.actorIndex)).empty();
-            });
+        && (std::any_of(
+                drawItems.begin(),
+                drawItems.end(),
+                [&view](const BillboardDrawItem &drawItem)
+                {
+                    return drawItem.actor
+                        && drawItem.actorIndex != static_cast<size_t>(-1)
+                        && questMarkerAlpha(std::sqrt(drawItem.distanceSquared)) > 0
+                        && !questMarkerTextureName(view.m_gameSession.questMarkerForActor(drawItem.actorIndex))
+                                .empty();
+                })
+            || std::any_of(doorMarkers.begin(), doorMarkers.end(),
+                [&doorMarkerDistance](const QuestMarkerDoor &marker)
+                {
+                    return questMarkerAlpha(doorMarkerDistance(marker)) > 0;
+                }));
 
     if (hasVisibleQuestMarker)
     {
@@ -3639,6 +3668,40 @@ void OutdoorBillboardRenderer::renderActorPreviewBillboards(
                 center,
                 right,
                 up,
+                0.0f,
+                1.0f,
+                makeAbgrAlpha(0, 0, 0, alpha));
+        }
+
+        for (const QuestMarkerDoor &marker : doorMarkers)
+        {
+            const float distance = doorMarkerDistance(marker);
+            const uint8_t alpha = questMarkerAlpha(distance);
+            const auto batchIterator = std::find_if(
+                questMarkerBatches.begin(),
+                questMarkerBatches.end(),
+                [&marker](const QuestMarkerBatch &batch)
+                {
+                    return batch.state == marker.state;
+                });
+
+            if (alpha == 0
+                || batchIterator == questMarkerBatches.end()
+                || batchIterator->pTexture == nullptr
+                || !bgfx::isValid(batchIterator->pTexture->textureHandle))
+            {
+                continue;
+            }
+
+            const float scale = questMarkerWorldScale(distance);
+            const float halfExtent = questMarkerHalfExtent(scale);
+            const GameplayWorldPoint point = questMarkerDoorPoint(marker.door, scale);
+            const bx::Vec3 center = {point.x, point.y, point.z};
+            appendLitBillboardVertices(
+                batchIterator->vertices,
+                center,
+                {cameraRight.x * halfExtent, cameraRight.y * halfExtent, cameraRight.z * halfExtent},
+                {cameraUp.x * halfExtent, cameraUp.y * halfExtent, cameraUp.z * halfExtent},
                 0.0f,
                 1.0f,
                 makeAbgrAlpha(0, 0, 0, alpha));

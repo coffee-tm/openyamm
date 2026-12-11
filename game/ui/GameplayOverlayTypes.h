@@ -689,7 +689,13 @@ enum class GameplayHudPointerTargetType
     PartyBuff,
     PartyBuffPanel,
     DismissBuffs,
-    MinimapOpen
+    MinimapOpen,
+    // A solo run's weapon socket on the unit frame: swaps the melee weapon and the bow.
+    SoloWeaponSocket,
+    // The touch screen's Menu button: opens the menu ring (GameplayMenuRing).
+    MenuRingButton,
+    // The map progress bar's tab under rules that gather loot (MAW): Gather Loot, as its key.
+    MapProgressTab
 };
 
 struct GameplayHudPointerTarget
@@ -860,6 +866,21 @@ enum class QuickItemPopupKind : uint8_t
     Scrolls,
 };
 
+// The touch screen's menu ring (GameplayMenuRing): its commands round the middle of the paused screen.
+struct GameplayMenuRingState
+{
+    bool open = false;
+    // The entry under a finger or the held button (its plate shows pressed).
+    std::optional<size_t> pressed;
+    // The press that opened it is still down: the ring takes no press until it is let go.
+    bool pointerLatch = false;
+    // A press on the ring: the entry it began on (none: off the entries, which closes on release).
+    bool pressActive = false;
+    std::optional<size_t> pressEntry;
+    // The game speed now (1 while fast mode is off), for the speed entry; the application keeps it up to date.
+    float gameSpeed = 1.0f;
+};
+
 struct GameplayOverlayInteractionState
 {
     int dialogueBodyScrollLines = 0;
@@ -943,6 +964,10 @@ struct GameplayOverlayInteractionState
     bool quickItemPopupUpkeep = false;
     // The MM9 formation builder (GameplayFormationBuilder): open over the paused game while it edits.
     Mm9FormationBuilderState formationBuilder;
+    GameplayMenuRingState menuRing;
+    // An on-screen command that is a key's (the menu ring's Quick Save, Game Speed or Unstuck, the map progress tab's
+    // Gather Loot): the application holds that action for the next frame.
+    std::optional<KeyboardAction> pulsedAction;
     bool formationToggleLatch = false;
     bool menuToggleLatch = false;
     bool menuClickLatch = false;
@@ -1009,9 +1034,6 @@ struct GameplayOverlayInteractionState
     bool inventoryNestedOverlayClickLatch = false;
     GameplayInventoryNestedOverlayPointerTarget inventoryNestedOverlayPressedTarget = {};
     bool inventoryNestedOverlayItemClickLatch = false;
-    std::array<bool, 10> houseBankDigitLatches = {};
-    bool houseBankBackspaceLatch = false;
-    bool houseBankConfirmLatch = false;
     bool lootChestItemLatch = false;
     bool chestSelectUpLatch = false;
     bool chestSelectDownLatch = false;
@@ -1059,5 +1081,17 @@ struct GameplayRenderedInspectableHudItem
     bool rotatedCounterClockwise = false;
     // The whole rectangle answers, not only the texture's opaque pixels (a list row: icon and name).
     bool wholeAreaHits = false;
+    // A gamepad's D-pad can step to it: not an item of the gameplay HUD drawn under a screen
+    // (GameplayUiRuntime::setGamepadTargetRecordingSuppressed).
+    bool gamepadTarget = true;
+};
+
+// A button a screen drew this frame, for a gamepad's D-pad (GameplayHudOverlaySupport::addRenderedGamepadTargets).
+struct GameplayRenderedGamepadButton
+{
+    float x = 0.0f;
+    float y = 0.0f;
+    float width = 0.0f;
+    float height = 0.0f;
 };
 } // namespace OpenYAMM::Game

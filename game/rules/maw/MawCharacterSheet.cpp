@@ -109,14 +109,15 @@ void applyDragonRows(const MawRules &rules, const Character &character, const Ch
     };
 
     const double bite = (1 + FangDamage[rank(fangs)] * fangs.level / 100) * (2 * level + 30);
-    const double biteRoll = (bite * (1 + might / 1000) + mightEffect * might / 1000) * (1 + 0.015 * fangs.level);
+    const double biteRoll =
+        (bite * (1 + might / 1000) + mightEffect * might / 1000) * mawDragonSkillDamage(fangs.level);
     // The bite is an item bonus on top of the engine's melee base, which carries Might's effect (CL:765-772).
     rows.meleeMinimumDamage = int(mawRound(biteRoll * 0.75) + mightEffect);
     rows.meleeMaximumDamage = int(mawRound(biteRoll * 1.25) + mightEffect);
     rows.meleeAttack = mawStatEffect(stats.accuracy) + int(FangAttack[rank(fangs)] * fangs.level + 10);
 
     const double flame = ((1 + BreathDamage[rank(breath)] * breath.level / 100) * (20 + 2 * level) + mightEffect)
-        * (1 + might / 1000) * (1 + 0.015 * breath.level);
+        * (1 + might / 1000) * mawDragonSkillDamage(breath.level);
     rows.rangedMinimumDamage = int(mawRound(flame * 0.75));
     rows.rangedMaximumDamage = int(mawRound(flame * 1.25));
     rows.rangedAttack = mawStatEffect(stats.accuracy) + int(breath.level);
@@ -346,14 +347,10 @@ CharacterCombatRows mawCombatRows(
 
         if (weapon.bow)
         {
+            // MAW takes the skill back from rows 46/47 at Grandmaster to "remove vanilla calculation"
+            // (zzMaw-Items.lua:3168-3171), but its vanilla skill bonuses are already zero, so a Grandmaster arrow hit
+            // for less than a Master one. We keep the skill bonus (DEVIATIONS.md #217, issue 127).
             rangedAttackRow += attack;
-
-            // A Grandmaster bow takes back the unmultiplied skill bonus (zzMaw-Items.lua:3168-3171).
-            if (weaponSkill.mastery >= 4)
-            {
-                rangedMinimumRow -= weaponSkill.level;
-                rangedMaximumRow -= weaponSkill.level;
-            }
         }
         else
         {

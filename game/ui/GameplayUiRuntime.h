@@ -33,6 +33,7 @@ struct Mm9DialogueSpeaker;
 class IGameplayWorldRuntime;
 class SpriteAtlasCache;
 class WebOfWorldsTable;
+struct WebOfWorldsPlanet;
 
 struct GameplayHudRenderBackend
 {
@@ -202,6 +203,12 @@ public:
     std::vector<GameplayRenderedInspectableHudItem> &renderedInspectableHudItems();
     const std::vector<GameplayRenderedInspectableHudItem> &renderedInspectableHudItems() const;
     void clearRenderedInspectableHudItems();
+    // The buttons the screens drew this frame (GameplayScreenRuntime::resolveInteractiveAssetName, GameplayUiSkin's,
+    // the benches' and the Obsidian painter's buttons), for a gamepad's D-pad; cleared with the rendered items.
+    void addRenderedGamepadButton(float x, float y, float width, float height);
+    const std::vector<GameplayRenderedGamepadButton> &renderedGamepadButtons() const;
+    // While set (the gameplay HUD drawn under a screen), what is drawn is not a D-pad target.
+    void setGamepadTargetRecordingSuppressed(bool suppressed);
     GameplayHudScreenState renderedInspectableHudScreenState() const;
     void setRenderedInspectableHudScreenState(GameplayHudScreenState state);
     // Loads every continent's Town Portal map and shows `continentGroupName`'s (empty: the current map's continent).
@@ -216,6 +223,11 @@ public:
     size_t townPortalHomeContinentIndex() const;
     // The mounted planets of the Web of Worlds; null before the data is bound.
     const WebOfWorldsTable *webOfWorldsTable() const;
+    // Whether the ruleset offers a planet's world (the chart shows only those).
+    bool webOfWorldsPlanetOffered(const WebOfWorldsPlanet &planet) const;
+    // The planet last chosen on the chart (its key): the chart opens on it where the party stands on no planet.
+    const std::string &webOfWorldsLastPlanetKey() const;
+    void setWebOfWorldsLastPlanetKey(const std::string &key);
 
     bool loadHudTexture(const std::string &textureName);
     bool loadItemIconTexture(const std::string &textureName);
@@ -237,6 +249,8 @@ public:
         int &height,
         Engine::AssetScaleTier *pLoadedTier = nullptr);
     void clearHudLayoutRuntimeHeightOverrides();
+    // The player's HUD size by group (Interface settings), applied to every layout element of the group.
+    void setHudScaleFactors(const HudScaleFactors &factors);
     void setHudLayoutRuntimeWidthOverride(const std::string &layoutId, float width);
     void setHudLayoutRuntimeHeightOverride(const std::string &layoutId, float height);
     const UiLayoutManager::LayoutElement *findHudLayoutElement(const std::string &layoutId) const;
@@ -332,6 +346,10 @@ public:
     // Multiple ellipses sharing one image and UV crop, in paint order.
     void submitHudTexturedEllipses(bgfx::TextureHandle textureHandle, std::span<const GameplayUiViewportRect> rects,
         float u0 = 0.0f, float v0 = 0.0f, float u1 = 1.0f, float v1 = 1.0f) const;
+    // An ellipse spanning the UV box (u0, v0)-(u1, v1) across its rect, drawn only where its UVs fall inside the crop
+    // box: one atlas cell laid over part of a round well (the minimap cluster's buff medallions).
+    void submitHudTexturedEllipseCropped(bgfx::TextureHandle textureHandle, const GameplayUiViewportRect &rect,
+        float u0, float v0, float u1, float v1, float cropU0, float cropV0, float cropU1, float cropV1) const;
     // `uRepeat` tiles the texture that many times along the drawn range (a wrapping pattern such as hatching).
     void submitHudTexturedArc(bgfx::TextureHandle textureHandle,
         const GameplayResolvedHudLayoutElement &rect, float strokeWidth, float startDegrees, float sweepDegrees,
@@ -423,6 +441,9 @@ public:
 
 private:
     void registerHudTextureUvScales(size_t firstTexture);
+    // The ellipses of submitHudTexturedEllipses, drawn only where their UVs fall inside the crop box.
+    void submitHudEllipseFans(bgfx::TextureHandle textureHandle, std::span<const GameplayUiViewportRect> rects,
+        float u0, float v0, float u1, float v1, float cropU0, float cropV0, float cropU1, float cropV1) const;
     // The loaded face a handle names: a HUD font, or the shared cache's face at the handle's pixel height.
     const GameplayHudFontData *hudFontData(const GameplayHudFontHandle &font) const;
     void recordPerformanceAssetLoad(
@@ -493,6 +514,18 @@ private:
     GameplayUiOverlayFramePerformanceDiagnostics m_lastOverlayFramePerformanceDiagnostics = {};
     const GameDataRepository *m_pDataRepository = nullptr;
     GameplayAssetLoadCache m_assetLoadCache;
+    // Which pixels of a HUD texture are opaque, for the hit test (isOpaqueHudPixelAtPoint): a gamepad asks it for every
+    // item drawn, every frame, so each texture is decoded once and only its opacity kept (one byte a pixel). found is
+    // false for art with no image of its own. Cleared with the HUD textures.
+    struct HudHitPixels
+    {
+        bool found = false;
+        int width = 0;
+        int height = 0;
+        std::vector<uint8_t> opaque;
+    };
+    static std::vector<uint8_t> opacityOfBgraPixels(const std::vector<uint8_t> &pixels);
+    std::unordered_map<std::string, HudHitPixels> m_hudHitPixelsByKey;
     UiLayoutManager m_layoutManager;
     GameplayHudLayoutCache m_gameplayHudLayoutCache;
     mutable std::unordered_map<std::string, const UiLayoutManager::LayoutElement *> m_hudLayoutElementLookupCache;
@@ -541,12 +574,16 @@ private:
     std::unordered_map<uint32_t, uint16_t> m_hudPaletteSlotByColor;
     std::unordered_map<std::string, float> m_hudLayoutRuntimeWidthOverrides;
     std::unordered_map<std::string, float> m_hudLayoutRuntimeHeightOverrides;
+    HudScaleFactors m_hudScaleFactors;
     std::vector<GameplayRenderedInspectableHudItem> m_renderedInspectableHudItems;
+    std::vector<GameplayRenderedGamepadButton> m_renderedGamepadButtons;
+    bool m_gamepadTargetRecordingSuppressed = false;
     GameplayHudScreenState m_renderedInspectableHudScreenState = GameplayHudScreenState::Gameplay;
     std::string m_townPortalDestinationsMapFileName;
     std::vector<GameplayTownPortalContinent> m_townPortalContinents;
     size_t m_townPortalContinentIndex = 0;
     size_t m_townPortalHomeContinentIndex = 0;
+    std::string m_webOfWorldsLastPlanetKey;
     bool m_townPortalDestinationsLoaded = false;
     GameplayHudRenderBackend m_hudRenderBackend;
     mutable HudArcMeshCache m_hudArcMeshCache;

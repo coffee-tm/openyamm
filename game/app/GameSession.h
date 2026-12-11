@@ -22,6 +22,7 @@
 #include "game/gameplay/TurnBasedCombatRuntime.h"
 #include "game/maps/SaveGame.h"
 #include "game/party/PlaythroughStatistics.h"
+#include "game/gameplay/QuestHandInMarkers.h"
 #include "game/mm9/Mm9QuestMarkers.h"
 #include "game/rules/LentAura.h"
 #include "game/rules/maw/MawRules.h"
@@ -491,7 +492,10 @@ public:
 
     IGameplayWorldRuntime *activeWorldRuntime() const;
     void bindActiveWorldRuntime(IGameplayWorldRuntime *pWorldRuntime);
+    // The marker over an actor: MM9's (Mm9QuestMarkers.h), else a placed NPC's quest hand-in (QuestHandInMarkers.h).
     Mm9QuestMarkerState questMarkerForActor(size_t actorIndex) const;
+    // The loaded map's house doors with a quest hand-in marker (QuestHandInMarkers.h); empty with the setting off.
+    const std::vector<QuestMarkerDoor> &questMarkerDoors() const;
     const GameplayInputFrame *currentGameplayInputFrame() const;
     void bindCurrentGameplayInputFrame(const GameplayInputFrame *pInputFrame);
     // Fast mode's factor on the gameplay delta (1 in scenarios): overheard talk runs its timeline at real pace,
@@ -606,9 +610,10 @@ public:
         const IndoorSceneRuntime::Snapshot &snapshot
     );
 
-    // The layout identity of the map whose runtime is being built (MapAssetInfo::layoutIdentity): the capture
-    // functions stamp it on that map's state (devdocs/SAVED_MAP_STATE_IDENTITY.md).
-    void setCurrentMapLayoutIdentity(uint64_t identity);
+    // The layout identity of the map whose runtime is being built (MapAssetInfo::layoutIdentity) and, indoors, how
+    // many actors it places itself (its scene's; a fill adds the spawn points' after them): the capture functions
+    // stamp them on that map's state (devdocs/SAVED_MAP_STATE_IDENTITY.md).
+    void setCurrentMapLayoutIdentity(uint64_t identity, uint32_t indoorPlacedActorCount = 0);
     // Drops a map's saved state (doors, mechanisms, actors, chests, items on the ground, map and decoration
     // variables, timers): the map starts from its initial state when it is next built. With partyInside (a save made
     // in that map is being loaded) the party's saved place and camera there go too, so the party starts at the map's
@@ -689,6 +694,7 @@ private:
         float movementDeltaSeconds,
         float frameDeltaSeconds);
     void updateMm9QuestMarkerCache();
+    void updateQuestHandInMarkerCache();
     // Takes the events' cinematic and shake requests, the skip keys and advances the cinematic; true while one plays
     // (the frame's input is then m_cinematicInputFrame: nothing held).
     bool updateCinematics(const GameplayInputFrame &input, float deltaSeconds);
@@ -770,11 +776,17 @@ private:
     IGameplayWorldRuntime *m_pActiveWorldRuntime = nullptr;
     Mm9LoadedLocationQuestMarkerCache m_mm9QuestMarkerCache;
     uint64_t m_mm9QuestMarkerMapRevision = 1;
+    QuestHandInMarkerCache m_questHandInMarkerCache;
+    // The loaded map's house doors, worked out once for each m_mm9QuestMarkerMapRevision.
+    std::vector<GameplayHouseDoor> m_questMarkerHouseDoors;
+    uint64_t m_questMarkerHouseDoorsMapRevision = 0;
     const GameplayInputFrame *m_pCurrentGameplayInputFrame = nullptr;
     GameplaySharedInputFrameResult m_sharedInputFrameResult = {};
     bool m_sharedWorldInteractionBlockedThisFrame = false;
     // Auto-walk (KeyboardAction::AutoWalk): the party walks forward as if Forward were held.
     bool m_autoWalkActive = false;
+    // The touch screen's Attack button was held last frame (it holds the Attack action, so the party keeps attacking).
+    bool m_hudAttackButtonHeld = false;
     bool m_relativeMouseMotionResetRequested = false;
     std::optional<OutdoorPartyRuntime::Snapshot> m_outdoorPartyState;
     std::optional<OutdoorWorldRuntime::Snapshot> m_currentOutdoorWorldState;
@@ -782,6 +794,7 @@ private:
     std::optional<IndoorSceneRuntime::Snapshot> m_currentIndoorSceneState;
     std::unordered_map<std::string, IndoorSceneRuntime::Snapshot> m_indoorSceneStates;
     uint64_t m_currentMapLayoutIdentity = 0;
+    uint32_t m_currentIndoorPlacedActorCount = 0;
     std::unordered_map<std::string, int32_t> m_namedGlobalVars;
     float m_gameMinutes = 9.0f * 60.0f;
     RulesetSelection m_ruleset;
@@ -807,5 +820,10 @@ private:
     std::function<void(const std::string &id)> m_cinematicStarted;
     float m_gameSpeed = 1.0f;
     GameplayInputFrame m_cinematicInputFrame = {};
+    // The screen the left button's press began on, and whether the screens see it up until it is let go (another
+    // screen opened under it): GameSession::updateGameplay.
+    std::optional<GameplayHudScreenState> m_leftPressScreen;
+    bool m_leftPressMasked = false;
+    GameplayInputFrame m_screenOwnedInputFrame = {};
 };
 }

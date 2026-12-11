@@ -39,7 +39,10 @@ charge modifier `charge_actor: {actor_index}` and `assert: {charges: {started, h
 min_misses}}`, `right_click_portrait: {item_id, carrier_index, member_index, inventory, release, expect}` (right-clicks
 a portrait with a pack item under the cursor through the live input path; a scroll's text must close on release, or with
 `release: true`, the Modern gesture of pressing on the crosshair and releasing on the portrait, stay until a left click;
-`mm8_right_click_portrait_item.yml`), and for rulesets `assert: {ruleset: {..., rolled_items_min, report_items}}` (how
+`mm8_right_click_portrait_item.yml`), `left_click_portrait: {member_index, actor_index, left_action, double_click}`
+(under the Classic scheme, binds a key binding, `use` by default, to the left button, stands the party so the actor is
+behind the portrait and clicks it: no dialogue may open, and a double click must open the inventory;
+`portrait_click_not_through_to_world.yml`), and for rulesets `assert: {ruleset: {..., rolled_items_min, report_items}}` (how
 many pack items the ruleset rolled, a loot rarity on the item; `report_items: true` prints every pack item with its
 ruleset fields).
 
@@ -74,7 +77,8 @@ the actors' (`maw_bow_disabled.yml`).
 screen's Solo run row starts it); `"standard"` alone is the default. Scenarios play with the Gameplay setting Party
 pouches off whatever settings.ini says; `new_game_flow: {party_pouches: true}` turns it on for that game (Standard's
 alchemy and quest pouches: `rulesets/quest_pouch_lich_promotion.yml`).
-A `new_game_flow` party member may carry `battle_orders: {fallback: weapon|hold, orders: [...]}`
+A `new_game_flow` party member may carry `quick_spell: <table name>`, the spell its quick-cast key (`cast_ready`)
+casts (`arcane/standard_missiles_solo_held_quick_cast.yml`), and `battle_orders: {fallback: weapon|hold, orders: [...]}`
 (devdocs/BATTLE_ORDERS.md): each order is `{spell: <table name>}`, `{melee: true}`, `{shoot: true}` or, for a MAW
 solo run, `{talent: <talents.yml id>}` with optional
 `distance: [min, max]`, `ally_hp_below` and `keep_sp` (percent), `place: anywhere|indoors|outdoors` and `enabled`; an
@@ -83,7 +87,8 @@ optional `upkeep: [...]` beside `orders` is the member's upkeep list, spell orde
 are saved with the party.
 
 For spells and auras: `cast_spell: {member_index, spell_id, skill, mastery: 1-4, actor_index, target_member,
-target_point, scroll, expect}` casts through the party's spell system with full mana and no recovery (skill and mastery
+target_point, scroll, keep_recovery, expect}` casts through the party's spell system with full mana and no recovery
+afterwards unless `keep_recovery: true` leaves the cast's own (`arcane/standard_missiles.yml`) (skill and mastery
 set the spell's school first; `scroll: true` reads it from a scroll at that power instead; `target_point: [x, y, z]` is
 the ground point of a spell cast at the ground, Meteor Shower or Starburst: `mm9/open_air_spells.yml`;
 `telekinesis_chest: <index>` is the chest Telekinesis is aimed at: `coop/net_guest_telekinesis.yml`), and projectiles fly on with
@@ -111,7 +116,13 @@ a queued dialogue stays queued (`mm9/found_player_bootcamp.yml`). `assert: {jour
 present}}` checks a journal map pin (`maw_bounty.yml`). `press_action: {action, seconds}` also takes any key
 binding by its settings name (`attack`, `cast_ready`, `follower_1`, ...), held for one frame by default; a move within
 the map that a step asks for while it is held (a plate's teleport) happens in that frame, as in the game, and the held
-key walks on from there (a move to another map waits for a step that follows map moves); `movement_segment` stops
+key walks on from there (a move to another map waits for a step that follows map moves); `gamepad: {buttons: [back, rb],
+left_stick: [x, y], right_stick, left_trigger, right_trigger, seconds}` holds a pad's state through the game's own
+mapping (`game/app/GamepadMapper.cpp`, the default bindings; stick y is down positive, one frame by default), the D-pad
+moving among the buttons the screen listed the frame before, so give a screen one idle `gamepad` frame first
+(`gamepad/walk_look_layers.yml`, `gamepad/dialogue_topic.yml`; the menu and quick save are the application's and stay
+outside it); scenarios run with Smart Click off, and `new_game_flow: {smart_click: attack | use}` turns it on with
+the left mouse button bound to that action (`gamepad/attack_with_smart_click.yml`, issue 124); `movement_segment` stops
 steering the camera toward `expect_stop`'s facing once an event has moved the party (`xeen/dd17_belt_forward_held.yml`);
 and `setup_shortcut: {kind: hire_follower, id}` hires
 an NPC as a follower (`follower_keys.yml`). `assert: {quick_item_ring: {open, member_index}}` checks the potion
@@ -185,9 +196,9 @@ run only. `save_game: {name, path}` keeps the save at a path (relative to the wo
 `select_topic: {match_label}` without `action_id` picks the line by its text (exactly, else the one containing it) and,
 when missing, lists the lines offered. `climb: {ladder, down, timeout_seconds}` walks to a scene ladder's foot (down:
 its top exit, which needs `grab_at_top`), faces it and climbs with the movement keys through the game's ladder rules; it
-fails unless the party takes hold within 3 s and lets go at the other end (`CLIMB` lines). `pick_up: {item_id, reach, gained}`
-takes an item lying in the map: within `reach` (default 400) of the party's eye, the camera turned at it, the use key;
-the item must reach the party (`PICKUP` lines).
+fails unless the party takes hold within 3 s and lets go at the other end (`CLIMB` lines). `pick_up: {item_id, reach, gained,
+via}` takes an item lying in the map: within `reach` (default 400) of the party's eye, the camera turned at it, the use
+key (or `via: touch_button`, the touch screens' context action button); the item must reach the party (`PICKUP` lines).
 
 For cinematics (devdocs/mm9_rework/MM9_CUTSCENES.md): `advance_runtime: {seconds, follow_map_move: true}` carries
 out a map move an event of the step asked for (a cinematic's last event, an exit), as the game's frame does; without
@@ -209,6 +220,8 @@ out), the drowning ticks taken on this map and its feet's height; the swim keys 
 water with no deck under it, as the water rule tests it (`xeen/x1_bridge_walkers.yml`).
 `assert: {actor_visible: {actor_index, room_matches_place: bool}}` checks indoors whether the room a monster is drawn
 by is the room its place lies in (`coop/net_replica_monsters_indoor.yml`).
+`assert: {actor_visible: {actor_index, got_hit: bool, dying: bool}}` checks whether a monster plays its hit reaction
+or its dying clip (`arcane/standard_time_stop_held_death.yml`).
 
 For monster AI (AI arenas, [mm9/ai/README.md](mm9/ai/README.md)): `ai_arena: {path, log}` sets an arena up (the map's
 actors hidden, the arena's monsters spawned, the party placed, the decision trace on), `assert: {ai_trace:
@@ -223,7 +236,9 @@ each 1/30 s frame as fast mode and the turn-based speed settings do), and `asser
 {active, stage, front_member, actor_index, actor_queued, actor_effect, effect_min, effect_max, report}}` checks the turn
 engine (`front_member` is the member the queue waits for, or `none`; `actor_effect: slow | stun | paralyze | fear |
 control` with `effect_min`/`effect_max` checks the remaining seconds of a monster's effect, control being its charm,
-berserk or enslavement, and `actor_index` may be `last`; `report` prints the queue).
+berserk or enslavement; the Arcane effects are `arcane_silence | arcane_mark | spell_reaver | arcane_cage |
+arcane_root | time_stop` (and `arcane_mark_percent`, `power_drawn`); `actor_index` may be `last`; `report` prints the
+queue).
 `assert: {recovery_progress: {member_index, min, max}}` checks how far a member's recovery has run as the solo HUD's
 marks beside the cross show it (0 just begun, 1 ready, and 1 too while the recovery's length is unknown:
 `coop/net_solo_guest_recovery_marks.yml`).

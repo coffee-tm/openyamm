@@ -4148,8 +4148,11 @@ bool GameDataLoader::loadMergedBaseTables(const Engine::AssetFileSystem &assetFi
             "potion_settings.txt",
             m_mergedPotionSettingTable,
             "Potion settings.txt")
-        && loadBaseTable(
+        // A world adds its own reagents (Kore S-8): rows keyed by the reagent's item id, in the world's item range.
+        && loadComposedKeyedTable(
             "reagent_settings.txt",
+            "reagent_settings",
+            1,
             m_mergedReagentSettingTable,
             "Reagent settings.txt")
         && loadBaseTable(
@@ -4435,6 +4438,14 @@ bool GameDataLoader::loadSoloTalents(const Engine::AssetFileSystem &assetFileSys
     return true;
 }
 
+GameDataLoader::~GameDataLoader()
+{
+    if (&soloTalentTable() == &m_soloTalentTable)
+    {
+        bindSoloTalentTable(nullptr);
+    }
+}
+
 bool GameDataLoader::loadPotionEffects(const Engine::AssetFileSystem &assetFileSystem)
 {
     const std::string path = engineDataTablePath("potion_effects.yml");
@@ -4496,6 +4507,8 @@ bool GameDataLoader::applyMergedRuntimeTables()
         std::cerr << "Failed to apply merged bolster maps.\n";
         return false;
     }
+
+    m_mapStats.applyMergedContinentSettings(m_mergedContinentSettingTable);
 
     if (!m_monsterTable.applyKindFlagsFromBolsterMonsterTable(m_mergedBolsterMonsterTable))
     {
@@ -5144,6 +5157,7 @@ bool GameDataLoader::loadItemTable(const Engine::AssetFileSystem &assetFileSyste
 
     std::unordered_set<std::string> chestArtifactsOnlyWorlds;
     std::unordered_set<std::string> groundGoldByItemTierWorlds;
+    std::unordered_map<std::string, std::pair<uint32_t, uint32_t>> baseItemRanges;
 
     for (const WorldManifest &manifest : mountedWorlds)
     {
@@ -5156,10 +5170,16 @@ bool GameDataLoader::loadItemTable(const Engine::AssetFileSystem &assetFileSyste
         {
             groundGoldByItemTierWorlds.insert(manifest.id);
         }
+
+        if (manifest.baseItemIds)
+        {
+            baseItemRanges[manifest.id] = *manifest.baseItemIds;
+        }
     }
 
     m_itemTable.setChestArtifactsOnlyWorlds(std::move(chestArtifactsOnlyWorlds));
     m_itemTable.setGroundGoldByItemTierWorlds(std::move(groundGoldByItemTierWorlds));
+    m_itemTable.setBaseItemRanges(std::move(baseItemRanges));
 
     // The worlds a world borrows from (world.yml dependencies naming mounted worlds) lend it their loot pools.
     std::unordered_map<std::string, std::vector<std::string>> worldDependencies;
@@ -5323,6 +5343,10 @@ const std::vector<WorldManifest> *GameDataLoader::installedWorldManifests(
     }
 
     return &*m_installedWorldManifests;
+
+const std::vector<WorldManifest> *GameDataLoader::loadedWorldManifests() const
+{
+    return m_mountedWorldManifests ? &*m_mountedWorldManifests : nullptr;
 }
 
 bool GameDataLoader::appendWorldTableRows(
@@ -5837,7 +5861,8 @@ bool GameDataLoader::loadSelectedMap(
     std::string resolvedWorldCommonLuaPath;
     const std::optional<std::string> worldCommonLuaSource = readExistingTexts(
         assetFileSystem,
-        buildLuaWorldCommonPathCandidates(assetFileSystem, selectedMap->worldId),
+        buildLuaWorldCommonPathCandidates(assetFileSystem, selectedMap->worldId,
+            worldSharedScriptPaths(assetFileSystem, selectedMap->worldId)),
         resolvedWorldCommonLuaPath);
     const std::vector<std::filesystem::path> localLuaSidecarCandidates =
         buildLuaScriptSidecarPathCandidates(
@@ -6242,6 +6267,14 @@ const WeatherRules &GameDataLoader::weatherRules(const Engine::AssetFileSystem &
     }
 
     return *m_weatherRules;
+}
+
+std::shared_ptr<const WeatherMapChances> GameDataLoader::heldClockEntry(
+    const Engine::AssetFileSystem &assetFileSystem, const std::string &mapFileName)
+{
+    const WeatherMapChances *pEntry = findWeatherMapEntry(weatherRules(assetFileSystem), mapFileName);
+    return pEntry != nullptr && weatherEntryHoldsClock(*pEntry) ? std::make_shared<const WeatherMapChances>(*pEntry)
+                                                                : nullptr;
 }
 
 void GameDataLoader::applyOpenSkyWeatherToSelectedMap(const Engine::AssetFileSystem &assetFileSystem)

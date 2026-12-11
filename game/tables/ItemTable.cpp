@@ -44,6 +44,30 @@ uint32_t itemSlayingKindFlag(const std::string &flag)
     return 0;
 }
 
+std::string itemHalfLearnedSkillFlagSkill(const std::string &flag)
+{
+    static const std::string Prefix = "HalfLearnedSkill";
+    static const std::array<const char *, 9> Schools = {"FireMagic", "AirMagic", "WaterMagic", "EarthMagic",
+        "SpiritMagic", "MindMagic", "BodyMagic", "LightMagic", "DarkMagic"};
+
+    if (flag.rfind(Prefix, 0) != 0)
+    {
+        return {};
+    }
+
+    const std::string school = flag.substr(Prefix.size());
+
+    for (const char *pSchool : Schools)
+    {
+        if (school == pSchool)
+        {
+            return school;
+        }
+    }
+
+    return {};
+}
+
 uint32_t itemSlayingKindFlags(const ItemContentEffect &effect)
 {
     uint32_t kinds = 0;
@@ -376,6 +400,7 @@ bool isSupportedContentEffectFlag(const std::string &flag)
         "FearImmunity",
         "HalveTargetArmor",
         "HalfMissileDamage",
+        "InsanityImmunity",
         "KillOnHit10",
         "MagicArmor20",
         "MeleeArmor40",
@@ -409,7 +434,7 @@ bool isSupportedContentEffectFlag(const std::string &flag)
         return true;
     }
     // x2 damage against a kind of monster (Xeen's Slayer Sword: SlayingDemon; D-2.3).
-    if (itemSlayingKindFlag(flag) != 0)
+    if (itemSlayingKindFlag(flag) != 0 || !itemHalfLearnedSkillFlagSkill(flag).empty())
     {
         return true;
     }
@@ -505,6 +530,28 @@ bool parseContentEffect(
     effect.energyDamageTakenPercent = parseInt(getCell(row, startColumn + 35));
     effect.gunRecoveryReductionTicks = parseInt(getCell(row, startColumn + 36));
     effect.meleeRecoveryReductionTicks = parseInt(getCell(row, startColumn + 37));
+
+    for (const std::string &token : splitPipeSeparated(getCell(row, startColumn + 38)))
+    {
+        static const std::array<const char *, 7> Elements = {"Fire", "Air", "Water", "Earth", "Body", "Light", "Dark"};
+        const size_t separator = token.find(':');
+        const size_t dash = separator == std::string::npos ? std::string::npos : token.find('-', separator + 1);
+        ItemElementalDamage damage;
+        damage.element = separator == std::string::npos ? std::string() : trimCopy(token.substr(0, separator));
+        damage.minimum =
+            dash == std::string::npos ? 0 : parseInt(trimCopy(token.substr(separator + 1, dash - separator - 1)));
+        damage.maximum = dash == std::string::npos ? 0 : parseInt(trimCopy(token.substr(dash + 1)));
+        const bool knownElement = std::find_if(Elements.begin(), Elements.end(),
+            [&damage](const char *pName) { return damage.element == pName; }) != Elements.end();
+
+        if (!knownElement || damage.minimum < 0 || damage.maximum <= 0 || damage.minimum > damage.maximum)
+        {
+            errorMessage = "invalid elemental damage token '" + token + "'";
+            return false;
+        }
+
+        effect.elementalDamage.push_back(damage);
+    }
 
     for (const std::string &flag : effect.flags)
     {
@@ -1128,6 +1175,22 @@ void ItemTable::setChestArtifactsOnlyWorlds(std::unordered_set<std::string> worl
 bool ItemTable::chestArtifactsOnly(const std::string &worldId) const
 {
     return !worldId.empty() && m_chestArtifactsOnlyWorlds.contains(toLowerCopy(worldId));
+}
+
+void ItemTable::setBaseItemRanges(std::unordered_map<std::string, std::pair<uint32_t, uint32_t>> rangesByWorld)
+{
+    m_baseItemRanges.clear();
+
+    for (const auto &[worldId, range] : rangesByWorld)
+    {
+        m_baseItemRanges[toLowerCopy(worldId)] = range;
+    }
+}
+
+const std::pair<uint32_t, uint32_t> *ItemTable::baseItemRange(const std::string &worldId) const
+{
+    const auto found = m_baseItemRanges.find(toLowerCopy(worldId));
+    return found != m_baseItemRanges.end() ? &found->second : nullptr;
 }
 
 void ItemTable::setGroundGoldByItemTierWorlds(std::unordered_set<std::string> worldIds)

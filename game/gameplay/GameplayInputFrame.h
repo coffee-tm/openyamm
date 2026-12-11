@@ -53,6 +53,12 @@ struct GameplayInputFrame
     bool mobileTouchDragReleased = false;
     float mobileTouchDragStartX = 0.0f;
     float mobileTouchDragStartY = 0.0f;
+    // The left button is a finger on the HUD (held there, or a tap let go): the pointer is that finger even while play
+    // looks with the camera (Modern controls), where a mouse's clicks over the HUD need the free cursor.
+    bool mobileHudTouch = false;
+    // The right button is a finger held still (a long press on the solo bar's keys or on a screen), not the Inspect
+    // button and a tap.
+    bool mobileLongPress = false;
     // Right-stick look from a gamepad in play, in mouse pixels: the camera turns by it under either control preset.
     float gamepadLookX = 0.0f;
     float gamepadLookY = 0.0f;
@@ -68,6 +74,9 @@ struct GameplayInputFrame
     std::array<bool, SDL_SCANCODE_COUNT> keyboardHeld = {};
     std::array<uint16_t, SDL_SCANCODE_COUNT> keyboardPressCounts = {};
     std::array<GameplayButtonInputState, KeyboardActionCount> actions = {};
+    // The pad's own actions (GamepadMapper), apart from the keyboard's and the mouse's: where a screen reads a key by
+    // its scancode (the Use key over a pack item), the pad's button for that action counts as well.
+    std::array<GameplayButtonInputState, KeyboardActionCount> gamepadActions = {};
 
     const bool *keyboardState() const
     {

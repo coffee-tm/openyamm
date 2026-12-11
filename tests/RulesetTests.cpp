@@ -14,6 +14,7 @@
 #include "game/rules/LootFilter.h"
 #include "game/tables/ClassSkillTable.h"
 #include "game/tables/SpellTable.h"
+#include "tests/SaveIndoorResetCarryCuts.h"
 
 #include <doctest/doctest.h>
 
@@ -630,7 +631,8 @@ void erasePartyPouches(std::vector<uint8_t> &bytes, const OpenYAMM::Game::GameSa
 }
 
 // Saves before version 205 keep no implant kill count on their items (InventoryItem::implantKills): cuts its four bytes
-// from every item the save holds, found by a probe save whose items carry markers. The first cut, on the save as written.
+// from every item the save holds, found by a probe save whose items carry markers. The first cut after version 214's
+// (SaveIndoorResetCarryCuts, in the map states after the party), on the save as written.
 void eraseItemImplantKills(std::vector<uint8_t> &bytes, const OpenYAMM::Game::GameSaveData &save)
 {
     OpenYAMM::Game::GameSaveData probe = save;
@@ -686,8 +688,9 @@ void eraseItemImplantKills(std::vector<uint8_t> &bytes, const OpenYAMM::Game::Ga
     const std::filesystem::path path = makeTemporaryRoot("implant_kill_probe").replace_extension(".oysav");
     std::string error;
     REQUIRE_MESSAGE(OpenYAMM::Game::saveGameDataToPath(path, probe, error), error);
-    const std::vector<uint8_t> probeBytes = readBytes(path);
+    std::vector<uint8_t> probeBytes = readBytes(path);
     std::filesystem::remove(path);
+    SaveIndoorResetCarryCuts::erase(probe, probeBytes);
     REQUIRE_EQ(probeBytes.size(), bytes.size());
     std::vector<size_t> offsets;
 
@@ -726,6 +729,8 @@ void eraseLavaWalkBuff(std::vector<uint8_t> &bytes)
     eraseBytes(bytes, offset, BuffSize);
 }
 
+void eraseArcaneTimeStop(std::vector<uint8_t> &bytes, const OpenYAMM::Game::GameSaveData &save);
+
 // Saves before version 181 have no solo run: cuts the ruleset's last byte (the solo flag, before the name, the preview
 // and the playthrough id and time that end the summary block) and every character's empty action bar (twenty slots of
 // a kind byte, an id and a quick item slot, between the six empty quick item slots and the spellbook page, -1 in these
@@ -748,6 +753,7 @@ void eraseSoloRun(std::vector<uint8_t> &bytes, const OpenYAMM::Game::GameSaveDat
     }
 
     erasePartyPouches(bytes, save, characterItems * sizeof(uint32_t));
+    eraseArcaneTimeStop(bytes, save);
     eraseMonsterHealthPlayers(bytes);
     constexpr size_t HeaderSize = 8 + sizeof(uint32_t);
     constexpr size_t PlaythroughSize = sizeof(uint64_t) + sizeof(double);
@@ -837,6 +843,79 @@ void eraseImplantSocketsAndLavaWalk(std::vector<uint8_t> &bytes, const OpenYAMM:
     }
     REQUIRE_EQ(found, characters);
     eraseLavaWalkBuff(bytes);
+}
+
+// Saves before version 211 keep no Time Stop: cuts each world's (its time left and total and caster, zero in these
+// saves; 211 and 212 also wrote a turn-based flag) after the monster health players count that ends minimalSave's
+// outdoor and indoor states, and every character's daily spell casts and day (zero) that end it, after its empty
+// talent state, with version 212's empty spell cooldown list after them. Called after eraseItemImplantKills and the
+// cuts placed by the save as written, before those of the layout identities, the indoor Armageddon and the players
+// count.
+void eraseArcaneTimeStop(std::vector<uint8_t> &bytes, const OpenYAMM::Game::GameSaveData &save)
+{
+    const auto eraseZeros = [&bytes](size_t offset, size_t count)
+    {
+        REQUIRE(offset + count <= bytes.size());
+        REQUIRE(std::all_of(bytes.begin() + static_cast<std::ptrdiff_t>(offset),
+            bytes.begin() + static_cast<std::ptrdiff_t>(offset + count), [](uint8_t byte) { return byte == 0; }));
+        eraseBytes(bytes, offset, count);
+    };
+    constexpr size_t TimeStopSize = 2 * sizeof(float) + sizeof(uint32_t);
+    eraseZeros(findValue(bytes, OutdoorLayoutMarker) + sizeof(uint64_t) + sizeof(uint8_t), TimeStopSize);
+    eraseZeros(findValue(bytes, IndoorArmageddonMarker) + 3 * sizeof(float) + 4 * sizeof(uint32_t)
+            + sizeof(std::underlying_type_t<OpenYAMM::Game::SkillMastery>) + sizeof(uint8_t),
+        TimeStopSize);
+
+    // Each character's record from its quick item slots, action bar and spellbook page (-1) on: the implants (without
+    // their kill counts), the condition expiry times, the empty statistics id, battle orders, fallback byte, upkeep
+    // list and talent ranks, and the talent state (an empty list, eight floats, an int and three flags).
+    constexpr size_t QuickSlotsSize = OpenYAMM::Game::QuickItemSlotCount * (sizeof(uint32_t) + sizeof(uint8_t));
+    constexpr size_t SlotSize = sizeof(uint8_t) + sizeof(uint32_t) + sizeof(uint32_t) + sizeof(uint8_t);
+    constexpr size_t BarSize = OpenYAMM::Game::ActionBarSlotCount * SlotSize;
+    constexpr size_t TalentStateSize = sizeof(uint64_t) + 8 * sizeof(float) + sizeof(int32_t) + 3 * sizeof(bool);
+    constexpr size_t DailySize = 2 * sizeof(uint8_t) + sizeof(int32_t) + sizeof(uint64_t);
+    std::vector<uint8_t> pattern(QuickSlotsSize + BarSize, uint8_t(0));
+    pattern.insert(pattern.end(), sizeof(int32_t), uint8_t(0xff));
+    const size_t characters = save.party.members.size() + save.party.mm9Hirelings.size();
+    size_t found = 0;
+    auto it = bytes.begin();
+    while (found < characters && (it = std::search(it, bytes.end(), pattern.begin(), pattern.end())) != bytes.end())
+    {
+        const size_t offset = static_cast<size_t>(it - bytes.begin()) + pattern.size()
+            + OpenYAMM::Game::ImplantSocketCount * oldEmptyImplantItemSize()
+            + sizeof(OpenYAMM::Game::Character::conditionExpireGameMinutes) + 4 * sizeof(uint64_t) + sizeof(uint8_t)
+            + TalentStateSize;
+        eraseZeros(offset, DailySize);
+        it = bytes.begin() + static_cast<std::ptrdiff_t>(offset);
+        ++found;
+    }
+    REQUIRE_EQ(found, characters);
+}
+
+// Saves before version 210 keep no Arcane state on an outdoor actor (GameplayActorArcaneState, after its spawn
+// heading): markActorArcaneStates gives each actor a silence and a cage marker, eraseActorArcaneStates cuts each record
+// (four floats, an int and two flags from the first marker to the flag after the last, then the root and Time Stop
+// times of version 211).
+template <typename Actor>
+void markActorArcaneStates(std::vector<Actor> &actors)
+{
+    for (size_t index = 0; index < actors.size(); ++index)
+    {
+        actors[index].arcane.silenceRemainingSeconds = 7123.25f + float(index);
+        actors[index].arcane.cageRemainingSeconds = 8123.75f + float(index);
+    }
+}
+
+template <typename Actor>
+void eraseActorArcaneStates(std::vector<uint8_t> &bytes, const std::vector<Actor> &actors)
+{
+    for (const Actor &actor : actors)
+    {
+        const size_t begin = findValue(bytes, actor.arcane.silenceRemainingSeconds);
+        const size_t end = findValue(bytes, actor.arcane.cageRemainingSeconds) + sizeof(float) + sizeof(bool);
+        REQUIRE_EQ(end - begin, 4 * sizeof(float) + sizeof(int) + 2 * sizeof(bool));
+        eraseBytes(bytes, begin, end - begin + 2 * sizeof(float));
+    }
 }
 
 // Saves before version 162 have no map layout identities: cuts minimalSave's two, for a save stamped older.
@@ -996,6 +1075,7 @@ TEST_CASE("an outdoor spawn keeps its original and combat headings when saved, i
     actors[0].spawnYawRadians = 1.2345678f;
     actors[0].yawRadians = -2.2222f;
     actors[1].yawRadians = 2.75f;
+    markActorArcaneStates(actors);
     const auto path = makeTemporaryRoot("outdoor_spawn_heading").replace_extension(".oysav");
     std::string error;
     REQUIRE_MESSAGE(saveGameDataToPath(path, save, error), error);
@@ -1007,7 +1087,10 @@ TEST_CASE("an outdoor spawn keeps its original and combat headings when saved, i
     CHECK(restored->outdoorWorld.mapActors[1].yawRadians == actors[1].yawRadians);
 
     auto bytes = readBytes(path);
+    SaveIndoorResetCarryCuts::erase(save, bytes);
     eraseItemImplantKills(bytes, save);
+    eraseArcaneTimeStop(bytes, save);
+    eraseActorArcaneStates(bytes, actors);
     eraseBytes(bytes, findValue(bytes, actors[0].spawnYawRadians), sizeof(float));
     eraseImplantSocketsAndLavaWalk(bytes, save);
     const uint32_t oldVersion = 202;
@@ -1041,6 +1124,7 @@ TEST_CASE("saves written before rulesets load as the Standard ruleset")
     REQUIRE_MESSAGE(OpenYAMM::Game::saveGameDataToPath(path, save, error), error);
 
     std::vector<uint8_t> bytes = readBytes(path);
+    SaveIndoorResetCarryCuts::erase(save, bytes);
     eraseSoloRun(bytes, save);
     moveSummaryPlaythroughToLegacyPlace(bytes);
     erasePlaythroughStatistics(bytes);
@@ -1112,6 +1196,7 @@ TEST_CASE("the save list reads a save's summary alone, and older saves' summary 
         restored->ruleset, restored->saveName, restored->previewBmp});
 
     std::vector<uint8_t> bytes = readBytes(path);
+    SaveIndoorResetCarryCuts::erase(save, bytes);
     eraseSoloRun(bytes, save);
     moveSummaryPlaythroughToLegacyPlace(bytes);
     erasePlaythroughStatistics(bytes);
@@ -1151,6 +1236,7 @@ TEST_CASE("saves with the retired per-game loot choice load without it")
     // Versions 172 to 177 wrote the choice as the ruleset's last byte, in the summary block before the name, the
     // preview and the playthrough id and time. Put one back (off) and stamp version 177.
     std::vector<uint8_t> bytes = readBytes(path);
+    SaveIndoorResetCarryCuts::erase(save, bytes);
     eraseSoloRun(bytes, save);
     constexpr size_t HeaderSize = 8 + sizeof(uint32_t);
     constexpr size_t PlaythroughSize = sizeof(uint64_t) + sizeof(double);
@@ -1194,6 +1280,7 @@ TEST_CASE("saves before the Bow preference load with the bow on")
     // The summary block holds the map, the time, the ruleset, the name and the preview; the Bow preference (version
     // 154) is the ruleset's last byte, after the trainer hints (152). Cut it and stamp version 153.
     std::vector<uint8_t> bytes = readBytes(path);
+    SaveIndoorResetCarryCuts::erase(save, bytes);
     eraseSoloRun(bytes, save);
     moveSummaryPlaythroughToLegacyPlace(bytes);
     constexpr size_t HeaderSize = 8 + sizeof(uint32_t);
@@ -1241,6 +1328,7 @@ TEST_CASE("saves before the MM9 hirelings load with none")
 
     // Cut the party's hireling count (version 157) and stamp version 154 (before the last outdoor map, 155).
     std::vector<uint8_t> bytes = readBytes(path);
+    SaveIndoorResetCarryCuts::erase(save, bytes);
     eraseSoloRun(bytes, save);
     moveSummaryPlaythroughToLegacyPlace(bytes);
     eraseMm9HirelingCount(bytes, completionMarker);
@@ -1285,6 +1373,7 @@ TEST_CASE("saves before the MM9 formation load without member cells and with neu
 
     // Cut the party's formation cell count (version 158) and stamp version 157.
     std::vector<uint8_t> bytes = readBytes(path);
+    SaveIndoorResetCarryCuts::erase(save, bytes);
     eraseSoloRun(bytes, save);
     moveSummaryPlaythroughToLegacyPlace(bytes);
     std::array<uint8_t, sizeof(cellMarker)> markerBytes = {};
@@ -1886,6 +1975,12 @@ TEST_CASE("the generated MAW patches apply cleanly to the engine tables")
     CHECK_EQ(composed["house_rules.txt"][277].at(1), "5");
     CHECK_EQ(composed["house_rules.txt"][281].at(1), "6");
     CHECK_EQ(composed["house_rules.txt"][278].at(1), "7");
+    // Types 3 and 6 sell up to spell 10 (MAW 8fbb48d1); type 8, Standard's for MM8's Regna guild, stays at 10.
+    REQUIRE_GT(composed["house_rules.txt"].size(), 284);
+    CHECK_EQ(composed["house_rules.txt"][279].at(1), "10");
+    CHECK_EQ(composed["house_rules.txt"][282].at(1), "10");
+    CHECK_EQ(composed["house_rules.txt"][284].at(0), "8");
+    CHECK_EQ(composed["house_rules.txt"][284].at(1), "10");
 
     // Spellbooks keep MAW's (MMMerge's) drop weights, not Standard's raised ones (audit DAT-3, decision D4): 418 and
     // 1220 drop at treasure level 5 only (columns 2-7 are levels 1-6), and books are 5 % of level 3 drops, not 13.6 %.
@@ -2074,12 +2169,14 @@ TEST_CASE("saves of version 192 load their two pouches, with an empty quest pouc
     save.party.pouches[size_t(ItemPouch::Alchemy)] = {potion, potion};
     REQUIRE(OpenYAMM::Game::saveGameDataToPath(path, save, error));
     std::vector<uint8_t> bytes = readBytes(path);
-    // The three pouch items as written, with their kill counts (205), which are cut first.
+    // The three pouch items as written, with their kill counts (205), which are cut first after version 214's.
     const size_t pouchItemsSize = bytes.size() - emptySize;
+    SaveIndoorResetCarryCuts::erase(save, bytes);
     eraseItemImplantKills(bytes, save);
     // The quest pouch's empty count follows the two pouches' counts and their three items, the waiting given items'
     // (version 199) follows it and the loot pouch's (202) ends the party.
     eraseEmptyCounts(bytes, pouchesOffset + 2 * sizeof(uint64_t) + pouchItemsSize - 3 * sizeof(uint32_t), 3);
+    eraseArcaneTimeStop(bytes, save);
     eraseMonsterHealthPlayers(bytes);
     eraseImplantSocketsAndLavaWalk(bytes, save);
     const uint32_t previousVersion = 192;
@@ -2119,10 +2216,12 @@ TEST_CASE("saves keep the items an event gave that wait for room")
     const std::filesystem::path path = makeTemporaryRoot("waiting_given").replace_extension(".oysav");
     REQUIRE(OpenYAMM::Game::saveGameDataToPath(path, older, error));
     std::vector<uint8_t> bytes = readBytes(path);
+    SaveIndoorResetCarryCuts::erase(older, bytes);
     // The items' kill counts (205) first; none lies before the pouches in this save.
     eraseItemImplantKills(bytes, older);
     // The waiting given items' empty count after the crafting, alchemy and quest pouches', and the loot pouch's (202).
     eraseEmptyCounts(bytes, pouchesOffset + 3 * sizeof(uint64_t), 2);
+    eraseArcaneTimeStop(bytes, older);
     eraseImplantSocketsAndLavaWalk(bytes, older);
     const uint32_t previousVersion = 198;
     std::memcpy(bytes.data() + 8, &previousVersion, sizeof(previousVersion));
@@ -2151,6 +2250,7 @@ TEST_CASE("saves before the solo run load as party games")
         std::string error;
         REQUIRE(OpenYAMM::Game::saveGameDataToPath(path, save, error));
         std::vector<uint8_t> bytes = readBytes(path);
+        SaveIndoorResetCarryCuts::erase(save, bytes);
         eraseSoloRun(bytes, save);
         // Version 180: the last before the solo run (181) and its talents (182).
         const uint32_t previousVersion = 180;

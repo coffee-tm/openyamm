@@ -447,6 +447,7 @@ std::optional<GameplayResolvedHudLayoutElement> GameplayHudCommon::resolveHudLay
     const UiLayoutManager &layoutManager,
     const std::unordered_map<std::string, float> &runtimeWidthOverrides,
     const std::unordered_map<std::string, float> &runtimeHeightOverrides,
+    const HudScaleFactors &scaleFactors,
     const std::string &layoutId,
     int screenWidth,
     int screenHeight,
@@ -498,6 +499,8 @@ std::optional<GameplayResolvedHudLayoutElement> GameplayHudCommon::resolveHudLay
             const float baseScale = std::min(
                 scaleAvailableWidth / scaleReferenceWidth,
                 scaleAvailableHeight / scaleReferenceHeight);
+            // The player's HUD size for the element's group, after the window fit and its limits.
+            const float playerScale = scaleFactors.of(element.scaleGroup);
             const auto runtimeHeightOverrideIterator = runtimeHeightOverrides.find(normalizedLayoutId);
             const auto runtimeWidthOverrideIterator = runtimeWidthOverrides.find(normalizedLayoutId);
             const float effectiveWidth = runtimeWidthOverrideIterator != runtimeWidthOverrides.end()
@@ -529,7 +532,7 @@ std::optional<GameplayResolvedHudLayoutElement> GameplayHudCommon::resolveHudLay
                 }
 
                 resolved.scale = element.hasExplicitScale
-                    ? std::clamp(baseScale, element.minScale, element.maxScale)
+                    ? std::clamp(baseScale, element.minScale, element.maxScale) * playerScale
                     : parent->scale;
                 resolved.width = effectiveWidth * resolved.scale;
                 resolved.height = effectiveHeight * resolved.scale;
@@ -563,7 +566,7 @@ std::optional<GameplayResolvedHudLayoutElement> GameplayHudCommon::resolveHudLay
                 return resolved;
             }
 
-            resolved.scale = std::clamp(baseScale, element.minScale, element.maxScale);
+            resolved.scale = std::clamp(baseScale, element.minScale, element.maxScale) * playerScale;
             resolved.width = effectiveWidth * resolved.scale;
             resolved.height = effectiveHeight * resolved.scale;
 
@@ -1246,6 +1249,7 @@ std::optional<GameplayHudTextureHandle> GameplayHudCommon::ensureDynamicHudTextu
     }
 
     pTexture->bgraPixels = bgraPixels;
+    pTexture->opaqueBounds.reset();
     bgfx::updateTexture2D(
         pTexture->textureHandle,
         0,
@@ -1771,6 +1775,17 @@ bool GameplayHudCommon::tryGetOpaqueHudTextureBounds(
     int &opaqueMaxX,
     int &opaqueMaxY)
 {
+    if (texture.opaqueBounds && texture.opaqueBounds->assetScaleTier == assetScaleTier)
+    {
+        width = texture.width;
+        height = texture.height;
+        opaqueMinX = texture.opaqueBounds->minX;
+        opaqueMinY = texture.opaqueBounds->minY;
+        opaqueMaxX = texture.opaqueBounds->maxX;
+        opaqueMaxY = texture.opaqueBounds->maxY;
+        return true;
+    }
+
     const std::vector<uint8_t> &pixels = hudTexturePixels(texture);
 
     if (texture.physicalWidth <= 0 || texture.physicalHeight <= 0 || pixels.empty())
@@ -1780,10 +1795,10 @@ bool GameplayHudCommon::tryGetOpaqueHudTextureBounds(
 
     width = texture.width;
     height = texture.height;
-    opaqueMinX = width;
-    opaqueMinY = height;
-    opaqueMaxX = -1;
-    opaqueMaxY = -1;
+    int physicalMinX = texture.physicalWidth;
+    int physicalMinY = texture.physicalHeight;
+    int physicalMaxX = -1;
+    int physicalMaxY = -1;
 
     for (int y = 0; y < texture.physicalHeight; ++y)
     {
@@ -1797,21 +1812,31 @@ bool GameplayHudCommon::tryGetOpaqueHudTextureBounds(
                 continue;
             }
 
-            opaqueMinX = std::min(opaqueMinX, x / Engine::assetScaleTierFactor(assetScaleTier));
-            opaqueMinY = std::min(opaqueMinY, y / Engine::assetScaleTierFactor(assetScaleTier));
-            opaqueMaxX = std::max(opaqueMaxX, x / Engine::assetScaleTierFactor(assetScaleTier));
-            opaqueMaxY = std::max(opaqueMaxY, y / Engine::assetScaleTierFactor(assetScaleTier));
+            physicalMinX = std::min(physicalMinX, x);
+            physicalMinY = std::min(physicalMinY, y);
+            physicalMaxX = std::max(physicalMaxX, x);
+            physicalMaxY = std::max(physicalMaxY, y);
         }
     }
 
-    if (opaqueMaxX < opaqueMinX || opaqueMaxY < opaqueMinY)
+    if (physicalMaxX < physicalMinX || physicalMaxY < physicalMinY)
     {
         opaqueMinX = 0;
         opaqueMinY = 0;
         opaqueMaxX = std::max(0, width - 1);
         opaqueMaxY = std::max(0, height - 1);
     }
+    else
+    {
+        const int factor = Engine::assetScaleTierFactor(assetScaleTier);
+        opaqueMinX = physicalMinX / factor;
+        opaqueMinY = physicalMinY / factor;
+        opaqueMaxX = physicalMaxX / factor;
+        opaqueMaxY = physicalMaxY / factor;
+    }
 
+    texture.opaqueBounds =
+        GameplayHudOpaqueBounds{assetScaleTier, opaqueMinX, opaqueMinY, opaqueMaxX, opaqueMaxY};
     return true;
 }
 

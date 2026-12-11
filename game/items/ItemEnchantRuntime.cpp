@@ -273,7 +273,8 @@ bool isSpellSchoolSkill(const std::string &skillName)
         || skillName == "LightMagic"
         || skillName == "MindMagic"
         || skillName == "SpiritMagic"
-        || skillName == "WaterMagic";
+        || skillName == "WaterMagic"
+        || skillName == "ArcaneMagic";
 }
 
 void addSkillBonus(Character &member, const std::string &skillName, int amount)
@@ -1972,7 +1973,12 @@ void ItemEnchantRuntime::applyContentEffect(
     member.meleeWeaponDamageBonus += weaponDamageScope != WeaponDamageScope::Ranged ? effect.weaponDamage : 0;
     member.rangedWeaponDamageBonus += weaponDamageScope != WeaponDamageScope::Melee ? effect.weaponDamage : 0;
     member.attackRecoveryReductionTicks += effect.recoveryReductionTicks;
-    member.healthRegenPerSecond += effect.healthRegenPerSecond;
+    // A worn item's hit-point drain spares a Lich, as Ethric's Staff's does (Xeen's Marrow, Sandro's ring, D-247).
+    if (effect.healthRegenPerSecond >= 0.0f || !isLich(member))
+    {
+        member.healthRegenPerSecond += effect.healthRegenPerSecond;
+    }
+
     member.spellRegenPerSecond += effect.spellRegenPerSecond;
 
     for (const auto &[skillName, amount] : effect.skillBonuses)
@@ -1983,8 +1989,13 @@ void ItemEnchantRuntime::applyContentEffect(
     for (const std::string &flag : effect.flags)
     {
         member.equippedItemEffectFlags.insert(flag);
+        const std::string halfLearnedSkill = itemHalfLearnedSkillFlagSkill(flag);
 
-        if (flag == "HalfMissileDamage")
+        if (!halfLearnedSkill.empty())
+        {
+            addHalfLearnedSkillBonus(member, halfLearnedSkill);
+        }
+        else if (flag == "HalfMissileDamage")
         {
             member.halfMissileDamage = true;
         }
@@ -2011,6 +2022,10 @@ void ItemEnchantRuntime::applyContentEffect(
         else if (flag == "FearImmunity")
         {
             addConditionImmunity(member, CharacterCondition::Fear);
+        }
+        else if (flag == "InsanityImmunity")
+        {
+            addConditionImmunity(member, CharacterCondition::Insane);
         }
         else if (flag == "StoneImmunity")
         {
@@ -2135,10 +2150,11 @@ int ItemEnchantRuntime::characterAttackDamageMultiplierAgainstMonster(
 
 namespace
 {
-constexpr std::array<int ElementalDamageBonuses::*, 6> AllElements = {
+constexpr std::array<int ElementalDamageBonuses::*, 7> AllElements = {
     &ElementalDamageBonuses::fire,
     &ElementalDamageBonuses::air,
     &ElementalDamageBonuses::water,
+    &ElementalDamageBonuses::earth,
     &ElementalDamageBonuses::body,
     &ElementalDamageBonuses::light,
     &ElementalDamageBonuses::dark,
@@ -2151,6 +2167,26 @@ struct ElementalDamageSource
     int minimum = 0;
     int maximum = 0;
 };
+
+// The element an item row's elemental_damage names (ItemTable checks the name when it loads).
+int ElementalDamageBonuses::*elementByName(const std::string &name)
+{
+    static const std::array<std::pair<const char *, int ElementalDamageBonuses::*>, 7> Names = {{
+        {"Fire", &ElementalDamageBonuses::fire}, {"Air", &ElementalDamageBonuses::air},
+        {"Water", &ElementalDamageBonuses::water}, {"Earth", &ElementalDamageBonuses::earth},
+        {"Body", &ElementalDamageBonuses::body}, {"Light", &ElementalDamageBonuses::light},
+        {"Dark", &ElementalDamageBonuses::dark}}};
+
+    for (const auto &[pName, pElement] : Names)
+    {
+        if (name == pName)
+        {
+            return pElement;
+        }
+    }
+
+    return nullptr;
+}
 
 // The shipped table's ranges (special_item_enchants.txt), rolled for each hit as MM8 rolls them.
 std::optional<ElementalDamageSource> specialEnchantElementalDamage(SpecialItemEnchantKind kind)
@@ -2215,7 +2251,8 @@ void forEachAttackWeapon(
     }
 }
 
-// Calls visit(source) for each elemental addition of an attack's weapons: damage enchantments and artifacts.
+// Calls visit(source) for each elemental addition of an attack's weapons: damage enchantments, artifacts and an item
+// row's own elemental_damage.
 template <typename Visit>
 void forEachAttackElementalDamage(
     const Character &character,
@@ -2250,6 +2287,14 @@ void forEachAttackElementalDamage(
                 if (rareDamage.*pElement != 0)
                 {
                     visit(ElementalDamageSource{pElement, rareDamage.*pElement, rareDamage.*pElement});
+                }
+            }
+
+            for (const ItemElementalDamage &damage : definition.contentEffect.elementalDamage)
+            {
+                if (int ElementalDamageBonuses::*pElement = elementByName(damage.element))
+                {
+                    visit(ElementalDamageSource{pElement, damage.minimum, damage.maximum});
                 }
             }
         });

@@ -1,4 +1,5 @@
 #include "game/fx/WorldFxSystem.h"
+#include "game/content/ContentManifest.h"
 #include "game/fx/ActorModelAim.h"
 
 #include "game/gameplay/ActorAiTrace.h"
@@ -185,7 +186,6 @@ constexpr float PartyAuraDrop = 75.0f;
 constexpr float PartyHitReach = 224.0f;
 constexpr float PartyHitBodyDrop = 80.0f;
 constexpr float PartyHitDistance = 160.0f;
-constexpr float PartyHitTanHalfVerticalFov = 0.57735f;
 constexpr float PartyHitDropY = 0.3f;
 constexpr float PartyHitMinY = -0.6f;
 constexpr float PartyHitMaxY = 0.3f;
@@ -226,7 +226,8 @@ std::array<float, 3> partyHitShownPosition(
     const float sourceUp = dot(toSource, up);
 
     // Screen position (fractions of the half-width and half-height from the centre) of where the hit came from.
-    const float tanHalfHorizontalFov = PartyHitTanHalfVerticalFov * std::max(world.gameplayViewAspectRatio(), 0.1f);
+    const float tanHalfVerticalFov = std::tan(world.gameplayViewVerticalFovDegrees() * 3.14159265f / 360.0f);
+    const float tanHalfHorizontalFov = tanHalfVerticalFov * std::max(world.gameplayViewAspectRatio(), 0.1f);
     float screenX = 0.0f;
     float screenY = -PartyHitDropY;
     float edge = 0.0f;
@@ -241,7 +242,7 @@ std::array<float, 3> partyHitShownPosition(
             : side * PartyHitEdgeX;
         edge = std::clamp((std::abs(azimuth) - halfHorizontalFov) / PartyHitEdgeBlend, 0.0f, 1.0f);
         const float frontY = std::clamp(
-            sourceUp / sourceAcross / PartyHitTanHalfVerticalFov - PartyHitDropY, PartyHitMinY, PartyHitMaxY);
+            sourceUp / sourceAcross / tanHalfVerticalFov - PartyHitDropY, PartyHitMinY, PartyHitMaxY);
         screenY = frontY + (PartyHitEdgeY - frontY) * edge;
     }
     scale = PartyHitScale + (PartyHitEdgeScale - PartyHitScale) * edge;
@@ -250,7 +251,7 @@ std::array<float, 3> partyHitShownPosition(
     for (size_t axis = 0; axis < 3; ++axis)
     {
         shown[axis] = forward[axis] + right[axis] * screenX * tanHalfHorizontalFov
-            + up[axis] * screenY * PartyHitTanHalfVerticalFov;
+            + up[axis] * screenY * tanHalfVerticalFov;
     }
     const float length = std::sqrt(dot(shown, shown));
     return {world.partyX() + shown[0] / length * PartyHitDistance,
@@ -512,7 +513,9 @@ std::array<float, 3> partyStandOffPoint(const std::array<float, 3> &partyEyes, c
     return {partyEyes[0] + delta[0] * reach, partyEyes[1] + delta[1] * reach, partyEyes[2] + delta[2] * reach};
 }
 
-std::optional<std::array<float, 3>> actorCenterPosition(GameSession &session, size_t actorIndex)
+// The middle of an actor's drawn body (with its ground lift), where effects on it play.
+std::optional<std::array<float, 3>> actorCenterPosition(
+    GameSession &session, const WorldFxSystem &fx, size_t actorIndex)
 {
     IGameplayWorldRuntime *pWorldRuntime = session.activeWorldRuntime();
     GameplayRuntimeActorState actorState = {};
@@ -524,7 +527,8 @@ std::optional<std::array<float, 3>> actorCenterPosition(GameSession &session, si
     return std::array<float, 3>{
         actorState.preciseX,
         actorState.preciseY,
-        actorState.preciseZ + static_cast<float>(actorState.height) * 0.5f
+        actorState.preciseZ + fx.groundLift(actorIndex, actorState.preciseX, actorState.preciseY, actorState.preciseZ)
+            + static_cast<float>(actorState.height) * 0.5f
     };
 }
 
@@ -652,7 +656,9 @@ void WorldFxSystem::reset()
     m_seenImpactIds.clear();
     m_projectileImpactEffectRebinds.clear();
     m_attachedImpactEffects.clear();
+    m_actorHoldEffects.clear();
     m_projectileFlightEffects.clear();
+    m_trapSettledEffects.clear();
     m_spellVisualFlights.clear();
     m_partyAuraEffects.clear();
 }
@@ -1616,7 +1622,8 @@ std::optional<std::array<float, 3>> WorldFxSystem::scriptedActorEffectPoint(cons
         }
     }
     const float height = float(state.bodyHeight > 0 ? state.bodyHeight : state.height);
-    return std::array<float, 3>{state.preciseX, state.preciseY, state.preciseZ + 0.5f * height};
+    const float lift = groundLift(effect.actorIndex, state.preciseX, state.preciseY, state.preciseZ);
+    return std::array<float, 3>{state.preciseX, state.preciseY, state.preciseZ + lift + 0.5f * height};
 }
 
 void WorldFxSystem::updateScriptedActorEffects(const IGameplayWorldRuntime &world)
@@ -1788,9 +1795,13 @@ void WorldFxSystem::syncActorModels(const IGameplayWorldRuntime &world, float wo
     const MonsterTable *pMonsters = world.monsterTable();
     for (size_t index = 0; pMonsters != nullptr && index < world.mapActorCount(); ++index)
     {
-        const float deltaSeconds = index == liveActorIndex ? liveDeltaSeconds : worldDeltaSeconds;
         GameplayRuntimeActorState state;
-        if (!world.actorRuntimeState(index, state) || state.isInvisible)
+        const bool hasState = world.actorRuntimeState(index, state);
+        // A monster Time Stop holds keeps its pose: its clips, sway and gait stand still with it.
+        const bool timeStopped = hasState && state.arcane.timeStopRemainingSeconds > 0.0f && !state.isDead;
+        const float deltaSeconds =
+            timeStopped ? 0.0f : index == liveActorIndex ? liveDeltaSeconds : worldDeltaSeconds;
+        if (!hasState || state.isInvisible)
         {
             // A NoCorpse actor turns invisible when it dies; its burning model finishes the death and burns out.
             const auto remains = m_actorModels.find(index);
@@ -1840,6 +1851,9 @@ void WorldFxSystem::syncActorModels(const IGameplayWorldRuntime &world, float wo
             instance = m_actorModels.emplace(index, ActorModelInstance{handle, state.actorId, state.monsterId}).first;
         }
         instance->second.syncPass = syncPass;
+        // Everything the body shows from here on (pose, shield, sockets, flames) stands on the drawn ground.
+        instance->second.groundLift = groundLift(index, state.preciseX, state.preciseY, state.preciseZ);
+        state.preciseZ += instance->second.groundLift;
         syncActorHeldItems(instance->second, binding, state);
         m_models.setOutlineColor(instance->second.handle, 0);
         m_models.setHitFlash(instance->second.handle, state.hitFlash);
@@ -2201,8 +2215,9 @@ void WorldFxSystem::syncActorModels(const IGameplayWorldRuntime &world, float wo
         }
         Engine::ModelAnimationLayer layer;
         bool backwardsChanged = false;
-        const bool locomoting = binding.strideLength > 0.0f
-            && (state.animationState == ActorAiAnimationState::Walking || attackMoving || holdGait);
+        const bool locomoting = actorModelLocomotes(binding.strideLength > 0.0f,
+            state.animationState == ActorAiAnimationState::Walking, attackMoving, holdGait,
+            scripted && state.scriptedClipOverMotion);
         // After an attack the legs blend to the stand at once: holding them would add a second blend.
         model.presentedGait = locomoting && !attacking;
         model.locomoted = locomoting;
@@ -2631,6 +2646,20 @@ bool WorldFxSystem::configureCorpseSatchels(const Engine::AssetFileSystem &asset
     return true;
 }
 
+void WorldFxSystem::setCorpseSatchels(bool enabled)
+{
+    if (enabled == m_corpseSatchels)
+    {
+        return;
+    }
+    m_corpseSatchels = enabled;
+    for (const auto &[index, corpse] : m_corpseSatchelStates)
+    {
+        m_models.destroy(corpse.handle);
+    }
+    m_corpseSatchelStates.clear();
+}
+
 void WorldFxSystem::syncBeams(IGameplayWorldRuntime &world, float deltaSeconds)
 {
     EventRuntimeState *pState = world.eventRuntimeState();
@@ -2843,7 +2872,7 @@ void WorldFxSystem::syncShieldDomes(const IGameplayWorldRuntime &world, float de
 
 void WorldFxSystem::syncCorpseSatchels(const IGameplayWorldRuntime &world, float deltaSeconds)
 {
-    if (m_satchelAssets[0] == nullptr)
+    if (!m_corpseSatchels || m_satchelAssets[0] == nullptr)
     {
         return;
     }
@@ -2906,7 +2935,8 @@ void WorldFxSystem::syncCorpseSatchels(const IGameplayWorldRuntime &world, float
             {
                 const Engine::ModelBounds *pPose =
                     model != m_actorModels.end() ? m_models.cullingBounds(model->second.handle) : nullptr;
-                const float height = pPose != nullptr && pPose->valid ? pPose->max[2] - state.preciseZ
+                const float height = pPose != nullptr && pPose->valid
+                    ? pPose->max[2] - state.preciseZ - model->second.groundLift
                     : float(state.bodyHeight > 0 ? state.bodyHeight : state.height);
                 corpse.sinkDepth = std::max(height, 16.0f) + 8.0f;
                 corpse.restSeconds = 0.0f;
@@ -2934,8 +2964,9 @@ void WorldFxSystem::syncCorpseSatchels(const IGameplayWorldRuntime &world, float
         {
             const CorpseSinkPresentation presentation = corpseSinkPresentation(corpse.restSeconds);
             m_models.setCoverage(corpse.handle, presentation.satchelCoverage);
+            const float lift = groundLift(index, state.preciseX, state.preciseY, state.preciseZ);
             m_models.setTransform(corpse.handle, Engine::gltfModelPlacement(
-                {state.preciseX, state.preciseY, state.preciseZ - 2.0f}, corpse.yaw,
+                {state.preciseX, state.preciseY, state.preciseZ + lift - 2.0f}, corpse.yaw,
                 UnitsPerMetre * presentation.satchelScale));
         }
     }
@@ -3010,14 +3041,16 @@ void WorldFxSystem::syncPlayerBodies(std::span<const PlayerBody> bodies, float d
         const float previousY = model.y;
         const float offsetX = body.x - model.x;
         const float offsetY = body.y - model.y;
-        const float offsetZ = body.z - model.z;
+        // The body stands on the drawn ground; the easing below hides the lift's changes.
+        const float bodyZ = body.z + groundLift(std::nullopt, body.x, body.y, body.z);
+        const float offsetZ = bodyZ - model.z;
         const bool snapped = created
             || offsetX * offsetX + offsetY * offsetY + offsetZ * offsetZ > SnapDistance * SnapDistance;
         if (snapped)
         {
             model.x = body.x;
             model.y = body.y;
-            model.z = body.z;
+            model.z = bodyZ;
             model.yaw = body.yawRadians;
             model.speed = 0.0f;
         }
@@ -3766,6 +3799,8 @@ std::optional<std::array<float, 3>> WorldFxSystem::actorLaunchPoint(size_t actor
             point[axis] += (*socketPoint)[axis] / float(sockets.size());
         }
     }
+    // The missile leaves from the actor's own height, not the drawn body's: the ground lift is draw-only.
+    point[2] -= iterator->second.groundLift;
     // A held staff head or bow sits within a few body radii of the actor, between its feet and above its head.
     if (!std::isfinite(point[0]) || !std::isfinite(point[1]) || !std::isfinite(point[2])
         || std::hypot(point[0] - x, point[1] - y) > std::max(128.0f, 3.0f * radius)
@@ -4014,6 +4049,20 @@ bool WorldFxSystem::loadNamedEffectLibrary(
     {
         return false;
     }
+    // Each mounted world's own missiles (worlds/<id>/effects/projectiles.yml, Kore E-5), after the engine's.
+    std::vector<WorldManifest> worlds;
+    std::string worldsError;
+    if (loadMountedWorldManifests(assetFileSystem, worlds, worldsError))
+    {
+        for (const WorldManifest &world : worlds)
+        {
+            if (!loadWorldProjectileObjectBindings(assetFileSystem, "worlds/" + world.id + "/effects/projectiles.yml",
+                    library, projectileBindings, error))
+            {
+                return false;
+            }
+        }
+    }
     for (const auto &[descriptor, binding] : m_actorModelBindings)
     {
         if (!binding.ambientEffect.empty() && library.find(binding.ambientEffect) == nullptr)
@@ -4024,9 +4073,11 @@ bool WorldFxSystem::loadNamedEffectLibrary(
     }
     m_namedEffects.clear();
     m_projectileFlightEffects.clear();
+    m_trapSettledEffects.clear();
     m_spellVisualFlights.clear();
     m_partyAuraEffects.clear();
     m_attachedImpactEffects.clear();
+    m_actorHoldEffects.clear();
     m_spellAuraEffectBindings = std::move(auraBindings);
     m_namedEffectLibrary = std::move(library);
     m_namedEffectResources = std::move(resources);
@@ -4603,6 +4654,11 @@ void WorldFxSystem::stopProjectileFlightEffects()
         m_namedEffects.stop(effect.handle, EffectStopMode::Drain);
     }
     m_projectileFlightEffects.clear();
+    for (const auto &[trapId, effect] : m_trapSettledEffects)
+    {
+        m_namedEffects.stop(effect.handle, EffectStopMode::Immediate);
+    }
+    m_trapSettledEffects.clear();
 }
 
 void WorldFxSystem::beginFrame()
@@ -4779,6 +4835,7 @@ void WorldFxSystem::syncProjectileFx(GameSession &session, float deltaSeconds, b
     updateProjectileTrailCooldowns(deltaSeconds);
     updatePersistentImpactLights(deltaSeconds);
     syncProjectileTrails(session, refreshSpatialFx);
+    syncTrapSettledEffects(session);
     syncProjectileImpacts(session);
     updateSpellVisualFlights(session, deltaSeconds);
     updatePartyAuraEffects(session);
@@ -4875,7 +4932,11 @@ void WorldFxSystem::spawnActorDebuffFx(
     float frontDirectionY,
     size_t actorIndex)
 {
-    if (spawnActorAuraEffect(SpellAuraKind::CreatureDebuff, spellId, seed, x, y, z, actorHeight, actorIndex))
+    // A spell whose hold is shown while it lasts (setActorHoldFx) has only its own onset look besides it (Arcane
+    // Mark's brand), never the default one.
+    const bool held = !m_spellAuraEffectBindings.find(SpellAuraKind::CreatureHold, spellId).empty();
+    if ((held && m_spellAuraEffectBindings.findOwn(SpellAuraKind::CreatureDebuff, spellId).empty())
+        || spawnActorAuraEffect(SpellAuraKind::CreatureDebuff, spellId, seed, x, y, z, actorHeight, actorIndex))
     {
         return;
     }
@@ -4931,7 +4992,13 @@ void WorldFxSystem::spawnPartyActorDebuffFx(
     m_spellVisualFlights.push_back(std::move(flight));
 }
 
-bool WorldFxSystem::spawnSpellImpactEffect(uint32_t spellId, float x, float y, float z, uint32_t seed)
+bool WorldFxSystem::spawnSpellImpactEffect(
+    uint32_t spellId,
+    float x,
+    float y,
+    float z,
+    uint32_t seed,
+    float yawRadians)
 {
     const ProjectileEffectBinding *pBinding = projectileEffectBinding(
         FxRecipes::classifyProjectileRecipe(static_cast<int>(spellId), "", "", 0),
@@ -4942,6 +5009,7 @@ bool WorldFxSystem::spawnSpellImpactEffect(uint32_t spellId, float x, float y, f
     }
     EffectSpawnParams params;
     params.position = {x, y, z};
+    params.rotation = {0.0f, 0.0f, std::sin(yawRadians * 0.5f), std::cos(yawRadians * 0.5f)};
     params.seed = seed;
     return m_namedEffects.contains(m_namedEffects.spawn(pBinding->impact, params));
 }
@@ -5420,13 +5488,75 @@ void WorldFxSystem::syncProjectileTrails(GameSession &session, bool refreshSpati
                     it->second.rotation,
                     1.0f);
             }
-            m_namedEffects.stop(it->second.handle, EffectStopMode::Drain);
+            // A settled effect (a mine, a rune) goes at once: its impact takes its place, and its long-lived pieces
+            // (a rune's turning circle) would linger through a drain.
+            m_namedEffects.stop(
+                it->second.handle, it->second.settled ? EffectStopMode::Immediate : EffectStopMode::Drain);
             it = m_projectileFlightEffects.erase(it);
         }
         else
         {
             ++it;
         }
+    }
+}
+
+// The world's armed traps are not projectiles: each lies as its binding's settled effect (a Warding Rune's turning
+// circle, a Fire Spike's mine) from the moment it is set until it goes off or expires. The effect then goes at once,
+// as a settled projectile's does: the trap's impact takes its place.
+void WorldFxSystem::syncTrapSettledEffects(GameSession &session)
+{
+    std::vector<GameplayProjectilePresentationState> traps;
+    if (const IGameplayWorldRuntime *pWorld = session.activeWorldRuntime())
+    {
+        pWorld->collectFireSpikeTrapPresentationStates(traps);
+    }
+    const ObjectTable &objectTable = session.data().objectTable();
+    std::unordered_set<uint32_t> activeTrapIds;
+    activeTrapIds.reserve(traps.size());
+    for (const GameplayProjectilePresentationState &trap : traps)
+    {
+        const ObjectEntry *pObjectEntry = objectTable.get(trap.objectDescriptionId);
+        if (pObjectEntry == nullptr)
+        {
+            continue;
+        }
+        const FxRecipes::ProjectileRecipe recipe = FxRecipes::classifyProjectileRecipe(
+            trap.spellId, trap.objectName, trap.objectSpriteName, pObjectEntry->flags);
+        const ProjectileEffectBinding *pBinding =
+            projectileEffectBinding(recipe, trap.sourceMonsterId, trap.objectName);
+        if (pBinding == nullptr || pBinding->settled.empty())
+        {
+            continue;
+        }
+        activeTrapIds.insert(trap.projectileId);
+        const float anchorOffsetZ = FxRecipes::projectileRecipeAnchorOffset(recipe, trap.radius, trap.height);
+        const std::array<float, 3> position = {trap.x, trap.y, trap.z + anchorOffsetZ};
+        const std::array<float, 4> upright = {0.0f, 0.0f, 0.0f, 1.0f};
+        const std::unordered_map<uint32_t, ProjectileFlightEffect>::iterator found =
+            m_trapSettledEffects.find(trap.projectileId);
+        if (found != m_trapSettledEffects.end() && m_namedEffects.contains(found->second.handle))
+        {
+            m_namedEffects.setTransform(found->second.handle, position, upright, 1.0f);
+            continue;
+        }
+        EffectSpawnParams params;
+        params.position = position;
+        params.rotation = upright;
+        params.seed = trap.projectileId * 2654435761u + 23u;
+        m_trapSettledEffects[trap.projectileId] =
+            {m_namedEffects.spawn(pBinding->settled, params), true, anchorOffsetZ, upright};
+    }
+    for (std::unordered_map<uint32_t, ProjectileFlightEffect>::iterator it = m_trapSettledEffects.begin();
+        it != m_trapSettledEffects.end();)
+    {
+        if (activeTrapIds.find(it->first) != activeTrapIds.end())
+        {
+            ++it;
+            continue;
+        }
+        m_namedEffects.stop(it->second.handle, EffectStopMode::Immediate);
+        it = m_trapSettledEffects.erase(it);
     }
 }
 
@@ -5492,7 +5622,7 @@ void WorldFxSystem::syncProjectileImpacts(GameSession &session)
                     pEffectRebind != nullptr || (pBinding != nullptr && pBinding->impactFollowsTarget);
                 if (followsTarget && impact.targetActorIndex != static_cast<size_t>(-1))
                 {
-                    targetPosition = actorCenterPosition(session, impact.targetActorIndex);
+                    targetPosition = actorCenterPosition(session, *this, impact.targetActorIndex);
                     if (targetPosition)
                     {
                         params.position = *targetPosition;
@@ -5578,7 +5708,7 @@ void WorldFxSystem::updateAttachedImpactEffects(GameSession &session)
                 }
 
                 const std::optional<std::array<float, 3>> position =
-                    actorCenterPosition(session, attached.actorIndex);
+                    actorCenterPosition(session, *this, attached.actorIndex);
                 if (!position)
                 {
                     return true;
@@ -5615,7 +5745,7 @@ void WorldFxSystem::updateSpellVisualFlights(GameSession &session, float deltaSe
         if (flight.targetActorIndex != NoActor)
         {
             if (const std::optional<std::array<float, 3>> position =
-                    actorCenterPosition(session, flight.targetActorIndex))
+                    actorCenterPosition(session, *this, flight.targetActorIndex))
             {
                 flight.target = *position;
             }
@@ -5709,7 +5839,8 @@ bool WorldFxSystem::spawnActorAuraEffect(
     float y,
     float z,
     float actorHeight,
-    size_t actorIndex)
+    size_t actorIndex,
+    EffectHandle *pHandle)
 {
     const std::string &effectId = m_spellAuraEffectBindings.find(kind, spellId);
     if (effectId.empty())
@@ -5729,7 +5860,48 @@ bool WorldFxSystem::spawnActorAuraEffect(
     {
         m_attachedImpactEffects.push_back({handle, actorIndex, params.position, params.scale});
     }
+    if (pHandle != nullptr)
+    {
+        *pHandle = handle;
+    }
     return true;
+}
+
+void WorldFxSystem::setActorHoldFx(
+    uint32_t spellId,
+    size_t actorIndex,
+    bool held,
+    float x,
+    float y,
+    float z,
+    float actorHeight)
+{
+    const std::vector<ActorHoldEffect>::iterator playing = std::find_if(
+        m_actorHoldEffects.begin(),
+        m_actorHoldEffects.end(),
+        [spellId, actorIndex](const ActorHoldEffect &hold)
+        {
+            return hold.spellId == spellId && hold.actorIndex == actorIndex;
+        });
+
+    if (playing != m_actorHoldEffects.end())
+    {
+        if (held && m_namedEffects.contains(playing->handle))
+        {
+            return;
+        }
+
+        m_namedEffects.stop(playing->handle, EffectStopMode::Immediate);
+        m_actorHoldEffects.erase(playing);
+    }
+
+    EffectHandle handle;
+    if (held
+        && spawnActorAuraEffect(SpellAuraKind::CreatureHold, spellId, uint32_t(actorIndex) * 2654435761u ^ spellId,
+            x, y, z, actorHeight, actorIndex, &handle))
+    {
+        m_actorHoldEffects.push_back({spellId, actorIndex, handle});
+    }
 }
 
 void WorldFxSystem::updatePartyAuraEffects(GameSession &session)

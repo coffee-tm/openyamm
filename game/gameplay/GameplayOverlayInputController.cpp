@@ -22,6 +22,7 @@
 #include "game/StringUtils.h"
 #include "game/tables/ItemTable.h"
 #include "game/gameplay/GameplayScreenRuntime.h"
+#include "game/ui/GameplayDialogueRenderer.h"
 #include "game/ui/GameplayHudOverlaySupport.h"
 #include "game/ui/GameplayJournalAuras.h"
 #include "game/ui/GameplayJournalProgress.h"
@@ -40,6 +41,7 @@
 #include <algorithm>
 #include <array>
 #include <cmath>
+#include <cstdlib>
 #include <limits>
 #include <optional>
 #include <random>
@@ -2251,10 +2253,11 @@ bool GameplayOverlayInputController::handleSaveGameOverlayInput(
     const bool escapePressed =
         pKeyboardState != nullptr
         && pKeyboardState[SDL_SCANCODE_ESCAPE];
+    // A phone's on-screen keyboard sends Enter's press and release between two frames: its press counts as well.
     const bool commitPressed =
         pKeyboardState != nullptr
         && saveGameScreen.editActive
-        && pKeyboardState[SDL_SCANCODE_RETURN];
+        && (pKeyboardState[SDL_SCANCODE_RETURN] || input.scancodePressCount(SDL_SCANCODE_RETURN) > 0);
 
     if (escapePressed)
     {
@@ -3830,57 +3833,63 @@ void GameplayOverlayInputController::handleDialogueOverlayInput(
             SDL_SCANCODE_KP_9,
         };
 
-        for (size_t digit = 0; digit < view.interactionState().houseBankDigitLatches.size(); ++digit)
+        // Keys are read by their presses, not as held: a phone's on-screen keyboard sends Enter's and Backspace's press
+        // and release together, between two frames (issue 129).
+        std::string &amountText = view.houseBankState().inputText;
+
+        for (size_t digit = 0; digit < std::size(DigitScancodes); ++digit)
         {
-            const bool pressed = pKeyboardState[DigitScancodes[digit]]
-                || pKeyboardState[KeypadDigitScancodes[digit]];
-
-            if (pressed)
+            if (!input.textInput.empty())
             {
-                if (input.textInput.empty()
-                    && !view.interactionState().houseBankDigitLatches[digit]
-                    && view.houseBankState().inputText.size() < 10)
-                {
-                    view.houseBankState().inputText.push_back(static_cast<char>('0' + digit));
-                }
+                break;
+            }
 
-                view.interactionState().houseBankDigitLatches[digit] = true;
+            const uint16_t pressCount = input.scancodePressCount(DigitScancodes[digit])
+                + input.scancodePressCount(KeypadDigitScancodes[digit]);
+
+            for (uint16_t press = 0; press < pressCount && amountText.size() < 10; ++press)
+            {
+                amountText.push_back(static_cast<char>('0' + digit));
+            }
+        }
+
+        const uint16_t backspaceCount = input.scancodePressCount(SDL_SCANCODE_BACKSPACE);
+
+        for (uint16_t press = 0; press < backspaceCount && !amountText.empty(); ++press)
+        {
+            amountText.pop_back();
+        }
+
+        if (input.scancodePressCount(SDL_SCANCODE_RETURN) > 0 || input.scancodePressCount(SDL_SCANCODE_KP_ENTER) > 0)
+        {
+            view.confirmHouseBankInput();
+        }
+
+        // A gamepad has no digits: the left stick (the wheel on a screen) adds or takes 100, X puts in the whole sum
+        // (the party's gold to deposit, the bank's to withdraw) and A, off Goodbye, confirms.
+        const bool padAmount = input.gamepadPointerActive && view.party() != nullptr;
+
+        if (padAmount && (input.mouseWheelDelta != 0.0f || input.rightMouseButton.pressed))
+        {
+            const Party &party = *view.party();
+            const int64_t most = std::max<int64_t>(0,
+                view.houseBankState().inputMode == GameplayUiController::HouseBankInputMode::Withdraw
+                    ? party.bankGold()
+                    : party.gold());
+            const std::string &text = view.houseBankState().inputText;
+            int64_t amount = text.empty() ? 0 : std::atoll(text.c_str());
+
+            if (input.rightMouseButton.pressed)
+            {
+                amount = most;
             }
             else
             {
-                view.interactionState().houseBankDigitLatches[digit] = false;
-            }
-        }
-
-        const bool backspacePressed = pKeyboardState[SDL_SCANCODE_BACKSPACE];
-
-        if (backspacePressed)
-        {
-            if (!view.interactionState().houseBankBackspaceLatch && !view.houseBankState().inputText.empty())
-            {
-                view.houseBankState().inputText.pop_back();
+                amount += input.mouseWheelDelta > 0.0f ? 100 : -100;
             }
 
-            view.interactionState().houseBankBackspaceLatch = true;
-        }
-        else
-        {
-            view.interactionState().houseBankBackspaceLatch = false;
-        }
-
-        const bool confirmPressed = pKeyboardState[SDL_SCANCODE_RETURN] || pKeyboardState[SDL_SCANCODE_KP_ENTER];
-
-        if (confirmPressed)
-        {
-            if (!view.interactionState().houseBankConfirmLatch)
-            {
-                view.confirmHouseBankInput();
-                view.interactionState().houseBankConfirmLatch = true;
-            }
-        }
-        else
-        {
-            view.interactionState().houseBankConfirmLatch = false;
+            amount = std::clamp<int64_t>(amount, 0, most);
+            view.houseBankState().inputText = amount > 0 ? std::to_string(amount) : std::string();
         }
 
         view.refreshHouseBankInputDialog();
@@ -3913,6 +3922,15 @@ void GameplayOverlayInputController::handleDialogueOverlayInput(
 
                 return {};
             };
+
+        if (padAmount && input.leftMouseButton.pressed && !view.houseBankState().inputText.empty()
+            && findDialogueCloseTarget(input.pointerX, input.pointerY).type == GameplayDialoguePointerTargetType::None)
+        {
+            view.confirmHouseBankInput();
+            view.refreshHouseBankInputDialog();
+            view.interactionState().dialogueClickLatch = true;
+            return;
+        }
 
         handlePointerClickRelease(
             pointerState,
@@ -4463,6 +4481,11 @@ void GameplayOverlayInputController::handleDialogueOverlayInput(
 
             if (view.activeEventDialog().presentation == EventDialogPresentation::Mm9Rude)
             {
+                if (listGamepadTargets)
+                {
+                    GameplayMm9TalkBar::addGamepadTargets(view, input, screenWidth, screenHeight);
+                }
+
                 const int scroll =
                     GameplayMm9TalkBar::scrollButtonAtPoint(view, screenWidth, screenHeight, mouseX, mouseY);
 
@@ -4511,6 +4534,12 @@ void GameplayOverlayInputController::handleDialogueOverlayInput(
                         pGoodbyeLayout->width,
                         pGoodbyeLayout->height)
                     : std::nullopt;
+
+                if (resolvedGoodbye && listGamepadTargets)
+                {
+                    input.addGamepadTarget(
+                        resolvedGoodbye->x, resolvedGoodbye->y, resolvedGoodbye->width, resolvedGoodbye->height);
+                }
 
                 if (resolvedGoodbye
                     && mouseX >= resolvedGoodbye->x
@@ -4576,6 +4605,11 @@ void GameplayOverlayInputController::handleDialogueOverlayInput(
                         const float portraitY = std::round(
                             useTwoColumns ? contentY + static_cast<float>(row) * rowStep : contentY);
 
+                        if (listGamepadTargets)
+                        {
+                            input.addGamepadTarget(portraitX, portraitY, portraitBorderSize, portraitBorderSize);
+                        }
+
                         if (mouseX >= portraitX
                             && mouseX < portraitX + portraitBorderSize
                             && mouseY >= portraitY
@@ -4634,6 +4668,11 @@ void GameplayOverlayInputController::handleDialogueOverlayInput(
                                 pOkLayout->width,
                                 pOkLayout->height)
                             : std::nullopt;
+
+                        if (resolvedOk && !view.activeEventDialog().actions.empty() && listGamepadTargets)
+                        {
+                            input.addGamepadTarget(resolvedOk->x, resolvedOk->y, resolvedOk->width, resolvedOk->height);
+                        }
 
                         if (resolvedOk
                             && !view.activeEventDialog().actions.empty()
@@ -4698,35 +4737,12 @@ void GameplayOverlayInputController::handleDialogueOverlayInput(
                     const float nameOffsetY = resolvedNpcNameTemplate && resolvedPortraitTemplate
                         ? (resolvedNpcNameTemplate->y - resolvedPortraitTemplate->y)
                         : portraitAreaHeight + 2.0f * panelScale;
-                    const std::optional<GameplayScreenRuntime::HudFontHandle> topicFont =
-                        view.findHudFont(pTopicRowLayout->fontName);
-                    const float topicFontScale =
-                        (resolvedTopicRowTemplate ? resolvedTopicRowTemplate->scale : panelScale)
-                        * pTopicRowLayout->textScale;
-                    const float topicLineHeight = topicFont
-                        ? static_cast<float>(topicFont->fontHeight) * topicFontScale
-                        : 20.0f * panelScale;
-                    const float topicWrapWidth = 140.0f
-                        * (resolvedTopicRowTemplate ? resolvedTopicRowTemplate->scale : panelScale);
-                    const float topicTextWidthScaled = std::max(
-                        0.0f,
-                        std::min(
-                            resolvedTopicRowTemplate ? resolvedTopicRowTemplate->width : panelInnerWidth,
-                            topicWrapWidth)
-                            - std::abs(pTopicRowLayout->textPadX * topicFontScale) * 2.0f
-                            - 4.0f * topicFontScale);
-                    const float topicTextWidth =
-                        std::max(0.0f, topicTextWidthScaled / std::max(0.01f, topicFontScale));
-                    const float rowGap = 4.0f * panelScale;
-                    const size_t visibleActionCount = std::min<size_t>(view.activeEventDialog().actions.size(), 5);
+                    const size_t visibleActionCount = eventDialogVisibleActionCount(view.activeEventDialog());
                     float contentY = panelInnerY;
-                    std::vector<float> actionRowHeights;
-                    std::vector<float> actionPressHeights;
 
-                    actionRowHeights.reserve(visibleActionCount);
-                    actionPressHeights.reserve(visibleActionCount);
-
-                    if ((pHostHouseEntry != nullptr || isTransitionDialog) && pEffectiveHouseTitleLayout != nullptr)
+                    if ((pHostHouseEntry != nullptr || isTransitionDialog
+                            || !view.activeEventDialog().houseTitle.empty())
+                        && pEffectiveHouseTitleLayout != nullptr)
                     {
                         const float houseTitleHeight = resolvedHouseTitleTemplate
                             ? resolvedHouseTitleTemplate->height
@@ -4750,37 +4766,18 @@ void GameplayOverlayInputController::handleDialogueOverlayInput(
                     const float availableHeight =
                         resolvedEventDialog->y + resolvedEventDialog->height - panelPaddingY - contentY;
 
+                    std::vector<std::string> actionLabels;
+                    actionLabels.reserve(visibleActionCount);
+
                     for (size_t actionIndex = 0; actionIndex < visibleActionCount; ++actionIndex)
                     {
-                        const std::string &label = view.activeEventDialog().actions[actionIndex].label;
-                        std::vector<std::string> wrappedLines = topicFont
-                            ? view.wrapHudTextToWidth(*topicFont, label, topicTextWidth)
-                            : std::vector<std::string>{label};
-
-                        if (wrappedLines.empty())
-                        {
-                            wrappedLines.push_back(label);
-                        }
-
-                        const float minimumRowHeight = resolvedTopicRowTemplate
-                            ? resolvedTopicRowTemplate->height
-                            : pTopicRowLayout->height * panelScale;
-                        const float wrappedRowHeight = static_cast<float>(wrappedLines.size()) * topicLineHeight;
-                        actionRowHeights.push_back(std::max(minimumRowHeight, wrappedRowHeight));
-                        actionPressHeights.push_back(std::max(topicLineHeight, wrappedRowHeight));
+                        actionLabels.push_back(view.activeEventDialog().actions[actionIndex].label);
                     }
 
-                    float totalHeight = 0.0f;
-
-                    for (size_t actionIndex = 0; actionIndex < actionRowHeights.size(); ++actionIndex)
-                    {
-                        totalHeight += actionRowHeights[actionIndex];
-
-                        if (actionIndex + 1 < actionRowHeights.size())
-                        {
-                            totalHeight += rowGap;
-                        }
-                    }
+                    const GameplayDialogueRenderer::EventTopicRows topicRows =
+                        GameplayDialogueRenderer::layoutEventTopicRows(
+                            view, screenWidth, screenHeight, panelScale, panelInnerWidth, actionLabels, availableHeight);
+                    const float totalHeight = topicRows.totalHeight;
 
                     const float topicListCenterOffsetY = 8.0f * panelScale;
                     float rowY = contentY + std::max(0.0f, (availableHeight - totalHeight) * 0.5f)
@@ -4792,11 +4789,11 @@ void GameplayOverlayInputController::handleDialogueOverlayInput(
                         const float rowWidth = resolvedTopicRowTemplate
                             ? resolvedTopicRowTemplate->width
                             : panelInnerWidth;
-                        const float rowHeight = actionRowHeights[actionIndex];
+                        const float rowHeight = topicRows.rowHeights[actionIndex];
                         const float pressAreaInsetY = 2.0f * panelScale;
                         const float pressAreaHeight = std::min(
                             rowHeight,
-                            actionPressHeights[actionIndex] + pressAreaInsetY * 2.0f);
+                            std::max(topicRows.lineHeight, topicRows.textHeights[actionIndex]) + pressAreaInsetY * 2.0f);
                         const float pressAreaY = rowY + (rowHeight - pressAreaHeight) * 0.5f;
 
                         if (listGamepadTargets)
@@ -4812,7 +4809,7 @@ void GameplayOverlayInputController::handleDialogueOverlayInput(
                             return {GameplayDialoguePointerTargetType::Action, actionIndex};
                         }
 
-                        rowY += rowHeight + rowGap;
+                        rowY += rowHeight + topicRows.rowGap;
                     }
                 }
             }
@@ -5017,6 +5014,22 @@ void GameplayOverlayInputController::handleLootOverlayInput(
             view.inventoryNestedOverlay().active
             && view.inventoryNestedOverlay().mode == GameplayUiController::InventoryNestedOverlayMode::ChestTransfer
             && view.party() != nullptr;
+
+        // A gamepad's D-pad: with an item in hand, every cell it can go to (the chest's, or the party's inventory
+        // shown over it). The items and buttons drawn are listed already (addRenderedGamepadTargets).
+        if (input.pGamepadTargets != nullptr && view.heldInventoryItem().active)
+        {
+            if (inventoryNestedOverlayActive)
+            {
+                GameplayHudOverlaySupport::addNestedInventoryGamepadCells(view, input, screenWidth, screenHeight);
+            }
+            else if (const std::optional<GameplayScreenRuntime::ResolvedHudLayoutElement> chestGrid =
+                         view.resolveChestGridArea(screenWidth, screenHeight))
+            {
+                GameplayHudOverlaySupport::addGamepadCellTargets(input, chestGrid->x, chestGrid->y, chestGrid->width,
+                    chestGrid->height, int(pChestView->gridWidth), int(pChestView->gridHeight));
+            }
+        }
 
         if (inventoryNestedOverlayActive && view.inventoryNestedOverlay().active)
         {

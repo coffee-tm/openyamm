@@ -3,8 +3,10 @@
 #include "engine/Localization.h"
 #include "game/ui/GameplayBattleOrders.h"
 #include "game/ui/GameplayFormationBuilder.h"
+#include "game/ui/GameplayMenuRing.h"
 #include "game/ui/GameplaySoloBarSelector.h"
 #include "game/ui/GameplayLootSummaryRenderer.h"
+#include "game/ui/GameplayModalOverlays.h"
 
 #include "game/audio/SoundIds.h"
 #include "game/gameplay/GameplayActionController.h"
@@ -254,8 +256,7 @@ void GameplayInputController::handleStandardUiHotkeys(
         && !quickReferenceActive
         && !context.inventoryNestedOverlay().active
         && !context.readableScrollOverlayReadOnly().active
-        && !context.lootSummaryOverlayReadOnly().active
-        && !formationBuilderOpen
+        && !GameplayModalOverlays::anyOpen(context)
         && !GameplaySoloBarSelector::armed(context)
         && !context.utilitySpellOverlayReadOnly().active
         && !houseShopActive
@@ -291,6 +292,14 @@ void GameplayInputController::handleStandardUiHotkeys(
         if (context.lootSummaryOverlayReadOnly().active)
         {
             GameplayLootSummaryRenderer::close(context);
+            context.interactionState().menuToggleLatch = true;
+            return;
+        }
+
+        // Escape closes the touch menu ring.
+        if (GameplayMenuRing::isOpen(context))
+        {
+            GameplayMenuRing::close(context);
             context.interactionState().menuToggleLatch = true;
             return;
         }
@@ -349,7 +358,7 @@ void GameplayInputController::handleStandardUiHotkeys(
     const bool canToggleMenu =
         !activeEventDialog
         && !GameplayQuickItems::needsCursor(context)
-        && !formationBuilderOpen
+        && !GameplayModalOverlays::anyOpen(context)
         && !hasActiveLootView
         && !characterScreenOpen
         && !spellbookActive
@@ -446,7 +455,7 @@ void GameplayInputController::handleStandardUiHotkeys(
         && !quickReferenceActive
         && !houseShopActive
         && !houseBankInputActive
-        && !formationBuilderOpen
+        && !GameplayModalOverlays::anyOpen(context)
         && !config.blockSpellbookToggle;
 
     // The Battle Orders key opens the window over the book (the book with it), and closes it again.
@@ -490,7 +499,7 @@ void GameplayInputController::handleStandardUiHotkeys(
         && !loadGameActive
         && !journalActive
         && !quickReferenceActive
-        && !formationBuilderOpen
+        && !GameplayModalOverlays::anyOpen(context)
         && !config.blockInventoryToggle;
 
     if (isActionNewlyPressed(context, KeyboardAction::Inventory, config.pInputFrame, config.pKeyboardState)
@@ -641,8 +650,7 @@ void GameplayInputController::handleStandardUiHotkeys(
         && !journalActive
         && !context.inventoryNestedOverlay().active
         && !context.readableScrollOverlayReadOnly().active
-        && !context.lootSummaryOverlayReadOnly().active
-        && !formationBuilderOpen
+        && !GameplayModalOverlays::anyOpen(context)
         && !context.utilitySpellOverlayReadOnly().active
         && !houseShopActive
         && !houseBankInputActive;
@@ -977,8 +985,7 @@ GameplaySharedInputFrameResult GameplayInputController::updateSharedGameplayInpu
                                 hasPendingSpellCast
                                 || context.characterScreenReadOnly().open
                                 || heldInventoryItem.active
-                                || GameplayFormationBuilder::isOpen(context)
-                                || GameplaySoloBarSelector::isOpen(context),
+                                || GameplayModalOverlays::anyOpen(context),
                             .requireGameplayReadyForPortraitSelection = !hasPendingSpellCast,
                             .onPortraitActivated =
                                 [&screenState, &context, &spellService, &config, hasPendingSpellCast](
@@ -1086,7 +1093,8 @@ GameplaySharedInputFrameResult GameplayInputController::updateSharedGameplayInpu
         for (size_t slot = 0; slot < ExtraQuickSpellActions.size() && !heldExtraSlot; ++slot)
         {
             if (isActionHeld(context, ExtraQuickSpellActions[slot], config.pInputFrame, config.pKeyboardState)
-                && !GameplayQuickItems::takesPointerAction(context, ExtraQuickSpellActions[slot]))
+                && !GameplayQuickItems::takesPointerAction(context, ExtraQuickSpellActions[slot])
+                && !GameplayHudInputController::portraitTakesPointerAction(context, ExtraQuickSpellActions[slot]))
             {
                 heldExtraSlot = slot;
             }
@@ -1146,7 +1154,8 @@ GameplaySharedInputFrameResult GameplayInputController::updateSharedGameplayInpu
         const bool mainQuickCastPressed =
             quickCastButtonRequested
             || (isActionHeld(context, KeyboardAction::CastReady, config.pInputFrame, config.pKeyboardState)
-                && !GameplayQuickItems::takesPointerAction(context, KeyboardAction::CastReady));
+                && !GameplayQuickItems::takesPointerAction(context, KeyboardAction::CastReady)
+                && !GameplayHudInputController::portraitTakesPointerAction(context, KeyboardAction::CastReady));
         const bool isQuickCastPressed = mainQuickCastPressed || heldExtraSlot.has_value() || !heldBarSpell.empty();
 
         if (isQuickCastPressed && !quickSpellState.castLatch)
@@ -1181,7 +1190,7 @@ GameplaySharedInputFrameResult GameplayInputController::updateSharedGameplayInpu
         {
             GameplayActionController::QuickCastActionResult quickCastResult =
                 GameplayActionController::QuickCastActionResult::Failed;
-            bool quickCastHandledByTurnBasedMode = false;
+            bool quickCastHandled = false;
 
             if (context.turnBasedCombatRuntime().active())
             {
@@ -1189,11 +1198,11 @@ GameplaySharedInputFrameResult GameplayInputController::updateSharedGameplayInpu
                 if (context.turnBasedCombatRuntime().stage() == TurnBasedCombatStage::Movement)
                 {
                     context.turnBasedCombatRuntime().finishMovementPhase();
-                    quickCastHandledByTurnBasedMode = true;
+                    quickCastHandled = true;
                 }
                 else if (pParty == nullptr || !context.turnBasedCombatRuntime().canBeginPlayerAction(*pParty))
                 {
-                    quickCastHandledByTurnBasedMode = true;
+                    quickCastHandled = true;
                 }
             }
 
@@ -1207,12 +1216,25 @@ GameplaySharedInputFrameResult GameplayInputController::updateSharedGameplayInpu
                 : quickSpellState.extraSlot && *quickSpellState.extraSlot < ExtraQuickSpellSlotCount
                     ? pCaster->extraQuickSpellNames[*quickSpellState.extraSlot]
                     : pCaster->quickSpellName;
+            // A solo hero channelling this very spell (Arcane Missiles) keeps channelling: a held key's repeats and
+            // further presses do nothing, where they failed with "Already channelling" and the failure sound.
+            const SpellTable *pQuickSpellTable = context.spellTable();
+            const SpellEntry *pQuickSpell = pCaster != nullptr && pCaster->channelledSpellId != 0
+                    && pQuickSpellTable != nullptr && !deferredSpell.empty()
+                ? pQuickSpellTable->findByName(deferredSpell, spellKnownBy(*pCaster))
+                : nullptr;
+
+            if (pQuickSpell != nullptr && uint32_t(pQuickSpell->id) == pCaster->channelledSpellId)
+            {
+                quickCastHandled = true;
+            }
+
             bool quickCastTakenByArms = false;
-            if (!quickCastHandledByTurnBasedMode && viewModel.swingWaiting)
+            if (!quickCastHandled && viewModel.swingWaiting)
             {
                 quickCastTakenByArms = true;
             }
-            else if (!quickCastHandledByTurnBasedMode && config.canBeginQuickCast && viewModel.meleeSwings
+            else if (!quickCastHandled && config.canBeginQuickCast && viewModel.meleeSwings
                 && !context.turnBasedCombatRuntime().active() && pCaster != nullptr
                 && GameMechanics::canTakeGameplayAction(*pCaster)
                 && !screenState.pendingSpellTarget().active
@@ -1231,7 +1253,7 @@ GameplaySharedInputFrameResult GameplayInputController::updateSharedGameplayInpu
                 quickCastTakenByArms = true;
             }
 
-            if (!quickCastHandledByTurnBasedMode && !quickCastTakenByArms && config.canBeginQuickCast
+            if (!quickCastHandled && !quickCastTakenByArms && config.canBeginQuickCast
                 && context.worldRuntime() != nullptr)
             {
                 const GameplaySpellActionController::SpellActionResult spellActionResult =

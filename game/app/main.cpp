@@ -1,6 +1,7 @@
 #include "engine/ApplicationConfig.h"
 #include "engine/AssetFileSystem.h"
 #include "engine/AssetScaleTier.h"
+#include "engine/CrashHandler.h"
 #include "engine/Diagnostics.h"
 #include "engine/LogFile.h"
 #include "engine/UserDataPaths.h"
@@ -78,6 +79,8 @@ void printUsage(std::ostream &stream, const char *pProgram)
            << "  --asset-root <directory>         Content root\n"
            << "  --extra-mount <directory>        Development: read this folder's engine/ and worlds/<id>/ map files\n"
            << "                                   in front of a development content root (repeatable)\n"
+           << "  --mount-world <world-id>         Development: mount a world whose world.yml says\n"
+           << "                                   `mount: on_request` (repeatable)\n"
            << "  --asset-scale <1|2|4|x1|x2|x4>   Asset scale tier\n"
            << "  --user-data <directory>          Folder of settings.ini, saves and the log\n"
            << "  --load-unique-actor <index>      Load only this actor of the map\n"
@@ -205,6 +208,21 @@ bool parseCommonArguments(
                 config.installedContent.extraMountRoots.push_back(
                     std::filesystem::absolute(argv[argumentIndex + 1], absoluteError));
             }
+            ++argumentIndex;
+            continue;
+        }
+
+        if (argument == "--mount-world")
+        {
+            if (argumentIndex + 1 >= argc)
+            {
+                std::cerr << "Usage: --mount-world <world-id>\n";
+                return false;
+            }
+
+            // A world whose world.yml says `mount: on_request` (one being built, as Kore) mounts only when named here
+            // or started with --world. Several may be given.
+            config.installedContent.requestedWorlds.push_back(argv[argumentIndex + 1]);
             ++argumentIndex;
             continue;
         }
@@ -514,10 +532,11 @@ int runGame(int argc, char **argv, OpenYAMM::Engine::LogFile &logFile)
         return 2;
     }
 
-#if !defined(__ANDROID__)
-    // Mounted only over a release's packs (packaging/MODDING.md).
+    // Mounted only over a release's packs (packaging/MODDING.md); on Android in the app's external folder
+    // (Android/data/org.openyamm.android/files/mods), beside its saves and log.
     std::error_code currentPathError;
     config.installedContent.modsRoot = std::filesystem::current_path(currentPathError) / "mods";
+#if !defined(__ANDROID__)
     // The player's own language packs (devdocs/LOCALIZATION.md), on every asset root.
     config.installedContent.userLanguagesRoot = std::filesystem::current_path(currentPathError) / "languages";
 #endif
@@ -549,6 +568,11 @@ int runGame(int argc, char **argv, OpenYAMM::Engine::LogFile &logFile)
     else if (!logFile.open(LogFileName))
     {
         std::cerr << "Failed to create the log file " << LogFileName << '\n';
+    }
+    else
+    {
+        // Windows: a crash adds its exception, module and call stack to the log and writes a minidump beside it.
+        OpenYAMM::Engine::installCrashHandler(LogFileName);
     }
 
     if (headlessCommand)

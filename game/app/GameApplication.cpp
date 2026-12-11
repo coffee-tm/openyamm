@@ -23,6 +23,7 @@
 #include "game/gameplay/GameMechanics.h"
 #include "game/gameplay/GameplayHeldItemController.h"
 #include "game/gameplay/GameplayOverlayInputController.h"
+#include "game/gameplay/GameplaySpellService.h"
 #include "game/gameplay/HouseServiceRuntime.h"
 #include "game/gameplay/InteractiveDecorationRules.h"
 #include "game/gameplay/ReputationRuntime.h"
@@ -57,7 +58,10 @@
 #include "game/tables/MapEntranceTable.h"
 #include "game/tables/NpcDialogTable.h"
 #include "game/ui/GameplayFormationBuilder.h"
+#include "game/ui/GameplayMapProgressBar.h"
+#include "game/ui/GameplayMenuRing.h"
 #include "game/ui/GameplayMapEntrances.h"
+#include "game/ui/GameplayQuickItems.h"
 #include "game/ui/GameplayWebOfWorlds.h"
 #include "game/ui/GameplaySoloBarSelector.h"
 #include "game/ui/screens/ArcomageScreen.h"
@@ -1437,19 +1441,18 @@ bool loadsMapInstance(const GameSession &session, const MapAssetInfo &mapAssetIn
         && sameMapFileName(session.currentMapFileName(), mapAssetInfo.map.fileName);
 }
 
-const OutdoorWorldRuntime::Snapshot *findSavedOutdoorWorldState(
-    const GameSession &session,
-    const MapAssetInfo &mapAssetInfo)
+template <typename States>
+auto findSavedMapState(States &states, const GameSession &session, const MapAssetInfo &mapAssetInfo)
+    -> decltype(&states.begin()->second)
 {
-    const std::unordered_map<std::string, OutdoorWorldRuntime::Snapshot> &states = session.outdoorWorldStates();
-    std::unordered_map<std::string, OutdoorWorldRuntime::Snapshot>::const_iterator stateIt = states.end();
-
     // In a map instance the current map's state is the instance's, never the map's own.
     if (loadsMapInstance(session, mapAssetInfo))
     {
-        stateIt = states.find(session.mapStateKey(mapAssetInfo.map.fileName, session.mapInstanceId()));
+        const auto stateIt = states.find(session.mapStateKey(mapAssetInfo.map.fileName, session.mapInstanceId()));
         return stateIt != states.end() ? &stateIt->second : nullptr;
     }
+
+    auto stateIt = states.end();
 
     if (!mapAssetInfo.map.canonicalId.empty())
     {
@@ -1462,63 +1465,347 @@ const OutdoorWorldRuntime::Snapshot *findSavedOutdoorWorldState(
     }
 
     return stateIt != states.end() ? &stateIt->second : nullptr;
+}
+
+const OutdoorWorldRuntime::Snapshot *findSavedOutdoorWorldState(
+    const GameSession &session,
+    const MapAssetInfo &mapAssetInfo)
+{
+    return findSavedMapState(session.outdoorWorldStates(), session, mapAssetInfo);
 }
 
 const IndoorSceneRuntime::Snapshot *findSavedIndoorSceneState(
     const GameSession &session,
     const MapAssetInfo &mapAssetInfo)
 {
-    const std::unordered_map<std::string, IndoorSceneRuntime::Snapshot> &states = session.indoorSceneStates();
-    std::unordered_map<std::string, IndoorSceneRuntime::Snapshot>::const_iterator stateIt = states.end();
-
-    if (loadsMapInstance(session, mapAssetInfo))
-    {
-        stateIt = states.find(session.mapStateKey(mapAssetInfo.map.fileName, session.mapInstanceId()));
-        return stateIt != states.end() ? &stateIt->second : nullptr;
-    }
-
-    if (!mapAssetInfo.map.canonicalId.empty())
-    {
-        stateIt = states.find(mapAssetInfo.map.canonicalId);
-    }
-
-    if (stateIt == states.end())
-    {
-        stateIt = states.find(mapAssetInfo.map.fileName);
-    }
-
-    return stateIt != states.end() ? &stateIt->second : nullptr;
+    return findSavedMapState(session.indoorSceneStates(), session, mapAssetInfo);
 }
 
-// A map's saved state from another layout of the map (rebuilt since the save, game/maps/MapLayoutIdentity.h) is reset
-// before the map is built: its doors, mechanisms, actors and the rest are laid out for the old geometry
-// (devdocs/SAVED_MAP_STATE_IDENTITY.md). It logs one line for each reset map.
-// Returns the status notice for a reset map, empty when its state is kept.
-std::string resetSavedMapStateOfAnotherLayout(GameSession &session, const MapAssetInfo &mapAssetInfo, bool loadingSave)
+// The map's own actors of an indoor map (its scene's); a fill puts the spawn points' after them.
+size_t indoorPlacedActorCount(const MapAssetInfo &mapAssetInfo)
 {
+    return mapAssetInfo.indoorMapDeltaData ? mapAssetInfo.indoorMapDeltaData->actors.size() : 0;
+}
+
+// What the party keeps of a map whose saved state is reset because the map was rebuilt since
+// (devdocs/SAVED_MAP_STATE_IDENTITY.md): the explored map and the monsters it killed, found on the new map by what a
+// rebuild does not move. Killed monsters stay dead only while the map's refill is not due.
+struct MapProgressCarry
+{
+    // A monster of the reset state (summons left out); a killed one's look and corpse go to its match.
+    struct Actor
+    {
+        MapActorHome home;
+        bool killed = false;
+        bool invisible = false;
+        uint16_t actionAnimation = 0;
+        std::optional<GameplayCorpseViewState> corpseView;
+        std::optional<GameplayCorpseViewState> revealedLoot;
+    };
+
+    std::vector<uint8_t> fullyRevealedCells;
+    std::vector<uint8_t> partiallyRevealedCells;
+    std::vector<uint64_t> revealedOutlineKeys;
+    std::vector<Actor> actors;
+
+    size_t killCount() const
+    {
+        return size_t(std::count_if(actors.begin(), actors.end(), [](const Actor &actor) { return actor.killed; }));
+    }
+};
+
+// How far a killed monster's home may lie from the rebuilt map's: a placed monster's is where it was, a spawn point's
+// monsters land around it.
+constexpr float CarriedKillHomeTolerance = 512.0f;
+
+template <typename T>
+std::optional<T> optionalAt(const std::vector<std::optional<T>> &values, size_t index)
+{
+    return index < values.size() ? values[index] : std::nullopt;
+}
+
+// A monster whose kill may carry: no summon, no NPC and no unique monster (one a story may name stays as the map has
+// it).
+bool carriesKill(const OutdoorWorldRuntime::MapActorState &actor)
+{
+    return (!actor.spawnedAtRuntime || actor.fromSpawnPoint) && actor.npcId == 0 && actor.uniqueNameId == 0;
+}
+
+bool carriesKill(const MapDeltaActor &actor)
+{
+    return !actor.spawnedAfterFill && actor.npcId == 0 && actor.uniqueNameIndex == 0;
+}
+
+void collectCarriedActors(const OutdoorWorldRuntime::Snapshot &snapshot, MapProgressCarry &carry)
+{
+    for (size_t actorIndex = 0; actorIndex < snapshot.mapActors.size(); ++actorIndex)
+    {
+        const OutdoorWorldRuntime::MapActorState &actor = snapshot.mapActors[actorIndex];
+
+        if (!carriesKill(actor))
+        {
+            continue;
+        }
+
+        MapProgressCarry::Actor carried;
+        carried.home = {
+            actor.monsterId, actor.homePreciseX, actor.homePreciseY, actor.homePreciseZ, actor.fromSpawnPoint};
+        carried.killed = actor.isDead || actor.currentHp <= 0;
+        carried.invisible = actor.isInvisible;
+        carried.corpseView = optionalAt(snapshot.mapActorCorpseViews, actorIndex);
+        carried.revealedLoot = optionalAt(snapshot.mapActorRevealedLoot, actorIndex);
+        carry.actors.push_back(std::move(carried));
+    }
+}
+
+// Indoors the map's own actors come first (the state's placedActorCount, the scene's), the spawn points' after them.
+// A state from before version 214 does not tell: the rebuilt map's count (mapPlacedActorCount) stands in.
+void collectCarriedActors(
+    const IndoorSceneRuntime::Snapshot &snapshot,
+    size_t mapPlacedActorCount,
+    MapProgressCarry &carry)
+{
+    const std::vector<IndoorWorldRuntime::MapActorAiState> &aiStates = snapshot.worldRuntime.mapActorAiStates;
+    const size_t placedActorCount =
+        snapshot.placedActorCount != IndoorSceneRuntime::Snapshot::UnknownPlacedActorCount
+        ? snapshot.placedActorCount
+        : mapPlacedActorCount;
+
+    for (size_t actorIndex = 0; snapshot.mapDeltaData && actorIndex < snapshot.mapDeltaData->actors.size()
+        && actorIndex < aiStates.size(); ++actorIndex)
+    {
+        const MapDeltaActor &actor = snapshot.mapDeltaData->actors[actorIndex];
+        const IndoorWorldRuntime::MapActorAiState &aiState = aiStates[actorIndex];
+
+        if (!carriesKill(actor))
+        {
+            continue;
+        }
+
+        MapProgressCarry::Actor carried;
+        carried.home = {aiState.monsterId, aiState.homePreciseX, aiState.homePreciseY, aiState.homePreciseZ,
+            actorIndex >= placedActorCount};
+        carried.killed = actor.hp <= 0;
+        carried.invisible = (actor.attributes & static_cast<uint32_t>(EvtActorAttribute::Invisible)) != 0;
+        carried.actionAnimation = actor.currentActionAnimation;
+        carried.corpseView = optionalAt(snapshot.worldRuntime.mapActorCorpseViews, actorIndex);
+        carried.revealedLoot = optionalAt(snapshot.worldRuntime.mapActorRevealedLoot, actorIndex);
+        carry.actors.push_back(std::move(carried));
+    }
+}
+
+// The fresh state's living monsters the party killed (matchKilledMapActors): each one's index in the state, with the
+// killed monster it is, or none for another monster of a spawn point the party cleared.
+std::vector<std::pair<size_t, const MapProgressCarry::Actor *>> matchCarriedKills(
+    const MapProgressCarry &carry,
+    const std::vector<std::pair<size_t, MapActorHome>> &living)
+{
+    std::vector<MapActorHome> previousHomes;
+    std::vector<bool> killed;
+    std::vector<MapActorHome> livingHomes;
+
+    for (const MapProgressCarry::Actor &actor : carry.actors)
+    {
+        previousHomes.push_back(actor.home);
+        killed.push_back(actor.killed);
+    }
+
+    for (const std::pair<size_t, MapActorHome> &entry : living)
+    {
+        livingHomes.push_back(entry.second);
+    }
+
+    std::vector<std::pair<size_t, const MapProgressCarry::Actor *>> matches;
+
+    for (const MapKillMatch &match :
+        matchKilledMapActors(previousHomes, killed, livingHomes, CarriedKillHomeTolerance))
+    {
+        matches.emplace_back(
+            living[match.livingIndex].first,
+            match.previousIndex ? &carry.actors[*match.previousIndex] : nullptr);
+    }
+
+    return matches;
+}
+
+template <typename T>
+void assignAt(std::vector<std::optional<T>> &values, size_t index, const std::optional<T> &value, size_t count)
+{
+    if (values.size() < count)
+    {
+        values.resize(count);
+    }
+
+    values[index] = value;
+
+    if (values[index])
+    {
+        values[index]->sourceIndex = uint32_t(index);
+    }
+}
+
+void logCarriedKills(const MapProgressCarry &carry, size_t matchCount)
+{
+    if (carry.killCount() > 0)
+    {
+        std::cout << "Saved map state: " << matchCount << " monsters of the fresh map are dead for the "
+                  << carry.killCount() << " the party killed\n";
+    }
+}
+
+// A matched monster lies dead at its home, as the killed one did (its corpse and loot, or gone); one of a cleared
+// spawn point that the reset state did not have is gone, so it brings no loot of its own.
+void applyMapProgressCarry(const MapProgressCarry &carry, OutdoorWorldRuntime::Snapshot &snapshot)
+{
+    if (!carry.fullyRevealedCells.empty() || !carry.partiallyRevealedCells.empty())
+    {
+        snapshot.fullyRevealedCells = carry.fullyRevealedCells;
+        snapshot.partiallyRevealedCells = carry.partiallyRevealedCells;
+    }
+
+    std::vector<std::pair<size_t, MapActorHome>> living;
+
+    for (size_t actorIndex = 0; actorIndex < snapshot.mapActors.size(); ++actorIndex)
+    {
+        const OutdoorWorldRuntime::MapActorState &actor = snapshot.mapActors[actorIndex];
+
+        if (!actor.isDead && actor.currentHp > 0 && carriesKill(actor))
+        {
+            living.emplace_back(actorIndex, MapActorHome{actor.monsterId, actor.homePreciseX, actor.homePreciseY,
+                actor.homePreciseZ, actor.fromSpawnPoint});
+        }
+    }
+
+    const size_t actorCount = snapshot.mapActors.size();
+
+    const std::vector<std::pair<size_t, const MapProgressCarry::Actor *>> matches = matchCarriedKills(carry, living);
+    logCarriedKills(carry, matches.size());
+
+    for (const auto &[actorIndex, pKilled] : matches)
+    {
+        OutdoorWorldRuntime::MapActorState &actor = snapshot.mapActors[actorIndex];
+        actor.isDead = true;
+        actor.currentHp = 0;
+        actor.aiState = OutdoorWorldRuntime::ActorAiState::Dead;
+        actor.animation = OutdoorWorldRuntime::ActorAnimation::Dead;
+        actor.animationTimeTicks = 0.0f;
+        actor.actionSeconds = 0.0f;
+        actor.isInvisible = pKilled == nullptr || pKilled->invisible;
+
+        if (pKilled != nullptr)
+        {
+            assignAt(snapshot.mapActorCorpseViews, actorIndex, pKilled->corpseView, actorCount);
+            assignAt(snapshot.mapActorRevealedLoot, actorIndex, pKilled->revealedLoot, actorCount);
+        }
+    }
+}
+
+void applyMapProgressCarry(
+    const MapProgressCarry &carry,
+    const IndoorMapData &map,
+    size_t placedActorCount,
+    IndoorSceneRuntime::Snapshot &snapshot)
+{
+    if (!snapshot.mapDeltaData)
+    {
+        return;
+    }
+
+    revealIndoorOutlinesByKeys(map, carry.revealedOutlineKeys, snapshot.mapDeltaData->visibleOutlines);
+    std::vector<MapDeltaActor> &actors = snapshot.mapDeltaData->actors;
+    std::vector<IndoorWorldRuntime::MapActorAiState> &aiStates = snapshot.worldRuntime.mapActorAiStates;
+    std::vector<std::pair<size_t, MapActorHome>> living;
+
+    for (size_t actorIndex = 0; actorIndex < actors.size() && actorIndex < aiStates.size(); ++actorIndex)
+    {
+        const IndoorWorldRuntime::MapActorAiState &aiState = aiStates[actorIndex];
+
+        if (actors[actorIndex].hp > 0 && carriesKill(actors[actorIndex]))
+        {
+            living.emplace_back(actorIndex, MapActorHome{aiState.monsterId, aiState.homePreciseX,
+                aiState.homePreciseY, aiState.homePreciseZ, actorIndex >= placedActorCount});
+        }
+    }
+
+    const std::vector<std::pair<size_t, const MapProgressCarry::Actor *>> matches = matchCarriedKills(carry, living);
+    logCarriedKills(carry, matches.size());
+
+    for (const auto &[actorIndex, pKilled] : matches)
+    {
+        MapDeltaActor &actor = actors[actorIndex];
+        IndoorWorldRuntime::MapActorAiState &aiState = aiStates[actorIndex];
+        actor.hp = 0;
+
+        if (pKilled == nullptr || pKilled->invisible)
+        {
+            actor.attributes |= static_cast<uint32_t>(EvtActorAttribute::Invisible);
+        }
+
+        if (pKilled != nullptr)
+        {
+            actor.currentActionAnimation = pKilled->actionAnimation;
+            assignAt(snapshot.worldRuntime.mapActorCorpseViews, actorIndex, pKilled->corpseView, actors.size());
+            assignAt(snapshot.worldRuntime.mapActorRevealedLoot, actorIndex, pKilled->revealedLoot, actors.size());
+        }
+
+        aiState.motionState = ActorAiMotionState::Dead;
+        aiState.animationState = ActorAiAnimationState::Dead;
+        aiState.animationTimeTicks = 0.0f;
+        aiState.actionSeconds = 0.0f;
+        aiState.velocityX = 0.0f;
+        aiState.velocityY = 0.0f;
+        aiState.velocityZ = 0.0f;
+    }
+}
+
+// Whether a map's scripts react to a monster's death (monster killed hooks): a kill carried to a reset state would
+// skip what they do there, so such a map carries none.
+bool mapReactsToMonsterDeaths(const MapAssetInfo &mapAssetInfo)
+{
+    return (mapAssetInfo.localEventProgram && !mapAssetInfo.localEventProgram->monsterKilledHookEventIds().empty())
+        || (mapAssetInfo.globalEventProgram && !mapAssetInfo.globalEventProgram->monsterKilledHookEventIds().empty());
+}
+
+// A map's saved state from another layout of the map (rebuilt since the save, game/maps/MapLayoutIdentity.h) is
+// judged before the map is built (devdocs/SAVED_MAP_STATE_IDENTITY.md): kept when the map only gained BModels after
+// its last one (outdoorMapOnlyGainedBModels), else reset, as its doors, mechanisms, actors and the rest are laid out
+// for the old geometry. A reset hands the party's progress there to carry. It logs one line for each such map.
+// Returns the status notice for a reset map, empty when its state is kept.
+std::string judgeSavedMapStateOnEntry(
+    GameSession &session,
+    const MapAssetInfo &mapAssetInfo,
+    bool loadingSave,
+    MapProgressCarry &carry)
+{
+    carry = {};
+    OutdoorWorldRuntime::Snapshot *pOutdoorSnapshot = nullptr;
+    IndoorSceneRuntime::Snapshot *pIndoorSnapshot = nullptr;
     uint64_t savedIdentity = 0;
+    const MapDeltaLocationInfo *pLocationInfo = nullptr;
 
     if (mapAssetInfo.outdoorMapData)
     {
-        const OutdoorWorldRuntime::Snapshot *pSnapshot = findSavedOutdoorWorldState(session, mapAssetInfo);
+        pOutdoorSnapshot = findSavedMapState(session.outdoorWorldStates(), session, mapAssetInfo);
 
-        if (pSnapshot == nullptr)
+        if (pOutdoorSnapshot == nullptr)
         {
             return {};
         }
 
-        savedIdentity = pSnapshot->mapLayoutIdentity;
+        savedIdentity = pOutdoorSnapshot->mapLayoutIdentity;
+        pLocationInfo = &pOutdoorSnapshot->locationInfo;
     }
     else if (mapAssetInfo.indoorMapData)
     {
-        const IndoorSceneRuntime::Snapshot *pSnapshot = findSavedIndoorSceneState(session, mapAssetInfo);
+        pIndoorSnapshot = findSavedMapState(session.indoorSceneStates(), session, mapAssetInfo);
 
-        if (pSnapshot == nullptr)
+        if (pIndoorSnapshot == nullptr)
         {
             return {};
         }
 
-        savedIdentity = pSnapshot->mapLayoutIdentity;
+        savedIdentity = pIndoorSnapshot->mapLayoutIdentity;
+        pLocationInfo = pIndoorSnapshot->mapDeltaData ? &pIndoorSnapshot->mapDeltaData->locationInfo : nullptr;
     }
     else
     {
@@ -1527,20 +1814,75 @@ std::string resetSavedMapStateOfAnotherLayout(GameSession &session, const MapAss
 
     const SavedMapStateVerdict verdict =
         judgeSavedMapState(savedIdentity, mapAssetInfo.layoutIdentity, mapAssetInfo.map.worldId);
+    const std::string &fileName = mapAssetInfo.map.fileName;
 
     if (verdict == SavedMapStateVerdict::Keep)
     {
         return {};
     }
 
-    const std::string &fileName = mapAssetInfo.map.fileName;
+    if (pOutdoorSnapshot != nullptr
+        && outdoorMapOnlyGainedBModels(
+            savedIdentity,
+            pOutdoorSnapshot->faceAttributes.size(),
+            *mapAssetInfo.outdoorMapData,
+            mapAssetInfo.outdoorMapDeltaData,
+            mapAssetInfo.outdoorLayoutFaceAttributes))
+    {
+        // The new BModels' faces take the map's attributes.
+        std::vector<uint32_t> &faceAttributes = pOutdoorSnapshot->faceAttributes;
+        size_t faceIndex = 0;
+
+        for (const OutdoorBModel &bmodel : mapAssetInfo.outdoorMapData->bmodels)
+        {
+            for (const OutdoorBModelFace &face : bmodel.faces)
+            {
+                if (faceIndex++ >= faceAttributes.size())
+                {
+                    faceAttributes.push_back(face.attributes);
+                }
+            }
+        }
+
+        std::cout << "Saved map state: map " << fileName << " only gained buildings since the save; its state was "
+                  << "kept\n";
+        return {};
+    }
+
+    const bool carriesKills = !mapReactsToMonsterDeaths(mapAssetInfo);
+    const bool refillDue = pLocationInfo == nullptr
+        || boundGameRules().monsters.mapRefillForced(fileName)
+        || (!loadsMapInstance(session, mapAssetInfo)
+            && timedMapRespawnDue(mapAssetInfo.map, *pLocationInfo, currentLocationDay(session.gameMinutes())));
+
+    if (pOutdoorSnapshot != nullptr)
+    {
+        carry.fullyRevealedCells = pOutdoorSnapshot->fullyRevealedCells;
+        carry.partiallyRevealedCells = pOutdoorSnapshot->partiallyRevealedCells;
+
+        if (carriesKills && !refillDue)
+        {
+            collectCarriedActors(*pOutdoorSnapshot, carry);
+        }
+    }
+    else
+    {
+        carry.revealedOutlineKeys = pIndoorSnapshot->revealedOutlineKeys;
+
+        if (carriesKills && !refillDue)
+        {
+            collectCarriedActors(*pIndoorSnapshot, indoorPlacedActorCount(mapAssetInfo), carry);
+        }
+    }
+
     const bool partyInside = loadingSave && sameMapFileName(session.currentMapFileName(), fileName);
     session.discardMapState(fileName, partyInside);
     std::cout << "Saved map state: map " << fileName
               << (verdict == SavedMapStateVerdict::ResetChanged
                       ? " changed since the save; its state was reset"
                       : " has no layout identity in this older save; its state was reset")
-              << (partyInside ? " and the party starts at its start point" : "") << '\n';
+              << (partyInside ? " and the party starts at its start point" : "")
+              << "; kept " << carry.killCount() << " killed monsters and the explored map\n";
     const std::string mapName = mapAssetInfo.map.name.empty() ? fileName : Engine::localize(mapAssetInfo.map.name);
     return Engine::tr("{map} has changed since this save: it starts afresh", {{"map", mapName}});
 }
@@ -2652,7 +2994,8 @@ bool isStarterMagicSkill(const std::string &skillName)
         || canonicalName == "MindMagic"
         || canonicalName == "BodyMagic"
         || canonicalName == "LightMagic"
-        || canonicalName == "DarkMagic";
+        || canonicalName == "DarkMagic"
+        || canonicalName == "ArcaneMagic";
 }
 
 void addStarterInventoryItem(Character &character, InventoryItem item)
@@ -2886,6 +3229,18 @@ void seedDebugWandsIntoParty(Party &party, const ItemTable &itemTable)
 float normalizedVolumeLevel(int level)
 {
     return std::clamp(static_cast<float>(level) / 9.0f, 0.0f, 1.0f);
+}
+
+// The HUD size settings as the layouts' group factors: a group without its own size follows the HUD size.
+HudScaleFactors hudScaleFactorsFromSettings(const GameSettings &settings)
+{
+    const auto factor = [](int percent) { return float(std::clamp(percent, MinHudSize, MaxHudSize)) / 100.0f; };
+    HudScaleFactors factors;
+    factors.factors[size_t(HudScaleGroup::Hud)] = factor(settings.hudSize);
+    factors.factors[size_t(HudScaleGroup::PartyBar)] = factor(settings.partyBarSize.value_or(settings.hudSize));
+    factors.factors[size_t(HudScaleGroup::TopBar)] = factor(settings.topBarSize.value_or(settings.hudSize));
+    factors.factors[size_t(HudScaleGroup::Minimap)] = factor(settings.minimapSize.value_or(settings.hudSize));
+    return factors;
 }
 
 Engine::WindowMode engineWindowModeForSettings(WindowMode mode)
@@ -4478,7 +4833,7 @@ void GameApplication::registerDebugConsoleCommands()
 
             if (modsRoot.empty())
             {
-                return commandResult(false, "This run has no mods folder (Android, or a tool run without one).");
+                return commandResult(false, "This run has no mods folder (a tool run without one).");
             }
 
             if (context.args.size() == 2 && (context.args[0] == "enable" || context.args[0] == "disable"))
@@ -5100,6 +5455,7 @@ void GameApplication::registerDebugConsoleCommands()
         .usage = "projectile spell <spell-id> <from> <to> [skill] [mastery 1-4]"
             " | projectile actor <index|last> <attack1|attack2|spell1|spell2> <to|at_party>"
             " | projectile cast <spell-id> [actor-index|nearest] [skill] [mastery 1-4]"
+            " | projectile aim <spell-id> [skill] [mastery 1-4]"
             " (points: <x y z> | party | ahead <distance>)",
         .callback = [this, activeGameplayWorld, activeParty, commandResult](const DebugConsole::CommandContext &context)
         {
@@ -5292,6 +5648,7 @@ void GameApplication::registerDebugConsoleCommands()
                 request.viewYawRadians = pWorld->gameplayCameraYawRadians();
                 request.viewPitchRadians = pWorld->gameplayCameraPitchRadians();
                 request.viewAspectRatio = 16.0f / 9.0f;
+                request.viewVerticalFovDegrees = pWorld->gameplayViewVerticalFovDegrees();
                 // Only ground-targeted spells take a point; with one, area spells would centre on it instead of the
                 // party.
                 const std::optional<PartySpellDescriptor> descriptor = PartySpellSystem::describeSpell(request.spellId);
@@ -5317,11 +5674,40 @@ void GameApplication::registerDebugConsoleCommands()
                 pWorld->applyPendingSpellCastWorldEffects(result);
                 return commandResult(true, "Spell cast.");
             }
+            if (mode == "aim" && context.args.size() >= 2 && context.args.size() <= 4)
+            {
+                // The first member readies a spell laid on the ground as the spellbook does (Meteor Shower, Starburst,
+                // Arcane Cage, Warding Rune) with a wand's power: its marker waits on the floor under the pointer.
+                const std::optional<int32_t> spellId = parseInt32Argument(context.args[1]);
+                const std::optional<int32_t> skill = context.args.size() > 2
+                    ? parseInt32Argument(context.args[2]) : std::optional<int32_t>(10);
+                const std::optional<int32_t> mastery = context.args.size() > 3
+                    ? parseInt32Argument(context.args[3]) : std::optional<int32_t>(4);
+                const SpellEntry *pSpell = spellId && *spellId > 0
+                    ? m_gameDataLoader.getSpellTable().findById(*spellId) : nullptr;
+                if (pSpell == nullptr || !GameplaySpellService::usesGroundTargetMarker(uint32_t(*spellId)) || !skill
+                    || *skill < 1 || !mastery || *mastery < 1 || *mastery > 4)
+                {
+                    return commandResult(false, "Not a ground-aimed spell, or an invalid skill or mastery.");
+                }
+                PartySpellCastRequest request = {};
+                request.casterMemberIndex = 0;
+                request.spellId = uint32_t(*spellId);
+                request.skillLevelOverride = uint32_t(*skill);
+                request.skillMasteryOverride = static_cast<SkillMastery>(*mastery);
+                request.bypassRequiredMastery = true;
+                request.spendMana = false;
+                request.applyRecovery = false;
+                m_gameSession.gameplaySpellService().armPendingTargetSelection(m_gameSession.gameplayScreenRuntime(),
+                    request, PartySpellCastTargetKind::GroundPoint, pSpell->name);
+                return commandResult(true, "Aiming " + pSpell->name + ".");
+            }
             return commandResult(
                 false,
                 "Usage: projectile spell <spell-id> <from> <to> [skill] [mastery 1-4]"
                 " | projectile actor <index|last> <attack1|attack2|spell1|spell2> <to>"
                 " | projectile cast <spell-id> [actor-index|nearest] [skill] [mastery 1-4]"
+                " | projectile aim <spell-id> [skill] [mastery 1-4]"
                 " (points: <x y z> | party | ahead <distance>)");
         },
     });
@@ -5349,6 +5735,24 @@ void GameApplication::registerDebugConsoleCommands()
 
             panel.toggle();
             return commandResult(true, panel.open() ? "Combat log open." : "Combat log closed.");
+        },
+        .readOnly = true});
+    m_debugConsole.registerCommand({
+        .name = "menuring",
+        .description = "Open or close the touch screen's menu ring (its button shows on touch screens only).",
+        .usage = "menuring [open|close]",
+        .callback = [this, commandResult](const DebugConsole::CommandContext &context)
+        {
+            GameplayScreenRuntime &runtime = m_gameSession.gameplayScreenRuntime();
+
+            if (!context.args.empty() && toLowerCopy(context.args[0]) == "close")
+            {
+                GameplayMenuRing::close(runtime);
+                return commandResult(true, "Menu ring closed.");
+            }
+
+            GameplayMenuRing::open(runtime);
+            return commandResult(true, "Menu ring open.");
         },
         .readOnly = true});
     m_debugConsole.registerCommand({
@@ -10689,7 +11093,7 @@ bool GameApplication::applicationTextInputActive() const
         || GameplayUiController::characterScreenSearchActive(gameplayScreenRuntime.characterScreenReadOnly())
         || GameplayUiController::journalSearchActive(gameplayScreenRuntime.journalScreenStateReadOnly())
         || GameplayUiController::spellbookSearchActive(gameplayScreenRuntime.spellbookReadOnly())
-        || GameplaySoloBarSelector::isOpen(gameplayScreenRuntime);
+        || GameplaySoloBarSelector::wantsTextInput(gameplayScreenRuntime);
 }
 
 bool GameApplication::handleCoopChatSdlEvent(const SDL_Event &event)
@@ -11463,6 +11867,7 @@ void GameApplication::renderFirstPersonViewModel(IGameplayWorldRuntime &world, i
         .swingIsCast = link.waitIsCast,
         .castSelf = link.castSelf,
         .castColor = FirstPersonViewModel::schoolColor(link.castSchool),
+        .channelling = pMember != nullptr && pMember->channelledSpellId != 0,
         .trailEnabled = m_settings.weaponTrails,
         .trailColor = FirstPersonViewModel::elementColor(link.weaponElement),
         .trailIntensity = link.weaponElement != 0 ? 0.7f : 0.5f,
@@ -11550,6 +11955,7 @@ void GameApplication::applyCurrentSettingsToActiveRuntime()
     m_gameSession.gameplayUiRuntime().bindSpriteAtlasCache(m_spriteAtlasCache);
     m_gameSession.gameplayUiRuntime().bindActorModelPreview(m_actorModelPreview);
     m_gameSession.gameplayUiRuntime().bindActorTalkPortrait(m_actorTalkPortrait);
+    m_gameSession.gameplayUiRuntime().setHudScaleFactors(hudScaleFactorsFromSettings(m_settings));
     configureGameplayDebugTrace(m_settings.gameplayTrace, m_settings.gameplayTraceFile, m_settings.gameplayTraceAppend);
     configureGameplayCombatTrace(m_settings.combatTrace, m_settings.combatTraceFile, m_settings.combatTraceAppend);
     setTextureFilteringConfig(textureFilteringConfigFromSettings(m_settings));
@@ -11601,6 +12007,7 @@ void GameApplication::applyCurrentSettingsToActiveRuntime()
     if (m_gameSession.partyState())
     {
         m_gameSession.partyState()->setMm9LootInOlderWorlds(m_settings.mm9LootInOlderWorlds);
+        m_gameSession.partyState()->setOwnGameLoot(m_settings.ownGameLoot);
     }
 
     // After a load and on entering a map too: a save from another setting gets the pouches of this one.
@@ -11610,6 +12017,7 @@ void GameApplication::applyCurrentSettingsToActiveRuntime()
     if (m_pMapSceneRuntime != nullptr)
     {
         m_pMapSceneRuntime->party().setMm9LootInOlderWorlds(m_settings.mm9LootInOlderWorlds);
+        m_pMapSceneRuntime->party().setOwnGameLoot(m_settings.ownGameLoot);
         m_pMapSceneRuntime->party().setLootPouch(m_settings.lootPouch);
         m_pMapSceneRuntime->party().setDebugDamageImmune(m_settings.immortal);
         m_pMapSceneRuntime->party().setDebugUnlimitedMana(m_settings.unlimitedMana);
@@ -12288,8 +12696,11 @@ bool GameApplication::buildSelectedMapRuntime(bool initializeView)
     }
 
     MapLoadTimingLogger timingLogger(selectedMap->map.fileName, "selected_map_runtime");
-    m_gameSession.setCurrentMapLayoutIdentity(selectedMap->layoutIdentity);
-    m_mapStateResetNotice = resetSavedMapStateOfAnotherLayout(m_gameSession, *selectedMap, m_loadingSavedGameRuntime);
+    m_gameSession.setCurrentMapLayoutIdentity(
+        selectedMap->layoutIdentity, uint32_t(indoorPlacedActorCount(*selectedMap)));
+    MapProgressCarry mapProgressCarry;
+    m_mapStateResetNotice =
+        judgeSavedMapStateOnEntry(m_gameSession, *selectedMap, m_loadingSavedGameRuntime, mapProgressCarry);
     m_lastMapLoadResetState = !m_mapStateResetNotice.empty();
     // The map's cinematics (<stem>.cinematics.yml beside it), before its load events run: they may start one.
     m_gameSession.stopCinematics();
@@ -12453,6 +12864,7 @@ bool GameApplication::buildSelectedMapRuntime(bool initializeView)
         }
         OutdoorWorldRuntime::Snapshot outdoorTimeSnapshot = m_pOutdoorWorldRuntime->snapshot();
         outdoorTimeSnapshot.gameMinutes = m_gameSession.gameMinutes();
+        applyMapProgressCarry(mapProgressCarry, outdoorTimeSnapshot);
         if (!restoreSavedOutdoorState || outdoorTimeSnapshot.locationInfo.lastRespawnDay <= 0)
         {
             outdoorTimeSnapshot.locationInfo = outdoorLocationInfo;
@@ -12483,6 +12895,24 @@ bool GameApplication::buildSelectedMapRuntime(bool initializeView)
             {
                 outdoorTimeSnapshot.eventRuntimeState->processedMapRespawnCount =
                     previousOutdoorProcessedRespawnCount;
+
+                // An outdoor destructible stays as the party left it (Kore W-9): a broken panel stays broken.
+                if (pSavedOutdoorState->eventRuntimeState)
+                {
+                    outdoorTimeSnapshot.eventRuntimeState->destructibles =
+                        pSavedOutdoorState->eventRuntimeState->destructibles;
+                }
+            }
+
+            // A chest that says `refill: false` keeps what the party left in it.
+            if (selectedMap->itemSourceData)
+            {
+                const std::vector<uint32_t> kept = selectedMap->itemSourceData->containersKeptThroughRefill();
+                keepChestEntriesThroughRefill(kept, pSavedOutdoorState->chests, outdoorTimeSnapshot.chests);
+                keepChestEntriesThroughRefill(
+                    kept, pSavedOutdoorState->openedChestFlags, outdoorTimeSnapshot.openedChestFlags);
+                keepChestEntriesThroughRefill(
+                    kept, pSavedOutdoorState->materializedChestViews, outdoorTimeSnapshot.materializedChestViews);
             }
         }
         m_pOutdoorWorldRuntime->restoreSnapshot(outdoorTimeSnapshot);
@@ -12568,7 +12998,7 @@ bool GameApplication::buildSelectedMapRuntime(bool initializeView)
         timingLogger.stage("outdoor app mode set");
 
         m_gameAudioSystem.setBackgroundMusicTrack(
-            selectedMap->map.redbookTrack, m_activeWorldManifest.music.repeatGapSeconds);
+            selectedMap->map.redbookTrack, mapMusicPlayback());
         startMapAmbienceAndMusic(selectedMap->map.fileName, selectedMap->map.redbookTrack);
         timingLogger.stage("outdoor background music set");
         applyCurrentSettingsToActiveRuntime();
@@ -12636,7 +13066,7 @@ bool GameApplication::buildSelectedMapRuntime(bool initializeView)
         m_gameSession.setCurrentMapFileName(selectedMap->map.fileName);
         m_screenManager.setCurrentMode(AppMode::GameplayIndoor);
         m_gameAudioSystem.setBackgroundMusicTrack(
-            selectedMap->map.redbookTrack, m_activeWorldManifest.music.repeatGapSeconds);
+            selectedMap->map.redbookTrack, mapMusicPlayback());
         startMapAmbienceAndMusic(selectedMap->map.fileName, selectedMap->map.redbookTrack);
         applyCurrentSettingsToActiveRuntime();
         Party &party = ensureSessionPartyState();
@@ -12776,6 +13206,8 @@ bool GameApplication::buildSelectedMapRuntime(bool initializeView)
 
         IndoorSceneRuntime::Snapshot indoorTimeSnapshot = pIndoorSceneRuntime->snapshot();
         indoorTimeSnapshot.worldRuntime.gameMinutes = m_gameSession.gameMinutes();
+        applyMapProgressCarry(
+            mapProgressCarry, *selectedMap->indoorMapData, indoorPlacedActorCount(*selectedMap), indoorTimeSnapshot);
         if (indoorTimeSnapshot.mapDeltaData
             && (!restoreSavedIndoorState || indoorTimeSnapshot.mapDeltaData->locationInfo.lastRespawnDay <= 0))
         {
@@ -12791,6 +13223,16 @@ bool GameApplication::buildSelectedMapRuntime(bool initializeView)
             {
                 indoorTimeSnapshot.eventRuntimeState->processedMapRespawnCount =
                     previousIndoorProcessedRespawnCount;
+            }
+
+            // A chest that says `refill: false` keeps what the party left in it (the Rind's seed canisters).
+            if (selectedMap->itemSourceData && indoorTimeSnapshot.mapDeltaData)
+            {
+                const std::vector<uint32_t> kept = selectedMap->itemSourceData->containersKeptThroughRefill();
+                keepChestEntriesThroughRefill(
+                    kept, pSavedIndoorState->mapDeltaData->chests, indoorTimeSnapshot.mapDeltaData->chests);
+                keepChestEntriesThroughRefill(kept, pSavedIndoorState->worldRuntime.materializedChestViews,
+                    indoorTimeSnapshot.worldRuntime.materializedChestViews);
             }
         }
         pIndoorSceneRuntime->restoreSnapshot(indoorTimeSnapshot);
@@ -12890,6 +13332,14 @@ bool GameApplication::buildSelectedMapRuntime(bool initializeView)
         }
         // MM9's outdoor regions as BLVs: the weather over the open sky (none for every other indoor map).
         m_indoorRenderer.setOpenSkyWeather(selectedMap->outdoorWeatherProfile, &m_gameAudioSystem);
+
+        // A held hour (weather.yml hold_time, W-1): kept only by a map whose entry holds one.
+        if (m_pAssetFileSystem != nullptr)
+        {
+            pIndoorSceneRuntime->worldRuntime().setHeldClock(
+                m_gameDataLoader.heldClockEntry(*m_pAssetFileSystem, selectedMap->map.fileName));
+        }
+
         timingLogger.stage("indoor renderer initialized");
 
         if (initializeView)
@@ -12957,6 +13407,7 @@ void GameApplication::bindPartyDependencies(Party &party)
     party.setRules(m_gameSession.rulesetGameRules());
     party.setSoloRun(m_gameSession.ruleset().options.soloRun);
     party.setMm9LootInOlderWorlds(m_settings.mm9LootInOlderWorlds);
+    party.setOwnGameLoot(m_settings.ownGameLoot);
     party.setPartyPouches(m_settings.partyPouches);
     party.setLootPouch(m_settings.lootPouch);
     party.setItemTable(&data.itemTable());
@@ -13436,6 +13887,18 @@ int GameApplication::musicTrackAt(float partyX, float partyY) const
     });
 }
 
+MusicPlayback GameApplication::mapMusicPlayback() const
+{
+    MusicPlayback playback = {m_activeWorldManifest.music.repeat, m_activeWorldManifest.music.repeatGapSeconds};
+
+    if (m_settings.mapMusic != MapMusicMode::World)
+    {
+        playback.repeat = m_settings.mapMusic == MapMusicMode::Repeat;
+    }
+
+    return playback;
+}
+
 void GameApplication::updateMusicArea(float partyX, float partyY)
 {
     if (m_mapMusicAreas == nullptr)
@@ -13448,7 +13911,7 @@ void GameApplication::updateMusicArea(float partyX, float partyY)
     if (track != m_areaMusicTrack)
     {
         m_areaMusicTrack = track;
-        m_gameAudioSystem.setBackgroundMusicTrack(track, m_activeWorldManifest.music.repeatGapSeconds);
+        m_gameAudioSystem.setBackgroundMusicTrack(track, mapMusicPlayback());
     }
 }
 
@@ -14107,6 +14570,7 @@ void GameApplication::prepareGameplayRendering()
     for (int pass = 0; pass < 2; ++pass)
     {
         m_cinematicGrading.resetViews();
+        m_cinematicGrading.setTimeStopScreen({});
         const bool grading = m_cinematicGrading.begin(
             width, height, m_settings.cinematicGrading, m_settings.cinematicStrength,
             m_settings.ambientOcclusion, m_settings.ambientOcclusionStrength, m_settings.sharpening,
@@ -14233,7 +14697,7 @@ bool GameApplication::applyCurrentSessionToRuntime(bool initializeView)
 
     if (m_pMapSceneRuntime->kind() == SceneKind::Outdoor && m_pOutdoorPartyRuntime != nullptr)
     {
-        // None when the map's saved state was reset (resetSavedMapStateOfAnotherLayout): the party stays at the
+        // None when the map's saved state was reset (judgeSavedMapStateOnEntry): the party stays at the
         // map's start point, facing as it says.
         if (m_gameSession.outdoorPartyState())
         {
@@ -14342,6 +14806,44 @@ void GameApplication::updateQuickSaveInput()
     }
 }
 
+// The pad shakes when the party takes a blow: harder the bigger the share of the party's health it took.
+void GameApplication::updateGamepadRumble()
+{
+#if !defined(__ANDROID__) && !defined(OPENYAMM_IOS)
+    const Party *pParty = m_settings.gamepad.rumble && m_gameInputSystem.gamepadConnected()
+        ? m_gameSession.gameplayScreenRuntime().partyReadOnly()
+        : nullptr;
+
+    if (pParty == nullptr)
+    {
+        m_rumbleLastFelt = -1;
+        return;
+    }
+
+    // The damage the party felt as blows (Party::feltDamageTotal): not the health's fall, which a worn item's reserved
+    // health, a poison tick or a regeneration below zero also cause. Only a rise shakes the pad, so a load or a new
+    // party (a smaller count) only sets the baseline again.
+    const int64_t felt = int64_t(pParty->feltDamageTotal());
+
+    if (m_rumbleLastFelt >= 0 && felt > m_rumbleLastFelt)
+    {
+        int maxHealth = 0;
+
+        for (const Character &member : pParty->members())
+        {
+            maxHealth += std::max(0, member.maxHealth);
+        }
+
+        const float share =
+            maxHealth > 0 ? static_cast<float>(felt - m_rumbleLastFelt) / static_cast<float>(maxHealth) : 0.0f;
+        const float strength = std::clamp(0.3f + share * 4.0f, 0.3f, 1.0f);
+        m_gameInputSystem.rumbleGamepad(strength, strength * 0.7f, 180);
+    }
+
+    m_rumbleLastFelt = felt;
+#endif
+}
+
 void GameApplication::updateDoubleSpeedInput()
 {
     if (m_gameSession.gameplayScreenRuntime().currentHudScreenState() != GameplayHudScreenState::Gameplay)
@@ -14413,6 +14915,7 @@ bool GameApplication::presentWorldFrame(
         requestApplicationQuit();
         return false;
     }
+    worldFx.setCorpseSatchels(!m_settings.keepCorpses);
     // Before the models: a corpse whose body is gone has no actor model to update.
     worldFx.syncCorpseSatchels(worldRuntime, worldDeltaSeconds);
     worldFx.syncShieldDomes(worldRuntime, worldDeltaSeconds);
@@ -17304,15 +17807,38 @@ void GameApplication::renderFrame(int width, int height, float mouseWheelDelta, 
 #if defined(__ANDROID__) || defined(OPENYAMM_IOS)
     if (pActiveScreenForInput == nullptr)
     {
-        touchControls = m_gameSession.gameplayScreenRuntime().mobileTouchControls(width, height);
+        GameplayScreenRuntime &screenRuntime = m_gameSession.gameplayScreenRuntime();
+        touchControls = screenRuntime.mobileTouchControls(width, height);
+        // The map progress tab gathers the loot on a tap (MAW): a finger on it is not the camera's.
+        if (GameplayMapProgressBar::gathersOnTap(screenRuntime))
+        {
+            if (const std::optional<std::array<float, 4>> tab =
+                    GameplayMapProgressBar::tabBounds(screenRuntime, width, height))
+            {
+                touchControls.push_back(
+                    {GameplayTouchRole::Hud, (*tab)[0], (*tab)[1], (*tab)[2] - (*tab)[0], (*tab)[3] - (*tab)[1]});
+            }
+        }
     }
 #endif
+    // An on-screen command for a key (the menu ring's Quick Save, Quick Load, Game Speed and Unstuck, the map progress
+    // tab's Gather Loot) holds its action this frame; the ring's speed entry shows the speed in use.
+    GameplayOverlayInteractionState &interaction = m_gameSession.gameplayScreenRuntime().interactionState();
+    if (interaction.pulsedAction)
+    {
+        m_gameInputSystem.pulseAction(*interaction.pulsedAction);
+        interaction.pulsedAction.reset();
+    }
+    interaction.menuRing.gameSpeed = m_fastMode ? m_settings.fastModeSpeed : 1.0f;
     m_gameInputSystem.setGamepadEnabled(m_settings.gamepad.enabled);
     m_gameInputSystem.setGamepadButtonsCaptured(
         pActiveScreenForInput != nullptr && pActiveScreenForInput->capturesGamepadButtons());
-    // Play itself, no screen over it: there a right button bound to an action is that action's (issue #85).
+    // Play itself, no screen over it: there a right button bound to an action is that action's (issue #85). The quick
+    // item popups (potions, scrolls) and the open ring sit over play but take the pointer: there the pad's right stick
+    // moves the pointer and A clicks, as on a screen.
     m_gameInputSystem.setRightButtonInPlay(
-        pActiveScreenForInput == nullptr && hudScreenStateForInput == GameplayHudScreenState::Gameplay);
+        pActiveScreenForInput == nullptr && hudScreenStateForInput == GameplayHudScreenState::Gameplay
+        && !GameplayQuickItems::needsCursor(m_gameSession.gameplayScreenRuntime()));
     m_gameInputSystem.updateFromEngineInput(
         width,
         height,
@@ -17388,6 +17914,7 @@ void GameApplication::renderFrame(int width, int height, float mouseWheelDelta, 
                 {
                     return;
                 }
+                m_cinematicGrading.setTimeStopScreen(m_gameSession.gameplayFxService().timeStopScreen(width, height));
                 m_cinematicGrading.begin(width, height, m_settings.cinematicGrading, m_settings.cinematicStrength,
                     m_settings.ambientOcclusion, m_settings.ambientOcclusionStrength, m_settings.sharpening,
                     m_settings.antialiasing, m_settings.bloom, m_settings.bloomStrength,
@@ -17410,9 +17937,16 @@ void GameApplication::renderFrame(int width, int height, float mouseWheelDelta, 
         handleCompletedEventMovieScreen();
         handleCompletedWinGameScreen();
         handleCompletedArcomageScreen();
-        recordFrameDiagnostics(
-            m_framePerformanceDiagnostics.activeScreenNanoseconds,
-            activeScreenBeginTickCount, "active-screen");
+        // Play takes no input while a screen is up, so its toggles never see the keys the screen takes. A key still
+        // held when the screen hands back to play (Return confirming a save name, issue #33) was the screen's: the
+        // toggles stay latched until it is let go, as they do for a gameplay overlay.
+        GameplayOverlayInteractionState &interaction = m_gameSession.gameplayScreenRuntime().interactionState();
+        interaction.turnBasedToggleLatch = true;
+        interaction.alwaysRunToggleLatch = true;
+        interaction.yellLatch = true;
+        interaction.adventurersInnToggleLatch = true;
+        recordFrameDiagnostics(m_framePerformanceDiagnostics.activeScreenNanoseconds,
+                               activeScreenBeginTickCount, "active-screen");
 
         if (collectFrameDiagnostics)
         {
@@ -17434,6 +17968,7 @@ void GameApplication::renderFrame(int width, int height, float mouseWheelDelta, 
     const uint64_t pendingStateBeginTickCount = collectFrameDiagnostics ? SDL_GetTicksNS() : 0;
     updateQuickSaveInput();
     updateDoubleSpeedInput();
+    updateGamepadRumble();
     updateCoopChat(width, height);
     updateGameplayTraceSnapshotHotkeys();
 
@@ -17634,6 +18169,8 @@ void GameApplication::renderFrame(int width, int height, float mouseWheelDelta, 
             postWorldBeginTickCount, "post-world");
         const uint64_t renderWorldBeginTickCount = collectFrameDiagnostics ? SDL_GetTicksNS() : 0;
         const float worldRenderDeltaSeconds = gameplayWorldPaused ? deltaSeconds : scaledGameplayDeltaSeconds;
+        // Time Stop's creation, drained world and shatter, as GameplayFxService last advanced them.
+        m_cinematicGrading.setTimeStopScreen(m_gameSession.gameplayFxService().timeStopScreen(width, height));
         m_cinematicGrading.begin(width, height, m_settings.cinematicGrading, m_settings.cinematicStrength,
             m_settings.ambientOcclusion, m_settings.ambientOcclusionStrength, m_settings.sharpening,
             m_settings.antialiasing, m_settings.bloom, m_settings.bloomStrength,
@@ -18857,6 +19394,7 @@ void GameApplication::closeTransientGameplayUiForMapMove(bool keepLootView)
     screenRuntime.closeActiveDialogForMapMove(keepLootView);
     GameplayFormationBuilder::close(screenRuntime);
     GameplaySoloBarSelector::close(screenRuntime);
+    GameplayMenuRing::close(screenRuntime);
 
     if (!lootViewKept)
     {
@@ -19494,6 +20032,29 @@ GameApplication::MapStartDestination GameApplication::resolvePartyDefeatRespawnD
                 .directionYawUnits = worldDeath.directionYawUnits,
             },
         };
+    }
+
+    // The death point the current map's world gives its death area (world.yml deathPoints, Kore S-10).
+    if (const MapStatsEntry *pCurrentMap = m_gameDataLoader.getMapStats().findByFileName(currentMapFileName))
+    {
+        const std::vector<WorldManifest> *pWorlds = m_gameDataLoader.loadedWorldManifests();
+        const WorldManifest::DeathPoint *pPoint = pWorlds != nullptr
+            ? findWorldDeathPoint(*pWorlds, pCurrentMap->worldId,
+                effectiveRespawnAreaIdForMap(*pCurrentMap, currentMapFileName))
+            : nullptr;
+
+        if (pPoint != nullptr)
+        {
+            return MapStartDestination{
+                .mapFileName = toLowerCopy(pPoint->mapFileName),
+                .start = DebugMapJumpStart{
+                    .x = pPoint->position[0],
+                    .y = pPoint->position[1],
+                    .z = pPoint->position[2],
+                    .directionYawUnits = pPoint->directionYawUnits,
+                },
+            };
+        }
     }
 
     // The continent's death maps: in an Arena, those of the continent the party came from.

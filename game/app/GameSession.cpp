@@ -1,6 +1,8 @@
 #include "game/app/GameSession.h"
 #include "game/StringUtils.h"
 
+#include "engine/Localization.h"
+#include "game/audio/SoundIds.h"
 #include "game/debug/GameplayDebugTrace.h"
 #include "game/events/EvtEnums.h"
 #include "game/events/ISceneEventContext.h"
@@ -20,6 +22,7 @@
 #include "game/rules/RandomStreams.h"
 #include "game/rules/maw/MawRulesFactory.h"
 #include "game/ui/GameplayFormationBuilder.h"
+#include "game/ui/GameplayMenuRing.h"
 #include "game/ui/GameplaySoloBarSelector.h"
 #include "game/ui/GameplaySpellTargetingOverlayRenderer.h"
 #include "game/ui/GameplayUiSkin.h"
@@ -232,6 +235,7 @@ void GameSession::bindDataRepository(const GameDataRepository *pDataRepository)
 {
     m_pDataRepository = pDataRepository;
     m_mm9QuestMarkerCache.clear();
+    m_questHandInMarkerCache.clear();
     ++m_mm9QuestMarkerMapRevision;
     m_gameplayUiRuntime.bindDataRepository(pDataRepository);
     GameMechanics::bindClassMultiplierTable(
@@ -260,6 +264,7 @@ const GameDataRepository &GameSession::data() const
 
 void GameSession::clear()
 {
+    m_playerCommands.dropMissileVolleys();
     m_partyState.reset();
     m_currentSceneKind = SceneKind::Outdoor;
     m_currentMapFileName.clear();
@@ -280,6 +285,7 @@ void GameSession::clear()
     m_mapCinematics.reset();
     m_pActiveWorldRuntime = nullptr;
     m_mm9QuestMarkerCache.clear();
+    m_questHandInMarkerCache.clear();
     ++m_mm9QuestMarkerMapRevision;
     m_pCurrentGameplayInputFrame = nullptr;
     m_sharedInputFrameResult = {};
@@ -291,6 +297,7 @@ void GameSession::clear()
     m_currentIndoorSceneState.reset();
     m_indoorSceneStates.clear();
     m_currentMapLayoutIdentity = 0;
+    m_currentIndoorPlacedActorCount = 0;
     m_namedGlobalVars.clear();
     m_gameMinutes = 9.0f * 60.0f;
     m_ruleset = {};
@@ -1195,6 +1202,8 @@ void GameSession::setCurrentMapFileName(const std::string &mapFileName)
     m_currentMapFileName = mapFileName;
     m_mm9QuestMarkerCache.clear();
     ++m_mm9QuestMarkerMapRevision;
+    // A map change or a loaded game: what is left of an Arcane Missiles volley stays behind (not saved).
+    m_playerCommands.dropMissileVolleys();
 }
 
 void GameSession::setCurrentMapFileName(std::string &&mapFileName)
@@ -1202,6 +1211,8 @@ void GameSession::setCurrentMapFileName(std::string &&mapFileName)
     m_currentMapFileName = std::move(mapFileName);
     m_mm9QuestMarkerCache.clear();
     ++m_mm9QuestMarkerMapRevision;
+    // A map change or a loaded game: what is left of an Arcane Missiles volley stays behind (not saved).
+    m_playerCommands.dropMissileVolleys();
 }
 
 const std::string &GameSession::mapInstanceId() const
@@ -1683,9 +1694,20 @@ void GameSession::bindActiveWorldRuntime(IGameplayWorldRuntime *pWorldRuntime)
 
 Mm9QuestMarkerState GameSession::questMarkerForActor(size_t actorIndex) const
 {
-    return actorIndex <= static_cast<size_t>(std::numeric_limits<uint32_t>::max())
-        ? m_mm9QuestMarkerCache.markerForActor(static_cast<uint32_t>(actorIndex))
-        : Mm9QuestMarkerState::None;
+    if (actorIndex > static_cast<size_t>(std::numeric_limits<uint32_t>::max()))
+    {
+        return Mm9QuestMarkerState::None;
+    }
+
+    const Mm9QuestMarkerState mm9Marker = m_mm9QuestMarkerCache.markerForActor(static_cast<uint32_t>(actorIndex));
+    return mm9Marker != Mm9QuestMarkerState::None
+        ? mm9Marker
+        : m_questHandInMarkerCache.markerForActor(static_cast<uint32_t>(actorIndex));
+}
+
+const std::vector<QuestMarkerDoor> &GameSession::questMarkerDoors() const
+{
+    return m_questHandInMarkerCache.doorMarkers();
 }
 
 const GameplayInputFrame *GameSession::currentGameplayInputFrame() const
@@ -1900,7 +1922,34 @@ void GameSession::updateGameplay(
     // While a cinematic plays the party takes no input: the frame runs on an input with nothing held.
     const bool cinematicPlaying = updateCinematics(rawInput, deltaSeconds);
     m_gameplayScreenRuntime.updateVoiceLines(deltaSeconds, cinematicPlaying);
-    const GameplayInputFrame &input = cinematicPlaying ? m_cinematicInputFrame : rawInput;
+    const GameplayInputFrame &unownedInput = cinematicPlaying ? m_cinematicInputFrame : rawInput;
+    // A press belongs to the screen it began on. When another screen opens under a finger or button still down (a tap
+    // on Rest in the touch menu ring opening the rest screen, a dialogue opening under the finger that tapped its
+    // speaker), the new screen sees the left button up until it is let go: otherwise it takes that press, and its
+    // release, for a click on whatever of its own lies under the finger.
+    const GameplayHudScreenState screen = m_gameplayScreenRuntime.currentHudScreenState();
+    if (unownedInput.leftMouseButton.pressed)
+    {
+        m_leftPressScreen = screen;
+        m_leftPressMasked = false;
+    }
+    else if (m_leftPressScreen && *m_leftPressScreen != screen)
+    {
+        m_leftPressMasked = true;
+    }
+    const bool leftPressMasked = m_leftPressMasked
+        && (unownedInput.leftMouseButton.held || unownedInput.leftMouseButton.released);
+    if (!unownedInput.leftMouseButton.held)
+    {
+        m_leftPressScreen.reset();
+        m_leftPressMasked = false;
+    }
+    if (leftPressMasked)
+    {
+        m_screenOwnedInputFrame = unownedInput;
+        m_screenOwnedInputFrame.leftMouseButton = {};
+    }
+    const GameplayInputFrame &input = leftPressMasked ? m_screenOwnedInputFrame : unownedInput;
 
     if (collectPerformanceDiagnostics)
     {
@@ -1980,11 +2029,7 @@ void GameSession::updateGameplay(
             m_gameplayScreenRuntime.utilitySpellOverlayReadOnly().active
             && m_gameplayScreenRuntime.utilitySpellOverlayReadOnly().mode
                 != GameplayUiController::UtilitySpellOverlayMode::InventoryTarget;
-        const bool isModalOverlayActive =
-            m_gameplayScreenRuntime.readableScrollOverlayReadOnly().active
-            || m_gameplayScreenRuntime.lootSummaryOverlayReadOnly().active
-            || GameplayFormationBuilder::isOpen(m_gameplayScreenRuntime)
-            || GameplaySoloBarSelector::isOpen(m_gameplayScreenRuntime);
+        const bool isModalOverlayActive = m_gameplayScreenRuntime.modalOverlayOpen();
 
         const uint64_t sharedInputBeginTickCount = collectPerformanceDiagnostics ? SDL_GetTicksNS() : 0;
         m_sharedInputFrameResult =
@@ -2031,6 +2076,23 @@ void GameSession::updateGameplay(
             m_overlayInteractionState.gameplayHudAttackRequested = false;
         }
 
+        // The touch screen's Attack button is the Attack key: pressed, it attacks at once; held, it repeats as a held
+        // key does, so a thumb need not tap for every blow. The other thumb keeps moving meanwhile.
+        const bool hudAttackButtonHeld =
+            m_overlayInteractionState.gameplayHudClickLatch
+            && m_overlayInteractionState.gameplayHudPressedTarget.type == GameplayHudPointerTargetType::AttackButton
+            && input.leftMouseButton.held;
+        if (hudAttackButtonHeld)
+        {
+            GameplayButtonInputState &attack = worldInput.actions[keyboardActionIndex(KeyboardAction::Attack)];
+            attack.pressed = attack.pressed || !m_hudAttackButtonHeld;
+            attack.held = true;
+            attack.released = false;
+            // The finger on the button is not a click in the world.
+            worldInput.leftMouseButton = {};
+        }
+        m_hudAttackButtonHeld = hudAttackButtonHeld;
+
         if (m_overlayInteractionState.gameplayHudTriggerRequested)
         {
             pulseGameplayAction(worldInput, KeyboardAction::Trigger);
@@ -2048,7 +2110,8 @@ void GameSession::updateGameplay(
         const bool pendingSpellTargetActive = m_gameplayScreenState.pendingSpellTarget().active;
         const bool gameplayHudPointerBlocksWorldInput =
             gameplayHudPointerActive
-            && (!quickCastHudPointerActive || pendingSpellTargetActive);
+            && (!quickCastHudPointerActive || pendingSpellTargetActive)
+            && !hudAttackButtonHeld;
         const bool rightMouseInspectPauseActive = input.rightMouseButton.held;
         const bool modalWorldInputBlocked =
             m_sharedInputFrameResult.journalInputConsumed
@@ -2188,6 +2251,7 @@ void GameSession::updateGameplay(
             pWorldRuntime->setActorAiStepBudget(m_actorAiStepBudget);
             pWorldRuntime->setActorAiStepHz(m_actorAiStepHz);
             pWorldRuntime->updateActorAi(deltaSeconds);
+            m_playerCommands.updateMissileVolleys(deltaSeconds);
             // A ruleset's timers (MAW's poison, monster regeneration and auras, solo talents) follow the game clock,
             // which turn-based combat moves once per completed turn (GameplayController); actor AI time is not it.
             const bool turnBased = m_turnBasedCombatRuntime.active();
@@ -2255,6 +2319,15 @@ void GameSession::updateGameplay(
             pWorldRuntime,
             m_turnBasedPendingWorldActions);
 
+        // A Time Stop ends turn-based combat: time stands still for the party to act in real time, not turn by turn
+        // (user, 2026-12-08). The members' turn recovery carries over as when the mode is turned off.
+        if (!gameplayWorldPaused && m_turnBasedCombatRuntime.active() && pWorldRuntime->timeStopSeconds().first > 0.0f)
+        {
+            m_turnBasedCombatRuntime.end(pWorldRuntime->party(), pWorldRuntime);
+            m_gameplayScreenRuntime.playCommonUiSound(SoundId::EndTurnBasedMode);
+            m_gameplayScreenRuntime.setStatusBarEvent(Engine::tr("Realtime mode"));
+        }
+
         if (!gameplayWorldPaused)
         {
             m_turnBasedCombatRuntime.update(pWorldRuntime->party(), pWorldRuntime, deltaSeconds);
@@ -2314,6 +2387,7 @@ void GameSession::updateGameplay(
     }
 
     updateMm9QuestMarkerCache();
+    updateQuestHandInMarkerCache();
 
     if (deltaSeconds > 0.0f && (m_coopSession || !input.rightMouseButton.held))
     {
@@ -2903,6 +2977,86 @@ void GameSession::updateMm9QuestMarkerCache()
         &trainerTables);
 }
 
+void GameSession::updateQuestHandInMarkerCache()
+{
+    Party *pParty = m_pActiveWorldRuntime != nullptr ? m_pActiveWorldRuntime->party() : nullptr;
+    const std::optional<ScriptedEventProgram> *pGlobalProgram =
+        m_pActiveWorldRuntime != nullptr ? m_pActiveWorldRuntime->globalEventProgram() : nullptr;
+    const EventRuntimeState *pEventRuntimeState =
+        m_pActiveWorldRuntime != nullptr ? std::as_const(*m_pActiveWorldRuntime).eventRuntimeState() : nullptr;
+
+    if (m_pDataRepository == nullptr
+        || !m_pDataRepository->isBound()
+        || pParty == nullptr
+        || pGlobalProgram == nullptr
+        || !*pGlobalProgram
+        || pEventRuntimeState == nullptr
+        || !m_gameplayScreenRuntime.settingsSnapshot().questMarkers)
+    {
+        if (m_questHandInMarkerCache.active())
+        {
+            m_questHandInMarkerCache.clear();
+        }
+        return;
+    }
+
+    if (m_questMarkerHouseDoorsMapRevision != m_mm9QuestMarkerMapRevision)
+    {
+        m_questMarkerHouseDoors = m_pActiveWorldRuntime->houseDoors();
+        m_questMarkerHouseDoorsMapRevision = m_mm9QuestMarkerMapRevision;
+    }
+
+    // The placed NPCs the party can talk to; who they are and whether they can talk is part of the stamp.
+    std::vector<QuestMarkerNpcActor> actors;
+    uint64_t stamp = 1469598103934665603ULL;
+    const auto addStampValue = [&stamp](uint64_t value)
+    {
+        stamp ^= value;
+        stamp *= 1099511628211ULL;
+    };
+    addStampValue(pParty->dialogueEligibilityRevision());
+    addStampValue(m_mm9QuestMarkerMapRevision);
+
+    // Placed NPCs are the map's own actors (MapDeltaData::actors, which the runtime's first actors are); only they
+    // get the full actor state.
+    const MapDeltaData *pMapDeltaData = std::as_const(*m_pActiveWorldRuntime).mapDeltaData();
+    const size_t placedActorCount = pMapDeltaData != nullptr
+        ? std::min(pMapDeltaData->actors.size(), m_pActiveWorldRuntime->mapActorCount())
+        : 0;
+
+    for (size_t actorIndex = 0; actorIndex < placedActorCount; ++actorIndex)
+    {
+        GameplayRuntimeActorState state = {};
+
+        if (pMapDeltaData->actors[actorIndex].npcId <= 0
+            || !m_pActiveWorldRuntime->actorRuntimeState(actorIndex, state)
+            || state.npcId <= 0)
+        {
+            continue;
+        }
+
+        const bool interactable = !state.isDead && !state.isInvisible && !state.hostileToParty;
+        addStampValue(actorIndex);
+        addStampValue(interactable ? uint64_t(state.npcId) : 0);
+
+        if (interactable)
+        {
+            actors.push_back({static_cast<uint32_t>(actorIndex), static_cast<uint32_t>(state.npcId)});
+        }
+    }
+
+    const QuestHandInMarkerSources sources = {
+        .pParty = pParty,
+        .pJournalQuestTable = &data().journalQuestTable(),
+        .pNpcDialogTable = &data().npcDialogTable(),
+        .pHouseTable = &data().houseTable(),
+        .pEventRuntimeState = pEventRuntimeState,
+        .pGlobalProgram = pGlobalProgram,
+        .pSceneEventContext = m_pActiveWorldRuntime->sceneEventContext(),
+    };
+    m_questHandInMarkerCache.update(stamp, m_questMarkerHouseDoors, actors, sources);
+}
+
 void GameSession::clearSharedInputFrameResult(bool blockWorldInput)
 {
     m_sharedInputFrameResult = {};
@@ -3430,6 +3584,7 @@ void GameSession::captureIndoorRuntimeState(
     IndoorSceneRuntime::Snapshot normalizedSnapshot = snapshot;
     normalizedSnapshot.worldRuntime.gameMinutes = m_gameMinutes;
     normalizedSnapshot.mapLayoutIdentity = m_currentMapLayoutIdentity;
+    normalizedSnapshot.placedActorCount = m_currentIndoorPlacedActorCount;
     if (normalizedSnapshot.eventRuntimeState)
     {
         normalizedSnapshot.eventRuntimeState->coopParties.clear();
@@ -3440,9 +3595,10 @@ void GameSession::captureIndoorRuntimeState(
     m_indoorSceneStates[currentMapStateKey(mapFileName)] = normalizedSnapshot;
 }
 
-void GameSession::setCurrentMapLayoutIdentity(uint64_t identity)
+void GameSession::setCurrentMapLayoutIdentity(uint64_t identity, uint32_t indoorPlacedActorCount)
 {
     m_currentMapLayoutIdentity = identity;
+    m_currentIndoorPlacedActorCount = indoorPlacedActorCount;
 }
 
 void GameSession::discardMapState(const std::string &mapFileName, bool partyInside)

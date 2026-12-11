@@ -16,6 +16,7 @@
 #include "game/party/PlaythroughStatisticsTypes.h"
 #include "game/party/QuickItemSlot.h"
 #include "game/party/SoloTalentState.h"
+#include "game/party/SpellCooldowns.h"
 #include "game/party/SpeechIds.h"
 #include "game/tables/ClassSkillTable.h"
 #include "game/tables/MonsterShields.h"
@@ -124,7 +125,13 @@ struct Character
     int health = 100;
     int maxSpellPoints = 0;
     int spellPoints = 0;
+    // The daily spells' casts on dailySpellDay (ArcaneSpell::dailySpellDay, from 03:00): Armageddon's and Time Stop's
+    // limits count them; a cast on a later day starts them again (refreshDailySpellCasts). Saved.
     uint8_t armageddonCastsToday = 0;
+    uint8_t timeStopCastsToday = 0;
+    int32_t dailySpellDay = 0;
+    // The spells this character cannot cast again yet (game/party/SpellCooldowns.h). Saved.
+    std::vector<SpellCooldown> spellCooldowns;
     std::string quickSpellName;
     // MMMerge's four extra quick spells (ExtraQuickSpells.lua), set in the spellbook, cast by Quick Spell 1-4.
     std::array<std::string, ExtraQuickSpellSlotCount> extraQuickSpellNames;
@@ -169,6 +176,9 @@ struct Character
     // The length of the recovery that recoverySecondsRemaining counts down (the longest applied since the member was
     // last ready), for the solo HUD's crosshair brackets. Not saved: after a load the brackets start full.
     float recoveryTotalSeconds = 0.0f;
+    // The spell the member channels now (a solo hero's Arcane Missiles, PlayerCommands' volley), 0 for none: the
+    // same spell is not cast again meanwhile. Not saved.
+    uint32_t channelledSpellId = 0;
     int armorClassModifier = 0;
     int levelModifier = 0;
     // Levels that worn items add while equipped ("of Power", +5), rebuilt with the magical bonuses (OY-199).
@@ -333,6 +343,10 @@ struct SpellEntry;
 
 // SpellTable::findByName's choice among spells that share a name (two Charms): the one the character knows (OY-337).
 std::function<bool(const SpellEntry &)> spellKnownBy(const Character &character);
+
+// Starts the caster's daily spell counts again when the day changed since its last daily spell (dawn at 03:00, indoors
+// and outdoors alike).
+void refreshDailySpellCasts(Character &caster, float gameMinutes);
 
 struct AdventurersInnMember
 {
@@ -648,6 +662,13 @@ public:
     StatMemberRef statsMember(size_t memberIndex) const;
     // What the next applyDamageToMember is from: the combat controller names a monster's hit before it lands.
     void setIncomingDamageSource(StatDamageTakenKind kind, const std::string &cause);
+    // Damage the party felt as blows (every applyDamageToMember but a DamageFeel::Drain), summed since the game began:
+    // the pad shakes when it grows. Regeneration below zero, and what never passes through applyDamageToMember
+    // (poison, hunger, the auras' clamp of the health), do not count.
+    uint64_t feltDamageTotal() const
+    {
+        return m_feltDamageTotal;
+    }
     const ClassSkillTable *classSkillTable() const;
     // Every skill teacher (the journal's trainer finder, the Ledger of Teachers, the trainer hints).
     void setTrainerDirectory(const TrainerDirectory *pTrainerDirectory);
@@ -718,11 +739,18 @@ public:
         return std::exchange(m_selfTextEvents, {});
     }
     void setDebugUnlimitedMana(bool enabled);
+    // A blow shakes the pad (feltDamageTotal); a drain is health seeping away (regeneration below zero).
+    enum class DamageFeel : uint8_t
+    {
+        Blow,
+        Drain,
+    };
     bool applyDamageToMember(
         size_t memberIndex,
         int damage,
         const std::string &status,
-        bool allowUnconscious = false);
+        bool allowUnconscious = false,
+        DamageFeel feel = DamageFeel::Blow);
     bool applyDamageToActiveMember(int damage, const std::string &status);
     bool applyPotionExplosionToMember(size_t memberIndex, uint8_t damageLevel);
     bool applyDamageToAllLivingMembers(int damage, const std::string &status);
@@ -842,6 +870,10 @@ public:
     // keeps to the base's equipment; MM9's maps roll every world's.
     void setMm9LootInOlderWorlds(bool active);
     bool mm9LootInOlderWorlds() const;
+    // The Gameplay setting GameSettings::ownGameLoot: on, random loot and shops on MM6-MM8 maps take the merged base's
+    // equipment only from their own game's rows (ItemGenerator::ownGameAllows).
+    void setOwnGameLoot(bool active);
+    bool ownGameLoot() const;
     int32_t formationCell(size_t combatantIndex) const;
     // Moves a combatant to an empty cell; false for an occupied or invalid cell.
     bool setFormationCell(size_t combatantIndex, int32_t cell);
@@ -1372,6 +1404,7 @@ private:
     uint32_t m_arcomageWinCount = 0;
     uint32_t m_arcomageLossCount = 0;
     bool m_debugDamageImmune = false;
+    uint64_t m_feltDamageTotal = 0;
     std::vector<SelfTextEvent> m_selfTextEvents;
     float m_rulesMovementMultiplier = 1.0f;
     float m_spellMovementMultiplier = 1.0f;
@@ -1402,6 +1435,7 @@ private:
     bool m_fleetFootWorld = false;
     // A setting like m_formationTargetingActive: not saved, not reset.
     bool m_mm9LootInOlderWorlds = false;
+    bool m_ownGameLoot = false;
     bool m_partyPouches = false;
     bool m_lootPouch = false;
     PartyBuffState m_cartographerWizardEye = {};

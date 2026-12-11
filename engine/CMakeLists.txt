@@ -5,6 +5,7 @@ add_library(openyamm_engine
     AssetPaths.cpp
     UserDataPaths.cpp
     LogFile.cpp
+    CrashHandler.cpp
     CrashLog.cpp
     StartupSplash.cpp
     PlatformServices.cpp

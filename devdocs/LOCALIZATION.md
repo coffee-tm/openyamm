@@ -651,12 +651,83 @@ Done (2026-11-07 and 08):
   `trNoop` (they stay English identities, the status bar translates them); house names take the `house` context.
   Claude drafted the four set names (Kreegan Chitin, Elder, Seasons, Broderick) for review. The charset is
   regenerated.
-| Engine data YAML with display text (`character_selection.yml`, `teacher_ledger.yml`, a world's `web_of_worlds.yml` and similar) | **Latin American Spanish** `es-419` (PR #58, Eduardo Van Cauteren, beta): 100 % of
+- **Latin American Spanish** `es-419` (PR #58, Eduardo Van Cauteren, beta): 100 % of
   the 3.7 templates (18,767 machine translations to review), *ustedes* throughout, English voices on purpose, the
   `es` pack's MM6–MM8 cutscenes (identical files) and MM9's from PR #49. **MM9 Spanish voices and cutscenes** for `es`
   (PR #49, Wyvern99t, the 2002 Spanish retail release): the 1,790 files our English MM9 voices have, renamed to their
   lowercase `audio/voices/{cinema,npc,pc}/` paths; 85 files with no English counterpart (45 of them retail "sin
   nombre" leftovers) left out. Both PRs had the MM9 cutscenes in `videos/`; they belong in `videos/Cutscenes/`.
+- **Russian World of Xeen** (2026-12-06, issue #83, the0gamer's 0.10 alpha `xeen.po` for 3.10): the Old-Games.ru
+  Translation Bureau's MM4 and MM5 translations, ported and completed by the contributor (OpenYAMM-only texts drafted
+  with ChatGPT and corrected in play; typed answers and a few game titles left English). `import po` without
+  `--replace`: 7,370 texts (Xeen 41 → 2,800 of 2,933 map texts, all 64 others; the same words in Hesper and the
+  machine drafts of mm6–mm9 took them too). Of the 15 texts the import kept, only "Answer?" is a Xeen entry: it takes
+  the contributor's "Ответ? (вводите по-английски)" (type in English). In our copy, stress marks the fonts lack are
+  dropped, „…“ became «…» like the rest, and three decimals keep the point; the charset gained Ё and Ъ. Credit in
+  `languages/ru/language.yml`.
+- **Spanish World of Xeen** (2026-12-06, PR #49's later commit, Wyvern99t's `xeen.po` for 3.10): `import po`
+  without `--replace`, 7,522 texts (Xeen 41 → all 2,933 map texts and 64 others; the same words in Hesper and the
+  machine drafts of mm6–mm9 took them too; nothing kept). Three decimals keep the point, as in the Russian file.
+  Credit in `languages/es/language.yml`.
+- Gap fill of 2026-12-06 (after the MAW `37601b87` sync): `extract`, `update`, then Claude drafts (`import machine`)
+  for the sync's 60 new engine texts in cs, de, es, fr, pl, ru and zh-cn: Austerity's chance-based crowd control and
+  Mass Distortion, the Austerity Shaman (class text and the seven school lines), focused casting (Ascension's two
+  popups, Immolation), spellstrike and its hold-back key, the hit messages with the spell and weapon split, Explosive
+  Impact, Austerity's repair and identify messages, bare-handed damage and legendary 36. Only the sync's texts were
+  drafted (`todo` over its files, each text compared with `HEAD`); the other 81 missing engine texts stay untranslated
+  (21 in ru, 50 in zh-cn with its deliberate blanks): the Adventurer's Inn biographies (`roster.txt`, 37), Party's
+  status texts (27), the Inspect key and RMB/MMB, the teacher ledger, the ward and hit-point hover lines, and MAW lines
+  committed without a language pass (Meditation's description, `outb2_maw.lua`, the dungeon that cannot be reset).
+  es-419 got no drafts. No new zh-cn characters, so the charset is unchanged. Names chosen with no earlier
+  translation, for review: spellstrike (Kouzelný úder, Zauberschlag, Golpe de hechizo, Frappe de sort, Uderzenie
+  zaklęciem, Удар заклинанием, 法术打击), focused casting, auto-mastery and Austerity's reference skill.
+- Gap fill of 2026-12-08 (after the Arcane school): `extract`, `update`, then Claude drafts (`import machine`) for
+  every missing text of `engine`, `mm6`–`mm9` in all eight languages (cs, de, fr, pl 542; es 535; ru 466 plus 7 Xeen
+  texts; es-419 150; zh-cn 148), one agent per language. The drafts cover:
+  - the Arcane school: the skill, eleven spells, books, guilds, teachers, topics and autonotes;
+  - the news topic titles (`npc_news.txt`, about 300; es-419 and zh-cn had them);
+  - the texts the last fill left: the Adventurer's Inn biographies, Party's status texts, the ward and hit-point
+    hover lines, the MAW lines;
+  - character voices, HUD size and the updater messages.
+  `Web of Worlds` in `GameplayUiRuntime.cpp` is marked with `trNoop`. Left English on purpose: Xeen in cs, de, fr
+  and pl; Hesper outside zh-cn; ru's Xeen typed answers and game titles; zh-cn's deliberate blanks (241). The zh-cn
+  charset needed no new characters. Two mistranslations from the MMMerge imports were fixed with `import po
+  --replace`: "Aislen's House" (de and pl had Maylander's; ru now takes her feminine name) and "Path of Light" (de and
+  pl had "The barrel is empty"). Names chosen with no earlier translation, for review: each language's Arcane school,
+  spells and teacher names (ru: Тайная магия, after the existing MM6 quest line).
+- PR #101 rebased onto 3.12 (2026-12-09, jimmyownd-hash, zh-cn): the monster names made one (食人妖 → 食人魔,
+  崔顿 → 特里同, 哥魔 → 歌革) across topics, items and news, the map music texts, about 140 Xeen item names and
+  descriptions, three NPC lines, and the Xeen mirror's answers through `tr()` (`xeen_common.lua`, hand-written). Its
+  zh-cn files were taken whole (ours were unchanged since its base); its templates were not (extracted from an older
+  tree: wrong line references, a retired Hesper text), `update zh-cn` gave the files our references. The charset gained
+  卉捏碧绯蝴蝶褶. The old 食人妖 stood for both Ogre and MM8's Troll, and the PR's replacement made the Troll Tomb and
+  the Ancient Troll Home ogres too: those 16 entries (engine, mm8) are 巨魔 again. Left for the translators (older than
+  the PR): "Ogre Key", "Ogre Ear" and "Ogre Fighting Stick" as 巨魔; Gog also as 戈格 and 垢鬼; Triton as 泰坦 in
+  MAW's Trident of Rulership and as 三叉戟人. The gamepad Rumble row (PR #116) added two engine texts, drafted in zh-cn
+  only; `update` gave every language the entries and the settings catalog's moved line references.
+- PR #128 (2026-12-10, jimmyownd-hash, zh-cn, against the 3.13 base): 21 entries cut off or taken from another sentence
+  in the old pack completed (the Moon priest's cloak, Payge Blueswan in Avlee, the Emerald Island docent, Eskaton, the
+  Conflux Key, the Guildhall, Reanimate, the wood buckler, the stolen-item lines), English left in translations removed
+  (Queen Kalindra, the MAW intro, the xd15 hieroglyph riddle with its English letter words kept), Arcomage named 魔幻牌
+  everywhere, `well_known` and the 6d08 answer "an arrow" (一支箭) filled. Its tool rewrote only the first line of the
+  three jokes' two-line translations (skeleton, sorceress, rock-eater), leaving the old lines after the new ones; those
+  six lines were removed. The charset gained 蚋诙.
+- PR #126 (2026-12-10, Wyvern99t, es; only its last commit `91828afa2b`: the rest of its branch is PR #49 again, the
+  MM9 voices and cutscenes under the retail's uppercase paths that we hold lowercase since). Hesper in Spanish
+  (`hesper.po`, 822 texts) and 153 more Xeen texts (`xeen.po`), each with `import po` without `--replace`; the three
+  Xeen texts it kept are the decimals that keep the point. Hesper's own "Cabinet" (Armario) and "Hide flap" (Trampilla
+  de pellejo) are set in `hesper.po` alone, so MM6, MM7 and Xeen keep Gabinete and Solapa de piel. Its "Open
+  Directives" had come over in Chinese; it is "Directrices pendientes" (Claude). The Spanish voices of the four
+  lizardfolk portraits (323 of their 336 lines; `_5028`, `_5029`, `_5043` and `vlzm2_5042` stay English)
+  were flat in `engine/audio/`, where `sounds.txt`'s `voices/lizardfolk/` names never find them: they are in
+  `es/engine/audio/voices/lizardfolk/`, as IMA ADPCM like the other voices (26 MB of PCM became 7 MB). Credit in
+  `languages/es/language.yml`.
+- For 3.14 (2026-12-10): the nine new engine texts (Field of view, own-game loot, the Android menu ring's Options and
+  Game Speed, its touch hints) drafted by Claude in every language and marked for review; the ring's "Options" had
+  been filled from an old pending draft as the English word. `update` used to look a text up across all of a
+  language's files, so the first file's translation replaced a different one in another (Hesper's Armario over the
+  Gabinete of MM6, MM7 and Xeen); it now keeps each file's own translation and lends another file's only to a text
+  new to the file.
 - Committed: the engine code in `176043355`, the packs (text, fonts, templates of all seven languages) in
   `e1d261a1b`. Not in git: `languages/*/text/mm9.po` and `templates/mm9.pot` (the MM9 world is gitignored and
   they stay with it). The dubbed `audio/` and `videos/` overlays of de, es, fr, pl and ru (about 700 MB from the

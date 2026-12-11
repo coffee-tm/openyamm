@@ -11,6 +11,7 @@
 #include <string_view>
 #include <unordered_map>
 #include <unordered_set>
+#include <utility>
 #include <vector>
 
 namespace OpenYAMM::Game
@@ -34,6 +35,16 @@ enum class ItemRarity : uint8_t
     Artifact,
     Relic,
     Special,
+};
+
+// One elemental addition of a weapon row (item_effects elemental_damage, "Fire:20-40"): rolled for each hit and
+// resisted by its element, as the "of Fire" enchants are (DECISIONS D-249). Element is Fire, Air, Water, Earth,
+// Body, Light or Dark.
+struct ItemElementalDamage
+{
+    std::string element;
+    int minimum = 0;
+    int maximum = 0;
 };
 
 struct ItemContentEffect
@@ -80,6 +91,7 @@ struct ItemContentEffect
     int energyDamageTakenPercent = 0;
     int gunRecoveryReductionTicks = 0;
     int meleeRecoveryReductionTicks = 0;
+    std::vector<ItemElementalDamage> elementalDamage;
 };
 
 // Hesper's implants (DECISIONS H-91): what one part of an implant does, as a share (per cent) of its wearer's totals.
@@ -174,6 +186,10 @@ std::array<int, 7> implantConverterChanges(const std::array<int, 7> &totals, flo
 uint32_t itemSlayingKindFlag(const std::string &flag);
 // The kinds an effect's Slaying flags name.
 uint32_t itemSlayingKindFlags(const ItemContentEffect &effect);
+// An effect flag HalfLearnedSkill<School> (HalfLearnedSkillLightMagic, ... for the nine magic schools): the wearer's
+// skill in that school rises by half its learned level, as the "of <School> Magic" enchantment (Xeen's Solaris, D-247).
+// The school's skill name, or empty for any other flag.
+std::string itemHalfLearnedSkillFlagSkill(const std::string &flag);
 
 struct ItemSetBonusDefinition
 {
@@ -358,6 +374,10 @@ public:
     // Worlds whose random artifacts come only from level-7 chest slots (world.yml chestArtifactsOnly).
     void setChestArtifactsOnlyWorlds(std::unordered_set<std::string> worldIds);
     bool chestArtifactsOnly(const std::string &worldId) const;
+    // Each world's own rows of the merged MM6-MM8 base (world.yml baseItemIds), by world id; first and last item id.
+    void setBaseItemRanges(std::unordered_map<std::string, std::pair<uint32_t, uint32_t>> rangesByWorld);
+    // The world's own rows of the merged base, or null for a world without (MM9, Xeen) or an empty world id.
+    const std::pair<uint32_t, uint32_t> *baseItemRange(const std::string &worldId) const;
     // Worlds whose treasure markers roll gold by their item tier (world.yml groundGoldByItemTier).
     void setGroundGoldByItemTierWorlds(std::unordered_set<std::string> worldIds);
     bool groundGoldByItemTier(const std::string &worldId) const;
@@ -397,6 +417,8 @@ private:
     std::unordered_set<std::string> m_groundGoldByItemTierWorlds;
     // Lower-case world id: the lower-case world ids it depends on.
     std::unordered_map<std::string, std::vector<std::string>> m_worldDependencies;
+    // Lower-case world id: its first and last item id in the merged base.
+    std::unordered_map<std::string, std::pair<uint32_t, uint32_t>> m_baseItemRanges;
     std::vector<ItemModelBinding> m_groundModels;
     // By item id: index into m_groundModels, or -1 for the placeholder.
     std::vector<int32_t> m_groundModelIndexByItemId;

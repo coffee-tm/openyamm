@@ -68,6 +68,7 @@ public:
     bool showsCreationSkillMatrix() const override;
     // MAW's L key lifts the party 100 units, then waits five game minutes (zzMAW-Skills.lua:2501-2510).
     std::optional<float> unstuckLift(double gameMinutes) const override;
+    bool hasUnstuck() const override;
     // A lone Knight, Cavalier, Black Knight or Champion charges a monster 500-3000 units away: the party covers 20/22
     // of the way and the monster is paralysed 3, 4 or 5 seconds by promotion (diminishing returns), once every 25
     // seconds (zzMAW-Skills.lua:950-1037).
@@ -185,7 +186,8 @@ MawAscension mawAscension(const MawRules &rules, const Character &caster, MawAsc
 // the focused curves for damage, heals and mana, from mawAscension(caster, ...) as before.
 bool mawAscensionFocusAllowed(const MawRules &rules, const Character &caster);
 bool mawAscensionFocused(const MawRules &rules, const Character &caster);
-// The spells focus changes: 1 to 99 but Mass Distortion (44) and Resurrection (55) (isFocusSpell).
+// The spells focus changes: 1 to 99 and the Arcane school (133-143) but Mass Distortion (44) and Resurrection (55)
+// (isFocusSpell).
 bool mawFocusSpell(uint32_t spellId);
 // Both: a focused caster casting a focus spell.
 bool mawFocusedCast(const MawRules &rules, const Character &caster, uint32_t spellId);

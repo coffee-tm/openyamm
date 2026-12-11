@@ -584,6 +584,17 @@ void GameInputSystem::updateFromEngineInput(
         m_frame.pointerY = (*gamepad.pointer)[1];
     }
 
+    // The pad's Inspect in play has no pointer to aim with: it looks at the middle of the view, under either control
+    // preset (in Classic the mouse pointer may rest anywhere).
+    if (m_rightButtonInPlay
+        && gamepad.actionHeld[keyboardActionIndex(KeyboardAction::Inspect)]
+        && screenWidth > 0
+        && screenHeight > 0)
+    {
+        m_frame.pointerX = static_cast<float>(screenWidth) * 0.5f;
+        m_frame.pointerY = static_cast<float>(screenHeight) * 0.5f;
+    }
+
 #if defined(OPENYAMM_SWITCH)
     // A finger overrides the pad's cursor: it is where the player just pointed. A tap keeps the cursor there for both
     // of its frames, since by then the finger has already lifted.
@@ -768,10 +779,16 @@ void GameInputSystem::updateFromEngineInput(
             return control.role == role && control.contains(logicalX * touchScale, logicalY * touchScale);
         });
     };
-    const auto touchStartsInHudZone =
+    const auto touchStartsInLongPressZone =
         [&controlAt, &touchLogicalX, &touchLogicalY](float normalizedX, float normalizedY)
         {
-            return controlAt(touchLogicalX(normalizedX), touchLogicalY(normalizedY), GameplayTouchRole::Hud);
+            return controlAt(touchLogicalX(normalizedX), touchLogicalY(normalizedY), GameplayTouchRole::HudLongPress);
+        };
+    const auto touchStartsInHudZone =
+        [&controlAt, &touchLogicalX, &touchLogicalY, &touchStartsInLongPressZone](float normalizedX, float normalizedY)
+        {
+            return controlAt(touchLogicalX(normalizedX), touchLogicalY(normalizedY), GameplayTouchRole::Hud)
+                || touchStartsInLongPressZone(normalizedX, normalizedY);
         };
     const auto mobileInspectButtonAt = [&controlAt](float logicalX, float logicalY)
     {
@@ -805,9 +822,10 @@ void GameInputSystem::updateFromEngineInput(
             continue;
         }
 
-        // A still finger held on an inspectable overlay becomes the right button at that finger.
+        // A still finger held on an inspectable overlay, or on a long-press control in play, becomes the right button
+        // at that finger.
         if (!blockGameplayInput
-            && mobileLongPressInspectEnabled
+            && (mobileLongPressInspectEnabled || useMobileGameplayTouchControls)
             && touch.role == MobileTouchRole::Hud
             && touch.longPressCandidate
             && !touch.dragThresholdExceeded
@@ -904,6 +922,8 @@ void GameInputSystem::updateFromEngineInput(
         else if (startsInHudZone)
         {
             touch.role = MobileTouchRole::Hud;
+            // A solo bar key waits for the finger: let go soon it clicks, held still it is a long press.
+            touch.longPressCandidate = touchStartsInLongPressZone(touch.startX, touch.startY);
         }
         else if (startsInMovementZone && !hasMovementTouch)
         {
@@ -1086,6 +1106,7 @@ void GameInputSystem::updateFromEngineInput(
         m_mobilePendingHudDragRelease
         && (!useMobileGameplayTouchControls
             || touchStartsInHudZone(m_mobilePendingHudDragStartX, m_mobilePendingHudDragStartY));
+    bool hudTapDelivered = false;
     const bool hasMobilePointerInput = inspectModifierHeld || longPressInspectHeld || hasHudTouch
         || hasDeferredHudTouch || pendingHudDragIsUiGesture || m_mobilePendingHudTap || m_mobilePendingHudRelease;
 
@@ -1099,6 +1120,7 @@ void GameInputSystem::updateFromEngineInput(
 
         leftMouseButtonHeld = false;
         rightMouseButtonHeld = true;
+        m_frame.mobileLongPress = longPressInspectHeld && !inspectModifierHeld;
     }
     else if (pendingHudDragIsUiGesture)
     {
@@ -1112,6 +1134,7 @@ void GameInputSystem::updateFromEngineInput(
             m_frame.mobileTouchDragStarted = true;
             m_frame.mobileTouchDragActive = true;
             leftMouseButtonHeld = true;
+            m_frame.mobileHudTouch = true;
             m_mobilePendingHudDragStartDelivered = true;
         }
         else
@@ -1132,6 +1155,7 @@ void GameInputSystem::updateFromEngineInput(
         m_frame.pointerX = hudTouchX;
         m_frame.pointerY = hudTouchY;
         leftMouseButtonHeld = true;
+        m_frame.mobileHudTouch = true;
         m_mobilePendingHudRelease = false;
     }
     else if (m_mobilePendingHudTap)
@@ -1142,6 +1166,8 @@ void GameInputSystem::updateFromEngineInput(
             m_frame.pointerX = m_mobilePendingHudTapX * static_cast<float>(screenWidth);
             m_frame.pointerY = m_mobilePendingHudTapY * static_cast<float>(screenHeight);
             leftMouseButtonHeld = true;
+            m_frame.mobileHudTouch = true;
+            hudTapDelivered = true;
             m_mobilePendingHudRelease = true;
             m_mobilePendingHudReleaseX = m_mobilePendingHudTapX;
             m_mobilePendingHudReleaseY = m_mobilePendingHudTapY;
@@ -1187,9 +1213,11 @@ void GameInputSystem::updateFromEngineInput(
         m_mobileJumpDoubleTapGesture.cancel();
     }
 
-    if (hasNonHudMobileTouch && !hasHudTouch)
+    // A tap let go on the HUD (a solo bar key) clicks even while another finger moves or turns the party.
+    if (hasNonHudMobileTouch && !hasHudTouch && !hudTapDelivered)
     {
         leftMouseButtonHeld = false;
+        m_frame.mobileHudTouch = false;
     }
 
     if (hasMobilePointerInput && screenWidth > 0 && screenHeight > 0)
@@ -1213,6 +1241,7 @@ void GameInputSystem::updateFromEngineInput(
 
     for (size_t actionIndex = 0; actionIndex < actionHeld.size(); ++actionIndex)
     {
+        actionHeld[actionIndex] = actionHeld[actionIndex] || std::exchange(m_pulsedActions[actionIndex], false);
         m_frame.actions[actionIndex] = buildButtonState(actionHeld[actionIndex], m_previousActionHeld[actionIndex]);
         const InputBindingKind kind = settings.keyboard.bindings[actionIndex].kind;
         if (kind == InputBindingKind::MouseWheelUp || kind == InputBindingKind::MouseWheelDown)
@@ -1221,18 +1250,30 @@ void GameInputSystem::updateFromEngineInput(
         }
     }
 
+    for (size_t actionIndex = 0; actionIndex < gamepad.actionHeld.size(); ++actionIndex)
+    {
+        m_frame.gamepadActions[actionIndex] =
+            buildButtonState(gamepad.actionHeld[actionIndex], m_previousGamepadActionHeld[actionIndex]);
+    }
+
+    m_previousGamepadActionHeld = gamepad.actionHeld;
+
 #if defined(OPENYAMM_SWITCH)
     // A tap's click is a press frame followed by a release frame: the UI sees a click it can activate on, and the world
     // sees one swing rather than a button that stays down for as long as the finger rests on the panel.
     m_switchTouchClickReleasePending = m_switchTouchClickPending;
     m_switchTouchClickPending = false;
 #endif
-
     m_previousKeyboardHeld = m_frame.keyboardHeld;
     m_previousActionHeld = actionHeld;
     m_previousLeftMouseButtonHeld = leftMouseButtonHeld;
     m_previousRightMouseButtonHeld = rightMouseButtonHeld;
     m_previousMiddleMouseButtonHeld = middleMouseButtonHeld;
+}
+
+void GameInputSystem::pulseAction(KeyboardAction action)
+{
+    m_pulsedActions[keyboardActionIndex(action)] = true;
 }
 
 void GameInputSystem::setRightButtonInPlay(bool inPlay)
@@ -1264,6 +1305,16 @@ std::optional<std::array<float, 2>> GameInputSystem::gamepadPointer() const
     return m_gamepadPointer;
 }
 
+bool GameInputSystem::gamepadConnected() const
+{
+    return m_gamepadDevices.connected();
+}
+
+void GameInputSystem::rumbleGamepad(float lowFrequency, float highFrequency, uint32_t milliseconds) const
+{
+    m_gamepadDevices.rumble(lowFrequency, highFrequency, milliseconds);
+}
+
 GamepadFrameOutput GameInputSystem::updateGamepad(
     int screenWidth,
     int screenHeight,
@@ -1285,7 +1336,15 @@ GamepadFrameOutput GameInputSystem::updateGamepad(
         return {};
     }
 
-    const GamepadState state = m_gamepadDevices.poll();
+    GamepadState state = m_gamepadDevices.poll();
+
+    if (settings.gamepad.swapAb)
+    {
+        const bool south = state.buttons[gamepadButtonIndex(GamepadButton::A)];
+        state.buttons[gamepadButtonIndex(GamepadButton::A)] = state.buttons[gamepadButtonIndex(GamepadButton::B)];
+        state.buttons[gamepadButtonIndex(GamepadButton::B)] = south;
+    }
+
     GamepadMapperInput input;
     input.pState = &state;
     input.pBindings = &settings.gamepad.bindings;

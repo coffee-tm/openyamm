@@ -349,6 +349,7 @@ void GameplayUiRuntime::clear()
     m_movementIconAnimationStates.clear();
     m_actorInspectClock = {};
     m_assetLoadCache = {};
+    m_hudHitPixelsByKey.clear();
     m_performanceFrameEnabled = false;
     m_performanceAssetLoadEvents.clear();
     m_performanceAssetLoadEventOverflowCount = 0;
@@ -577,6 +578,26 @@ const std::vector<GameplayRenderedInspectableHudItem> &GameplayUiRuntime::render
 void GameplayUiRuntime::clearRenderedInspectableHudItems()
 {
     m_renderedInspectableHudItems.clear();
+    m_renderedGamepadButtons.clear();
+}
+
+void GameplayUiRuntime::addRenderedGamepadButton(float x, float y, float width, float height)
+{
+    if (!m_gamepadTargetRecordingSuppressed && width > 0.0f && height > 0.0f
+        && m_renderedGamepadButtons.size() < 512)
+    {
+        m_renderedGamepadButtons.push_back({x, y, width, height});
+    }
+}
+
+const std::vector<GameplayRenderedGamepadButton> &GameplayUiRuntime::renderedGamepadButtons() const
+{
+    return m_renderedGamepadButtons;
+}
+
+void GameplayUiRuntime::setGamepadTargetRecordingSuppressed(bool suppressed)
+{
+    m_gamepadTargetRecordingSuppressed = suppressed;
 }
 
 GameplayHudScreenState GameplayUiRuntime::renderedInspectableHudScreenState() const
@@ -687,7 +708,7 @@ bool GameplayUiRuntime::ensureTownPortalDestinationsLoaded(
     {
         GameplayTownPortalContinent page = {};
         page.groupName = WebOfWorldsTownPortalGroupName;
-        page.label = "Web of Worlds";
+        page.label = Engine::trNoop("Web of Worlds");
         page.webOfWorlds = true;
 
         if (!homeFound && web.findPlanetByWorld(pCurrentMap->worldId) != nullptr)
@@ -849,6 +870,22 @@ const WebOfWorldsTable *GameplayUiRuntime::webOfWorldsTable() const
                                                                         : nullptr;
 }
 
+bool GameplayUiRuntime::webOfWorldsPlanetOffered(const WebOfWorldsPlanet &planet) const
+{
+    return m_pDataRepository != nullptr && m_pDataRepository->isBound()
+        && m_pDataRepository->rulesetSupportsWorld(planet.worldId);
+}
+
+const std::string &GameplayUiRuntime::webOfWorldsLastPlanetKey() const
+{
+    return m_webOfWorldsLastPlanetKey;
+}
+
+void GameplayUiRuntime::setWebOfWorldsLastPlanetKey(const std::string &key)
+{
+    m_webOfWorldsLastPlanetKey = key;
+}
+
 bool GameplayUiRuntime::loadHudTexture(const std::string &textureName)
 {
     if (!canUseBgfxResources())
@@ -1006,6 +1043,15 @@ void GameplayUiRuntime::clearHudLayoutRuntimeHeightOverrides()
     m_hudLayoutResolutionCache.clear();
 }
 
+void GameplayUiRuntime::setHudScaleFactors(const HudScaleFactors &factors)
+{
+    if (factors != m_hudScaleFactors)
+    {
+        m_hudScaleFactors = factors;
+        m_hudLayoutResolutionCache.clear();
+    }
+}
+
 void GameplayUiRuntime::setHudLayoutRuntimeWidthOverride(const std::string &layoutId, float width)
 {
     m_hudLayoutRuntimeWidthOverrides[toLowerCopy(layoutId)] = width;
@@ -1078,6 +1124,7 @@ std::optional<GameplayResolvedHudLayoutElement> GameplayUiRuntime::resolveHudLay
             m_layoutManager,
             m_hudLayoutRuntimeWidthOverrides,
             m_hudLayoutRuntimeHeightOverrides,
+            m_hudScaleFactors,
             layoutId,
             screenWidth,
             screenHeight,
@@ -1748,6 +1795,7 @@ GameplayHudFontLayer GameplayUiRuntime::hudFontMainLayer(const GameplayHudFontHa
 void GameplayUiRuntime::addRenderedInspectableHudItem(const GameplayRenderedInspectableHudItem &item)
 {
     m_renderedInspectableHudItems.push_back(item);
+    m_renderedInspectableHudItems.back().gamepadTarget = !m_gamepadTargetRecordingSuppressed;
 }
 
 bool GameplayUiRuntime::isOpaqueHudPixelAtPoint(const GameplayRenderedInspectableHudItem &item, float x, float y)
@@ -1763,36 +1811,57 @@ bool GameplayUiRuntime::isOpaqueHudPixelAtPoint(const GameplayRenderedInspectabl
         return false;
     }
 
-    int textureWidth = 0;
-    int textureHeight = 0;
-    const std::optional<std::vector<uint8_t>> decodedPixels =
-        GameplayHudCommon::loadHudBitmapPixelsBgraCached(
-            m_pAssetFileSystem,
-            m_assetLoadCache,
-            item.textureName,
-            textureWidth,
-            textureHeight,
-            item.textureUsesItemIconTransparency
-                ? GameplayHudBitmapTransparencyMode::ItemIcon
-                : GameplayHudBitmapTransparencyMode::HudColorKey);
+    std::string cacheKey = item.textureName;
+    cacheKey += item.textureUsesItemIconTransparency ? "|icon" : "|hud";
+    auto cached = m_hudHitPixelsByKey.find(cacheKey);
 
-    const std::vector<uint8_t> *pPixels = decodedPixels ? &*decodedPixels : nullptr;
-
-    // Cooked-only art (Obsidian, cook_ui_textures.py) has no image to decode: use the loaded texture's pixels.
-    if (pPixels == nullptr && !item.textureUsesItemIconTransparency && ensureHudTextureLoaded(item.textureName))
+    if (cached == m_hudHitPixelsByKey.end())
     {
-        const GameplayHudTextureData *pTexture =
-            GameplayHudCommon::findHudTexture(m_hudTextureHandles, m_hudTextureIndexByName, item.textureName);
+        HudHitPixels entry;
+        int decodedWidth = 0;
+        int decodedHeight = 0;
+        std::optional<std::vector<uint8_t>> decodedPixels =
+            GameplayHudCommon::loadHudBitmapPixelsBgraCached(
+                m_pAssetFileSystem,
+                m_assetLoadCache,
+                item.textureName,
+                decodedWidth,
+                decodedHeight,
+                item.textureUsesItemIconTransparency
+                    ? GameplayHudBitmapTransparencyMode::ItemIcon
+                    : GameplayHudBitmapTransparencyMode::HudColorKey);
 
-        if (pTexture != nullptr && (pTexture->cookedSource != nullptr || pTexture->pCookedAssetFileSystem != nullptr))
+        if (decodedPixels)
         {
-            pPixels = &GameplayHudCommon::hudTexturePixels(*pTexture);
-            textureWidth = pTexture->physicalWidth;
-            textureHeight = pTexture->physicalHeight;
+            entry.found = true;
+            entry.width = decodedWidth;
+            entry.height = decodedHeight;
+            entry.opaque = opacityOfBgraPixels(*decodedPixels);
         }
+        // Cooked-only art (Obsidian, cook_ui_textures.py) has no image to decode: use the loaded texture's pixels.
+        else if (!item.textureUsesItemIconTransparency && ensureHudTextureLoaded(item.textureName))
+        {
+            const GameplayHudTextureData *pTexture =
+                GameplayHudCommon::findHudTexture(m_hudTextureHandles, m_hudTextureIndexByName, item.textureName);
+
+            if (pTexture != nullptr
+                && (pTexture->cookedSource != nullptr || pTexture->pCookedAssetFileSystem != nullptr))
+            {
+                entry.found = true;
+                entry.width = pTexture->physicalWidth;
+                entry.height = pTexture->physicalHeight;
+                entry.opaque = opacityOfBgraPixels(GameplayHudCommon::hudTexturePixels(*pTexture));
+            }
+        }
+
+        cached = m_hudHitPixelsByKey.emplace(std::move(cacheKey), std::move(entry)).first;
     }
 
-    if (pPixels == nullptr || textureWidth <= 0 || textureHeight <= 0)
+    const int textureWidth = cached->second.width;
+    const int textureHeight = cached->second.height;
+    const std::vector<uint8_t> *pOpaque = cached->second.found ? &cached->second.opaque : nullptr;
+
+    if (pOpaque == nullptr || textureWidth <= 0 || textureHeight <= 0)
     {
         return true;
     }
@@ -1810,15 +1879,26 @@ bool GameplayUiRuntime::isOpaqueHudPixelAtPoint(const GameplayRenderedInspectabl
 
     const int pixelX = std::clamp(int(normalizedX * textureWidth), 0, textureWidth - 1);
     const int pixelY = std::clamp(int(normalizedY * textureHeight), 0, textureHeight - 1);
-    const size_t pixelOffset =
-        (static_cast<size_t>(pixelY) * static_cast<size_t>(textureWidth) + static_cast<size_t>(pixelX)) * 4;
+    const size_t pixelIndex = size_t(pixelY) * size_t(textureWidth) + size_t(pixelX);
 
-    if (pixelOffset + 3 >= pPixels->size())
+    if (pixelIndex >= pOpaque->size())
     {
         return false;
     }
 
-    return (*pPixels)[pixelOffset + 3] > 0;
+    return (*pOpaque)[pixelIndex] != 0;
+}
+
+std::vector<uint8_t> GameplayUiRuntime::opacityOfBgraPixels(const std::vector<uint8_t> &pixels)
+{
+    std::vector<uint8_t> opaque(pixels.size() / 4);
+
+    for (size_t index = 0; index < opaque.size(); ++index)
+    {
+        opaque[index] = pixels[index * 4 + 3] > 0 ? 1 : 0;
+    }
+
+    return opaque;
 }
 
 void GameplayUiRuntime::releaseHudGpuResources(bool destroyBgfxResources)
@@ -2333,12 +2413,27 @@ void GameplayUiRuntime::submitHudTexturedEllipse(
 void GameplayUiRuntime::submitHudTexturedEllipses(bgfx::TextureHandle textureHandle,
     std::span<const GameplayUiViewportRect> rects, float u0, float v0, float u1, float v1) const
 {
+    submitHudEllipseFans(textureHandle, rects, u0, v0, u1, v1, 0, 0, 1, 1);
+}
+
+void GameplayUiRuntime::submitHudTexturedEllipseCropped(bgfx::TextureHandle textureHandle,
+    const GameplayUiViewportRect &rect, float u0, float v0, float u1, float v1, float cropU0, float cropV0,
+    float cropU1, float cropV1) const
+{
+    submitHudEllipseFans(textureHandle, std::span(&rect, 1), u0, v0, u1, v1, cropU0, cropV0, cropU1, cropV1);
+}
+
+void GameplayUiRuntime::submitHudEllipseFans(bgfx::TextureHandle textureHandle,
+    std::span<const GameplayUiViewportRect> rects, float u0, float v0, float u1, float v1, float cropU0,
+    float cropV0, float cropU1, float cropV1) const
+{
     if (!hasHudRenderResources() || !bgfx::isValid(textureHandle) || rects.empty())
     {
         return;
     }
-    // The ellipse is clipped to the part whose UVs lie inside the image, so a view that reaches past the image's
-    // edge (the minimap centred on a party near the map border) draws nothing there instead of smeared edge texels.
+    // The ellipse is clipped to the part whose UVs lie inside the crop (the whole image unless asked), so a view that
+    // reaches past the image's edge (the minimap centred on a party near the map border) draws nothing there instead
+    // of smeared edge texels.
     struct EllipsePoint
     {
         float x;
@@ -2388,10 +2483,10 @@ void GameplayUiRuntime::submitHudTexturedEllipses(bgfx::TextureHandle textureHan
         points = clipped;
         pointCount = clippedCount;
     };
-    if (std::min(u0, u1) < 0) clipAgainst([](const EllipsePoint &p) { return p.u; });
-    if (std::max(u0, u1) > 1) clipAgainst([](const EllipsePoint &p) { return 1.0f - p.u; });
-    if (std::min(v0, v1) < 0) clipAgainst([](const EllipsePoint &p) { return p.v; });
-    if (std::max(v0, v1) > 1) clipAgainst([](const EllipsePoint &p) { return 1.0f - p.v; });
+    if (std::min(u0, u1) < cropU0) clipAgainst([cropU0](const EllipsePoint &p) { return p.u - cropU0; });
+    if (std::max(u0, u1) > cropU1) clipAgainst([cropU1](const EllipsePoint &p) { return cropU1 - p.u; });
+    if (std::min(v0, v1) < cropV0) clipAgainst([cropV0](const EllipsePoint &p) { return p.v - cropV0; });
+    if (std::max(v0, v1) > cropV1) clipAgainst([cropV1](const EllipsePoint &p) { return cropV1 - p.v; });
     if (pointCount < 3)
     {
         return;
@@ -3101,6 +3196,7 @@ void GameplayUiRuntime::clearPortraitRuntime()
 void GameplayUiRuntime::clearHudResources()
 {
     m_hudDrawList.clear();
+    m_hudHitPixelsByKey.clear();
     for (bgfx::UniformHandle &uniform : m_previewUniforms)
     {
         if (canUseBgfxResources() && bgfx::isValid(uniform))
