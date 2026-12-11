@@ -13177,6 +13177,9 @@ bool GameApplication::loadCurrentSessionMap(
         std::cerr << "GameApplication: loadCurrentSessionMap failed to load common gameplay data\n";
         return false;
     }
+#if defined(OPENYAMM_SWITCH_MEMORY_PROBE)
+    Engine::SwitchProbe::reportStage("map: common data loaded");
+#endif
 
     MapLoadTimingLogger timingLogger(m_gameSession.currentMapFileName(), "current_session_map");
 
@@ -13190,6 +13193,9 @@ bool GameApplication::loadCurrentSessionMap(
     {
         return false;
     }
+#if defined(OPENYAMM_SWITCH_MEMORY_PROBE)
+    Engine::SwitchProbe::reportStage("map: world activated");
+#endif
     timingLogger.stage("world activated");
 
     const std::optional<MapAssetInfo> &selectedMap = m_gameDataLoader.getSelectedMap();
@@ -13246,6 +13252,9 @@ bool GameApplication::loadCurrentSessionMap(
         progressCallback(55);
     }
 
+#if defined(OPENYAMM_SWITCH_MEMORY_PROBE)
+    Engine::SwitchProbe::reportStage("map: assets parsed");
+#endif
     timingLogger.beginStage(initializeView ? "runtime and view initialization" : "runtime initialization");
     if (!initializeSelectedMapRuntime(initializeView))
     {
@@ -16596,6 +16605,12 @@ void GameApplication::applyMapStartDestination(const MapStartDestination &destin
 
 bool GameApplication::startNewSession(std::optional<uint32_t> rosterId, bool initializeView)
 {
+#if defined(OPENYAMM_SWITCH_MEMORY_PROBE)
+    // The click that starts a game and the first "decoration models begin" are 31 s apart on the card and nothing
+    // prints in between; this is the earliest point of that window, so the gap on this line is the setup (ruleset,
+    // roster, party) rather than the map.
+    Engine::SwitchProbe::reportStage("start: session begin");
+#endif
     if (m_pAssetFileSystem == nullptr)
     {
         std::cerr << "GameApplication: startNewSession has no asset filesystem\n";
