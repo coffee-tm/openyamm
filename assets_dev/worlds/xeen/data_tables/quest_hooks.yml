@@ -1409,10 +1409,11 @@ m21.darzog:
     message'
   sets: {darzog_slain: 110500}
   reads: {}
-  gives: {}
+  gives: {malice: 12810}
   needs: {}
   takes: {}
   call: XeenQuests.hook("m21.darzog")
+  once: true
 m21.library:
   quest: M21
   map: XD-12
@@ -3291,7 +3292,7 @@ m39.roland:
   where: Roland's stasis coffin at the bottom of the depths (clicked)
   sets: {done: 111781}
   reads: {}
-  gives: {southern_sphinx_amulet: 12372}
+  gives: {southern_sphinx_amulet: 12372, destiny: 12820}
   needs: {}
   takes: {}
   call: XeenQuests.hook("m39.roland")
@@ -5775,7 +5776,7 @@ q-d14.morgana:
   where: Morgana's death in the Sorceresses' hall (A2/A8)
   sets: {morgana_slain: 113284}
   reads: {}
-  gives: {}
+  gives: {hexweave: 12803}
   needs: {}
   takes: {}
   call: XeenQuests.hook("q-d14.morgana")
@@ -5808,7 +5809,7 @@ q-d14.xenoc:
   where: Xenoc's death in the Wizards' guild hall (his own monster row, level 60, A2/A8)
   sets: {xenoc_slain: 113283}
   reads: {}
-  gives: {}
+  gives: {scorpion: 12821}
   needs: {}
   takes: {}
   call: XeenQuests.hook("q-d14.xenoc")
@@ -6654,7 +6655,7 @@ q-d23.release:
     map then plays the dust effect, hides him and opens the reliquary grille)'
   sets: {released: 113462}
   reads: {}
-  gives: {death_dungeon_key: 12354}
+  gives: {death_dungeon_key: 12354, marrow: 12813}
   needs: {}
   takes: {sandros_heart: 12353}
   call: XeenQuests.hook("q-d23.release")

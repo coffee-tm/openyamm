@@ -589,7 +589,7 @@ function Xeen.mirrorTowns(face, exceptId, untouchedOnly)
     local towns = {}
     for otherId, other in pairs(Xeen.Mirrors) do
         if other.face == face and otherId ~= exceptId and not (untouchedOnly and IsQBitSet(QBit(other.qbit))) then
-            table.insert(towns, other.town)
+            table.insert(towns, tr(other.town))
         end
     end
     table.sort(towns)
@@ -652,7 +652,7 @@ function Xeen.useMirror(id, eventId, continueStep)
     end
     local answers = {}
     for index, otherId in ipairs(choices) do
-        table.insert(answers, {Answer = Xeen.Mirrors[otherId].town, Step = index})
+        table.insert(answers, {Answer = tr(Xeen.Mirrors[otherId].town), Step = index})
     end
     AskChoiceWithAnswerSteps(eventId, #choices + 1, prompt, answers)
     return false

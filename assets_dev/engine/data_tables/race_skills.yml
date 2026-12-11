@@ -133,3 +133,10 @@ rules:
     min_mastery: none
     add: 1
     exception: none
+  - race: Lizardfolk
+    race_id: 11
+    skill: Spear
+    raw_token: "E/1/0"
+    min_mastery: expert
+    add: 1
+    exception: none

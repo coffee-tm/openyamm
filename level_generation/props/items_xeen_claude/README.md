@@ -58,18 +58,124 @@ x2 icons are only the paint brief's colour reference. Every model 0 inverted clo
   rename (`install_xeen.py`, `tools/item_model_shapes.py`): the files are hard-linked into output snapshots, and the
   first install of this pass wrote through to 109 snapshot copies (restored to HEAD).
 
+**Second delivery, D-247 Q8 (2026-12-08, DECISIONS U-21): 70 designs built, installed and bound** (one per item:
+armour sets 11-15 x12630-x12644, the accessories x12700-x12783 and the artifacts and relics x12800-x12813;
+`classify.py` reads `tools/xeen/armour_art.yml` sets 11-15 and its `accessories` list read only, sources
+`armour_contrib` and `accessories_contrib`). 141 bindings in `assets_dev/worlds/xeen/world_items/items.yml`, every
+model 0 inverted closed parts. Binding length: the icon rule (x 0.9), body armour x 1.3.
+- **Relief (22):** body armour x12630/33/36/39/42 (template `armour`, 120.5), small shields x12710-x12714 (67.5) and
+  large shields x12720-x12724, x12806, x12807 (113-124; template `shields`), amulets x12760-x12763, x12800 (39.6,
+  template `amulets`). `build_relief.py` now takes the template from the design (`relief_template`, designs.py) and
+  the icon's longest opaque side; textures capped at 1024 (`TEXTURE_MAX`; the large shields came out at 2048 first).
+  Review `review/final_d247_relief_a.png` (its belt row is superseded, below), `_b.png`, `_c.png`.
+- **Meshy (33), Smart Topology untextured, 38 jobs = 190 credits, all SUCCEEDED** (receipts in
+  `meshy/creature_3d_progress.json`; 325 credits over all passes; lease limit 450, history in
+  `credit_limit_history`; the user lifted the cap for this pass, "U-21, the user 2026-12-08: no cap, best result").
+  - Helms and boots of sets 11-15 (10): the originals centred as masters, as sets 1-10. Settled 0-28 degrees; the
+    Prismatic Helmet (x12643) stands upright (its settle, 86.6 degrees onto the plume, is over the limit).
+  - Gauntlets (7, x12700-x12704, x12804, x12805): `lay` (new): laid down painted side up, fingers to +Y, then
+    settled (5-31 degrees).
+  - Cloaks (8, x12730-x12735, x12802, x12803): `meshy_masters.py cloak` (new) has Codex paint a master of the cloak
+    folded into a solid stack seen 35 degrees from above (the originals are worn capes, which Meshy cannot lay
+    down). Five of the eight first came as hollow turban rings; a second master from higher up and a v2 job each
+    (`meshy_masters.py request --v2 <d>`, `design_overrides.yml` `meshy_job: <d>_st_v2`; 25 credits) made them solid
+    stacks. Clay `review/plain_d247_cloaks_v2.png`.
+  - **Moved to Meshy (quality first, allowed by the budget change):** the artifact rings Aether, Panacea and Marrow
+    (x12811-x12813, from the Blender ring builder): their paintings are sculpted settings (claws, a rose, a cage of
+    bone) that components cannot carry. `lay: flat` (new: the thinnest principal axis turned up, then settled,
+    `settle_limit` 60). The belts x12740-x12743 and Equinox x12801 (from relief): their originals are oblique loops
+    with pouches and charms, which read as flat pictures on a relief; Meshy gives a lying loop with the pouches
+    modelled (settled 6-24 degrees). Clay `review/plain_d247_belts.png`.
+  - Panacea (x12812): Meshy left one orange stone lying loose in the finger hole; `stand_meshy.py` `drop_inside`
+    (new, spheres in the stood frame, applied after the settle) removes it.
+  - Review `review/final_d247_helms_boots.png`, `_gauntlets.png`, `_cloaks.png`, `_belts.png`, `_rings.png`; clay
+    `review/plain_d247_meshy_a.png`, `_b.png`, `_c.png`.
+- **Blender (15):** rings x12750-x12753 (`ring_xeen`, new: a copper band; a pearl held by four claws with swept
+  shoulders; an oval ruby bezel with two emeralds; a signet box), Wakazashi x12770-x12773, Whisper x12809, Malice
+  x12810 (`auto_weapon`, family sword, 116.1; the Veteran's openwork guard read as a lathed 21-unit disc, so
+  `guard_span: [148, 168]` in `design_overrides.yml`), Nunchakas x12780-x12783 and Harmony x12808 (`nunchakas`, new:
+  two sticks lying side by side, joined by a rope sweep or a chain arc, bands, knobs and a medallion per design).
+  Review `review/final_d247_rings.png`, `review/final_d247_weapons.png`; clay `review/plain_d247_blender_a.png`, `_b.png`.
+- **Codex paint:** 48 paintings. The image filter refused the four Wakazashi ("violence") and the Reinforced
+  Nunchakas ("illicit"); `xitem.py` neutral briefs (new words: wakazashi -> decorative, nunchakas -> pair of wooden
+  rods) painted x12770, x12771 and x12781. The Veteran Wakazashi (x12772) was refused twice, the neutral brief too,
+  and the Master Wakazashi's (x12773) neutral painting came with no usable mask half: both are painted by
+  `icon_paint.py` from the x2 icon (`cord_grip_below`, new: metal above the split, cloth below except gold;
+  split 0.66 and 0.62 so the guards stay metal). The Leatherbound Gloves' (x12700) painting came on an 887x1774
+  canvas, resampled to 1536x2048 as `paint_mask_raw_v2.png` (raw in `superseded/`). One view left out by
+  registration (bake tolerance) on x12634 (left, right), x12643 (front), x12700, x12702, x12704, x12805 (top),
+  x12703 and x12742 (front), x12735 and x12813 (left); the final renders show no gap.
+- In game (X1 Vertigo Meadows, `scripts/ingame_check.py --d247`, all 70 dropped; `review/ingame_d247/0*.png`): no
+  placeholder, no load error, no "has no 3D model" line. Shields, belts, amulets, rings, Wakazashi and Nunchakas lie
+  flat; helms, boots and gauntlets rest on the ground; the cloaks lie as folded stacks. Part of the long rows lies in
+  a patch of tall grass, so `13-`..`16-` show some of them only partly.
+
+**Armour sets 16-20 (2026-12-10, DECISIONS U-22): 15 designs built, installed and bound** (x12645-x12659: Sunforged,
+Argent Vanguard, Crimson, Verdant Sovereign, Celestial Aegis; `classify.py` ARMOUR sets 16-20 from
+`tools/xeen/armour_art.yml`, read only). 156 bindings, every model 0 inverted closed parts.
+- **Relief (5):** body armour x12645/48/51/54/57 (template `armour`, 766-842 triangles, 119.9-120.5). Review
+  `review/final_u22_relief.png`.
+- **Meshy (10), Smart Topology untextured, 10 jobs = 50 credits, all SUCCEEDED first time, no retry** (receipts in
+  `meshy/creature_3d_progress.json`; 375 credits over all passes, lease limit 450 unchanged). Helms and boots from the
+  originals centred as masters; settled 0-30 degrees (the Argent Vanguard Helmet x12649 30, rests on its gorget),
+  2,607-3,260 triangles. Clay `review/plain_u22_meshy.png`.
+- **Codex paint:** 10 paintings, two fixed. x12655 (Verdant Sovereign Helmet) left the top cell empty: a v2 repaint
+  (`CODEX_BRIEF_paint_v2.md`); its mask drew eye slits and plate seams white, which the mask classes refuse, so the
+  near-white mask pixels became metal red (original in `superseded/paint_mask_raw_v2_original.png`). x12656 (Verdant
+  Sovereign Boots) came on an 887x1774 canvas whose masks did not register and masked the emerald plates as leather:
+  the resampled v1 and v1 are in `superseded/`, and a v3 repaint (`CODEX_BRIEF_paint_v3.md`, emerald plates metal)
+  is the only raw. One view left out by registration on x12649 (front, right masks), x12652 (left mask), x12653
+  (top mask) and x12658 (left and right); the final renders show no gap. Review `review/final_u22_meshy_a.png`,
+  `_b.png`, `review/final_u22_meshy_fix.png` (x12655, x12656).
+- In game (X1 Vertigo Meadows, `scripts/ingame_check.py --u22`, all 15 dropped; `review/ingame_u22/0*.png`,
+  `review/ingame_u22/game.log`): no placeholder, no load error, no "has no 3D model" line; helms and boots stand, body
+  armour lies flat (the Sunforged and Crimson plates partly in tall grass).
+- Open boot shafts (x12650 left boot, x12653) are painted dark inside, as Codex painted the openings.
+
+**Third delivery (2026-12-11, D-249 Q8): 35 designs built, installed and bound** (bardiches x12830-33, flamberges
+x12840-42, glaives x12850-53, katanas x12860-64, naginatas x12870-73, staves x12880-83, artifacts and relics
+x12814-23, and the Xeen Slayer Sword x12500 from its own new picture; the slings are not part of it). `classify.py`
+adds the kinds to `ACCESSORY_KINDS`, `ACCESSORY_BUILDERS` (x12881) and `MESHY_ACCESSORIES`; a contributed design now
+wins over the icon project's manifest entry of the same name, so x12500 moved from dropped to blender with its new
+source. 191 bindings, every model 0 inverted closed parts.
+- **Blender `auto_weapon` (29):** every id but the five Meshy ones and x12881, x12500 included. Three ornate guards
+  were lathed into a round disc by the guard search: `design_overrides.yml` `guard_span` rows for x12500, x12816 Axiom
+  and x12820 Destiny build them as slabs. Clay `review/plain_u22w_a.png`, `_b.png`, `_c.png`,
+  `review/plain_u22w_guards.png`.
+- **`nunchakas` three rods in a line (1):** x12881 Three-Section Staff (`build_xeen.py` `three_section`, spec
+  `line: True`: three banded rods along +Y joined by eye rings and short straight chains).
+- **Meshy (5), Smart Topology untextured, 5 jobs = 25 credits, all SUCCEEDED first time, no retry:** x12818
+  Tidebreaker, x12819 Silverbough, x12823 Cataclysm, x12882 Amberbark Staff, x12883 Astral Conduit Staff (400 credits
+  over all passes, limit 450). Long Meshy shapes take `lay: long` (`designs.py` for the spear, staff, sword, sword2h
+  and axe2h families; `stand_meshy.py` puts the principal axis on +Y and the thinnest on +Z, then settles). Clay
+  `review/plain_u22w_meshy.png`.
+- **Codex paint:** 35 paintings, three fixed with one corrective repaint each (`CODEX_BRIEF_paint_v2.md`, v1 in
+  `superseded/`): x12840 Flamberge came on an opaque white background (a flat pale blade), x12863 Master Katana on an
+  887x1774 canvas, x12819 Silverbough with a dark shaft. Both Silverbough paintings drew the shaft far thicker than
+  the model's, so its top view (the face that lies upward) never registered: its raw is now `scripts/icon_paint.py`
+  (rule `vine_leaves_gems`: pale shaft and green vine matte, violet and teal gems), the Codex v2 in `superseded/`.
+  Views left out by registration: top on x12821, x12822, x12823, x12872, x12873 (the sides carry it; the above renders
+  show no gap), several on x12882 and x12883, back mask on x12880. Masks: the x12833 and x12852 hafts are masked gem
+  (dark lacquer), accepted. Review `review/final_u22w_a.png` (bardiches, flamberges, axes and swords), `_b.png`
+  (katanas, staves), `_c.png` (glaives, naginatas, polearm artifacts), `review/final_u22w_fix.png` (x12840, x12819,
+  x12863 after the fixes).
+- In game (X1 Vertigo Meadows, `scripts/ingame_check.py --u22w`, all 35 dropped as long items;
+  `review/ingame_u22w/0*.png`, `review/ingame_u22w/game.log`): no placeholder, no load error, no "has no 3D model"
+  line; all lie flat, part of them in a patch of tall grass.
+
 ## Routes (routes.tsv, classification.json)
 
-64 icons, one design each (`x<file suffix>`); the seven base icons (katana, scimitar, flamberge, naginata, glaive,
-great axe, flail) serve every tier of their weapon.
+213 designs (`x<file suffix>`): the 64 icons of the first pass, the armour ladder's 30, D-247 Q8's 70, U-22's 15
+and D-249's 35 (x12500 was already counted, dropped, before its new picture);
+the seven base icons (katana, scimitar, flamberge, naginata, glaive, great axe, flail) serve every tier of their weapon.
 
 | Route | Designs | What |
 |---|---:|---|
-| blender | 32 | `build_xeen.py`: `auto_weapon` from the icon silhouette (wand, whistle, emerald handle), `rock` (10: stones, rocks, melon, tribble, scarab), `outline_slab` (3: sigil, golem stone, root), sphere, disc, book, amulet, upright vessels (jar, bell), custom builders (coin, crystals, widget, magnifying glass, two soul boxes, cube, two bridles, scepter) |
+| blender | 77 | `build_xeen.py`: `auto_weapon` from the icon silhouette (wand, whistle, emerald handle, the six Wakazashi, D-249's 29 weapons, artifacts and the Xeen Slayer Sword), `rock` (10: stones, rocks, melon, tribble, scarab), `outline_slab` (3: sigil, golem stone, root), sphere, disc, book, amulet, upright vessels (jar, bell), custom builders (coin, crystals, widget, magnifying glass, two soul boxes, cube, two bridles, scepter, four `ring_xeen` rings, five `nunchakas`, the Three-Section Staff) |
 | reuse | 2 | Ligono's Skull -> `engine/world_items/models/item_skull.glb`, Golden Dragon Statuette -> `item_statuet5.glb` (the engine bindings' lengths) |
-| meshy | 27 | Sculptural, lane S's 7 (below), and the armour ladder's 20 helms and boots: Meshy Smart Topology shapes stood up by `stand_meshy.py`, then the same paint + mask bake |
-| dropped | 23 | Not quest items (scope change above): built and painted, not installed or bound |
-| relief | 10 | Armour ladder body armour: engine icon relief from the HD original (`build_relief.py`) |
+| meshy | 75 | Sculptural, lane S's 7 (below), the armour ladder's 30 helms and boots (sets 1-10 and 16-20), D-247's 33 (helms, boots, gauntlets, cloaks, belts, three artifact rings) and D-249's 5 polearms and staves: Meshy Smart Topology shapes stood up by `stand_meshy.py`, then the same paint + mask bake |
+| dropped | 22 | Not quest items (scope change above): built and painted, not installed or bound |
+| relief | 37 | Body armour (20), shields (12), amulets (5): engine icon relief from the HD original (`build_relief.py`, template per design) |
 
 Binding length: the icon's longest opaque side in logical pixels x 0.9 (MM9's rule); the standing items (jar, bell,
 the Meshy statuettes and dolls) take the icon's width, so they stand about as tall as the icon shows them.
@@ -121,12 +227,19 @@ this project's paint + mask bake). `scripts/meshy_masters.py` (lane S's) writes 
    Armour ladder (more sets later: add them to `classify.py` ARMOUR and rerun step 1): body armour
    `python3 -I scripts/build_relief.py [<d>...]`; helms and boots `python3 -I scripts/meshy_masters.py armour`,
    `meshy_masters.py request <d>...`, Meshy as in the playbook (project `meshy/`, identity `xeen:quest-items`),
-   then `stand_meshy.py` and step 3.
+   then `stand_meshy.py` and step 3. Accessories (D-247): `classify.py` `ACCESSORY_KINDS` picks the route per kind,
+   `MESHY_ACCESSORIES` moves single items to Meshy; cloaks `meshy_masters.py cloak <d>...` (Codex master of the
+   folded stack) before `request`; a retried shape `meshy_masters.py request --v2 <d>` and `meshy_job: <d>_st_v2` in
+   `design_overrides.yml`. `stand_meshy.py` options (designs.py or `design_overrides.yml`): `settle`,
+   `settle_limit`, `lay` (gauntlets), `lay: flat` (rings), `drop_inside` (loose pieces), `hair_cap`, `min_part`.
+   `auto_weapon` `guard_span: [first, last]` (icon rows) forces the guard rows when the icon's guard is openwork.
+   A Codex canvas that is not 3:4: `codex_tex/<d>/superseded/` and the image resampled to 1536x2048 as the next raw.
 4. `SHEET_CELL=220 python3 -I scripts/sheet.py <out.png> final <d>...` (icon, painting, three renders per design).
 5. `python3 scripts/install_xeen.py <d>...` (winding check, `tools/install_model.py --world-items --world xeen`,
    ledger.json, then the bindings file with the reuse lines and `tools/item_model_shapes.py`);
    `--bindings` rewrites the bindings only.
-6. In game: `scripts/ingame_check.py` (its docstring has the commands; `--armour` for the armour ladder).
+6. In game: `scripts/ingame_check.py` (its docstring has the commands; `--armour` for the armour ladder, `--d247`
+   for the second delivery, `--u22` for armour sets 16-20, `--u22w` for the third delivery).
 
 ## Known compromises
 
@@ -144,3 +257,8 @@ this project's paint + mask bake). `scripts/meshy_masters.py` (lane S's) writes 
   culled in game, so a pleat gap shows the legs; small paint smears remain on the Speed Doll's boots and one upper arm
   and in the Might Doll's stripes (fine at game distance). Three dolls lack the top view's paint (registration
   tolerance): the heads' tops take the side views' colours.
+- D-247: the cloaks lie as folded stacks (the originals show them worn); the clasps and tassels are modelled on the
+  stack. The Prismatic Helmet stands upright rather than tipped onto its plume. The Veteran and Master Wakazashi are
+  painted from their icons' colours (`icon_paint.py`), plainer than the Codex-painted four. The Meshy rings'
+  settings are Meshy's low-poly reading of the paintings (fine at 28 units). The gauntlets and belts rest tilted on
+  their stable face (up to 31 degrees), as dropped things do.

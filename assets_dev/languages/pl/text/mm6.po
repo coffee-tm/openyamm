@@ -1759,6 +1759,16 @@ msgid ""
 msgstr ""
 "Powierzchnia obelisku jest bardzo ciepła w dotyku. Wiadomość znika z oczu, jak tylko odsuwacie dłoń:                                                                                                                                                             m__ów_iptpSełi_c"
 
+# imported from PL (MMMerge localization)
+#: assets_dev/worlds/mm6/events/maps/outb2.lua:854
+msgid "+10 Magic permanent"
+msgstr "+10 do magii na stałe"
+
+# imported from PL (MMMerge localization)
+#: assets_dev/worlds/mm6/events/maps/outb2.lua:859
+msgid "+3 Magic permanent"
+msgstr "+3 do magii na stałe"
+
 # machine translation (Claude), review
 #: assets_dev/worlds/mm6/events/maps/outb2_1.lua:3
 msgid "Blackshire guard hostility fixup"
@@ -3119,7 +3129,7 @@ msgid "Desk"
 msgstr "Biurko"
 
 # machine translation (Claude), review
-#: assets_dev/worlds/mm6/world.yml:17
+#: assets_dev/worlds/mm6/world.yml:25
 msgid ""
 "The Kreegan Hive lies in ruins and the demons who preyed on Enroth are broken. The kingdom of the Ironfists can heal at last, and its people will long remember the heroes who walked into the heart of the Hive and returned."
 msgstr ""
