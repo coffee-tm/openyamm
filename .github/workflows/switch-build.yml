@@ -843,6 +843,38 @@ jobs:
           if-no-files-found: ignore
           retention-days: 7
 
+      # Crash offsets in the Atmosphere dump are module-relative, so the only way to
+      # name the function they point at is a symbol table from the same link.
+      # Keep one per build: the console binary is not reproducible off the runner,
+      # and a stripped NRO carries nothing.
+      - name: Symbols for crash offsets
+        run: |
+          . /opt/devkitpro/devkita64.sh
+          export PATH="$DEVKITPRO/tools/bin:$DEVKITPRO/devkita64/bin:$PATH"
+          # devkitPro puts the linked ELF in the target's binary dir (game/), and the
+          # suffix comes from the toolchain file, so discover it instead of guessing.
+          find build-switch -maxdepth 3 -type f -name 'openyamm*' -printf '%p %s bytes\n' || true
+          ELF=""
+          for f in $(find build-switch -maxdepth 3 -type f -name 'openyamm*' -size +1M | xargs -r ls -S 2>/dev/null); do
+            if aarch64-none-elf-readelf -h "$f" >/dev/null 2>&1; then ELF=$f; break; fi
+          done
+          test -n "$ELF" || ELF=$(grep -hoE '[^ ]*openyamm[^ ]*\.elfx?' build-switch/game/CMakeFiles/*/build.make 2>/dev/null | head -n 1)
+          test -f "$ELF" || { echo "::error::linked ELF not found under build-switch"; exit 1; }
+          echo "symbolizing $ELF"
+          aarch64-none-elf-nm -C -n -S "$ELF" > symbols.txt
+          echo "symbols: $(wc -l < symbols.txt) lines"
+          echo "text symbols: $(grep -cE ' [tT] ' symbols.txt)"
+          head -n 3 symbols.txt || true
+
+      - name: Keep symbols
+        if: always()
+        uses: actions/upload-artifact@v7
+        with:
+          name: build-symbols
+          path: symbols.txt
+          if-no-files-found: ignore
+          retention-days: 30
+
       - name: Package artifact
         run: |
           mkdir -p dist/runtime
