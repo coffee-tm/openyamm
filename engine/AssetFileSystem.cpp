@@ -722,6 +722,22 @@ bool initializePhysicsFs(const std::filesystem::path &basePath)
 }
 }
 
+namespace
+{
+    // Every world's archives are mounted once at the start and stay mounted, instead of the current shape where a
+    // world's packs are opened by the switch that needs them and torn down by the next one.
+    //
+    // What it removes is not memory, it is a lifecycle: switchActiveWorld() re-runs initialize(), which is shutdown()
+    // plus PHYSFS_init plus 81 archive opens - the [mount] total of a switch reads 1872 ms on the card. Every path,
+    // handle and lookup-cache entry that a caller held across that point is rebuilt underneath it, and a fault that
+    // appears on one switch and not the next is what a state rebuilt for no reason looks like.
+    //
+    // Mount points are per world (/worlds/<id>, /worlds/<id>/audio, ...), so two worlds never answer the same virtual
+    // path and the order they are mounted in does not decide anything. What it costs is one open per archive for the
+    // session and the directory tables that come with it; see the commit for what was measured before it was tried.
+    constexpr bool kMountEveryWorld = true;
+}
+
 struct AssetFileSystem::LookupCache
 {
     struct Name
@@ -1005,6 +1021,19 @@ bool AssetFileSystem::switchActiveWorld(const std::string &activeWorldId)
     if (!isInitialized())
     {
         return false;
+    }
+
+    if (kMountEveryWorld)
+    {
+        // Nothing is opened or closed here: every world's packs came up with the session, and the switch only changes
+        // which of them the loader is asking about. The lookup cache still has to go, because it remembers which
+        // mounted root answered a path and that answer must not outlive the world it was found under.
+        m_activeWorldId = normalizePackageId(activeWorldId, DefaultActiveWorldId);
+        m_unmountedWorldIds.clear();
+        m_tablesOnlyWorldIds.clear();
+        refreshLookupCache();
+        std::cout << "[world] active world is " << m_activeWorldId << "; packs stay mounted\n";
+        return true;
     }
 
     const std::filesystem::path basePath = m_basePath;
@@ -1570,7 +1599,10 @@ bool AssetFileSystem::mountContentPacks(
         const bool mapsPack = mount == "worlds/" + pack.package + "/maps"
             && pack.id.find(".maps.lighting.") == std::string::npos;
 
-        if (!tablesPack && !mapsPack)
+        // With kMountEveryWorld on, the rest of every other world comes too - its models, its audio, its baked light -
+        // and the tables marking goes away with it: that flag exists to say "this world's models are not open, do not
+        // ask it", which is true of the old shape and false of this one.
+        if (!kMountEveryWorld && !tablesPack && !mapsPack)
         {
             continue;
         }
@@ -1580,7 +1612,7 @@ bool AssetFileSystem::mountContentPacks(
             return false;
         }
 
-        if (tablesPack)
+        if (!kMountEveryWorld && tablesPack)
         {
             m_tablesOnlyWorldIds.push_back(pack.package);
         }
