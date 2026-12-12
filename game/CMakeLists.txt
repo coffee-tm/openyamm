@@ -703,11 +703,18 @@ endif()
 
 target_link_libraries(openyamm_game PRIVATE libzstd_static)
 
+# The region a large allocation comes from (engine/SwitchLargePool.cpp), as a switch rather than a constant. With it
+# OFF the build is what this branch looked like before the region existed - no definition, no --wrap, every request
+# straight to libc - which is the only way one binary can answer whether the region is what makes the world entry
+# stall and the settings screen throw. The answer comes from a run, not from an argument about the layout.
+option(OPENYAMM_LARGE_POOL "Reserve a region at startup and route large allocations through it" OFF)
+
 if (OPENYAMM_SWITCH)
-    # The region a large allocation comes from (engine/SwitchLargePool.cpp). Public because main.cpp lives in the game
-    # library and is what calls initialize(): a translation unit compiled without this definition sees the inline
-    # no-op and the region is never reserved.
-    target_compile_definitions(openyamm_engine PUBLIC OPENYAMM_SWITCH_LARGE_POOL=1)
+    # Public because main.cpp lives in the game library and is what calls initialize(): a translation unit compiled
+    # without this definition sees the inline no-op and the region is never reserved.
+    if (OPENYAMM_LARGE_POOL)
+        target_compile_definitions(openyamm_engine PUBLIC OPENYAMM_SWITCH_LARGE_POOL=1)
+    endif()
 
     # libnx headers for the libraries, not just the executable: the memory probe reads the applet type and the
     # memory the console charges this process, and both live in <switch.h>. Without this include path every
@@ -754,14 +761,16 @@ if (OPENYAMM_SWITCH)
     # the region is compiled but never asked, and the failures it exists to prevent come back unchanged. The entry
     # points left out (posix_memalign, aligned_alloc) are safe to leave: a block libc allocated is only ever freed
     # through __wrap_free, which checks the range first and passes anything outside the region straight back.
-    target_link_options(openyamm_switch PRIVATE
-        "-Wl,--wrap=malloc"
-        "-Wl,--wrap=free"
-        "-Wl,--wrap=calloc"
-        "-Wl,--wrap=realloc"
-        "-Wl,--wrap=memalign"
-        "-Wl,--wrap=malloc_usable_size"
-    )
+    if (OPENYAMM_LARGE_POOL)
+        target_link_options(openyamm_switch PRIVATE
+            "-Wl,--wrap=malloc"
+            "-Wl,--wrap=free"
+            "-Wl,--wrap=calloc"
+            "-Wl,--wrap=realloc"
+            "-Wl,--wrap=memalign"
+            "-Wl,--wrap=malloc_usable_size"
+        )
+    endif()
 
     set_target_properties(openyamm_switch PROPERTIES OUTPUT_NAME "openyamm")
 
