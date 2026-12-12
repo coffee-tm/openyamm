@@ -840,6 +840,10 @@ jobs:
             build-shaders.log
             build-nro.log
             build-switch/CMakeCache.txt
+            # The linked ELF, which is where the names of the addresses in a crash.log live. The NRO is stripped, so
+            # without this the dump's pc is only "somewhere in the binary". Uploaded with the logs because it is only
+            # ever wanted together with one.
+            build-switch/game/openyamm
           if-no-files-found: ignore
           retention-days: 7
 

@@ -384,6 +384,21 @@ int main(int argc, char **argv)
     // otherwise be read as this run's.
     resetExitTrace();
 
+    // The crash log records an absolute pc; the ELF's symbols are link-time addresses, so the two differ by the
+    // address this NRO was loaded at. One runtime address of a symbol in this binary is that difference, and without it
+    // a fault can only be read as "somewhere in the NRO" - which is what every dump so far came back as, with the
+    // registers in hand and no way to name the function in them. Written to fail.log as well as stdout because
+    // fail.log keeps it when the log's tail has already scrolled past the start of the run.
+    {
+        char anchor[160];
+        std::snprintf(anchor, sizeof(anchor),
+                      "[build] anchor=%p name=__libnx_exception_handler sha=%s\n",
+                      reinterpret_cast<const void *>(&__libnx_exception_handler), OPENYAMM_SWITCH_SHA);
+        std::printf("%s", anchor);
+        std::fflush(stdout);
+        OpenYAMM::Engine::CrashLog::noteFailure(anchor);
+    }
+
 #if defined(OPENYAMM_SWITCH_ROMFS)
     if (!romfsReady && switchAssetRoot().starts_with("romfs:"))
     {
