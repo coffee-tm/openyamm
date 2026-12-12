@@ -139,7 +139,16 @@ inline void reportTexture(const char *pWhat, uint64_t width, uint64_t height, ui
     std::cout << "[tex] " << pWhat << ' ' << width << 'x' << height
               << " levels=" << levels << " bytes=" << bytes
               << " dt_ms=" << sincePreviousMilliseconds
-              << " texbytes=" << uploadedTextureBytes() << std::endl;
+              << " texbytes=" << uploadedTextureBytes() << '\n';
+    // One flush per eight uploads, not per upload: a card write here measures ~100 ms, and a map uploads a few
+    // hundred textures - flushing each one put most of the load's wall clock into the log rather than the load.
+    // Losing up to seven names still brackets the texture that hit GL_OUT_OF_MEMORY, and [gl-oom] is flushed.
+    static uint64_t sSinceFlush = 0;
+    if (++sSinceFlush >= 8)
+    {
+        sSinceFlush = 0;
+        std::fflush(stdout);
+    }
 }
 
 // What the console charges this process right now, and the ceiling it was given. Texture data handed to bgfx counts
@@ -274,7 +283,26 @@ inline uint64_t &lastStageMilliseconds()
     return milliseconds;
 }
 
-inline void reportStage(const char *pWhat)
+// used_mb costs an svcGetInfo, and the kernel-side accounting behind InfoType_UsedMemorySize is not free either: on
+// the port a breadcrumb that sampled it every line measured ~100 ms, which is why a traced frame was 1.4 s. A line
+// that is being flushed for the crash trail (pSample) still takes a fresh reading; the batched ones share one, and
+// nothing between two of them moves by more than a megabyte. -1 means "no reading yet".
+inline uint64_t stageProcessUsed(bool pSample)
+{
+    static uint64_t sCached = 0;
+    static int sLinesSinceSample = 0;
+    if (pSample || 0 == sCached || ++sLinesSinceSample >= 8)
+    {
+        sCached = processMemoryUsed();
+        sLinesSinceSample = 0;
+    }
+    return sCached;
+}
+
+// pFlushAfter decides whether this line is also a flush point. See reportStageBatched() for why that had to become
+// a choice: on this card a flush is ~100 ms, and a per-pass breadcrumb that flushes every line costs more than the
+// frame it describes.
+inline void emitStageLine(const char *pWhat, bool pFlushAfter)
 {
     // The ceiling is fixed for the life of the process, and asking the kernel for it costs a system call per stage.
     static const uint64_t total = processMemoryTotal();
@@ -286,7 +314,7 @@ inline void reportStage(const char *pWhat)
               << " dt_ms=" << sinceLastStageMilliseconds;
     if (total != 0)
     {
-        std::cout << " used_mb=" << (processMemoryUsed() / (1024 * 1024))
+        std::cout << " used_mb=" << (stageProcessUsed(pFlushAfter) / (1024 * 1024))
                   << " total_mb=" << (total / (1024 * 1024));
     }
     std::cout << " texcount=" << uploadedTextureCount()
@@ -303,9 +331,36 @@ inline void reportStage(const char *pWhat)
               << " sp=0x" << std::hex << static_cast<uint64_t>(stackPointer())
               << " tid=0x" << threadId() << std::dec
               << '\n';
-    // stdio runs a block buffer (see EngineApplication::run), so a stage report is the flush point: a crash leaves
-    // the last one on the card instead of losing everything since the buffer filled.
-    std::fflush(stdout);
+    // stdio runs a block buffer (see EngineApplication::run), so a stage report can be the flush point: a crash leaves
+    // the last one on the card instead of losing everything since the buffer filled. Measured on the port it is also
+    // the most expensive thing in a frame - see reportStageBatched().
+    if (pFlushAfter)
+    {
+        std::fflush(stdout);
+    }
+}
+
+// The same line without its own filesystem write: eight of these, then one flush.
+//
+// Why this exists: each fflush() on the port reaches the SD card, and a write there measured ~100 ms while these
+// breadcrumbs were being read back. A pass reports a dozen lines a frame, so a traced load ran at 1.4 s a frame -
+// the tracing was reporting the load as slower than it was, and the frame it cost was indistinguishable from a real
+// hitch in the log. Batching keeps the breadcrumbs (a crash loses at most eight, and the crash line itself is
+// flushed by the crash path) at about a twentieth of the cost.
+inline void reportStageBatched(const char *pWhat)
+{
+    static int sPending = 0;
+    emitStageLine(pWhat, false);
+    if (++sPending >= 8)
+    {
+        sPending = 0;
+        std::fflush(stdout);
+    }
+}
+
+inline void reportStage(const char *pWhat)
+{
+    emitStageLine(pWhat, true);
 }
 
 // [world] bracket around AssetFileSystem::switchActiveWorld: one line before the remount and one after, both naming
@@ -348,12 +403,13 @@ inline const char *appletKind()
 #endif
 }
 
-// A pass breadcrumb that stays silent unless a load is in progress; see passTraceEnabled().
+// A pass breadcrumb that stays silent unless a load is in progress; see passTraceEnabled(). Batched, because the
+// passes report a dozen lines a frame for as long as the trace window is open.
 inline void reportPassStage(const char *pWhat)
 {
     if (passTraceEnabled())
     {
-        reportStage(pWhat);
+        reportStageBatched(pWhat);
     }
 }
 }

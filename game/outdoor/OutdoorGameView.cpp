@@ -2748,7 +2748,16 @@ void OutdoorGameView::render(int width, int height, const GameplayInputFrame &in
     // what separate "stuck uploading textures" from "stuck drawing the world".
     if (preparingResources || m_renderFrameIndex < 3 || 0 == (m_renderFrameIndex % 60))
     {
-        Engine::SwitchProbe::reportStage(preparingResources ? "outdoor-render preparing" : "outdoor-render");
+        // Loading frames keep their own flush (there are few of them and they are the ones a crash lands in); the
+        // every-sixtieth-frame heartbeat does not, it was costing 100 ms of card write each time it printed.
+        if (preparingResources)
+        {
+            Engine::SwitchProbe::reportStage("outdoor-render preparing");
+        }
+        else
+        {
+            Engine::SwitchProbe::reportStageBatched("outdoor-render");
+        }
     }
 
     // Pass breadcrumbs would be one line per pass per frame, so they follow the load: on for the loading frames and
@@ -2757,10 +2766,11 @@ void OutdoorGameView::render(int width, int height, const GameplayInputFrame &in
         static int sPassTraceFramesLeft = 0;
         if (preparingResources)
         {
-            // A breadcrumb is a filesystem write and there are a dozen a frame, which on this card cost more than
-            // the frame they describe: the load was reporting itself slower than it was. Six frames still catch the
-            // first world frame a load produces; the full trace belongs to a session that is being diagnosed.
-            sPassTraceFramesLeft = m_gameSettings.performanceTrace ? 120 : 6;
+            // The breadcrumbs no longer flush per line (reportStageBatched), so the window can cover the loading
+            // frames plus a few world frames without turning them into 1.4 s frames the way it did at 120 lines
+            // flushing one by one. What it must still do is name the frame that died: 24 frames is the load, the
+            // first world frame it produces, and a second of gameplay after it.
+            sPassTraceFramesLeft = m_gameSettings.performanceTrace ? 24 : 6;
         }
         else if (sPassTraceFramesLeft > 0)
         {
@@ -3252,7 +3262,7 @@ void OutdoorGameView::render(int width, int height, const GameplayInputFrame &in
             const std::string drawLine = "draws=" + std::to_string(pStats != nullptr ? pStats->numDraw : 0u)
                 + " ui=" + std::to_string(static_cast<int>(hudScreenState))
                 + " reduced=" + (pageLayersScope.reduced ? "1" : "0");
-            Engine::SwitchProbe::reportStage(drawLine.c_str());
+            Engine::SwitchProbe::reportStageBatched(drawLine.c_str());
         }
     }
 #endif

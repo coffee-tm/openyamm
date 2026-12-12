@@ -2286,10 +2286,18 @@ void ModelRenderer::preloadStatic(const std::vector<ModelStaticGroup> &groups)
         // One line per asset, named: a decoration set that dies inside prepare() never reaches the next line, so the
         // asset named last is the one to look at. sp shows whether the failure is depth (sp walking down asset by
         // asset) or a single call (sp flat, one asset's line the last one printed).
+        //
+        // Flushed every eighth asset rather than every one: a flush is a card write of ~100 ms here, and 146 of them
+        // turned this load into the slowest part of starting a map. Losing at most seven names still brackets the
+        // asset that died, and the [stage] line after the loop is flushed.
         std::cout << "[stage] static-prepare " << (preparedIndex + 1) << '/' << assets.size() << ' '
                   << (asset ? asset->sourcePath : std::string("<null>"))
                   << " sp=0x" << std::hex << static_cast<uint64_t>(SwitchProbe::stackPointer()) << std::dec
-                  << std::endl;
+                  << '\n';
+        if (0 == ((preparedIndex + 1) % 8))
+        {
+            std::cout << std::flush;
+        }
 #endif
         prepare(asset, &prepared);
         ++preparedIndex;
@@ -2498,10 +2506,15 @@ void ModelRenderer::preload(const ModelInstanceSystem &instances)
         prepare(asset, &prepared);
 #if defined(OPENYAMM_SWITCH_MEMORY_PROBE)
         // The textures print one line each, but a mesh that builds into a vertex buffer prints nothing: this says
-        // how far into the asset list a load that stops without a message got.
+        // how far into the asset list a load that stops without a message got. One flush per forty assets, not per
+        // line: see the note above about what an fflush costs on this card.
         if (0 == (++preparedIndex % 10))
         {
-            std::cout << "[stage] model-prepare " << preparedIndex << '/' << assets.size() << std::endl;
+            std::cout << "[stage] model-prepare " << preparedIndex << '/' << assets.size() << '\n';
+            if (0 == (preparedIndex % 40))
+            {
+                std::cout << std::flush;
+            }
         }
 #endif
     }
