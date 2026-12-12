@@ -1,8 +1,8 @@
 #include "engine/SwitchLargePool.h"
 
-// For OPENYAMM_SWITCH_HAS_MALLINFO only: the failure line below has to report what the arena had left, and the probe
-// header is where the platform's mallinfo availability is decided.
-#include "engine/SwitchMemoryProbe.h"
+// The failure line itself lives with the operator new wrappers, so a build with the region off still writes one
+// (engine/AllocationProbe.h).
+#include "engine/AllocationProbe.h"
 
 #if defined(OPENYAMM_SWITCH_LARGE_POOL)
 
@@ -160,24 +160,10 @@ namespace
     // this runs at the exact moment allocating anything else will fail.
     void reportAllocationFailure(const char *pWhat, std::size_t bytes)
     {
-        static std::atomic<int> reported{0};
-        if (reported.fetch_add(1, std::memory_order_relaxed) >= 4)
-        {
-            return;
-        }
-
-#if defined(OPENYAMM_SWITCH_HAS_MALLINFO)
-        const struct mallinfo info = mallinfo();
-        fprintf(stdout, "[oom] what=%s request_kb=%lu arena_mb=%lu free_mb=%lu ordblks=%d hblks=%d\n",
-                pWhat, static_cast<unsigned long>(bytes >> 10),
-                static_cast<unsigned long>(static_cast<uint64_t>(info.arena) >> 20),
-                static_cast<unsigned long>(static_cast<uint64_t>(info.fordblks) >> 20), info.ordblks,
-                info.hblks);
-        fflush(stdout);
-#else
-        fprintf(stdout, "[oom] what=%s request_kb=%lu\n", pWhat, static_cast<unsigned long>(bytes >> 10));
-        fflush(stdout);
-#endif
+        // One implementation of the line, shared with the operator new wrappers (engine/AllocationProbe.h): the region
+        // and the arena refuse for the same reason, and a second copy of this format is a second place for it to drift.
+        // It also keeps the counter in one place, so a run that fails both ways still stops at four lines.
+        OpenYAMM::Engine::reportFailedAllocation(pWhat, bytes);
     }
 }
 

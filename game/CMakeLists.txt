@@ -716,6 +716,10 @@ if (OPENYAMM_SWITCH)
         target_compile_definitions(openyamm_engine PUBLIC OPENYAMM_SWITCH_LARGE_POOL=1)
     endif()
 
+    # The size of the request that was refused, for every refusal that becomes an exception (engine/AllocationProbe.cpp).
+    # Independent of the region above: with the region off this line is the only thing in the build that names a size.
+    target_sources(openyamm_engine PRIVATE "${CMAKE_SOURCE_DIR}/engine/AllocationProbe.cpp")
+
     # libnx headers for the libraries, not just the executable: the memory probe reads the applet type and the
     # memory the console charges this process, and both live in <switch.h>. Without this include path every
     # translation unit outside app/SwitchMain.cpp sees no switch.h and the probe silently reports nothing.
@@ -771,6 +775,16 @@ if (OPENYAMM_SWITCH)
             "-Wl,--wrap=malloc_usable_size"
         )
     endif()
+
+    # The refusal line for operator new: it catches std::bad_alloc where it is thrown, writes the size, and rethrows, so
+    # the run ends the same way it always did and the log names the request. Not gated by the region - a build with the
+    # region off has no other place that can say how big the request was.
+    target_link_options(openyamm_switch PRIVATE
+        "-Wl,--wrap=_Znwm"
+        "-Wl,--wrap=_Znam"
+        "-Wl,--wrap=_ZnwmRKSt9nothrow_t"
+        "-Wl,--wrap=_ZnamRKSt9nothrow_t"
+    )
 
     set_target_properties(openyamm_switch PROPERTIES OUTPUT_NAME "openyamm")
 
