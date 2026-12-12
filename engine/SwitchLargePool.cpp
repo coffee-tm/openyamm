@@ -4,8 +4,8 @@
 
 #include <atomic>
 #include <cstdint>
+#include <cstdio>
 #include <cstring>
-#include <iostream>
 #include <mutex>
 
 // The libc entry points the link wraps (see the --wrap options in game/CMakeLists.txt). Declaring them here is what
@@ -39,7 +39,13 @@ namespace
     // Taken on demand, not up front: a chunk that is never needed is memory the rest of the game could have used.
     // Each chunk is one contiguous sbrk extension, so taking it early is what keeps its blocks contiguous.
     constexpr std::size_t kChunkBytes = 256u << 20;
-    constexpr std::size_t kMaxChunks = 6;
+    // The ceiling is a budget in the strict sense: this region is carved out of the one arena the whole process
+    // shares, so every chunk it holds is a chunk libc cannot hand out. It was six (1.5 GB) and that is what made the
+    // console freeze on the first world frame - the arena read used=3185 total=3189 with four megabytes left while
+    // half a gigabyte sat idle in blocks this region had already carved and could not put back. Four chunks (1 GB)
+    // is below the live peak this pool has ever needed plus the spare the libc side keeps: the request that no
+    // longer fits here falls back to libc, which is the old behaviour, not a new failure.
+    constexpr std::size_t kMaxChunks = 4;
 
     struct BlockHeader
     {
@@ -65,6 +71,12 @@ namespace
     std::atomic<std::size_t> g_publishedChunks{0};
     void *g_freeList[kBlockClassCount] = {};
     std::size_t g_blockCount[kBlockClassCount] = {};
+    // Per class, what has ever been carved and what is live in it. The gap is memory this region holds that no
+    // request can use: blocks are never reused across classes, so a class that spiked and went quiet keeps its
+    // space for the life of the process. That gap is what the [pool] line reports as idle_mb, and it is the number
+    // to watch when the total has to be argued down again.
+    std::size_t g_carvedBytes[kBlockClassCount] = {};
+    std::size_t g_liveBytes[kBlockClassCount] = {};
     std::size_t g_used = 0;
     std::size_t g_peak = 0;
     std::size_t g_reportedPeak = 0;
@@ -87,7 +99,9 @@ namespace
 
     // Called with the lock held. Prints, because a chunk is taken at most kMaxChunks times and the line is what says
     // how far the sizing is off - and the stream's own buffer is far below SmallestBlock, so writing it cannot recurse
-    // back into allocate() and wait on the lock this caller already holds.
+    // back into allocate() and wait on the lock this caller already holds. One fprintf per line rather than an ostream
+    // chain: the chain emits a character at a time under the stdio lock, and against the [stage] lines written from
+    // the render thread that produced interleaved halves in the log (tid=0x[pool] peak_mb=e9e8153704a8).
     bool acquireChunkLocked()
     {
         if (g_chunkCount >= kMaxChunks)
@@ -112,10 +126,10 @@ namespace
             ++g_acquisitions;
             g_publishedChunks.store(g_chunkCount, std::memory_order_release);
 
-            std::cout << "[pool] chunk_mb=" << (bytes >> 20)
-                      << " chunks=" << g_chunkCount
-                      << " used_mb=" << (g_used >> 20)
-                      << " peak_mb=" << (g_peak >> 20) << '\n' << std::flush;
+            fprintf(stdout, "[pool] chunk_mb=%lu chunks=%lu used_mb=%lu peak_mb=%lu\n",
+                    static_cast<unsigned long>(bytes >> 20), static_cast<unsigned long>(g_chunkCount),
+                    static_cast<unsigned long>(g_used >> 20), static_cast<unsigned long>(g_peak >> 20));
+            fflush(stdout);
             return true;
         }
 
@@ -139,8 +153,9 @@ void OpenYAMM::Engine::SwitchLargePool::initialize()
     }
     if (!acquireChunkLocked())
     {
-        std::cout << "[pool] unavailable; requests of " << (SmallestBlock >> 20)
-                  << " MB and up stay in the libc arena\n" << std::flush;
+        fprintf(stdout, "[pool] unavailable; requests of %lu MB and up stay in the libc arena\n",
+                static_cast<unsigned long>(SmallestBlock >> 20));
+        fflush(stdout);
     }
 }
 
@@ -160,6 +175,10 @@ void *OpenYAMM::Engine::SwitchLargePool::allocate(std::size_t bytes)
     std::size_t chunkBytes = 0;
     std::size_t blocks = 0;
     std::size_t fallbacks = 0;
+    std::size_t idle = 0;
+    // Live megabytes per class, in class order (1, 2, 4, 8, 16, 32, 64). Fixed buffer: this runs where an allocation
+    // has just failed often enough that a std::string here would be the next failure.
+    char liveText[160] = {};
 
     {
         std::lock_guard<std::mutex> lock(g_mutex);
@@ -190,6 +209,7 @@ void *OpenYAMM::Engine::SwitchLargePool::allocate(std::size_t bytes)
             payload = chunk.base + chunk.carved + kHeaderBytes;
             chunk.carved += stride;
             ++g_blockCount[blockClass];
+            g_carvedBytes[blockClass] += kBlockSizes[blockClass];
 
             // The next chunk is taken while this one still has room, not when it runs out. A chunk asked for at the
             // moment the previous one is exhausted tends to arrive after the load has already spent the headroom a
@@ -209,6 +229,7 @@ void *OpenYAMM::Engine::SwitchLargePool::allocate(std::size_t bytes)
         header->usable = kBlockSizes[blockClass];
 
         g_used += kBlockSizes[blockClass];
+        g_liveBytes[blockClass] += kBlockSizes[blockClass];
         if (g_used > g_peak)
         {
             g_peak = g_used;
@@ -225,6 +246,14 @@ void *OpenYAMM::Engine::SwitchLargePool::allocate(std::size_t bytes)
             chunkBytes = g_chunks[g_chunkCount - 1].bytes;
             blocks = g_blockCount[blockClass];
             fallbacks = g_fallbacks;
+
+            int at = 0;
+            for (std::size_t index = 0; index < kBlockClassCount && at < static_cast<int>(sizeof(liveText)) - 12; ++index)
+            {
+                idle += g_carvedBytes[index] - g_liveBytes[index];
+                at += snprintf(liveText + at, sizeof(liveText) - static_cast<std::size_t>(at), "%s%lu",
+                               index == 0 ? "" : ",", static_cast<unsigned long>(g_liveBytes[index] >> 20));
+            }
         }
 
         result = payload;
@@ -232,12 +261,13 @@ void *OpenYAMM::Engine::SwitchLargePool::allocate(std::size_t bytes)
 
     if (report)
     {
-        std::cout << "[pool] peak_mb=" << (peak >> 20)
-                  << " used_mb=" << (used >> 20)
-                  << " chunk_mb=" << (chunkBytes >> 20)
-                  << " carved_mb=" << (carved >> 20)
-                  << " blocks=" << blocks
-                  << " fallback=" << fallbacks << '\n' << std::flush;
+        fprintf(stdout,
+                "[pool] peak_mb=%lu used_mb=%lu idle_mb=%lu chunk_mb=%lu carved_mb=%lu blocks=%lu fallback=%lu live_mb=%s\n",
+                static_cast<unsigned long>(peak >> 20), static_cast<unsigned long>(used >> 20),
+                static_cast<unsigned long>(idle >> 20), static_cast<unsigned long>(chunkBytes >> 20),
+                static_cast<unsigned long>(carved >> 20), static_cast<unsigned long>(blocks),
+                static_cast<unsigned long>(fallbacks), liveText);
+        fflush(stdout);
     }
 
     return result;
@@ -261,6 +291,7 @@ void OpenYAMM::Engine::SwitchLargePool::release(void *p)
     std::lock_guard<std::mutex> lock(g_mutex);
     header->magic = kBlockReleased;
     g_used -= header->usable;
+    g_liveBytes[header->blockClass] -= header->usable;
     *reinterpret_cast<void **>(p) = g_freeList[header->blockClass];
     g_freeList[header->blockClass] = p;
 }
@@ -311,11 +342,11 @@ void OpenYAMM::Engine::SwitchLargePool::noteFallback(std::size_t bytes)
 
     if (report)
     {
-        std::cout << "[pool] fell_back request_kb=" << (bytes >> 10)
-                  << " count=" << count
-                  << " total_mb=" << (total >> 20)
-                  << " chunks=" << chunks
-                  << " used_mb=" << (used >> 20) << '\n' << std::flush;
+        fprintf(stdout, "[pool] fell_back request_kb=%lu count=%lu total_mb=%lu chunks=%lu used_mb=%lu\n",
+                static_cast<unsigned long>(bytes >> 10), static_cast<unsigned long>(count),
+                static_cast<unsigned long>(total >> 20), static_cast<unsigned long>(chunks),
+                static_cast<unsigned long>(used >> 20));
+        fflush(stdout);
     }
 }
 
