@@ -3261,7 +3261,13 @@ void OutdoorGameView::render(int width, int height, const GameplayInputFrame &in
             const bgfx::Stats *pStats = bgfx::getStats();
             const std::string drawLine = "draws=" + std::to_string(pStats != nullptr ? pStats->numDraw : 0u)
                 + " ui=" + std::to_string(static_cast<int>(hudScreenState))
-                + " reduced=" + (pageLayersScope.reduced ? "1" : "0");
+                + " reduced=" + (pageLayersScope.reduced ? "1" : "0")
+                // The audio stage of the last frame, split three ways: footsteps, the world's queued events and
+                // combat feedback. These are the previous frame's numbers, and they are printed with every stage line
+                // so the split is readable with the performance trace off.
+                + " audio_foot_us=" + std::to_string(m_audioFootstepNanoseconds / 1000ULL)
+                + " audio_ev_us=" + std::to_string(m_audioEventsNanoseconds / 1000ULL)
+                + " audio_combat_us=" + std::to_string(m_audioCombatNanoseconds / 1000ULL);
             Engine::SwitchProbe::reportStageBatched(drawLine.c_str());
         }
     }
@@ -3279,11 +3285,17 @@ void OutdoorGameView::render(int width, int height, const GameplayInputFrame &in
         utilityOverlay.lloydSetPreviewScreenshotRequested = true;
     }
 
+    m_audioFootstepNanoseconds = 0;
+    m_audioEventsNanoseconds = 0;
+    m_audioCombatNanoseconds = 0;
     if (!preparingResources)
     {
         updateFootstepAudio(deltaSeconds);
+        captureFrameTimingStage(m_audioFootstepNanoseconds);
         consumePendingWorldAudioEvents();
+        captureFrameTimingStage(m_audioEventsNanoseconds);
         updateCombatFeedback(deltaSeconds);
+        captureFrameTimingStage(m_audioCombatNanoseconds);
     }
 
     float gameplayViewProjectionMatrix[16] = {};
@@ -3339,6 +3351,9 @@ void OutdoorGameView::render(int width, int height, const GameplayInputFrame &in
                 << " fx_us=" << fxStageNanoseconds / 1000ULL
                 << " world_render_us=" << worldRenderStageNanoseconds / 1000ULL
                 << " audio_us=" << audioStageNanoseconds / 1000ULL
+                << " audio_foot_us=" << m_audioFootstepNanoseconds / 1000ULL
+                << " audio_ev_us=" << m_audioEventsNanoseconds / 1000ULL
+                << " audio_combat_us=" << m_audioCombatNanoseconds / 1000ULL
                 << " performance_trace_log_us="
                 << m_performanceTraceLogNanosecondsThisFrame / 1000ULL
                 << " camera_input=" << (cameraMotionInput ? 1 : 0)

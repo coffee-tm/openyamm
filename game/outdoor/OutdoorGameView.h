@@ -942,6 +942,13 @@ private:
     LightingStats m_outdoorLightingStats = {};
     float m_lastOutdoorLightingStatsLogElapsedTime = 0.0f;
     uint64_t m_performanceTraceLogNanosecondsThisFrame = 0;
+    // The audio stage is the frame's biggest block on the Switch and is three calls wide, so it is timed as three:
+    // footsteps (a distance test that mostly returns early), the world's queued sound events (one catalogue lookup and
+    // a clip start per event) and combat feedback (monster deaths, health bars, floating text over every actor).
+    // Each is the previous frame's, printed with the stage line so the split shows up without the trace on.
+    uint64_t m_audioFootstepNanoseconds = 0;
+    uint64_t m_audioEventsNanoseconds = 0;
+    uint64_t m_audioCombatNanoseconds = 0;
     struct OutdoorSpriteRenderDiagnostics
     {
         uint64_t decorationItems = 0;
