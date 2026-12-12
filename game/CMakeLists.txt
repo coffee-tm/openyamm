@@ -704,6 +704,11 @@ endif()
 target_link_libraries(openyamm_game PRIVATE libzstd_static)
 
 if (OPENYAMM_SWITCH)
+    # The region a large allocation comes from (engine/SwitchLargePool.cpp). Public because main.cpp lives in the game
+    # library and is what calls initialize(): a translation unit compiled without this definition sees the inline
+    # no-op and the region is never reserved.
+    target_compile_definitions(openyamm_engine PUBLIC OPENYAMM_SWITCH_LARGE_POOL=1)
+
     # libnx headers for the libraries, not just the executable: the memory probe reads the applet type and the
     # memory the console charges this process, and both live in <switch.h>. Without this include path every
     # translation unit outside app/SwitchMain.cpp sees no switch.h and the probe silently reports nothing.
@@ -742,6 +747,22 @@ if (OPENYAMM_SWITCH)
 
     target_include_directories(openyamm_switch PRIVATE ${CMAKE_SOURCE_DIR})
     target_compile_features(openyamm_switch PRIVATE cxx_std_20)
+
+    # Routing every allocation through the region is a link-time decision, not a source one: --wrap rewrites each
+    # reference to these entry points in the objects and static libraries of this executable into __wrap_*, which is
+    # where SwitchLargePool.cpp decides whether the request is big enough to need contiguous memory. Without the wraps
+    # the region is compiled but never asked, and the failures it exists to prevent come back unchanged. The entry
+    # points left out (posix_memalign, aligned_alloc) are safe to leave: a block libc allocated is only ever freed
+    # through __wrap_free, which checks the range first and passes anything outside the region straight back.
+    target_link_options(openyamm_switch PRIVATE
+        "-Wl,--wrap=malloc"
+        "-Wl,--wrap=free"
+        "-Wl,--wrap=calloc"
+        "-Wl,--wrap=realloc"
+        "-Wl,--wrap=memalign"
+        "-Wl,--wrap=malloc_usable_size"
+    )
+
     set_target_properties(openyamm_switch PROPERTIES OUTPUT_NAME "openyamm")
 
     target_compile_definitions(openyamm_switch PRIVATE

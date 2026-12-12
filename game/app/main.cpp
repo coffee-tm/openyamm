@@ -4,6 +4,7 @@
 #include "engine/CrashHandler.h"
 #include "engine/Diagnostics.h"
 #include "engine/LogFile.h"
+#include "engine/SwitchLargePool.h"
 #include "engine/UserDataPaths.h"
 #include "engine/update/AppInstallation.h"
 #if defined(__APPLE__)
@@ -464,6 +465,11 @@ std::string updateChannelUrl()
 
 int runGame(int argc, char **argv, OpenYAMM::Engine::LogFile &logFile)
 {
+    // Before anything here allocates what it keeps. Taken this early the region is one clean sbrk extension; taken
+    // after a map load it would be carved out of the arena the load has already fragmented, which is the failure this
+    // region exists to prevent. Everywhere but the Switch build this is a no-op.
+    OpenYAMM::Engine::SwitchLargePool::initialize();
+
     setGameplayProfilingEnabled(false);
     av_log_set_level(AV_LOG_ERROR);
 
