@@ -258,7 +258,34 @@ inline uint64_t &firstGlOutOfMemoryTextureBytes()
     return bytes;
 }
 
-inline void noteGlOutOfMemory()
+// Which GL call ran out. The counter alone says a frame's submission failed; naming the call separates "a texture
+// this size will never fit" from "a vertex buffer of a few hundred bytes failed, so the pool has no room left at all".
+inline const char *&firstGlOutOfMemoryCall()
+{
+    static const char *call = "unknown";
+    return call;
+}
+
+// What the allocator thinks of itself at that moment. uordblks is what mallinfo counts as allocated (the number
+// [stage] prints as heap_mb); fordblks is what is left in the arena and hblkhd is what came from the kernel in
+// separate blocks. A large fordblks next to a failed allocation means fragmentation, not a full pool, and the two
+// call for different fixes - which is the question this line exists to answer.
+//
+// Printed field by field rather than built into a string: this runs at the moment an allocation just failed, and
+// asking the heap for a temporary is the one thing that must not happen here.
+inline void printHeapLedger()
+{
+#if defined(OPENYAMM_SWITCH_HAS_MALLINFO)
+    const struct mallinfo info = mallinfo();
+    std::cout << " arena_mb=" << (static_cast<uint64_t>(info.arena) >> 20)
+              << " ordblks=" << info.ordblks
+              << " free_mb=" << (static_cast<uint64_t>(info.fordblks) >> 20)
+              << " hblks=" << info.hblks
+              << " hblkhd_mb=" << (static_cast<uint64_t>(info.hblkhd) >> 20);
+#endif
+}
+
+inline void noteGlOutOfMemory(const char *pCall)
 {
     if (glOutOfMemoryCount()++ != 0)
     {
@@ -266,12 +293,17 @@ inline void noteGlOutOfMemory()
     }
     firstGlOutOfMemoryMilliseconds() = elapsedMilliseconds();
     firstGlOutOfMemoryTextureBytes() = driverTextureBytes();
+    firstGlOutOfMemoryCall() = pCall != nullptr ? pCall : "unknown";
     std::cout << "[gl-oom] first t_ms=" << firstGlOutOfMemoryMilliseconds()
               // driverTextureBytes() is the copy the main thread last stored, so the render thread only reads it here.
               << " gputex_at_oom_mb=" << (firstGlOutOfMemoryTextureBytes() >> 20)
               << " gputex_peak_mb=" << (peakDriverTextureBytes() >> 20)
               << " heap_mb=" << (cpuHeapBytes() >> 20)
               << " texcount=" << uploadedTextureCount()
+              << " call=" << firstGlOutOfMemoryCall();
+    printHeapLedger();
+    std::cout << " used_mb=" << (processMemoryUsed() / (1024 * 1024))
+              << " total_mb=" << (processMemoryTotal() / (1024 * 1024))
               << '\n' << std::flush;
 }
 

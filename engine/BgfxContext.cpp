@@ -439,7 +439,7 @@ std::optional<BgfxContext::ScreenshotCapture> BgfxContext::consumeScreenshot(con
 
 #if defined(OPENYAMM_SWITCH)
 // Called from bgfx's GL_CHECK macro (see the patch): one call per failed GL call, at the point the error is read.
-extern "C" void openyammSwitchGlErrorRecord(unsigned int error)
+extern "C" void openyammSwitchGlErrorRecord(unsigned int error, const char *pCall)
 {
     g_glErrorCount.fetch_add(1, std::memory_order_relaxed);
     g_lastGlErrorCode.store(error, std::memory_order_relaxed);
@@ -447,9 +447,12 @@ extern "C" void openyammSwitchGlErrorRecord(unsigned int error)
     // 0x505 is the only GL error that poisons everything after it: the driver keeps answering it for later allocations,
     // so the count alone cannot tell one failed texture from a load that never recovered. Recording the first one with
     // both halves of the pool is what separates "the pool was full" from "one allocation was too large".
+    //
+    // pCall is the GL call bgfx ran, and it is what says which of the two happened: a 4096x4096 upload failing means
+    // the pool had no room for that one, a glBufferData of a few hundred bytes failing means it had no room at all.
     if (error == 0x505u)
     {
-        SwitchProbe::noteGlOutOfMemory();
+        SwitchProbe::noteGlOutOfMemory(pCall);
     }
 #endif
 }

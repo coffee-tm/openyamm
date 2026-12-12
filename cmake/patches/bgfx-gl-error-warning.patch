@@ -9,13 +9,13 @@ diff --git a/src/renderer_gl.h b/src/renderer_gl.h
 +// Switch: a failed GL call only warns here (see the block below), so a caller cannot tell a buffer it failed to
 +// allocate from one that worked. Every error is handed to the game, which counts them and can report that a frame's
 +// submission ran out of memory instead of leaving only bgfx's own warning in the log.
-+extern "C" void openyammSwitchGlErrorRecord(unsigned int _error);
++extern "C" void openyammSwitchGlErrorRecord(unsigned int _error, const char* _call);
 +#endif
 +#if defined(OPENYAMM_GL_ERROR_HOOK)
-+#	define OPENYAMM_GL_ERROR_HOOK_CALL(_error) \
-+	do { if (0 != (_error)) { openyammSwitchGlErrorRecord((unsigned int)(_error)); } } while (0)
++#	define OPENYAMM_GL_ERROR_HOOK_CALL(_error, _call) \
++	do { if (0 != (_error)) { openyammSwitchGlErrorRecord((unsigned int)(_error), (_call)); } } while (0)
 +#else
-+#	define OPENYAMM_GL_ERROR_HOOK_CALL(_error) BX_NOOP()
++#	define OPENYAMM_GL_ERROR_HOOK_CALL(_error, _call) BX_NOOP()
 +#endif
 +
  #define _GL_CHECK(_check, _call)                                                                    \
@@ -23,7 +23,7 @@ diff --git a/src/renderer_gl.h b/src/renderer_gl.h
  		/*BX_TRACE(#_call);*/                                                           \
  		_call;                                                                          \
  		GLenum gl_err = glGetError();                                                   \
-+		OPENYAMM_GL_ERROR_HOOK_CALL(gl_err);                                            \
++		OPENYAMM_GL_ERROR_HOOK_CALL(gl_err, _call);                                            \
  		_check(0 == gl_err, #_call "; GL error 0x%x: %s", gl_err, glEnumName(gl_err) ); \
  		BX_UNUSED(gl_err);                                                              \
  	BX_MACRO_BLOCK_END
@@ -41,7 +41,7 @@ diff --git a/src/renderer_gl.h b/src/renderer_gl.h
 +		const GLenum error = glGetError();
 +		if (0 != error)
 +		{
-+			openyammSwitchGlErrorRecord((unsigned int)(error));
++			openyammSwitchGlErrorRecord((unsigned int)(error), "sampled");
 +		}
 +	}
 +}
