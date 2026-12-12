@@ -1,6 +1,7 @@
 #include "game/app/GameApplication.h"
 
 #include "engine/Diagnostics.h"
+#include "engine/CrashLog.h"
 #include "engine/SwitchMemoryProbe.h"
 
 #include "game/coop/CoopBodies.h"
@@ -91,6 +92,7 @@
 #include <cctype>
 #include <chrono>
 #include <cmath>
+#include <cstdio>
 #include <cstdlib>
 #include <cstring>
 #include <ctime>
@@ -18314,6 +18316,29 @@ void GameApplication::renderFrame(int width, int height, float mouseWheelDelta, 
 
         processPendingMapMove();
 
+        // A gameplay frame with no scene runtime has nothing to draw, and nothing else in the game says so: the player
+        // sees black, the console shows no dialog, and the run continues. Recorded the first few frames only - once it
+        // is black it stays black - so the record says whether the black screen the player reports is this state.
+        {
+            const AppMode blackScreenMode = m_screenManager.currentMode();
+
+            if (m_pMapSceneRuntime == nullptr
+                && (blackScreenMode == AppMode::GameplayOutdoor || blackScreenMode == AppMode::GameplayIndoor))
+            {
+                static int blackFrames = 0;
+
+                if (blackFrames < 4)
+                {
+                    ++blackFrames;
+                    char blackFrame[256];
+                    std::snprintf(blackFrame, sizeof(blackFrame),
+                        "[fail] gameplay frame %d with no scene runtime, mode %d, map \"%s\"\n", blackFrames,
+                        static_cast<int>(blackScreenMode), m_gameSession.currentMapFileName().c_str());
+                    OpenYAMM::Engine::CrashLog::noteFailure(blackFrame);
+                }
+            }
+        }
+
         if (processPendingQuickSaveInput())
         {
             recordFrameDiagnostics(
@@ -19221,6 +19246,14 @@ bool GameApplication::processPendingMapMove()
                 renderLoadingOverlayProgress(remapLoadingProgress(localProgress, 20, 85));
             }))
     {
+        // The target's load has already failed, and the rollback is about to rebuild the same renderer the move just
+        // shut down. Both loads can fail, and the second failure is the one that leaves nothing to draw - so the
+        // first one is recorded before the state is rolled back over it.
+        char moveFailure[320];
+        std::snprintf(moveFailure, sizeof(moveFailure), "[fail] map move %s -> %s did not load\n",
+            previousMapFileName.c_str(), targetMapName.c_str());
+        OpenYAMM::Engine::CrashLog::noteFailure(moveFailure);
+
         m_gameSession.setCurrentMapFileName(previousMapFileName);
         m_gameSession.setMapInstanceId(previousMapInstanceId);
         const bool previousMapRestored = loadCurrentSessionMapKeepingHeldItem(
@@ -19229,6 +19262,16 @@ bool GameApplication::processPendingMapMove()
             {
                 renderLoadingOverlayProgress(remapLoadingProgress(localProgress, 20, 85));
             });
+
+        // The outcome that matters: with the renderer shut down for the move and no scene runtime to rebuild, the
+        // frame after this one has nothing to draw and the player sees black. Written here rather than deduced later
+        // from a log that may not exist.
+        char rollbackFailure[320];
+        std::snprintf(rollbackFailure, sizeof(rollbackFailure),
+            "[fail] map move rollback to %s: %s, scene runtime %s\n", previousMapFileName.c_str(),
+            previousMapRestored ? "restored" : "also failed",
+            m_pMapSceneRuntime != nullptr ? "present" : "null");
+        OpenYAMM::Engine::CrashLog::noteFailure(rollbackFailure);
 
         if (previousMapRestored && m_pMapSceneRuntime != nullptr)
         {

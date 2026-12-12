@@ -21,4 +21,11 @@ void append(const char *pText, size_t count);
 // Writes the held tail, oldest first, to a descriptor. Safe from a fault handler: no allocation, no locks, and it
 // tolerates a descriptor that write() rejects. Returns the bytes written.
 size_t writeTo(int descriptor);
+
+// One line about a failure, appended to fail.log and fsynced before returning. Independent of [logging]: with logging
+// off the game writes no openyamm.log and no exit-trace.log, which is precisely the run nobody can read afterwards.
+// A failure path calls this before it gives up or rolls back, so a run that ends in a black screen still says where
+// it stopped. The caller formats into a fixed buffer and passes it in: this can run on a thread whose heap is what
+// just failed, so nothing here allocates.
+void noteFailure(const char *pText);
 } // namespace OpenYAMM::Engine::CrashLog

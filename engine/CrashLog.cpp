@@ -4,6 +4,7 @@
 #include <cstring>
 
 #if !defined(_WIN32)
+#include <fcntl.h>
 #include <unistd.h>
 #endif
 
@@ -36,6 +37,31 @@ bool writeAll(int descriptor, const char *pData, size_t count)
     }
 
     return true;
+}
+
+// fail.log, opened once and never closed: the lines written here are written on the way out of a failed load, so the
+// process may not reach a shutdown that would close it. O_APPEND because the file is the history of the run, not one
+// event. The absolute path, because a failure can be recorded before the game has made the user data folder its
+// working directory - a relative name then lands beside the NRO, which is how exit-trace.log once ended up as two
+// files in two places.
+int failureDescriptor()
+{
+    static int descriptor = -1;
+    static bool opened = false;
+
+    if (!opened)
+    {
+        opened = true;
+        // The macro is only defined for the game target (game/CMakeLists.txt); the engine target falls back to the
+        // relative name, which resolves inside the user data folder because the game makes it the working directory.
+#if defined(OPENYAMM_SWITCH_USER_DATA_DIR)
+        descriptor = ::open(OPENYAMM_SWITCH_USER_DATA_DIR "/fail.log", O_WRONLY | O_CREAT | O_APPEND, 0644);
+#else
+        descriptor = ::open("fail.log", O_WRONLY | O_CREAT | O_APPEND, 0644);
+#endif
+    }
+
+    return descriptor;
 }
 #endif
 } // namespace
@@ -100,6 +126,31 @@ size_t writeTo(int descriptor)
     }
 
     return held;
+#endif
+}
+
+void noteFailure(const char *pText)
+{
+    if (pText == nullptr)
+    {
+        return;
+    }
+
+#if defined(_WIN32)
+    // The desktop builds have a log and a crash handler of their own; nothing on this path is console-only.
+    static_cast<void>(pText);
+#else
+    const int descriptor = failureDescriptor();
+
+    if (descriptor < 0)
+    {
+        return;
+    }
+
+    // fsync per line on purpose: the caller is about to end the run or to leave the game in a state that draws
+    // nothing, and a buffered byte at that point is a byte lost. These lines are rare - one per failure, not per frame.
+    static_cast<void>(writeAll(descriptor, pText, std::strlen(pText)));
+    static_cast<void>(::fsync(descriptor));
 #endif
 }
 } // namespace OpenYAMM::Engine::CrashLog

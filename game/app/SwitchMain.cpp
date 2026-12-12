@@ -292,9 +292,10 @@ const char *exitTracePath()
     return path.c_str();
 }
 
-// [logging] enabled, decided once before any checkpoint: with logging off this entry point writes no file either.
-// The value is read from settings.ini rather than from a loaded GameSettings because the file is the thing the switch
-// governs - the settings loader has not run yet at this point, and it writes through the very log being decided.
+// Decided once, before any checkpoint. No longer follows [logging]: three checkpoints cost three writes, and the run
+// that matters most is the one where the player turned logging off - that run leaves no openyamm.log and no crash log
+// if it ends without a fault, so "did it reach the end of main" has to be answerable some other way. The switch turned
+// off the per-frame probes, not this.
 bool exitTraceEnabled = true;
 
 void resetExitTrace()
@@ -379,14 +380,9 @@ int main(int argc, char **argv)
         return 2;
     }
 
-    // One run, one trace, and now in the folder every checkpoint will write to: the checkpoints of the previous run
-    // would otherwise be read as this run's. Skipped entirely when logging is off, so no file is created at all.
-    exitTraceEnabled = OpenYAMM::Game::settingsRequestLogFile("settings.ini");
-
-    if (exitTraceEnabled)
-    {
-        resetExitTrace();
-    }
+    // One run, one trace, in the folder every checkpoint will write to: the checkpoints of the previous run would
+    // otherwise be read as this run's.
+    resetExitTrace();
 
 #if defined(OPENYAMM_SWITCH_ROMFS)
     if (!romfsReady && switchAssetRoot().starts_with("romfs:"))

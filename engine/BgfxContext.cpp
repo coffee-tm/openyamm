@@ -487,6 +487,17 @@ extern "C" void openyammSwitchAllocFailure(const char *pWhat, unsigned int a, un
         SwitchProbe::printHeapLedger();
         std::cout << " heap_mb=" << (SwitchProbe::cpuHeapBytes() >> 20)
                   << " gputex_mb=" << (SwitchProbe::driverTextureBytes() >> 20);
+
+        // The same failure into fail.log: with [logging] off the stdout above goes nowhere, and this is the one place
+        // that still knows what was asked for. The size is what tells a pool with no room at all apart from a request
+        // larger than any free block - the two need different fixes, and telling them apart from totals is impossible.
+        char allocationFailure[256];
+        std::snprintf(allocationFailure, sizeof(allocationFailure),
+            "[fail] gl alloc %s failed: a=%u b=%u err=0x%x gputex_mb=%llu heap_mb=%llu\n",
+            pWhat != nullptr ? pWhat : "?", a, b, error,
+            static_cast<unsigned long long>(SwitchProbe::driverTextureBytes() >> 20),
+            static_cast<unsigned long long>(SwitchProbe::cpuHeapBytes() >> 20));
+        OpenYAMM::Engine::CrashLog::noteFailure(allocationFailure);
 #endif
         std::cout << '\n' << std::flush;
     }
