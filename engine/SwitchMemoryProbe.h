@@ -35,6 +35,16 @@
 #include <cstdio>
 #include <iostream>
 
+// The allocator's own accounting, for the half of the pool that is not textures. The console gives one pool to the
+// CPU heap and to every mapping the driver makes, so "how much is left" is a question about their sum, and only the
+// texture half was being reported. mallinfo is newlib's (devkitA64's) and is present on every Switch build.
+#if defined(__has_include)
+#if __has_include(<malloc.h>)
+#include <malloc.h>
+#define OPENYAMM_SWITCH_HAS_MALLINFO 1
+#endif
+#endif
+
 namespace OpenYAMM::Engine::SwitchProbe
 {
 // Bytes of texture data handed to bgfx since startup. Not a driver reading: it counts what the engine asked for,
@@ -66,6 +76,47 @@ inline void noteTextureUpload(uint64_t bytes)
 {
     uploadedTextureBytes() += bytes;
     ++uploadedTextureCount();
+}
+
+// The CPU side of the pool: bytes the allocator has handed out and not got back. Textures are the other side, and the
+// two compete for one pool, so a load that dies with GL_OUT_OF_MEMORY while the driver reports only a few hundred
+// megabytes of textures is a CPU-side number, not a texture one. Reading it at every stage is what makes that visible.
+inline uint64_t cpuHeapBytes()
+{
+#if defined(OPENYAMM_SWITCH_HAS_MALLINFO)
+    const struct mallinfo info = mallinfo();
+    return static_cast<uint64_t>(info.uordblks);
+#else
+    return 0;
+#endif
+}
+
+// High-water marks, so one line at the end of a load says what the peak was even if the peak was two stages earlier.
+// The texture peak is fed by every stage and world-switch report; the heap peak is sampled at the same places, which is
+// where a load grows.
+inline uint64_t &peakDriverTextureBytes()
+{
+    static uint64_t bytes = 0;
+    return bytes;
+}
+
+inline uint64_t &peakCpuHeapBytes()
+{
+    static uint64_t bytes = 0;
+    return bytes;
+}
+
+inline void noteWatermarks(uint64_t textureBytes)
+{
+    if (textureBytes > peakDriverTextureBytes())
+    {
+        peakDriverTextureBytes() = textureBytes;
+    }
+    const uint64_t heap = cpuHeapBytes();
+    if (heap > peakCpuHeapBytes())
+    {
+        peakCpuHeapBytes() = heap;
+    }
 }
 
 // One line per upload, so the last line before a GL_OUT_OF_MEMORY abort names the texture that did not fit and how
@@ -176,6 +227,45 @@ inline uint64_t elapsedMilliseconds()
     return static_cast<uint64_t>(std::chrono::duration_cast<std::chrono::milliseconds>(now - origin).count());
 }
 
+// GL_OUT_OF_MEMORY is the one GL error that does not stop at the call that caused it: the driver keeps answering
+// 0x505 for everything it is asked for afterwards, so a single failed allocation turns into a log full of them and a
+// screen missing half its textures. Counting them separately, and printing the first one with both sides of the pool,
+// is what says whether the pool was full or whether one allocation was too large - the two call for opposite fixes.
+inline uint64_t &glOutOfMemoryCount()
+{
+    static uint64_t count = 0;
+    return count;
+}
+
+inline uint64_t &firstGlOutOfMemoryMilliseconds()
+{
+    static uint64_t milliseconds = 0;
+    return milliseconds;
+}
+
+inline uint64_t &firstGlOutOfMemoryTextureBytes()
+{
+    static uint64_t bytes = 0;
+    return bytes;
+}
+
+inline void noteGlOutOfMemory()
+{
+    if (glOutOfMemoryCount()++ != 0)
+    {
+        return;
+    }
+    firstGlOutOfMemoryMilliseconds() = elapsedMilliseconds();
+    firstGlOutOfMemoryTextureBytes() = driverTextureBytes();
+    std::cout << "[gl-oom] first t_ms=" << firstGlOutOfMemoryMilliseconds()
+              // driverTextureBytes() is the copy the main thread last stored, so the render thread only reads it here.
+              << " gputex_at_oom_mb=" << (firstGlOutOfMemoryTextureBytes() >> 20)
+              << " gputex_peak_mb=" << (peakDriverTextureBytes() >> 20)
+              << " heap_mb=" << (cpuHeapBytes() >> 20)
+              << " texcount=" << uploadedTextureCount()
+              << '\n' << std::flush;
+}
+
 // The reading of the previous [stage] line, so each one also says what the step before it cost. A stage that reports
 // dt_ms=11000 is the stage that took the time; the ones around it are innocent.
 inline uint64_t &lastStageMilliseconds()
@@ -204,6 +294,12 @@ inline void reportStage(const char *pWhat)
               // The driver-side pool, in the same units bgfx's own [GpuFrameResources] line prints. A stage that reports
               // the same gputex_mb before and after a load released nothing, which is the reading a world switch needs.
               << " gputex_mb=" << (driverTextureBytes() >> 20)
+              // The other side of the same pool, and the peak of both: a load that runs out of memory ran out of the
+              // sum, and which half grew is the question the stage breakdown answers.
+              << " heap_mb=" << (cpuHeapBytes() >> 20);
+    noteWatermarks(driverTextureBytes());
+    std::cout << " peaktex_mb=" << (peakDriverTextureBytes() >> 20)
+              << " peakheap_mb=" << (peakCpuHeapBytes() >> 20)
               << " sp=0x" << std::hex << static_cast<uint64_t>(stackPointer())
               << " tid=0x" << threadId() << std::dec
               << '\n';
@@ -222,9 +318,14 @@ inline void reportWorldSwitch(const char *pEvent, const char *pFromWorld, const 
                               uint64_t liveTextureBytes)
 {
     driverTextureBytes() = liveTextureBytes;
+    noteWatermarks(liveTextureBytes);
     std::cout << "[world] " << pEvent
               << " from=" << pFromWorld << " to=" << pToWorld
               << " gputex_bytes=" << liveTextureBytes
+              << " gputex_mb=" << (liveTextureBytes >> 20)
+              // A world switch is where both halves of the pool jump at once: the outgoing world's CPU caches are
+              // still resident while the incoming one is built. One number each side makes that comparable.
+              << " heap_mb=" << (cpuHeapBytes() >> 20)
               << " texcount=" << uploadedTextureCount()
               << " texbytes=" << uploadedTextureBytes()
               << '\n' << std::flush;

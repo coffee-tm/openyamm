@@ -443,6 +443,15 @@ extern "C" void openyammSwitchGlErrorRecord(unsigned int error)
 {
     g_glErrorCount.fetch_add(1, std::memory_order_relaxed);
     g_lastGlErrorCode.store(error, std::memory_order_relaxed);
+#if defined(OPENYAMM_SWITCH_MEMORY_PROBE)
+    // 0x505 is the only GL error that poisons everything after it: the driver keeps answering it for later allocations,
+    // so the count alone cannot tell one failed texture from a load that never recovered. Recording the first one with
+    // both halves of the pool is what separates "the pool was full" from "one allocation was too large".
+    if (error == 0x505u)
+    {
+        SwitchProbe::noteGlOutOfMemory();
+    }
+#endif
 }
 
 uint64_t glErrorCount()
@@ -459,7 +468,18 @@ void reportGlErrors(const char *pContext)
 {
     std::cerr << "[gl] " << (pContext != nullptr ? pContext : "?")
               << " errors=" << glErrorCount()
-              << " last=0x" << std::hex << lastGlErrorCode() << std::dec << '\n';
+              << " last=0x" << std::hex << lastGlErrorCode() << std::dec;
+#if defined(OPENYAMM_SWITCH_MEMORY_PROBE)
+    // Split out of the total: a run that reports 30 000 errors is a run where the first 0x505 took the driver with it,
+    // and how many of them were that one code says so.
+    if (SwitchProbe::glOutOfMemoryCount() != 0)
+    {
+        std::cerr << " oom=" << SwitchProbe::glOutOfMemoryCount()
+                  << " oom_first_ms=" << SwitchProbe::firstGlOutOfMemoryMilliseconds()
+                  << " oom_gputex_mb=" << (SwitchProbe::firstGlOutOfMemoryTextureBytes() >> 20);
+    }
+#endif
+    std::cerr << '\n';
 }
 #endif
 
