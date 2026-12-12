@@ -44,6 +44,9 @@ NativeWindowResolver g_nativeWindowResolver = nullptr;
 // the counter is a diagnostic, not a synchronisation point.
 std::atomic<uint64_t> g_glErrorCount{0};
 std::atomic<unsigned int> g_lastGlErrorCode{0};
+// How many create calls reported a failure, and how many of those were printed. A pool with no room fails every
+// allocation in the frame; the first dozen say what the shape of the failure is, the rest are the same line again.
+std::atomic<uint64_t> g_allocFailureReports{0};
 #endif
 
 bgfx::RendererType::Enum selectRendererType(bool useNoopRenderer)
@@ -457,6 +460,38 @@ extern "C" void openyammSwitchGlErrorRecord(unsigned int error, const char *pCal
 #endif
 }
 
+// Called from the guards the bgfx-switch-alloc-guard patch puts around the create calls: one call per create that came
+// back with an error, at the only place that still knows what was asked for. It counts as a GL error for the frame (the
+// caller sees one too), but it is reported on its own line because it carries the size and the pool readings.
+extern "C" void openyammSwitchAllocFailure(const char *pWhat, unsigned int a, unsigned int b, unsigned int error)
+{
+    g_glErrorCount.fetch_add(1, std::memory_order_relaxed);
+    g_lastGlErrorCode.store(error, std::memory_order_relaxed);
+#if defined(OPENYAMM_SWITCH_MEMORY_PROBE)
+    if (error == 0x505u)
+    {
+        // This is the report that knows which allocation failed, so the one-shot [gl-oom] line gets a real call name
+        // instead of the "sampled" the release build's 256-call probe can only offer.
+        SwitchProbe::noteGlOutOfMemory(pWhat);
+    }
+#endif
+    if (g_allocFailureReports.fetch_add(1, std::memory_order_relaxed) < 12)
+    {
+        std::cout << "[gl-alloc] what=" << (pWhat != nullptr ? pWhat : "?")
+                  << " a=" << a << " b=" << b
+                  << " err=0x" << std::hex << error << std::dec;
+#if defined(OPENYAMM_SWITCH_MEMORY_PROBE)
+        // The allocator's own ledger next to the size that failed is the reading that separates "no room at all" from
+        // "1.8 GB free, in pieces too small": the fractional free space is what a fragmented pool looks like, and the
+        // fix for it is not the one a full pool needs.
+        SwitchProbe::printHeapLedger();
+        std::cout << " heap_mb=" << (SwitchProbe::cpuHeapBytes() >> 20)
+                  << " gputex_mb=" << (SwitchProbe::driverTextureBytes() >> 20);
+#endif
+        std::cout << '\n' << std::flush;
+    }
+}
+
 uint64_t glErrorCount()
 {
     return g_glErrorCount.load(std::memory_order_relaxed);
@@ -480,6 +515,10 @@ void reportGlErrors(const char *pContext)
         std::cerr << " oom=" << SwitchProbe::glOutOfMemoryCount()
                   << " oom_first_ms=" << SwitchProbe::firstGlOutOfMemoryMilliseconds()
                   << " oom_gputex_mb=" << (SwitchProbe::firstGlOutOfMemoryTextureBytes() >> 20);
+    }
+    if (g_allocFailureReports.load(std::memory_order_relaxed) != 0)
+    {
+        std::cerr << " alloc_fail=" << g_allocFailureReports.load(std::memory_order_relaxed);
     }
 #endif
     std::cerr << '\n';

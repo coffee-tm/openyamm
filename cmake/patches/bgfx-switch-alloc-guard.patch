@@ -1,0 +1,166 @@
+diff --git a/src/renderer_gl.cpp b/src/renderer_gl.cpp
+index d0b6dd9..21f03fe 100644
+--- a/src/renderer_gl.cpp
++++ b/src/renderer_gl.cpp
+@@ -5956,6 +5956,13 @@ namespace bgfx { namespace gl
+ 			{
+ 				bx::free(g_allocator, temp);
+ 			}
++
++#if defined(OPENYAMM_GL_ERROR_HOOK) || defined(OPENYAMM_GL_ERROR_SAMPLING)
++			// An upload the driver could not back leaves the texture incomplete: it samples as black, it is counted as
++			// resident, and every allocation after it in the pool pays for the room it took. The size is only known
++			// in here, which is why the report sits here and not in the frame's error count.
++			OPENYAMM_SWITCH_ALLOC_GUARD("glTexImage2D", m_width, m_height);
++#endif
+ 		}
+ 
+ 		GL_CHECK(glBindTexture(m_target, 0) );
+@@ -7843,6 +7850,43 @@ namespace bgfx { namespace gl
+ 					}
+ 				}
+ 
++#if defined(OPENYAMM_GL_ERROR_HOOK) || defined(OPENYAMM_GL_ERROR_SAMPLING)
++				// A buffer whose allocation ran out holds no storage (see the guards in the buffer create paths). Its
++				// size is zero but the draw's counts are not, so the driver would read attributes past the end of an
++				// empty buffer - the crash this port takes at nvc0_vertex_arrays_validate. Dropping the draw is the
++				// difference between a missing decoration and a dead session.
++				if (0 != draw.m_streamMask)
++				{
++					bool switchNoStorage = false;
++					for (BitMaskToIndexIteratorT it(draw.m_streamMask); !it.isDone(); it.next() )
++					{
++						if (0 == m_vertexBuffers[draw.m_stream[it.idx].m_handle.idx].m_id)
++						{
++							switchNoStorage = true;
++							break;
++						}
++					}
++
++					if (!switchNoStorage
++					&&  isValid(draw.m_indexBuffer) )
++					{
++						switchNoStorage = 0 == m_indexBuffers[draw.m_indexBuffer.idx].m_id;
++					}
++
++					if (switchNoStorage)
++					{
++						if (resetState)
++						{
++							currentState.clear();
++							currentState.m_scissor = !draw.m_scissor;
++							currentBind.clear();
++						}
++
++						continue;
++					}
++				}
++#endif
++
+ 				const uint64_t newFlags = draw.m_stateFlags;
+ 				uint64_t changedFlags = currentState.m_stateFlags ^ draw.m_stateFlags;
+ 				currentState.m_stateFlags = newFlags;
+diff --git a/src/renderer_gl.h b/src/renderer_gl.h
+index b4b8462..5f66c7b 100644
+--- a/src/renderer_gl.h
++++ b/src/renderer_gl.h
+@@ -1231,6 +1231,36 @@ inline void openyammSwitchGlErrorSample()
+ #	define OPENYAMM_GL_ERROR_SAMPLE_CALL() ((void)0)
+ #endif
+ 
++#if defined(OPENYAMM_GL_ERROR_HOOK) || defined(OPENYAMM_GL_ERROR_SAMPLING)
++// A resource the driver could not back. The sampled hook only says "some call in the last 256 failed"; these guards
++// sit around the four calls that ask the driver for the memory a frame needs, so a failure arrives with the call name
++// and the size that was asked for - the two numbers that separate "this request was too large for a fragmented pool"
++// from "the pool had no room at all", which call for different fixes.
++extern "C" void openyammSwitchAllocFailure(const char* _what, unsigned int _a, unsigned int _b, unsigned int _error);
++
++// Reads the error a create call left behind and hands it on. The return value matters for the buffers: bgfx counts
++// vertices and indices from the size it asked for, so a buffer whose storage never arrived still draws, and the driver
++// reads attributes past the end of it (the nvc0_vertex_arrays_validate crash). Zeroing that size is what makes the
++// draw submit nothing instead.
++//
++// The read taken before the allocation is what makes the attribution exact: it clears whatever an earlier call left
++// on this thread, so the error this one returns belongs to the call the guard names.
++inline GLenum openyammSwitchAllocGuard(const char* _what, unsigned int _a, unsigned int _b)
++{
++	const GLenum error = glGetError();
++	if (0 != error)
++	{
++		openyammSwitchAllocFailure(_what, _a, _b, (unsigned int)(error));
++	}
++	return error;
++}
++#	define OPENYAMM_SWITCH_ALLOC_CLEAR() glGetError()
++#	define OPENYAMM_SWITCH_ALLOC_GUARD(_what, _a, _b) openyammSwitchAllocGuard(_what, (unsigned int)(_a), (unsigned int)(_b))
++#else
++#	define OPENYAMM_SWITCH_ALLOC_CLEAR() ((void)0)
++#	define OPENYAMM_SWITCH_ALLOC_GUARD(_what, _a, _b) (GLenum)(0)
++#endif
++
+ #define IGNORE_GL_ERROR_CHECK(...) BX_NOOP()
+ 
+ #if BGFX_CONFIG_DEBUG
+@@ -1399,16 +1429,31 @@ inline void openyammSwitchGlErrorSample()
+ 			GL_CHECK(glGenBuffers(1, &m_id) );
+ 			BX_ASSERT(0 != m_id, "Failed to generate buffer id.");
+ 			GL_CHECK(glBindBuffer(GL_ELEMENT_ARRAY_BUFFER, m_id) );
++			OPENYAMM_SWITCH_ALLOC_CLEAR();
+ 			GL_CHECK(glBufferData(GL_ELEMENT_ARRAY_BUFFER
+ 				, _size
+ 				, _data
+ 				, (NULL==_data) ? GL_DYNAMIC_DRAW : GL_STATIC_DRAW
+ 				) );
++			if (0x505u == OPENYAMM_SWITCH_ALLOC_GUARD("glBufferData(ib)", _size, 0) )
++			{
++				// No storage: give the driver's id back and claim a zero-length buffer, so every draw that counts
++				// its indices from m_size counts none.
++				GL_CHECK(glDeleteBuffers(1, &m_id) );
++				m_id   = 0;
++				m_size = 0;
++			}
+ 			GL_CHECK(glBindBuffer(GL_ELEMENT_ARRAY_BUFFER, 0) );
+ 		}
+ 
+ 		void update(uint32_t _offset, uint32_t _size, void* _data, bool _discard = false)
+ 		{
++			if (0 == m_id)
++			{
++				// The buffer never received storage (see create); its size is zero, so no draw reads it either.
++				return;
++			}
++
+ 			BX_ASSERT(0 != m_id, "Updating invalid index buffer.");
+ 
+ 			if (_discard)
+@@ -1447,16 +1492,30 @@ inline void openyammSwitchGlErrorSample()
+ 			GL_CHECK(glGenBuffers(1, &m_id) );
+ 			BX_ASSERT(0 != m_id, "Failed to generate buffer id.");
+ 			GL_CHECK(glBindBuffer(m_target, m_id) );
++			OPENYAMM_SWITCH_ALLOC_CLEAR();
+ 			GL_CHECK(glBufferData(m_target
+ 				, _size
+ 				, _data
+ 				, (NULL==_data) ? GL_DYNAMIC_DRAW : GL_STATIC_DRAW
+ 				) );
++			if (0x505u == OPENYAMM_SWITCH_ALLOC_GUARD("glBufferData(vb)", _size, m_size) )
++			{
++				// Same as the index buffer: the size is the only thing that would make this drawable, so drop it.
++				GL_CHECK(glDeleteBuffers(1, &m_id) );
++				m_id   = 0;
++				m_size = 0;
++			}
+ 			GL_CHECK(glBindBuffer(m_target, 0) );
+ 		}
+ 
+ 		void update(uint32_t _offset, uint32_t _size, void* _data, bool _discard = false)
+ 		{
++			if (0 == m_id)
++			{
++				// The buffer never received storage (see create); its size is zero, so no draw reads it either.
++				return;
++			}
++
+ 			BX_ASSERT(0 != m_id, "Updating invalid vertex buffer.");
+ 
+ 			if (_discard)

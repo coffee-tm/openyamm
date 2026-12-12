@@ -472,6 +472,10 @@ function(openyamm_fetch_bgfx_stack)
     openyamm_patch_bgfx("${bgfxSourceDir}" bgfx-gles-occlusion-query-target)
     # Switch bring-up: GL_CHECK reports a failed call as a warning instead of asserting (assert → bgfx::fatal → abort).
     openyamm_patch_bgfx("${bgfxSourceDir}" bgfx-gl-error-warning)
+    # Switch: an allocation that fails leaves bgfx pointing at a buffer the driver cannot back, and the draw that uses
+    # it is what takes the renderer down (nvc0_vertex_arrays_validate). Report the call and the size, and drop the
+    # buffer's size claim so the draw submits nothing instead of reading past the end of empty storage.
+    openyamm_patch_bgfx("${bgfxSourceDir}" bgfx-switch-alloc-guard)
     # GLES: mesa hands out a glPolygonMode pointer inside an ES context, where calling it is GL_INVALID_OPERATION.
     openyamm_patch_bgfx("${bgfxSourceDir}" bgfx-gles-polygon-mode)
     openyamm_patch_bgfx("${bgfxSourceDir}" bgfx-egl-opaque-window)
