@@ -91,6 +91,33 @@ inline uint64_t cpuHeapBytes()
 #endif
 }
 
+// The three numbers that have to be read together. uordblks alone says how much is allocated and never says whether a
+// request the size of the one that just failed could still be found: the console reported used_mb=3185 of total_mb=3189
+// for the whole run, because that pair is the applet's committed quota and not a live reading at all, so a "the pool is
+// full" conclusion drawn from it was wrong. fordblks against ordblks is what separates "no memory" from "no contiguous
+// memory", and a [stage] line without them cannot answer the only question that matters.
+//
+// One mallinfo() call, shared: newlib's walks the free list, and at a quarter of a million fragments that walk is not
+// free - three separate calls per breadcrumb would cost more than the breadcrumb.
+struct HeapReading
+{
+    uint64_t used = 0;
+    uint64_t free = 0;
+    int fragments = 0;
+};
+
+inline HeapReading readHeap()
+{
+    HeapReading reading;
+#if defined(OPENYAMM_SWITCH_HAS_MALLINFO)
+    const struct mallinfo info = mallinfo();
+    reading.used = static_cast<uint64_t>(info.uordblks);
+    reading.free = static_cast<uint64_t>(info.fordblks);
+    reading.fragments = info.ordblks;
+#endif
+    return reading;
+}
+
 // High-water marks, so one line at the end of a load says what the peak was even if the peak was two stages earlier.
 // The texture peak is fed by every stage and world-switch report; the heap peak is sampled at the same places, which is
 // where a load grows.
@@ -106,16 +133,15 @@ inline uint64_t &peakCpuHeapBytes()
     return bytes;
 }
 
-inline void noteWatermarks(uint64_t textureBytes)
+inline void noteWatermarks(uint64_t textureBytes, uint64_t heapBytes)
 {
     if (textureBytes > peakDriverTextureBytes())
     {
         peakDriverTextureBytes() = textureBytes;
     }
-    const uint64_t heap = cpuHeapBytes();
-    if (heap > peakCpuHeapBytes())
+    if (heapBytes > peakCpuHeapBytes())
     {
-        peakCpuHeapBytes() = heap;
+        peakCpuHeapBytes() = heapBytes;
     }
 }
 
@@ -341,6 +367,7 @@ inline void emitStageLine(const char *pWhat, bool pFlushAfter)
     const uint64_t nowMilliseconds = elapsedMilliseconds();
     const uint64_t sinceLastStageMilliseconds = nowMilliseconds - lastStageMilliseconds();
     lastStageMilliseconds() = nowMilliseconds;
+    const HeapReading heap = readHeap();
     std::cout << "[stage] " << pWhat
               << " t_ms=" << nowMilliseconds
               << " dt_ms=" << sinceLastStageMilliseconds;
@@ -356,8 +383,12 @@ inline void emitStageLine(const char *pWhat, bool pFlushAfter)
               << " gputex_mb=" << (driverTextureBytes() >> 20)
               // The other side of the same pool, and the peak of both: a load that runs out of memory ran out of the
               // sum, and which half grew is the question the stage breakdown answers.
-              << " heap_mb=" << (cpuHeapBytes() >> 20);
-    noteWatermarks(driverTextureBytes());
+              << " heap_mb=" << (heap.used >> 20)
+              // What is actually left, and in how many pieces. used_mb above is the applet's committed quota and reads
+              // the same from the first line to the last, so these two are the only live answer to "was there room".
+              << " free_mb=" << (heap.free >> 20)
+              << " ordblks=" << heap.fragments;
+    noteWatermarks(driverTextureBytes(), heap.used);
     std::cout << " peaktex_mb=" << (peakDriverTextureBytes() >> 20)
               << " peakheap_mb=" << (peakCpuHeapBytes() >> 20)
               << " sp=0x" << std::hex << static_cast<uint64_t>(stackPointer())
@@ -405,14 +436,17 @@ inline void reportWorldSwitch(const char *pEvent, const char *pFromWorld, const 
                               uint64_t liveTextureBytes)
 {
     driverTextureBytes() = liveTextureBytes;
-    noteWatermarks(liveTextureBytes);
+    const HeapReading heap = readHeap();
+    noteWatermarks(liveTextureBytes, heap.used);
     std::cout << "[world] " << pEvent
               << " from=" << pFromWorld << " to=" << pToWorld
               << " gputex_bytes=" << liveTextureBytes
               << " gputex_mb=" << (liveTextureBytes >> 20)
               // A world switch is where both halves of the pool jump at once: the outgoing world's CPU caches are
               // still resident while the incoming one is built. One number each side makes that comparable.
-              << " heap_mb=" << (cpuHeapBytes() >> 20)
+              << " heap_mb=" << (heap.used >> 20)
+              << " free_mb=" << (heap.free >> 20)
+              << " ordblks=" << heap.fragments
               << " texcount=" << uploadedTextureCount()
               << " texbytes=" << uploadedTextureBytes()
               << '\n' << std::flush;

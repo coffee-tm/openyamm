@@ -1,5 +1,9 @@
 #include "engine/SwitchLargePool.h"
 
+// For OPENYAMM_SWITCH_HAS_MALLINFO only: the failure line below has to report what the arena had left, and the probe
+// header is where the platform's mallinfo availability is decided.
+#include "engine/SwitchMemoryProbe.h"
+
 #if defined(OPENYAMM_SWITCH_LARGE_POOL)
 
 #include <atomic>
@@ -141,6 +145,39 @@ namespace
     BlockHeader *headerOf(void *p)
     {
         return reinterpret_cast<BlockHeader *>(static_cast<unsigned char *>(p) - kHeaderBytes);
+    }
+}
+
+namespace
+{
+    // The moment the heap says no. Until this line existed the only record of a failed allocation was the exception it
+    // became, and by then the size, the arena and the fragment count were gone - [gl-alloc] only covers the GL calls.
+    // "what= malloc request_kb=512 free_mb=650 ordblks=256823" says in one line whether the request was too large for
+    // any hole (fragmentation) or the arena was actually empty (budget). Four lines, then silence: an out-of-memory
+    // heap repeats itself and the repeats say nothing new.
+    //
+    // Written with fprintf through the already-open stdio buffer, never with an ostream chain and never into a string:
+    // this runs at the exact moment allocating anything else will fail.
+    void reportAllocationFailure(const char *pWhat, std::size_t bytes)
+    {
+        static std::atomic<int> reported{0};
+        if (reported.fetch_add(1, std::memory_order_relaxed) >= 4)
+        {
+            return;
+        }
+
+#if defined(OPENYAMM_SWITCH_HAS_MALLINFO)
+        const struct mallinfo info = mallinfo();
+        fprintf(stdout, "[oom] what=%s request_kb=%lu arena_mb=%lu free_mb=%lu ordblks=%d hblks=%d\n",
+                pWhat, static_cast<unsigned long>(bytes >> 10),
+                static_cast<unsigned long>(static_cast<uint64_t>(info.arena) >> 20),
+                static_cast<unsigned long>(static_cast<uint64_t>(info.fordblks) >> 20), info.ordblks,
+                info.hblks);
+        fflush(stdout);
+#else
+        fprintf(stdout, "[oom] what=%s request_kb=%lu\n", pWhat, static_cast<unsigned long>(bytes >> 10));
+        fflush(stdout);
+#endif
     }
 }
 
@@ -360,7 +397,13 @@ extern "C" void *__wrap_malloc(std::size_t bytes)
         }
         OpenYAMM::Engine::SwitchLargePool::noteFallback(bytes);
     }
-    return __real_malloc(bytes);
+
+    void *fallback = __real_malloc(bytes);
+    if (fallback == nullptr)
+    {
+        reportAllocationFailure("malloc", bytes);
+    }
+    return fallback;
 }
 
 extern "C" void __wrap_free(void *p)
