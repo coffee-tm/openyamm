@@ -1,11 +1,17 @@
 #include "game/render/TextureFiltering.h"
 
+#if defined(OPENYAMM_SWITCH)
+#include "engine/BgfxContext.h"
+#endif
+
 #include <algorithm>
 #include <array>
+#include <atomic>
 #include <cmath>
 #include <cstddef>
 #include <cstdint>
 #include <cstring>
+#include <iostream>
 #include <memory>
 #include <stdexcept>
 #include <string>
@@ -203,6 +209,52 @@ std::vector<BgraMipLevel> prepareCoverageMipChain(uint16_t width, uint16_t heigh
     return levels;
 }
 
+// The pool that runs out is the driver's, not the C heap: on the console the texture pool and the applet's malloc
+// arena are separate budgets (a run holding 1.8 GB of free C heap still failed a 16 MB upload), and the C heap cannot
+// be handed to it - every [reclaim] of that run trimmed 0 bytes, because the free space sat between live blocks.
+// So the one lever left is the size of the request itself. Once the driver has refused an upload for want of a
+// contiguous block, every later upload whose top level is big enough to be a risk is sent one level down: a quarter
+// of the bytes, and that texture alone at half its resolution.
+constexpr uint32_t SwitchHalfResolutionUploadBytes = 4u * 1024u * 1024u;
+
+bool switchTexturePoolExhaustedOnce()
+{
+#if defined(OPENYAMM_SWITCH)
+    // Read after a frame has been submitted: bgfx runs the GL calls on its own thread, so a create cannot see its own
+    // failure. What it can do is notice that one happened at all, and never ask for that size again.
+    return Engine::glAllocOutOfMemoryCount() != 0;
+#else
+    return false;
+#endif
+}
+
+// 0 normally; 1 when the chain starts large and the driver has already refused a block that size.
+uint8_t firstUploadLevel(const std::vector<BgraMipLevel> &levels, bool coverageOnly)
+{
+    // Coverage atlases are text: half of it is unreadable, and they are already one byte per texel.
+    if (coverageOnly || levels.size() < 2 || !switchTexturePoolExhaustedOnce())
+    {
+        return 0;
+    }
+
+    if (levels.front().pixels.size() < SwitchHalfResolutionUploadBytes)
+    {
+        return 0;
+    }
+
+    static std::atomic<uint32_t> reported{0};
+
+    if (reported.fetch_add(1, std::memory_order_relaxed) < 12)
+    {
+        std::cout << "[texdown] " << levels.front().width << "x" << levels.front().height
+                  << " top_bytes=" << levels.front().pixels.size()
+                  << " -> " << levels[1].width << "x" << levels[1].height
+                  << " (the driver refused a block this large once)\n" << std::flush;
+    }
+
+    return 1;
+}
+
 // Consumes the levels' pixels once the texture exists.
 bgfx::TextureHandle createBgraTextureWithMipChain(
     std::vector<BgraMipLevel> &mipLevels,
@@ -216,12 +268,16 @@ bgfx::TextureHandle createBgraTextureWithMipChain(
         return BGFX_INVALID_HANDLE;
     }
 
+    const bgfx::TextureFormat::Enum format =
+        uploadFormat == bgfx::TextureFormat::Unknown ? bgraTextureUploadFormat() : uploadFormat;
+    const uint8_t firstLevel = firstUploadLevel(mipLevels, coverageOnly);
+
     const bgfx::TextureHandle textureHandle = bgfx::createTexture2D(
-        mipLevels.front().width,
-        mipLevels.front().height,
+        mipLevels[firstLevel].width,
+        mipLevels[firstLevel].height,
         true,
         1,
-        uploadFormat == bgfx::TextureFormat::Unknown ? bgraTextureUploadFormat() : uploadFormat,
+        format,
         textureFilterSamplerFlags(profile) | extraFlags);
 
     if (!bgfx::isValid(textureHandle))
@@ -229,9 +285,9 @@ bgfx::TextureHandle createBgraTextureWithMipChain(
         return BGFX_INVALID_HANDLE;
     }
 
-    for (uint8_t mipLevelIndex = 0; mipLevelIndex < mipLevels.size(); ++mipLevelIndex)
+    for (uint8_t mipLevelIndex = 0; mipLevelIndex + firstLevel < mipLevels.size(); ++mipLevelIndex)
     {
-        BgraMipLevel &mipLevel = mipLevels[mipLevelIndex];
+        BgraMipLevel &mipLevel = mipLevels[size_t(mipLevelIndex) + firstLevel];
         bgfx::updateTexture2D(
             textureHandle,
             0,
