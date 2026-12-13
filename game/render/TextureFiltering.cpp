@@ -141,11 +141,75 @@ const bgfx::Memory *takeBgraTextureUploadMemory(std::vector<uint8_t> &&pixels)
     return pMemory;
 }
 
+// One byte per texel, so the Android channel swap in takeBgraTextureUploadMemory does not apply (it would read the
+// coverage of four texels as one BGRA texel).
+const bgfx::Memory *takeCoverageTextureUploadMemory(std::vector<uint8_t> &&pixels)
+{
+    if (pixels.empty())
+    {
+        return nullptr;
+    }
+
+    std::unique_ptr<std::vector<uint8_t>> pOwned = std::make_unique<std::vector<uint8_t>>(std::move(pixels));
+    const bgfx::Memory *pMemory = bgfx::makeRef(
+        pOwned->data(),
+        static_cast<uint32_t>(pOwned->size()),
+        [](void *, void *pUserData)
+        {
+            std::unique_ptr<std::vector<uint8_t>>(static_cast<std::vector<uint8_t> *>(pUserData));
+        },
+        pOwned.get());
+    pOwned.release();
+    return pMemory;
+}
+
+// Half-resolution levels by 2x2 box filtering of one byte per texel. Coverage is an area fraction, so averaging four
+// texels is what the smaller level means; the colour work prepareBgraMipChain does (transparent edge bleed) has
+// nothing to work on here.
+std::vector<BgraMipLevel> prepareCoverageMipChain(uint16_t width, uint16_t height, std::vector<uint8_t> &&pixels)
+{
+    std::vector<BgraMipLevel> levels;
+    levels.push_back({width, height, std::move(pixels)});
+
+    while (levels.back().width > 1 || levels.back().height > 1)
+    {
+        const BgraMipLevel &source = levels.back();
+        const uint16_t nextWidth = std::max<uint16_t>(1, uint16_t(source.width / 2));
+        const uint16_t nextHeight = std::max<uint16_t>(1, uint16_t(source.height / 2));
+        BgraMipLevel next;
+        next.width = nextWidth;
+        next.height = nextHeight;
+        next.pixels.resize(size_t(nextWidth) * size_t(nextHeight));
+
+        for (uint16_t y = 0; y < nextHeight; ++y)
+        {
+            const size_t row0 = size_t(std::min<uint16_t>(uint16_t(y * 2), uint16_t(source.height - 1)));
+            const size_t row1 = size_t(std::min<uint16_t>(uint16_t(y * 2 + 1), uint16_t(source.height - 1)));
+            for (uint16_t x = 0; x < nextWidth; ++x)
+            {
+                const size_t column0 = std::min<uint16_t>(uint16_t(x * 2), uint16_t(source.width - 1));
+                const size_t column1 = std::min<uint16_t>(uint16_t(x * 2 + 1), uint16_t(source.width - 1));
+                const unsigned sum = unsigned(source.pixels[row0 * source.width + column0])
+                    + unsigned(source.pixels[row0 * source.width + column1])
+                    + unsigned(source.pixels[row1 * source.width + column0])
+                    + unsigned(source.pixels[row1 * source.width + column1]);
+                next.pixels[size_t(y) * nextWidth + x] = uint8_t((sum + 2) / 4);
+            }
+        }
+
+        levels.push_back(std::move(next));
+    }
+
+    return levels;
+}
+
 // Consumes the levels' pixels once the texture exists.
 bgfx::TextureHandle createBgraTextureWithMipChain(
     std::vector<BgraMipLevel> &mipLevels,
     TextureFilterProfile profile,
-    uint64_t extraFlags)
+    uint64_t extraFlags,
+    bgfx::TextureFormat::Enum uploadFormat = bgfx::TextureFormat::Unknown,
+    bool coverageOnly = false)
 {
     if (mipLevels.empty())
     {
@@ -157,7 +221,7 @@ bgfx::TextureHandle createBgraTextureWithMipChain(
         mipLevels.front().height,
         true,
         1,
-        bgraTextureUploadFormat(),
+        uploadFormat == bgfx::TextureFormat::Unknown ? bgraTextureUploadFormat() : uploadFormat,
         textureFilterSamplerFlags(profile) | extraFlags);
 
     if (!bgfx::isValid(textureHandle))
@@ -176,7 +240,8 @@ bgfx::TextureHandle createBgraTextureWithMipChain(
             0,
             mipLevel.width,
             mipLevel.height,
-            takeBgraTextureUploadMemory(std::move(mipLevel.pixels)));
+            coverageOnly ? takeCoverageTextureUploadMemory(std::move(mipLevel.pixels))
+                         : takeBgraTextureUploadMemory(std::move(mipLevel.pixels)));
     }
 
     return textureHandle;
@@ -396,10 +461,15 @@ bgfx::TextureHandle createPreparedBgraTexture2D(
         return BGFX_INVALID_HANDLE;
     }
 
+    const bgfx::TextureFormat::Enum uploadFormat = prepared.coverageOnly
+        ? bgfx::TextureFormat::R8
+        : bgraTextureUploadFormat();
+
     if (prepared.mips)
     {
         const bgfx::TextureHandle mipTextureHandle =
-            createBgraTextureWithMipChain(prepared.levels, profile, extraFlags);
+            createBgraTextureWithMipChain(prepared.levels, profile, extraFlags, uploadFormat,
+                prepared.coverageOnly);
 
         if (bgfx::isValid(mipTextureHandle))
         {
@@ -413,9 +483,10 @@ bgfx::TextureHandle createPreparedBgraTexture2D(
         top.height,
         false,
         1,
-        bgraTextureUploadFormat(),
+        uploadFormat,
         textureFilterSamplerFlags(profile) | extraFlags,
-        takeBgraTextureUploadMemory(std::move(top.pixels)));
+        prepared.coverageOnly ? takeCoverageTextureUploadMemory(std::move(top.pixels))
+                              : takeBgraTextureUploadMemory(std::move(top.pixels)));
 }
 
 void updateBgraTextureArrayLayer(
