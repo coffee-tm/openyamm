@@ -1,6 +1,7 @@
 #include "engine/LogFile.h"
 #include "engine/CrashLog.h"
 
+#include <cstdio>
 #include <cstring>
 #include <cstdlib>
 #include <ctime>
@@ -9,13 +10,31 @@
 #include <string>
 
 #if defined(OPENYAMM_SWITCH)
-#include <cstdio>
 #include <fcntl.h>
 #include <unistd.h>
 #endif
 
 namespace OpenYAMM::Engine
 {
+namespace
+{
+// Saved by the game before open() and written by it: a fixed buffer, because open() must not allocate and the
+// label outlives any one call site's scope.
+char g_buildLabel[256] = {};
+bool g_hasBuildLabel = false;
+}
+
+void LogFile::setBuildLabel(const char *pLabel)
+{
+    if (pLabel == nullptr)
+    {
+        g_hasBuildLabel = false;
+        g_buildLabel[0] = '\0';
+        return;
+    }
+    std::snprintf(g_buildLabel, sizeof(g_buildLabel), "%s", pLabel);
+    g_hasBuildLabel = g_buildLabel[0] != '\0';
+}
 class LogFile::TeeBuffer final : public std::streambuf
 {
 public:
@@ -254,6 +273,10 @@ bool LogFile::open(const std::filesystem::path &path)
 
     const std::string startLine = std::string("OpenYAMM log started ") + startTime + '\n';
     static_cast<void>(::write(m_sink.descriptor, startLine.data(), startLine.size()));
+    if (g_hasBuildLabel)
+    {
+        static_cast<void>(::write(m_sink.descriptor, g_buildLabel, std::strlen(g_buildLabel)));
+    }
     if (!m_sink.held.empty())
     {
         static_cast<void>(::write(m_sink.descriptor, m_sink.held.data(), m_sink.held.size()));
@@ -286,6 +309,10 @@ bool LogFile::open(const std::filesystem::path &path)
 
         const std::string startLine = std::string("OpenYAMM log started ") + startTime + '\n';
         m_sink.file.sputn(startLine.data(), std::streamsize(startLine.size()));
+        if (g_hasBuildLabel)
+        {
+            m_sink.file.sputn(g_buildLabel, std::streamsize(std::strlen(g_buildLabel)));
+        }
         m_sink.file.sputn(m_sink.held.data(), std::streamsize(m_sink.held.size()));
         m_sink.file.pubsync();
     }

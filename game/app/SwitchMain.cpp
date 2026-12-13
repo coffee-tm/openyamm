@@ -4,6 +4,7 @@
 #include "game/app/SwitchUpdater.h"
 
 #include "engine/CrashLog.h"
+#include "engine/LogFile.h"
 #include "engine/NativeWindowResolver.h"
 
 #include <SDL3/SDL.h>
@@ -403,6 +404,9 @@ int main(int argc, char **argv)
         std::printf("%s", anchor);
         std::fflush(stdout);
         OpenYAMM::Engine::CrashLog::noteFailure(anchor);
+        // The same line as the log's second line. fail.log has it, and the log did not: a tester looking at
+        // openyamm.log had to match the sha by hand, which is the one thing this line exists to avoid.
+        OpenYAMM::Engine::LogFile::setBuildLabel(anchor);
     }
 
 #if defined(OPENYAMM_SWITCH_ROMFS)

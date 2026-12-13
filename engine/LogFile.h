@@ -22,6 +22,10 @@ public:
 
     // Truncates the file, then writes a start line and the held output. Returns false when the file cannot be created.
     bool open(const std::filesystem::path &path);
+    // The line naming the build, saved before open() because the version macros are only defined for the game
+    // target. open() writes it directly after the start line: the first line a reader looks at says which build
+    // this is, instead of asking them to match an aarch64 sha by hand. Copied into a fixed buffer, no allocation.
+    static void setBuildLabel(const char *pLabel);
     // Drops the held output and stops holding more, for runs that keep no log file.
     void discard();
     // Points std::cout and std::cerr at a sink that keeps nothing: a run with logging turned off still reaches the
