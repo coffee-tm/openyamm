@@ -17,6 +17,18 @@ namespace
 constexpr size_t RingBytes = 32 * 1024;
 
 char g_ring[RingBytes];
+
+// Where the failure lines go. One place, because two callers need the same name now: the writer, and the counter that
+// numbers the runs already in the file.
+const char *failurePath()
+{
+#if defined(OPENYAMM_SWITCH_USER_DATA_DIR)
+    return OPENYAMM_SWITCH_USER_DATA_DIR "/fail.log";
+#else
+    return "fail.log";
+#endif
+}
+
 // Bytes ever appended, not the position: the tail is the last RingBytes of it, and the wrap is one subtraction.
 std::atomic<size_t> g_written{0};
 
@@ -52,13 +64,11 @@ int failureDescriptor()
     if (!opened)
     {
         opened = true;
-        // The macro is only defined for the game target (game/CMakeLists.txt); the engine target falls back to the
-        // relative name, which resolves inside the user data folder because the game makes it the working directory.
-#if defined(OPENYAMM_SWITCH_USER_DATA_DIR)
-        descriptor = ::open(OPENYAMM_SWITCH_USER_DATA_DIR "/fail.log", O_WRONLY | O_CREAT | O_APPEND, 0644);
-#else
-        descriptor = ::open("fail.log", O_WRONLY | O_CREAT | O_APPEND, 0644);
-#endif
+        // The absolute path when the game target defines it, because a failure can be recorded before the game has made
+        // the user data folder its working directory - a relative name then lands beside the NRO, which is how
+        // exit-trace.log once ended up as two files in two places. The engine target falls back to the relative name,
+        // which resolves inside the user data folder because the game makes it the working directory.
+        descriptor = ::open(failurePath(), O_WRONLY | O_CREAT | O_APPEND, 0644);
     }
 
     return descriptor;
@@ -151,6 +161,55 @@ void noteFailure(const char *pText)
     // nothing, and a buffered byte at that point is a byte lost. These lines are rare - one per failure, not per frame.
     static_cast<void>(writeAll(descriptor, pText, std::strlen(pText)));
     static_cast<void>(::fsync(descriptor));
+#endif
+}
+
+int nextRunNumber()
+{
+#if defined(_WIN32)
+    // The desktop builds write their own logs; this numbering exists for the card.
+    return 1;
+#else
+    // fail.log appends, so a tester who keeps the file collects several runs in one, and the only thing that told them
+    // apart was an anchor address nobody can count. Counting the line this module writes at the start of every run
+    // turns the file into "run 1, run 2, run 3" without asking anyone to delete it first, and without depending on a
+    // clock the console may never have had set.
+    const int descriptor = ::open(failurePath(), O_RDONLY);
+
+    if (descriptor < 0)
+    {
+        return 1;
+    }
+
+    // A few KB of lines in practice. This reads the first 64 KB - several hundred runs - into a static buffer instead
+    // of allocating, because the caller runs before the game owns its heap and the counter is not worth a failure.
+    constexpr size_t Capacity = 64 * 1024;
+    static char buffer[Capacity];
+    const ssize_t got = ::read(descriptor, buffer, Capacity);
+    static_cast<void>(::close(descriptor));
+
+    if (got <= 0)
+    {
+        return 1;
+    }
+
+    int runs = 0;
+    bool atLineStart = true;
+
+    for (size_t i = 0; i < size_t(got); ++i)
+    {
+        if (atLineStart && size_t(got) - i >= 7 && std::memcmp(buffer + i, "[build]", 7) == 0)
+        {
+            ++runs;
+            atLineStart = false;
+            i += 6;
+            continue;
+        }
+
+        atLineStart = buffer[i] == '\n';
+    }
+
+    return runs + 1;
 #endif
 }
 } // namespace OpenYAMM::Engine::CrashLog

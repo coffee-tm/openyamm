@@ -391,12 +391,14 @@ it off for the extra frames, and turn it back on before reporting a problem.
 it, before anything else is written:
 
 ```
-[build] v3.15-r1 build=171 anchor=0x6f76eb310 name=__libnx_exception_handler sha=45aaef80... built=Dec 13 2026 12:30
+[build] v3.15-r1 run=3 build=172 anchor=0x6f76eb310 name=__libnx_exception_handler sha=94463717... built=Dec 13 2026 12:40
 ```
 
 `v<version>-r<revision>` is the pair a console compares before it updates (see `switch-version.txt`),
-`build` is the CI run that produced the NRO, and `sha` is the commit. `fail.log` appends across runs, so
-delete it before a test: an empty or missing file means that run recorded no failure.
+`build` is the CI run that produced the NRO, and `sha` is the commit. `run` counts the `[build]` lines
+already in `fail.log`, so a file that appends across several tests numbers them instead of leaving you
+to guess which one is where. Deleting `fail.log` before a test is still the cleanest option: an empty
+or missing file means that run recorded no failure.
 
 ### Known issues
 

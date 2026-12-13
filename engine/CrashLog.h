@@ -28,4 +28,9 @@ size_t writeTo(int descriptor);
 // it stopped. The caller formats into a fixed buffer and passes it in: this can run on a thread whose heap is what
 // just failed, so nothing here allocates.
 void noteFailure(const char *pText);
+
+// Which run this is, counting the "[build]" lines already in fail.log. The file appends across runs, so a tester who
+// keeps it gets several runs in one; this makes the boundary explicit instead of asking them to delete it first.
+// Returns 1 when the file is absent or empty.
+int nextRunNumber();
 } // namespace OpenYAMM::Engine::CrashLog

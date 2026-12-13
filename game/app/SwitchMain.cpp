@@ -392,10 +392,12 @@ int main(int argc, char **argv)
     {
         char anchor[224];
         // The version first: a tester is asked to report "which build was that", and the answer has to be the first
-        // thing in the file, not a sha they would have to look up. Everything after it is what a fault needs.
+        // thing in the file, not a sha they would have to look up. run= is which run this is in a fail.log that
+        // appends, so several test runs in one file are numbered instead of told apart by an anchor address.
         std::snprintf(anchor, sizeof(anchor),
-                      "[build] v%s-r%d build=%d anchor=%p name=__libnx_exception_handler sha=%s built=%s %s\n",
-                      OPENYAMM_SWITCH_VERSION, OPENYAMM_SWITCH_REVISION, OPENYAMM_SWITCH_BUILD,
+                      "[build] v%s-r%d run=%d build=%d anchor=%p name=__libnx_exception_handler sha=%s built=%s %s\n",
+                      OPENYAMM_SWITCH_VERSION, OPENYAMM_SWITCH_REVISION,
+                      OpenYAMM::Engine::CrashLog::nextRunNumber(), OPENYAMM_SWITCH_BUILD,
                       reinterpret_cast<const void *>(&__libnx_exception_handler), OPENYAMM_SWITCH_SHA,
                       __DATE__, __TIME__);
         std::printf("%s", anchor);
