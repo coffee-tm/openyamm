@@ -70,6 +70,10 @@ jobs:
             /LICENSE
             /COPYRIGHT
             /switch-version.txt
+            # The packaging step calls scripts/switch-readme.sh, and so does the pre-flight check that
+            # runs it two seconds in. Without this line the checkout has no scripts/ at all and that
+            # check dies with 'cannot open scripts/switch-readme.sh' before the build starts.
+            /scripts/
             /cmake/
             /core/
             /engine/
@@ -936,3 +940,4 @@ jobs:
             openyamm-switch.zip
           overwrite_files: true
           make_latest: false
+
