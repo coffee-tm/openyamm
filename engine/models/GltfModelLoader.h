@@ -62,9 +62,17 @@ public:
     ModelLoadResult load(const AssetFileSystem &assetFileSystem, const std::string &virtualPath);
     void clear();
     size_t size() const;
+    // Drops the entries whose asset is already gone. Returns how many went. load() drops a dead entry it is asked
+    // for anyway, so this only keeps the lookup table from growing with paths nobody asks for again.
+    size_t pruneExpired();
 
 private:
     GltfModelLoader m_loader;
-    std::unordered_map<std::string, std::shared_ptr<const ModelAsset>> m_assets;
+    // Weak, not shared: the cache remembers what it has parsed, it does not keep it alive. A model is owned by the
+    // instances drawing it and by ModelRenderer's upload table; when those let go, the asset and its heap bytes go
+    // with them, and the next load() parses the file again. Holding shared_ptr here made the cache the one holder
+    // that never let go, which is why ModelRenderer::pruneUnusedAssets (use_count() == 1) never matched a single
+    // asset: on a PC that costs nothing, under a fixed 3189 MB applet budget it is the leak.
+    std::unordered_map<std::string, std::weak_ptr<const ModelAsset>> m_assets;
 };
 }

@@ -1977,7 +1977,12 @@ ModelLoadResult ModelAssetCache::load(
     const auto iterator = m_assets.find(virtualPath);
     if (iterator != m_assets.end())
     {
-        return {iterator->second, {}, {}};
+        if (std::shared_ptr<const ModelAsset> cached = iterator->second.lock())
+        {
+            return {std::move(cached), {}, {}};
+        }
+        // Parsed earlier and let go since: the file has to be read again, so the dead entry goes first.
+        m_assets.erase(iterator);
     }
     ModelLoadResult result = m_loader.load(assetFileSystem, virtualPath);
     if (result)
@@ -1985,6 +1990,24 @@ ModelLoadResult ModelAssetCache::load(
         m_assets.emplace(virtualPath, result.asset);
     }
     return result;
+}
+
+size_t ModelAssetCache::pruneExpired()
+{
+    size_t dropped = 0;
+    for (auto entry = m_assets.begin(); entry != m_assets.end();)
+    {
+        if (entry->second.expired())
+        {
+            entry = m_assets.erase(entry);
+            ++dropped;
+        }
+        else
+        {
+            ++entry;
+        }
+    }
+    return dropped;
 }
 
 void ModelAssetCache::clear()

@@ -2,6 +2,7 @@
 
 #include "engine/AssetFileSystem.h"
 #include "engine/BgfxContext.h"
+#include "engine/CrashLog.h"
 #include "engine/ImageAssetLoader.h"
 #include "engine/ImageMipmaps.h"
 #include "engine/ParallelFor.h"
@@ -12,6 +13,7 @@
 #include <chrono>
 #include <cmath>
 #include <cstdint>
+#include <cstdio>
 #include <iostream>
 #include <limits>
 #include <optional>
@@ -3647,17 +3649,31 @@ const ModelRenderer::AssetResources *ModelRenderer::prepare(std::shared_ptr<cons
 
 void ModelRenderer::pruneUnusedAssets()
 {
+    size_t releasedAssets = 0;
+    size_t releasedTextures = 0;
+    size_t releasedMeshes = 0;
     for (auto entry = m_assets.begin(); entry != m_assets.end();)
     {
         if (entry->second.asset.use_count() == 1)
         {
+            releasedTextures += entry->second.textures.size();
+            releasedMeshes += entry->second.meshes.size();
             destroy(entry->second);
             entry = m_assets.erase(entry);
+            ++releasedAssets;
         }
         else
         {
             ++entry;
         }
+    }
+    if (releasedAssets != 0)
+    {
+        // One line per prune that actually gave something back, so a test shows the release instead of assuming it.
+        char line[176];
+        std::snprintf(line, sizeof(line), "[release] models=%zu textures=%zu meshes=%zu left=%zu\n",
+            releasedAssets, releasedTextures, releasedMeshes, m_assets.size());
+        CrashLog::noteFailure(line);
     }
 }
 
