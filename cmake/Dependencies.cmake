@@ -475,7 +475,14 @@ function(openyamm_fetch_bgfx_stack)
     # Switch: an allocation that fails leaves bgfx pointing at a buffer the driver cannot back, and the draw that uses
     # it is what takes the renderer down (nvc0_vertex_arrays_validate). Report the call and the size, and drop the
     # buffer's size claim so the draw submits nothing instead of reading past the end of empty storage.
-    openyamm_patch_bgfx("${bgfxSourceDir}" bgfx-switch-alloc-guard)
+    # DIAG(regression bisect, 2026-12-13): the first build that stopped after drawing the first 3D frame carries this
+    # patch and the large pool together. The pool is already switched off (4ecd6399) and the hang is still there, so
+    # this line is the one variable left between this build and b5a20980, which never hung. Off for one run.
+    # Expectation A: the hang is gone. In exchange the draw reads from a buffer the driver never backed again, which is
+    #   what this patch was written to stop - so a crash (far=0x38, with crash.log) may come back. That is the trade:
+    #   a crash leaves a register dump, a hang leaves nothing.
+    # Expectation B: the hang is still there, and the cause is not in this patch at all.
+    #openyamm_patch_bgfx("${bgfxSourceDir}" bgfx-switch-alloc-guard)
     # GLES: mesa hands out a glPolygonMode pointer inside an ES context, where calling it is GL_INVALID_OPERATION.
     openyamm_patch_bgfx("${bgfxSourceDir}" bgfx-gles-polygon-mode)
     openyamm_patch_bgfx("${bgfxSourceDir}" bgfx-egl-opaque-window)
