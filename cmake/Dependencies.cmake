@@ -476,6 +476,9 @@ function(openyamm_fetch_bgfx_stack)
     # it is what takes the renderer down (nvc0_vertex_arrays_validate). Report the call and the size, and drop the
     # buffer's size claim so the draw submits nothing instead of reading past the end of empty storage.
     openyamm_patch_bgfx("${bgfxSourceDir}" bgfx-switch-alloc-guard)
+    # A font atlas is uploaded as one byte of coverage per texel (R8). Swizzling it to (1, 1, 1, coverage) makes
+    # sampling return what the BGRA upload it replaces returned, so no shader and no draw site has to know.
+    openyamm_patch_bgfx("${bgfxSourceDir}" bgfx-gl-coverage-swizzle)
     # GLES: mesa hands out a glPolygonMode pointer inside an ES context, where calling it is GL_INVALID_OPERATION.
     openyamm_patch_bgfx("${bgfxSourceDir}" bgfx-gles-polygon-mode)
     openyamm_patch_bgfx("${bgfxSourceDir}" bgfx-egl-opaque-window)

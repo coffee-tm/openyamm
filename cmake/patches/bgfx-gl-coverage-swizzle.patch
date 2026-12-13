@@ -1,0 +1,20 @@
+diff --git a/src/renderer_gl.cpp b/src/renderer_gl.cpp
+--- a/src/renderer_gl.cpp
++++ b/src/renderer_gl.cpp
+@@ -6212,7 +6212,16 @@
+ 		const uint32_t index = (flags & BGFX_SAMPLER_BORDER_COLOR_MASK) >> BGFX_SAMPLER_BORDER_COLOR_SHIFT;
+ 
+ 		GL_CHECK(glActiveTexture(GL_TEXTURE0+_stage) );
+ 		GL_CHECK(glBindTexture(m_target, m_id) );
++		// OPENYAMM: an R8 texture holds coverage alone - a font atlas, one byte per texel. Swizzling it to
++		// (1, 1, 1, coverage) makes sampling return what the BGRA upload it replaces returned (white ink, the
++		// glyph's shape in alpha), so every program that draws text keeps working unchanged - including the
++		// ones this port has not found. Texture swizzle is core in OpenGL ES 3.0.
++		if (TextureFormat::R8 == m_requestedFormat)
++		{
++			const GLint coverageSwizzle[4] = { GL_ONE, GL_ONE, GL_ONE, GL_RED };
++			GL_CHECK(glTexParameteriv(m_target, GL_TEXTURE_SWIZZLE_RGBA, coverageSwizzle) );
++		}
+ 
+ 		if (s_renderGL->m_samplerObjectSupport)
+ 		{
