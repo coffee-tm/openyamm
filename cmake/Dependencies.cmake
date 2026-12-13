@@ -479,6 +479,10 @@ function(openyamm_fetch_bgfx_stack)
     # A font atlas is uploaded as one byte of coverage per texel (R8). Swizzling it to (1, 1, 1, coverage) makes
     # sampling return what the BGRA upload it replaces returned, so no shader and no draw site has to know.
     openyamm_patch_bgfx("${bgfxSourceDir}" bgfx-gl-coverage-swizzle)
+    # Switch: an upload the driver refused stayed as an incomplete texture - black on screen, counted as resident, and
+    # written again every frame by whoever owns it (nine GL errors a second in the 181 log). Give the name back, stop
+    # writing to it, and bind a 1x1 stand-in, so the failure ends as one flat block and the pool keeps nothing.
+    openyamm_patch_bgfx("${bgfxSourceDir}" bgfx-gl-texture-oom-guard)
     # GLES: mesa hands out a glPolygonMode pointer inside an ES context, where calling it is GL_INVALID_OPERATION.
     openyamm_patch_bgfx("${bgfxSourceDir}" bgfx-gles-polygon-mode)
     openyamm_patch_bgfx("${bgfxSourceDir}" bgfx-egl-opaque-window)
