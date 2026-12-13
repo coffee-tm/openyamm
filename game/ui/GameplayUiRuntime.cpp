@@ -2250,6 +2250,17 @@ void GameplayUiRuntime::hudPrimitivesAdded() const
     }
 }
 
+namespace
+{
+// The HUD's program is one (vs_hud / fs_hud), so the uniform that says which kind of texture a draw samples is one
+// too: created on first use and handed to bgfx to release with everything else at shutdown.
+bgfx::UniformHandle hudCoverageOnlyUniform()
+{
+    static const bgfx::UniformHandle handle = bgfx::createUniform("u_hudCoverageOnly", bgfx::UniformType::Vec4);
+    return handle;
+}
+}
+
 void GameplayUiRuntime::flushHudDrawList() const
 {
     if (m_hudDrawList.empty())
@@ -2273,8 +2284,19 @@ void GameplayUiRuntime::flushHudDrawList() const
         {
             bgfx::setVertexBuffer(0, &vertices, command.firstVertex, command.vertexCount);
             bgfx::setIndexBuffer(&indices, command.firstIndex, command.indexCount);
-            bgfx::setTexture(0, m_hudRenderBackend.textureSamplerHandle,
-                bgfx::TextureHandle{command.state.textureIndex}, command.state.samplerFlags);
+            const bgfx::TextureHandle hudTexture{command.state.textureIndex};
+            bgfx::setTexture(0, m_hudRenderBackend.textureSamplerHandle, hudTexture, command.state.samplerFlags);
+
+            // A font atlas is uploaded as one byte of coverage per texel; the shader rebuilds the white BGRA would
+            // have stored. bgfx keeps a uniform's value from one submit to the next, so this is set on every draw
+            // and not only on the covered ones - a single draw left at 1 turns the next image into a white block.
+            // The format is read off the texture itself, which keeps this in step with prepareFont: a GPU that
+            // refused the R8 upload has the same atlas as BGRA here and draws through the untouched branch.
+            const float hudCoverageOnly[4] = {
+                bgfx::isValid(hudTexture)
+                    && bgfx::getTexture(hudTexture).format == bgfx::TextureFormat::R8 ? 1.0f : 0.0f,
+                0.0f, 0.0f, 0.0f};
+            bgfx::setUniform(hudCoverageOnlyUniform(), hudCoverageOnly);
 
             if (command.state.clipped)
             {
