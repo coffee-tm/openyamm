@@ -1031,6 +1031,11 @@ bool AssetFileSystem::switchActiveWorld(const std::string &activeWorldId)
         m_activeWorldId = normalizePackageId(activeWorldId, DefaultActiveWorldId);
         m_unmountedWorldIds.clear();
         m_tablesOnlyWorldIds.clear();
+        // Order is the other half of that answer: an unqualified path is resolved by walking the mounts in order, and
+        // the order was left over from the world that was active when they were mounted. A save loaded from mm6 read
+        // mm8's world.yml ("world.yml id 'mm8' does not match active world 'mm6'") and the load fell back to the
+        // progress screen.
+        applyActiveWorldPrecedence();
         refreshLookupCache();
         std::cout << "[world] active world is " << m_activeWorldId << "; packs stay mounted\n";
         return true;
@@ -1043,6 +1048,43 @@ bool AssetFileSystem::switchActiveWorld(const std::string &activeWorldId)
     const InstalledContentOptions installedContentOptions = m_installedContentOptions;
 
     return initialize(basePath, assetRoot, assetScaleTier, assetScaleProfile, activeWorldId, installedContentOptions);
+}
+
+void AssetFileSystem::applyActiveWorldPrecedence()
+{
+    // Same archives, same handles: only the order a search walks them, which is what decides an unqualified path. A
+    // language's packs stay first (they replace files of the packs behind them) and are skipped by the per-package
+    // search anyway; the active world comes next, then the engine, then every other world.
+    const std::string activePackage = std::string(WorldsDevelopmentRootName) + "/" + m_activeWorldId;
+
+    std::stable_sort(m_searchMounts.begin(), m_searchMounts.end(),
+        [&activePackage](const SearchMount &left, const SearchMount &right)
+        {
+            const auto priority = [&activePackage](const SearchMount &mount)
+            {
+                if (mount.languagePack)
+                {
+                    return 0;
+                }
+                if (mount.packageMountPoint == activePackage)
+                {
+                    return 1;
+                }
+                return mount.packageMountPoint == EngineDevelopmentRootName ? 2 : 3;
+            };
+            return priority(left) < priority(right);
+        });
+
+    // The icon policy carries the same precedence for its own list, and it was sorted the same way when it was read.
+    std::stable_sort(m_iconPackages.begin(), m_iconPackages.end(),
+        [this](const auto &left, const auto &right)
+        {
+            const auto priority = [this](const std::string &package)
+            {
+                return package == "worlds/" + m_activeWorldId ? 0 : package == "engine" ? 1 : 2;
+            };
+            return priority(left.first) < priority(right.first);
+        });
 }
 
 void AssetFileSystem::setMountProgressCallback(MountProgressCallback callback)

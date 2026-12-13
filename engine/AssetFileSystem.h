@@ -137,6 +137,10 @@ public:
 
 private:
     struct LookupCache;
+    // Puts the active world's packs, then the engine's, in front of the other worlds': what an unqualified request
+    // (world.yml, maps/..., icons/...) resolves against. Mount order did this while a world switch remounted; with
+    // every world mounted and nothing remounted, the order has to be re-ranked by hand.
+    void applyActiveWorldPrecedence();
     std::optional<std::string> findCaseInsensitiveVirtualPath(const std::string &virtualPath) const;
     struct SearchMount
     {
