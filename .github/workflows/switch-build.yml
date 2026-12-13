@@ -854,12 +854,14 @@ jobs:
           cp -a build-switch/runtime/shaders dist/runtime/
           # The build this folder is, so a card can be told apart from the one it replaced without opening the game:
           # the same v<upstream>-r<revision> pair the console compares, the run that produced it and the commit.
+          # This step runs under sh, not bash - the devkitPro image has no bash - so no ${VAR:0:8}.
           upstream_version=$(sed -n 's/^[[:space:]]*upstream[[:space:]]*=[[:space:]]*//p' switch-version.txt | tr -d '[:space:]')
           port_revision=$(sed -n 's/^[[:space:]]*revision[[:space:]]*=[[:space:]]*//p' switch-version.txt | tr -d '[:space:]')
+          short_sha=$(printf '%s' "$GITHUB_SHA" | cut -c1-8)
           cat > dist/README.txt <<EOR
           OpenYAMM for Nintendo Switch
           ============================
-          Build: v${upstream_version}-r${port_revision}  run=${{ github.run_number }}  sha=${GITHUB_SHA:0:8}  ref=${GITHUB_REF_NAME}
+          Build: v${upstream_version}-r${port_revision}  run=${{ github.run_number }}  sha=${short_sha}  ref=${GITHUB_REF_NAME}
           Built: $(date -u +%Y-%m-%dT%H:%M:%SZ)
 
           Copy this whole folder to the SD card as  SD:/switch/openyamm/
