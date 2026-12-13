@@ -104,6 +104,10 @@ struct HeapReading
 {
     uint64_t used = 0;
     uint64_t free = 0;
+    // The part of fordblks that sits at the top of the arena and can be handed back to the system by malloc_trim.
+    // fordblks alone cannot say whether the free space is recoverable or trapped between live blocks, and only the
+    // recoverable part is any use to the driver.
+    uint64_t releasable = 0;
     int fragments = 0;
 };
 
@@ -114,9 +118,44 @@ inline HeapReading readHeap()
     const struct mallinfo info = mallinfo();
     reading.used = static_cast<uint64_t>(info.uordblks);
     reading.free = static_cast<uint64_t>(info.fordblks);
+    reading.releasable = static_cast<uint64_t>(info.keepcost);
     reading.fragments = info.ordblks;
 #endif
     return reading;
+}
+
+// The only form of defragmentation this port can actually perform, and it is a partial one: no API moves a live block,
+// so nothing can compact the arena the way a hand-written allocator could. What can be done is to give back the free
+// run at the top of it. Until that happens those pages are committed to this process and unusable by the driver, even
+// though the engine never touches them again - which is how a request of a few megabytes can fail while fordblks says
+// there is a gigabyte free.
+//
+// malloc_trim coalesces the free chunks and sbrk-shrinks the arena by whatever the top-most run allows (newlib
+// declares it in <malloc.h>, next to the mallinfo that keepcost comes from). keepcost is that run, so it is read on
+// both sides of the call: what trim was allowed to take, and what it managed to take.
+//
+// Called once per session, at the first allocation the driver could not back. The upload that failed is retried by
+// its caller every frame, so the error counter that follows the call is the measurement: it stops climbing if what
+// came back was enough, and it keeps climbing if it was not.
+inline void reclaimHeapForDriver(const char *pCall)
+{
+#if defined(OPENYAMM_SWITCH_HAS_MALLINFO)
+    const struct mallinfo before = mallinfo();
+    const int released = malloc_trim(0);
+    const struct mallinfo after = mallinfo();
+    std::cout << "[reclaim] call=" << (pCall != nullptr ? pCall : "?")
+              << " trim=" << released
+              << " arena_mb=" << (static_cast<uint64_t>(before.arena) >> 20)
+              << " free_mb=" << (static_cast<uint64_t>(before.fordblks) >> 20)
+              << " keepcost_mb=" << (static_cast<uint64_t>(before.keepcost) >> 20)
+              << " ordblks=" << before.ordblks
+              << " -> arena_mb=" << (static_cast<uint64_t>(after.arena) >> 20)
+              << " free_mb=" << (static_cast<uint64_t>(after.fordblks) >> 20)
+              << " keepcost_mb=" << (static_cast<uint64_t>(after.keepcost) >> 20)
+              << '\n' << std::flush;
+#else
+    (void)pCall;
+#endif
 }
 
 // High-water marks, so one line at the end of a load says what the peak was even if the peak was two stages earlier.
@@ -307,6 +346,7 @@ inline void printHeapLedger()
     std::cout << " arena_mb=" << (static_cast<uint64_t>(info.arena) >> 20)
               << " ordblks=" << info.ordblks
               << " free_mb=" << (static_cast<uint64_t>(info.fordblks) >> 20)
+              << " keepcost_mb=" << (static_cast<uint64_t>(info.keepcost) >> 20)
               << " hblks=" << info.hblks
               << " hblkhd_mb=" << (static_cast<uint64_t>(info.hblkhd) >> 20);
 #endif
@@ -332,6 +372,12 @@ inline void noteGlOutOfMemory(const char *pCall)
     std::cout << " used_mb=" << (processMemoryUsed() / (1024 * 1024))
               << " total_mb=" << (processMemoryTotal() / (1024 * 1024))
               << '\n' << std::flush;
+
+    // The ledger above is the state the request died in; this is the attempt to change it. Handing the free run at the
+    // top of the arena back to the system is the only thing this port can do about a pool the driver cannot find room
+    // in, and the caller retries the upload every frame, so the [gl] oom counter right after it says whether it worked
+    // without needing a second build to find out.
+    reclaimHeapForDriver(firstGlOutOfMemoryCall());
 }
 
 // The reading of the previous [stage] line, so each one also says what the step before it cost. A stage that reports
@@ -388,6 +434,9 @@ inline void emitStageLine(const char *pWhat, bool pFlushAfter)
               // What is actually left, and in how many pieces. used_mb above is the applet's committed quota and reads
               // the same from the first line to the last, so these two are the only live answer to "was there room".
               << " free_mb=" << (heap.free >> 20)
+              // Of that free space, the part a trim could hand back to the system. A large free_mb with a small
+              // keepcost is free space trapped between live blocks, and no amount of it will ever reach the driver.
+              << " keepcost_mb=" << (heap.releasable >> 20)
               << " ordblks=" << heap.fragments;
     noteWatermarks(driverTextureBytes(), heap.used);
     std::cout << " peaktex_mb=" << (peakDriverTextureBytes() >> 20)
@@ -447,6 +496,7 @@ inline void reportWorldSwitch(const char *pEvent, const char *pFromWorld, const 
               // still resident while the incoming one is built. One number each side makes that comparable.
               << " heap_mb=" << (heap.used >> 20)
               << " free_mb=" << (heap.free >> 20)
+              << " keepcost_mb=" << (heap.releasable >> 20)
               << " ordblks=" << heap.fragments
               << " texcount=" << uploadedTextureCount()
               << " texbytes=" << uploadedTextureBytes()
