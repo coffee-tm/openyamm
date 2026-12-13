@@ -69,5 +69,9 @@ private:
 uint64_t glErrorCount();
 unsigned int lastGlErrorCode();
 void reportGlErrors(const char *pContext);
+// The subset of the above that the driver reported as GL_OUT_OF_MEMORY - a create that could not be backed. Read
+// after a frame, because bgfx runs the calls on its own thread: a texture upload cannot see its own failure, but the
+// frame after it can see that one happened.
+uint64_t glAllocOutOfMemoryCount();
 #endif
 }
