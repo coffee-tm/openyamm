@@ -2250,17 +2250,6 @@ void GameplayUiRuntime::hudPrimitivesAdded() const
     }
 }
 
-namespace
-{
-// The HUD's program is one (vs_hud / fs_hud), so the uniform that says which kind of texture a draw samples is one
-// too: created on first use and handed to bgfx to release with everything else at shutdown.
-bgfx::UniformHandle hudCoverageOnlyUniform()
-{
-    static const bgfx::UniformHandle handle = bgfx::createUniform("u_hudCoverageOnly", bgfx::UniformType::Vec4);
-    return handle;
-}
-}
-
 void GameplayUiRuntime::flushHudDrawList() const
 {
     if (m_hudDrawList.empty())
@@ -2284,19 +2273,8 @@ void GameplayUiRuntime::flushHudDrawList() const
         {
             bgfx::setVertexBuffer(0, &vertices, command.firstVertex, command.vertexCount);
             bgfx::setIndexBuffer(&indices, command.firstIndex, command.indexCount);
-            const bgfx::TextureHandle hudTexture{command.state.textureIndex};
-            bgfx::setTexture(0, m_hudRenderBackend.textureSamplerHandle, hudTexture, command.state.samplerFlags);
-
-            // A font atlas is uploaded as one byte of coverage per texel; the shader rebuilds the white BGRA would
-            // have stored. Set on every draw rather than only on the covered ones, so that no value left behind by
-            // an earlier submit can turn an image into a white block.
-            // The format is read off the texture itself, which keeps this in step with prepareFont: a GPU that
-            // refused the R8 upload has the same atlas as BGRA here and draws through the untouched branch.
-            const float hudCoverageOnly[4] = {
-                bgfx::isValid(hudTexture)
-                    && bgfx::getTexture(hudTexture).format == bgfx::TextureFormat::R8 ? 1.0f : 0.0f,
-                0.0f, 0.0f, 0.0f};
-            bgfx::setUniform(hudCoverageOnlyUniform(), hudCoverageOnly);
+            bgfx::setTexture(0, m_hudRenderBackend.textureSamplerHandle,
+                bgfx::TextureHandle{command.state.textureIndex}, command.state.samplerFlags);
 
             if (command.state.clipped)
             {
@@ -2754,27 +2732,6 @@ void GameplayUiRuntime::submitWorldHudQuadBatch(std::span<const GameplayHudBatch
         bgfx::setVertexBuffer(0, &buffer);
         bindTexture(0, m_hudRenderBackend.textureSamplerHandle, quads[first].textureHandle,
             filterProfile, BGFX_SAMPLER_U_CLAMP | BGFX_SAMPLER_V_CLAMP);
-
-        // The tinted program here draws coloured text (see GameplayHudRenderBackend), so this site can be handed a
-        // font atlas just as the draw list is. Same reading as there: the format of the texture decides, and a GPU
-        // that refused the R8 upload leaves this at 0 and draws through the untouched branch.
-        const bool coverageOnly = bgfx::isValid(quads[first].textureHandle)
-            && bgfx::getTexture(quads[first].textureHandle).format == bgfx::TextureFormat::R8;
-        if (coverageOnly)
-        {
-            // Said once per run: whether text placed in the world really takes this path is the open question, and
-            // this is what answers it - without it, the only evidence would be a black glyph someone noticed.
-            static bool sReportedWorldCoverage = false;
-            if (!sReportedWorldCoverage)
-            {
-                sReportedWorldCoverage = true;
-                std::cout << "[hud] world-space quad carries a coverage atlas: " << int(quads[first].width)
-                          << 'x' << int(quads[first].height) << "\n";
-            }
-        }
-        const float hudCoverageOnly[4] = {coverageOnly ? 1.0f : 0.0f, 0.0f, 0.0f, 0.0f};
-        bgfx::setUniform(hudCoverageOnlyUniform(), hudCoverageOnly);
-
         bgfx::setState(BGFX_STATE_WRITE_RGB | BGFX_STATE_WRITE_A | BGFX_STATE_BLEND_ALPHA
             | BGFX_STATE_DEPTH_TEST_LEQUAL);
         bgfx::submit(viewId, hudProgramForTint(quads[first].tintAbgr));
