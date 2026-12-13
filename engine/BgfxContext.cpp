@@ -47,6 +47,10 @@ std::atomic<unsigned int> g_lastGlErrorCode{0};
 // How many create calls reported a failure, and how many of those were printed. A pool with no room fails every
 // allocation in the frame; the first dozen say what the shape of the failure is, the rest are the same line again.
 std::atomic<uint64_t> g_allocFailureReports{0};
+// The create calls that failed with GL_OUT_OF_MEMORY specifically. The upload path reads this after a frame to learn
+// that the pool refused something, and stops asking for blocks that size - a texture upload cannot ask synchronously,
+// because bgfx runs the GL call on its own thread.
+std::atomic<uint64_t> g_allocOutOfMemoryReports{0};
 #endif
 
 bgfx::RendererType::Enum selectRendererType(bool useNoopRenderer)
@@ -467,6 +471,10 @@ extern "C" void openyammSwitchAllocFailure(const char *pWhat, unsigned int a, un
 {
     g_glErrorCount.fetch_add(1, std::memory_order_relaxed);
     g_lastGlErrorCode.store(error, std::memory_order_relaxed);
+    if (error == 0x505u)
+    {
+        g_allocOutOfMemoryReports.fetch_add(1, std::memory_order_relaxed);
+    }
 #if defined(OPENYAMM_SWITCH_MEMORY_PROBE)
     if (error == 0x505u)
     {
@@ -511,6 +519,15 @@ uint64_t glErrorCount()
 unsigned int lastGlErrorCode()
 {
     return g_lastGlErrorCode.load(std::memory_order_relaxed);
+}
+
+uint64_t glAllocOutOfMemoryCount()
+{
+#if defined(OPENYAMM_SWITCH)
+    return g_allocOutOfMemoryReports.load(std::memory_order_relaxed);
+#else
+    return 0;
+#endif
 }
 
 void reportGlErrors(const char *pContext)
