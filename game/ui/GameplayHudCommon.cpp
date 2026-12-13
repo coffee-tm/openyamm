@@ -1493,9 +1493,16 @@ PreparedFont prepareFont(const Engine::AssetFileSystem &assetFileSystem, const F
     const uint16_t height = static_cast<uint16_t>(atlas.atlasHeight);
     std::vector<uint8_t> &mainPixels = atlas.mainAtlasPixels;
 
+    // A Unicode atlas is allocated white (buildUnicodeAtlas) and its glyphs write coverage into the alpha channel
+    // alone, so it needs no tint copy and it can upload as one byte per texel. Across the ten atlases of a full UI
+    // that is 131 MB of the driver's texture memory, and it turns the largest single upload this port asks for -
+    // fondamento at raster 64, 4096 x 2661 - from 41.6 MB into 10.4 MB. The shader rebuilds the white from .r
+    // (u_hudCoverageOnly).
+    const bool coverageOnly = atlas.unicode;
+
     // Tinting multiplies the atlas, so coloured or black glyphs need one white copy; most atlases already are white.
     bool whiteGlyphs = true;
-    for (size_t pixelIndex = 0; pixelIndex + 3 < mainPixels.size() && whiteGlyphs; pixelIndex += 4)
+    for (size_t pixelIndex = 0; !coverageOnly && pixelIndex + 3 < mainPixels.size() && whiteGlyphs; pixelIndex += 4)
     {
         whiteGlyphs = mainPixels[pixelIndex + 3] == 0
             || (mainPixels[pixelIndex] == 255 && mainPixels[pixelIndex + 1] == 255
@@ -1513,7 +1520,19 @@ PreparedFont prepareFont(const Engine::AssetFileSystem &assetFileSystem, const F
         font.tint = prepareBgraTexture2D(width, height, std::move(whitePixels), filter);
     }
     // The atlas pixels only feed these textures (the outline atlases are 10-40 MB each), so they move into them.
-    font.main = prepareBgraTexture2D(width, height, std::move(mainPixels), filter);
+    font.main = coverageOnly
+        ? prepareCoverageTexture2D(width, height, std::move(mainPixels), filter)
+        : prepareBgraTexture2D(width, height, std::move(mainPixels), filter);
+
+    // The format and the bytes that reached the driver, on one line: the reading that says whether this atlas went as
+    // R8 or fell back to BGRA, and what the change is worth in the memory the crash was about.
+    if (!font.main.levels.empty())
+    {
+        std::cout << "[font] " << font.fontName << " atlas=" << width << 'x' << height
+                  << " format=" << (font.main.coverageOnly ? "r8" : "bgra8")
+                  << " top_bytes=" << font.main.levels.front().pixels.size()
+                  << " levels=" << font.main.levels.size() << '\n';
+    }
     // A Unicode atlas's shadow mask is the glyph itself: its shadow draws the main texture black (shadowOf).
     if (!atlas.unicode && font.drawShadow)
     {
