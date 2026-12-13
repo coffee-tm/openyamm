@@ -1,5 +1,6 @@
 #pragma once
 
+#include "engine/StallWatchdog.h"
 #include "engine/SwitchTrace.h"
 
 // Switch bring-up diagnostics. Remove together with OPENYAMM_SWITCH_TRACE.
@@ -471,8 +472,13 @@ inline const char *appletKind()
 
 // A pass breadcrumb that stays silent unless a load is in progress; see passTraceEnabled(). Batched, because the
 // passes report a dozen lines a frame for as long as the trace window is open.
+//
+// The heartbeat is not conditional on that window: a load that hangs is the player's, and these pass names are the
+// finest thing the frame offers while a stall watchdog says nothing about what is inside a pass.
 inline void reportPassStage(const char *pWhat)
 {
+    StallWatchdog::enter(pWhat);
+
     if (passTraceEnabled())
     {
         reportStageBatched(pWhat);

@@ -7,6 +7,8 @@ add_library(openyamm_engine
     LogFile.cpp
     CrashHandler.cpp
     CrashLog.cpp
+    # A hang writes nothing by itself; this is the thread that says when the loop stopped and where.
+    StallWatchdog.cpp
     StartupSplash.cpp
     PlatformServices.cpp
     # Switch only (the whole file is behind OPENYAMM_SWITCH_LARGE_POOL, which game/CMakeLists.txt sets): the region

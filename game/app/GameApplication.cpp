@@ -2,6 +2,7 @@
 
 #include "engine/Diagnostics.h"
 #include "engine/CrashLog.h"
+#include "engine/StallWatchdog.h"
 #include "engine/SwitchMemoryProbe.h"
 
 #include "game/coop/CoopBodies.h"
@@ -17574,6 +17575,11 @@ void GameApplication::renderFrame(int width, int height, float mouseWheelDelta, 
     const uint64_t frameBeginTickCount = collectFrameDiagnostics ? SDL_GetTicksNS() : 0;
     std::optional<FramePerformanceDiagnostics> frameDiagnosticsAtStart;
 
+    // The first heartbeat of the frame, taken before anything else: the stretch from here to the first named phase is
+    // where a load sits (156 s on the card for one world entry), and a hang in it has to read as "frame-begin" rather
+    // than as the last phase of the previous frame.
+    Engine::StallWatchdog::enter("frame-begin");
+
     if (collectFrameDiagnostics)
     {
         frameDiagnosticsAtStart = m_framePerformanceDiagnostics;
@@ -17593,6 +17599,12 @@ void GameApplication::renderFrame(int width, int height, float mouseWheelDelta, 
         [&](uint64_t &field, uint64_t beginTickCount, const char *pPhaseName)
     {
         const uint64_t endTickCount = SDL_GetTicksNS();
+
+        // Every phase the frame names is also a heartbeat. The names are already here for the slow-frame report, so the
+        // only thing a hang needs is for the loop to keep saying which one it is in - and this runs whether or not the
+        // performance trace is on, because the run that hangs is a player's, not a diagnostic session's.
+        Engine::StallWatchdog::enter(pPhaseName);
+
         if (collectFrameDiagnostics)
         {
             field += endTickCount - beginTickCount;
@@ -18181,6 +18193,7 @@ void GameApplication::renderFrame(int width, int height, float mouseWheelDelta, 
         // timers or face triggers under it either (outdoors the world has no such step).
         m_indoorRenderer.setWorldTimeHeld(screenshotTourActive);
         pWorldRuntime->renderWorld(width, height, m_gameInputSystem.frame(), worldRenderDeltaSeconds);
+        Engine::StallWatchdog::enter("view-model");
         renderFirstPersonViewModel(*pWorldRuntime, width, height, worldRenderDeltaSeconds);
         m_cinematicGrading.submit();
         recordFrameDiagnostics(
