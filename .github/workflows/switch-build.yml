@@ -852,9 +852,15 @@ jobs:
           mkdir -p dist/runtime
           cp build-switch/OpenYAMM.nro dist/
           cp -a build-switch/runtime/shaders dist/runtime/
-          cat > dist/README.txt <<'EOR'
+          # The build this folder is, so a card can be told apart from the one it replaced without opening the game:
+          # the same v<upstream>-r<revision> pair the console compares, the run that produced it and the commit.
+          upstream_version=$(sed -n 's/^[[:space:]]*upstream[[:space:]]*=[[:space:]]*//p' switch-version.txt | tr -d '[:space:]')
+          port_revision=$(sed -n 's/^[[:space:]]*revision[[:space:]]*=[[:space:]]*//p' switch-version.txt | tr -d '[:space:]')
+          cat > dist/README.txt <<EOR
           OpenYAMM for Nintendo Switch
           ============================
+          Build: v${upstream_version}-r${port_revision}  run=${{ github.run_number }}  sha=${GITHUB_SHA:0:8}  ref=${GITHUB_REF_NAME}
+          Built: $(date -u +%Y-%m-%dT%H:%M:%SZ)
 
           Copy this whole folder to the SD card as  SD:/switch/openyamm/
 
