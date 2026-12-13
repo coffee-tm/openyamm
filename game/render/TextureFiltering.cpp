@@ -446,6 +446,50 @@ PreparedBgraTexture prepareBgraTexture2D(
     return prepared;
 }
 
+PreparedBgraTexture prepareCoverageTexture2D(
+    uint16_t width,
+    uint16_t height,
+    std::vector<uint8_t> pixels,
+    TextureFilterProfile profile)
+{
+    const size_t texelCount = size_t(width) * size_t(height);
+
+    // No one-channel sampling on this GPU: keep the four-byte path, which the shader draws exactly as before. The
+    // choice is made here rather than at the draw because this is the last point that still holds the BGRA pixels.
+    if (width == 0 || height == 0 || pixels.size() < texelCount * 4
+        || (bgfx::getCaps()->formats[bgfx::TextureFormat::R8] & BGFX_CAPS_FORMAT_TEXTURE_2D) == 0)
+    {
+        return prepareBgraTexture2D(width, height, std::move(pixels), profile,
+            BgraTexturePixelPreparation::AlreadyPrepared);
+    }
+
+    // In place: the write index i always trails the read index 4 * i + 3, so no texel is read after it is overwritten.
+    for (size_t i = 0; i < texelCount; ++i)
+    {
+        pixels[i] = pixels[i * 4 + 3];
+    }
+    pixels.resize(texelCount);
+    // Give the three dropped bytes back before the mip chain copies the level: the atlas is the largest single
+    // buffer this port holds at load time, and the copy would otherwise pay for it twice.
+    pixels.shrink_to_fit();
+
+    PreparedBgraTexture prepared;
+    prepared.coverageOnly = true;
+
+    if (profileUsesMipmaps(profile))
+    {
+        prepared.levels = prepareCoverageMipChain(width, height, std::move(pixels));
+        prepared.mips = !prepared.levels.empty();
+    }
+
+    if (prepared.levels.empty())
+    {
+        prepared.levels.push_back({width, height, std::move(pixels)});
+    }
+
+    return prepared;
+}
+
 bgfx::TextureHandle createPreparedBgraTexture2D(
     const PreparedBgraTexture &prepared, TextureFilterProfile profile, uint64_t extraFlags)
 {
