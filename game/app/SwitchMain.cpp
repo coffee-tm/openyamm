@@ -390,10 +390,14 @@ int main(int argc, char **argv)
     // registers in hand and no way to name the function in them. Written to fail.log as well as stdout because
     // fail.log keeps it when the log's tail has already scrolled past the start of the run.
     {
-        char anchor[160];
+        char anchor[224];
+        // The version first: a tester is asked to report "which build was that", and the answer has to be the first
+        // thing in the file, not a sha they would have to look up. Everything after it is what a fault needs.
         std::snprintf(anchor, sizeof(anchor),
-                      "[build] anchor=%p name=__libnx_exception_handler sha=%s\n",
-                      reinterpret_cast<const void *>(&__libnx_exception_handler), OPENYAMM_SWITCH_SHA);
+                      "[build] v%s-r%d build=%d anchor=%p name=__libnx_exception_handler sha=%s built=%s %s\n",
+                      OPENYAMM_SWITCH_VERSION, OPENYAMM_SWITCH_REVISION, OPENYAMM_SWITCH_BUILD,
+                      reinterpret_cast<const void *>(&__libnx_exception_handler), OPENYAMM_SWITCH_SHA,
+                      __DATE__, __TIME__);
         std::printf("%s", anchor);
         std::fflush(stdout);
         OpenYAMM::Engine::CrashLog::noteFailure(anchor);

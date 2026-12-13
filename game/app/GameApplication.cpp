@@ -14048,9 +14048,33 @@ uint32_t GameApplication::renderLoadingOverlayProgress(int progressPercent)
     // minutes belong to: a gap between them is the driver and the GPU, a gap before the first is the load itself.
     Engine::SwitchProbe::reportStage("loading overlay submitted");
 #endif
+#if defined(OPENYAMM_SWITCH_MEMORY_PROBE)
+    const uint64_t loadingSwapBeginNanoseconds = SDL_GetTicksNS();
+#endif
     const uint32_t frameIdentifier = bgfx::frame();
 #if defined(OPENYAMM_SWITCH_MEMORY_PROBE)
     Engine::SwitchProbe::reportStage("loading overlay frame returned");
+    {
+        // One loading bar step submits in 55 ms (the pass lines say so) and then spends 21 s right here. Until this
+        // line, "the driver, not our code" was an inference from the gap between two breadcrumbs; now the driver's own
+        // timer and the draw count sit next to the milliseconds, so the next 21 s is a reading rather than a guess.
+        const uint64_t loadingSwapMilliseconds = (SDL_GetTicksNS() - loadingSwapBeginNanoseconds) / 1000000u;
+        if (loadingSwapMilliseconds >= 2000)
+        {
+            const bgfx::Stats *pSwapStats = bgfx::getStats();
+            char line[224];
+            std::snprintf(line, sizeof(line),
+                "[swap] overlay_ms=%llu draw=%u prim=%u gpu_us=%lld cpu_us=%lld gputex_mb=%llu heap_mb=%llu\n",
+                static_cast<unsigned long long>(loadingSwapMilliseconds),
+                pSwapStats != nullptr ? pSwapStats->numDraw : 0u,
+                pSwapStats != nullptr ? pSwapStats->numPrims : 0u,
+                pSwapStats != nullptr ? static_cast<long long>(pSwapStats->gpuTimeEnd - pSwapStats->gpuTimeBegin) : 0LL,
+                pSwapStats != nullptr ? static_cast<long long>(pSwapStats->cpuTimeEnd - pSwapStats->cpuTimeBegin) : 0LL,
+                static_cast<unsigned long long>(Engine::SwitchProbe::driverTextureBytes() >> 20),
+                static_cast<unsigned long long>(Engine::SwitchProbe::cpuHeapBytes() >> 20));
+            Engine::CrashLog::noteFailure(line);
+        }
+    }
 #endif
     return frameIdentifier;
 }

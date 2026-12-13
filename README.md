@@ -387,6 +387,17 @@ With `enabled=false` no log file is created at all, so a failed start or a faile
 leaves nothing to diagnose from. Keep it on until the card is installed and has run once, then turn
 it off for the extra frames, and turn it back on before reporting a problem.
 
+**Which build was that?** Every run opens both `openyamm.log` and `fail.log` with one line that answers
+it, before anything else is written:
+
+```
+[build] v3.15-r1 build=171 anchor=0x6f76eb310 name=__libnx_exception_handler sha=45aaef80... built=Dec 13 2026 12:30
+```
+
+`v<version>-r<revision>` is the pair a console compares before it updates (see `switch-version.txt`),
+`build` is the CI run that produced the NRO, and `sha` is the commit. `fail.log` appends across runs, so
+delete it before a test: an empty or missing file means that run recorded no failure.
+
 ### Known issues
 
 - Installing needs the network: a card with an empty `assets/` and no connection cannot start.

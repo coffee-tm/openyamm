@@ -18,7 +18,10 @@ namespace
 // real hang is reported while the player is still looking at a frozen picture.
 constexpr uint64_t kStallMilliseconds = 10000;
 constexpr uint64_t kRepeatMilliseconds = 2000;
-constexpr int kMaxRepeats = 6;
+// The repeats back off instead of stopping. A stop that lasts 156 s is the case this instrument exists for, and the
+// six-line cap it had covered the first 22 s of it, then went silent - so a file that ended in "still" could not tell
+// a 22 s stop from a 156 s one. Backing off keeps a ten-minute stop at a dozen lines.
+constexpr uint64_t kRepeatCeilingMilliseconds = 60000;
 
 std::atomic<const char *> g_phase{"startup"};
 std::atomic<uint64_t> g_sequence{0};
@@ -66,7 +69,10 @@ void *watch(void *)
 {
     uint64_t reportedSequence = 0;
     uint64_t lastRepeatMilliseconds = 0;
+    uint64_t stallBeginMilliseconds = 0;
+    const char *pStallPhase = "startup";
     int repeats = 0;
+    bool inStall = false;
 
     for (;;)
     {
@@ -79,23 +85,43 @@ void *watch(void *)
 
         if (held < kStallMilliseconds)
         {
+            // The loop moved again. Saying so is the other half of the reading: a stop either ended or it did not, and
+            // without this line the file cannot answer which - it just stops being written.
+            if (inStall)
+            {
+                const uint64_t lasted = now > stallBeginMilliseconds ? now - stallBeginMilliseconds : held;
+                writeStall("end", pStallPhase, lasted, stallBeginMilliseconds, false);
+                inStall = false;
+            }
             repeats = 0;
             continue;
         }
 
         const char *pPhase = g_phase.load(std::memory_order_relaxed);
 
-        if (sequence != reportedSequence)
+        if (!inStall || sequence != reportedSequence)
         {
-            // The loop moved since the last report and has now stopped again: a new hang, not the one already reported.
+            // A stop, or a different one than the one already reported. Close the previous report first, so every
+            // "first" in the file has an "end", except when the process never came back.
+            if (inStall)
+            {
+                const uint64_t lasted = now > stallBeginMilliseconds ? now - stallBeginMilliseconds : held;
+                writeStall("end", pStallPhase, lasted, stallBeginMilliseconds, false);
+            }
+
+            inStall = true;
             reportedSequence = sequence;
+            pStallPhase = pPhase;
+            stallBeginMilliseconds = stampMilliseconds;
             repeats = 0;
             lastRepeatMilliseconds = now;
             writeStall("first", pPhase, held, stampMilliseconds, true);
             continue;
         }
 
-        if (now - lastRepeatMilliseconds >= kRepeatMilliseconds && repeats < kMaxRepeats)
+        const uint64_t interval = repeats < 5 ? (kRepeatMilliseconds << repeats) : kRepeatCeilingMilliseconds;
+
+        if (now - lastRepeatMilliseconds >= interval)
         {
             ++repeats;
             lastRepeatMilliseconds = now;
