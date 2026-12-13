@@ -85,6 +85,9 @@ struct PreparedBgraTexture
 {
     std::vector<Engine::BgraMipLevel> levels;
     bool mips = false;
+    // One byte per texel in .r instead of four in BGRA: the texture is uploaded as R8, and the levels' pixels are
+    // width * height each. The HUD shader rebuilds the three channels this drops (see u_hudCoverageOnly).
+    bool coverageOnly = false;
 };
 PreparedBgraTexture prepareBgraTexture2D(
     uint16_t width,
@@ -100,6 +103,16 @@ PreparedBgraTexture prepareBgraTexture2D(
     std::vector<uint8_t> pixels,
     TextureFilterProfile profile,
     BgraTexturePixelPreparation pixelPreparation = BgraTexturePixelPreparation::Required);
+// A font atlas, whose ink is coverage alone. The three colour channels a BGRA upload would carry are the constant
+// white the shader rebuilds from .r: for the ten Unicode atlases of a full UI that is 131 MB of the driver's
+// texture memory, and it makes the largest single upload this port asks for 10.4 MB instead of 41.6 MB.
+// Takes BGRA pixels and keeps one byte per texel (the alpha channel); falls back to the BGRA path when the GPU
+// cannot sample one-channel textures.
+PreparedBgraTexture prepareCoverageTexture2D(
+    uint16_t width,
+    uint16_t height,
+    std::vector<uint8_t> pixels,
+    TextureFilterProfile profile);
 bgfx::TextureHandle createPreparedBgraTexture2D(
     const PreparedBgraTexture &prepared, TextureFilterProfile profile, uint64_t extraFlags = BGFX_TEXTURE_NONE);
 // Hands the prepared pixels to bgfx instead of copying them.
