@@ -32,10 +32,17 @@
 #if defined(OPENYAMM_SWITCH_MEMORY_PROBE)
 
 #include <chrono>
+#include <cstddef>
 #include <cstdint>
 #include <cstdio>
 #include <iostream>
 #include <unistd.h>
+
+// The break, read without moving it. sbrk lives in <unistd.h>, but newlib only declares it when the feature-test
+// macros it is guarded by are visible, and this tree defines none of them - the include is there and the name still
+// is not, which is a compile error rather than a link error. Naming it here with newlib's own signature keeps the
+// probe from depending on that: sbrk(0) returns the current break and changes nothing.
+extern "C" void *sbrk(ptrdiff_t);
 
 // The allocator's own accounting, for the half of the pool that is not textures. The console gives one pool to the
 // CPU heap and to every mapping the driver makes, so "how much is left" is a question about their sum, and only the
