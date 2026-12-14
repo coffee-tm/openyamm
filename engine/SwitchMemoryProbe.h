@@ -35,6 +35,7 @@
 #include <cstdint>
 #include <cstdio>
 #include <iostream>
+#include <unistd.h>
 
 // The allocator's own accounting, for the half of the pool that is not textures. The console gives one pool to the
 // CPU heap and to every mapping the driver makes, so "how much is left" is a question about their sum, and only the
@@ -122,6 +123,28 @@ inline HeapReading readHeap()
     reading.fragments = info.ordblks;
 #endif
     return reading;
+}
+
+// How much trim can actually take back, and where the heap is allowed to stop.
+//
+// keepcost is chunksize(top): the one free run that sits against the break, and the only run
+// malloc_trim is able to hand back (see _malloc_trim_r - it computes extra from chunksize(top) and
+// calls sbrk(-extra), nothing else). The [stage] line prints it shifted to megabytes, which is 0 on
+// every line of a session and reads like "the top is occupied" when it only says "under a megabyte".
+// The byte count is what separates those two, and it is what settles whether the gigabytes a world
+// switch releases can ever leave the process or whether they are all stranded mid-arena.
+//
+// The ceiling is not a constant and not the applet quota. libgloss's _sbrk rejects any increment that
+// would put the break past the stack pointer *at the moment of the call*:
+//     register char * stack_ptr asm ("sp");
+//     if (heap_end + incr > stack_ptr) { errno = ENOMEM; return (caddr_t)-1; }
+// so the heap grows until it meets the stack, and a deeper call chain leaves it less room. Reading the
+// live SP next to the break is what says whether the arena stopped because of the quota or because the
+// stack was in the way.
+inline uint64_t heapBreakAddress()
+{
+    // sbrk(0) returns the current break without moving it.
+    return reinterpret_cast<uint64_t>(sbrk(0));
 }
 
 // The only form of defragmentation this port can actually perform, and it is a partial one: no API moves a live block,
@@ -347,6 +370,9 @@ inline void printHeapLedger()
               << " ordblks=" << info.ordblks
               << " free_mb=" << (static_cast<uint64_t>(info.fordblks) >> 20)
               << " keepcost_mb=" << (static_cast<uint64_t>(info.keepcost) >> 20)
+              // Bytes, for the same reason as on the stage line: the megabytes column cannot show
+              // whether trim had a page to work with at the moment the upload failed.
+              << " keepcost_bytes=" << static_cast<uint64_t>(info.keepcost)
               << " hblks=" << info.hblks
               << " hblkhd_mb=" << (static_cast<uint64_t>(info.hblkhd) >> 20);
 #endif
@@ -415,6 +441,8 @@ inline void emitStageLine(const char *pWhat, bool pFlushAfter)
     const uint64_t sinceLastStageMilliseconds = nowMilliseconds - lastStageMilliseconds();
     lastStageMilliseconds() = nowMilliseconds;
     const HeapReading heap = readHeap();
+    const uint64_t brk = heapBreakAddress();
+    const uint64_t sp = static_cast<uint64_t>(stackPointer());
     std::cout << "[stage] " << pWhat
               << " t_ms=" << nowMilliseconds
               << " dt_ms=" << sinceLastStageMilliseconds;
@@ -437,11 +465,18 @@ inline void emitStageLine(const char *pWhat, bool pFlushAfter)
               // Of that free space, the part a trim could hand back to the system. A large free_mb with a small
               // keepcost is free space trapped between live blocks, and no amount of it will ever reach the driver.
               << " keepcost_mb=" << (heap.releasable >> 20)
+              // The same figure in bytes: megabytes rounded it to 0 for a whole session, which reads
+              // as "the top is occupied" when it only meant "under a megabyte". trim can take back
+              // exactly this much and nothing else, so this number is the ceiling on any reclaim.
+              << " keepcost_bytes=" << heap.releasable
+              // The break, and how far it may still move: _sbrk stops it at the live stack pointer.
+              << " brk=0x" << std::hex << brk << std::dec
+              << " headroom_mb=" << ((sp > brk ? sp - brk : 0) >> 20)
               << " ordblks=" << heap.fragments;
     noteWatermarks(driverTextureBytes(), heap.used);
     std::cout << " peaktex_mb=" << (peakDriverTextureBytes() >> 20)
               << " peakheap_mb=" << (peakCpuHeapBytes() >> 20)
-              << " sp=0x" << std::hex << static_cast<uint64_t>(stackPointer())
+              << " sp=0x" << std::hex << sp
               << " tid=0x" << threadId() << std::dec
               << '\n';
     // stdio runs a block buffer (see EngineApplication::run), so a stage report can be the flush point: a crash leaves
@@ -487,6 +522,8 @@ inline void reportWorldSwitch(const char *pEvent, const char *pFromWorld, const 
 {
     driverTextureBytes() = liveTextureBytes;
     const HeapReading heap = readHeap();
+    const uint64_t brk = heapBreakAddress();
+    const uint64_t sp = static_cast<uint64_t>(stackPointer());
     noteWatermarks(liveTextureBytes, heap.used);
     std::cout << "[world] " << pEvent
               << " from=" << pFromWorld << " to=" << pToWorld
@@ -497,6 +534,9 @@ inline void reportWorldSwitch(const char *pEvent, const char *pFromWorld, const 
               << " heap_mb=" << (heap.used >> 20)
               << " free_mb=" << (heap.free >> 20)
               << " keepcost_mb=" << (heap.releasable >> 20)
+              << " keepcost_bytes=" << heap.releasable
+              << " brk=0x" << std::hex << brk << std::dec
+              << " headroom_mb=" << ((sp > brk ? sp - brk : 0) >> 20)
               << " ordblks=" << heap.fragments
               << " texcount=" << uploadedTextureCount()
               << " texbytes=" << uploadedTextureBytes()
