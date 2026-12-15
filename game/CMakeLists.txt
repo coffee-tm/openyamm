@@ -703,11 +703,11 @@ endif()
 
 target_link_libraries(openyamm_game PRIVATE libzstd_static)
 
-# The region a large allocation comes from (engine/SwitchLargePool.cpp), as a switch rather than a constant. With it
-# OFF the build is what this branch looked like before the region existed - no definition, no --wrap, every request
-# straight to libc - which is the only way one binary can answer whether the region is what makes the world entry
-# stall and the settings screen throw. The answer comes from a run, not from an argument about the layout.
-option(OPENYAMM_LARGE_POOL "Reserve a region at startup and route large allocations through it" OFF)
+# The allocator regions (engine/SwitchLargePool.cpp): large requests (>= 1 MB) come from reserved chunks, small
+# requests (<= 1 KB) from fixed-size cells, and the rest stays in libc. Also turns on the --wrap= options below and
+# the [cpu]/[oom] request log. It defaults ON for the Switch build from 187 on; build with
+# -DOPENYAMM_LARGE_POOL=OFF to get the pre-region behaviour back.
+option(OPENYAMM_LARGE_POOL "Reserve regions at startup and route large/small allocations through them" ON)
 
 if (OPENYAMM_SWITCH)
     # Public because main.cpp lives in the game library and is what calls initialize(): a translation unit compiled

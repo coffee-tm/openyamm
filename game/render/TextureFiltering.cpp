@@ -147,6 +147,27 @@ const bgfx::Memory *takeBgraTextureUploadMemory(std::vector<uint8_t> &&pixels)
     return pMemory;
 }
 
+// Hands a page of uint32_t BGRA texels (the land-shade buffers are megabytes) to bgfx without copying them: the
+// vector's storage moves into the release callback and is freed after the upload has been consumed.
+const bgfx::Memory *takeBgraPixelsUploadMemory(std::vector<uint32_t> &&pixels)
+{
+    if (pixels.empty())
+    {
+        return nullptr;
+    }
+    std::unique_ptr<std::vector<uint32_t>> pOwned = std::make_unique<std::vector<uint32_t>>(std::move(pixels));
+    const bgfx::Memory *pMemory = bgfx::makeRef(
+        reinterpret_cast<const uint8_t *>(pOwned->data()),
+        static_cast<uint32_t>(pOwned->size() * sizeof(uint32_t)),
+        [](void *, void *pUserData)
+        {
+            std::unique_ptr<std::vector<uint32_t>>(static_cast<std::vector<uint32_t> *>(pUserData));
+        },
+        pOwned.get());
+    pOwned.release();
+    return pMemory;
+}
+
 // One byte per texel, so the Android channel swap in takeBgraTextureUploadMemory does not apply (it would read the
 // coverage of four texels as one BGRA texel).
 const bgfx::Memory *takeCoverageTextureUploadMemory(std::vector<uint8_t> &&pixels)
@@ -468,7 +489,9 @@ bgfx::TextureHandle createBgraTexture2D(
     uint32_t pixelBytes,
     TextureFilterProfile profile,
     uint64_t extraFlags,
-    BgraTexturePixelPreparation pixelPreparation)
+    BgraTexturePixelPreparation pixelPreparation,
+    uint16_t *pUploadedWidth,
+    uint16_t *pUploadedHeight)
 {
     if (pPixels == nullptr || pixelBytes == 0)
     {
@@ -499,6 +522,14 @@ bgfx::TextureHandle createBgraTexture2D(
 
         if (bgfx::isValid(mipTextureHandle))
         {
+            if (pUploadedWidth != nullptr)
+            {
+                *pUploadedWidth = width;
+            }
+            if (pUploadedHeight != nullptr)
+            {
+                *pUploadedHeight = height;
+            }
             return mipTextureHandle;
         }
     }
@@ -509,6 +540,19 @@ bgfx::TextureHandle createBgraTexture2D(
     std::vector<uint8_t> downscaledPixels;
     downscaleBgraUploadForExhaustedPool(uploadWidth, uploadHeight, pUploadPixels, uploadBytes, downscaledPixels, false);
 
+    const bgfx::Memory *pUploadMemory = copyBgraTextureUploadMemory(pUploadPixels, uploadBytes);
+    if (pUploadMemory == nullptr)
+    {
+        return BGFX_INVALID_HANDLE;
+    }
+    if (pUploadedWidth != nullptr)
+    {
+        *pUploadedWidth = uploadWidth;
+    }
+    if (pUploadedHeight != nullptr)
+    {
+        *pUploadedHeight = uploadHeight;
+    }
     return bgfx::createTexture2D(
         uploadWidth,
         uploadHeight,
@@ -516,7 +560,7 @@ bgfx::TextureHandle createBgraTexture2D(
         1,
         bgraTextureUploadFormat(),
         textureFilterSamplerFlags(profile) | extraFlags,
-        copyBgraTextureUploadMemory(pUploadPixels, uploadBytes));
+        pUploadMemory);
 }
 
 PreparedBgraTexture prepareBgraTexture2D(

@@ -1,0 +1,58 @@
+diff --git a/src/bgfx.cpp b/src/bgfx.cpp
+--- a/src/bgfx.cpp
++++ b/src/bgfx.cpp
+@@ -4308,6 +4308,13 @@
+ 	{
+ 		BX_ASSERT(0 < _size, "Invalid memory operation. _size is 0.");
+ 		Memory* mem = (Memory*)bx::alloc(g_allocator, sizeof(Memory) + _size);
++		// OpenYAMM: on the Switch the heap can refuse a block, and this was the 186 crash: bx::alloc returned NULL
++		// and the store below faulted at far=0x8. The wrapped malloc already logs the request and the arena, so
++		// nothing is printed here - the caller gets a NULL instead of a dead session.
++		if (NULL == mem)
++		{
++			return NULL;
++		}
+ 		mem->size = _size;
+ 		mem->data = (uint8_t*)mem + sizeof(Memory);
+ 		return mem;
+@@ -4317,6 +4324,10 @@
+ 	{
+ 		BX_ASSERT(0 < _size, "Invalid memory operation. _size is 0.");
+ 		const Memory* mem = alloc(_size);
++		if (NULL == mem)
++		{
++			return NULL;
++		}
+ 		bx::memCopy(mem->data, _data, _size);
+ 		return mem;
+ 	}
+@@ -4331,6 +4342,16 @@
+ 	const Memory* makeRef(const void* _data, uint32_t _size, ReleaseFn _releaseFn, void* _userData)
+ 	{
+ 		MemoryRef* memRef = (MemoryRef*)bx::alloc(g_allocator, sizeof(MemoryRef) );
++		// OpenYAMM: same refusal as alloc(); hand the caller's storage back through its own release hook instead of
++		// leaking the vector behind a NULL Memory pointer.
++		if (NULL == memRef)
++		{
++			if (NULL != _releaseFn)
++			{
++				_releaseFn(NULL, _userData);
++			}
++			return NULL;
++		}
+ 		memRef->mem.size  = _size;
+ 		memRef->mem.data  = (uint8_t*)_data;
+ 		memRef->releaseFn = _releaseFn;
+@@ -5274,6 +5295,12 @@
+ 
+ 	void updateTexture2D(TextureHandle _handle, uint16_t _layer, uint8_t _mip, uint16_t _x, uint16_t _y, uint16_t _width, uint16_t _height, const Memory* _mem, uint16_t _pitch)
+ 	{
++		// OpenYAMM: a makeRef that could not allocate its tiny header returns NULL; skip the upload rather than
++		// dereferencing it on the render thread.
++		if (NULL == _mem)
++		{
++			return;
++		}
+ 		BX_ASSERT(NULL != _mem, "_mem can't be NULL");
+ 		if (_width  == 0
+ 		||  _height == 0)

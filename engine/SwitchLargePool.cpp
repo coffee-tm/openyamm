@@ -51,6 +51,192 @@ namespace
     // longer fits here falls back to libc, which is the old behaviour, not a new failure.
     constexpr std::size_t kMaxChunks = 4;
 
+    // Small allocations get a region of their own as well. The libc arena is one sbrk heap: every freed small block
+    // leaves a hole only a request of that size can use, and after a load the arena held 419,012 free chunks of
+    // 2.4 KB average while a 16 MB request could not find a run (186 log). Routing the small requests - the ones
+    // allocated and released constantly that cut those holes - into fixed-size cells keeps the libc arena for the
+    // sizes that need contiguity. Cells are never split or coalesced, so this region cannot fragment; a request
+    // above the largest class goes to the large region above, then to libc.
+    constexpr std::size_t kSmallSizes[] = {16, 32, 64, 128, 256, 512, 1024};
+    constexpr std::size_t kSmallClassCount = sizeof(kSmallSizes) / sizeof(kSmallSizes[0]);
+    constexpr std::size_t kSmallHeaderBytes = 16;
+    constexpr std::size_t kSmallChunkBytes = 32u << 20;
+    constexpr std::size_t kSmallMaxChunks = 4;
+    constexpr std::size_t kSmallLargest = kSmallSizes[kSmallClassCount - 1];
+
+    struct alignas(16) SmallHeader
+    {
+        std::uint32_t magic;
+        std::uint32_t classIndex;
+        std::uint64_t reserved;
+    };
+    static_assert(sizeof(SmallHeader) == kSmallHeaderBytes, "small header must keep the payload 16-byte aligned");
+
+    constexpr std::uint32_t kSmallMagic = 0x534D4C50u; // "SMLP"
+    constexpr std::uint32_t kSmallReleased = 0x534D524Cu; // "SMRL"
+
+    struct SmallChunk
+    {
+        unsigned char *base;
+        std::size_t bytes;
+        std::size_t carved;
+    };
+
+    std::mutex g_smallMutex;
+    SmallChunk g_smallChunks[kSmallMaxChunks] = {};
+    std::size_t g_smallChunkCount = 0;
+    std::atomic<std::size_t> g_smallPublishedChunks{0};
+    void *g_smallFreeList[kSmallClassCount] = {};
+    std::size_t g_smallUsed = 0;
+    std::size_t g_smallPeak = 0;
+
+    std::size_t smallClassFor(std::size_t bytes)
+    {
+        for (std::size_t index = 0; index < kSmallClassCount; ++index)
+        {
+            if (kSmallSizes[index] >= bytes)
+            {
+                return index;
+            }
+        }
+        return kSmallClassCount;
+    }
+
+    // Called with g_smallMutex held. Never prints here: fprintf may allocate a stdio buffer on first use and that
+    // malloc would re-enter allocateSmall and wait on the lock this caller already holds. The caller reports after
+    // the lock is released.
+    bool acquireSmallChunkLocked()
+    {
+        if (g_smallChunkCount >= kSmallMaxChunks)
+        {
+            return false;
+        }
+        for (std::size_t bytes = kSmallChunkBytes; bytes >= (1u << 20); bytes /= 2)
+        {
+            void *base = __real_memalign(kHeaderBytes, bytes);
+            if (base == nullptr)
+            {
+                continue;
+            }
+            SmallChunk &chunk = g_smallChunks[g_smallChunkCount++];
+            chunk.base = static_cast<unsigned char *>(base);
+            chunk.bytes = bytes;
+            chunk.carved = 0;
+            g_smallPublishedChunks.store(g_smallChunkCount, std::memory_order_release);
+            return true;
+        }
+        return false;
+    }
+
+    void *allocateSmall(std::size_t bytes)
+    {
+        const std::size_t classIndex = smallClassFor(bytes);
+        if (classIndex == kSmallClassCount)
+        {
+            return nullptr;
+        }
+
+        void *result = nullptr;
+        bool reportSlab = false;
+        std::size_t slabBytes = 0;
+        std::size_t slabs = 0;
+        std::size_t used = 0;
+        std::size_t peak = 0;
+        {
+            std::lock_guard<std::mutex> lock(g_smallMutex);
+            unsigned char *payload = static_cast<unsigned char *>(g_smallFreeList[classIndex]);
+            if (payload != nullptr)
+            {
+                // The link of a free cell lives in its first word; nothing else in it is live.
+                g_smallFreeList[classIndex] = *reinterpret_cast<void **>(payload);
+            }
+            else
+            {
+                const std::size_t stride = kSmallSizes[classIndex] + kSmallHeaderBytes;
+                if (g_smallChunkCount == 0
+                    || g_smallChunks[g_smallChunkCount - 1].carved + stride > g_smallChunks[g_smallChunkCount - 1].bytes)
+                {
+                    if (!acquireSmallChunkLocked())
+                    {
+                        return nullptr;
+                    }
+                    reportSlab = true;
+                    slabBytes = g_smallChunks[g_smallChunkCount - 1].bytes;
+                    slabs = g_smallChunkCount;
+                    used = g_smallUsed;
+                    peak = g_smallPeak;
+                }
+                SmallChunk &chunk = g_smallChunks[g_smallChunkCount - 1];
+                if (chunk.carved + stride > chunk.bytes)
+                {
+                    return nullptr;
+                }
+                payload = chunk.base + chunk.carved + kSmallHeaderBytes;
+                chunk.carved += stride;
+            }
+
+            SmallHeader *header = reinterpret_cast<SmallHeader *>(payload - kSmallHeaderBytes);
+            header->magic = kSmallMagic;
+            header->classIndex = static_cast<std::uint32_t>(classIndex);
+            header->reserved = 0;
+
+            g_smallUsed += kSmallSizes[classIndex];
+            if (g_smallUsed > g_smallPeak)
+            {
+                g_smallPeak = g_smallUsed;
+            }
+            result = payload;
+        }
+
+        if (reportSlab)
+        {
+            fprintf(stdout, "[small] slab_kb=%lu slabs=%lu used_mb=%lu peak_mb=%lu\n",
+                    static_cast<unsigned long>(slabBytes >> 10), static_cast<unsigned long>(slabs),
+                    static_cast<unsigned long>(used >> 20), static_cast<unsigned long>(peak >> 20));
+            fflush(stdout);
+        }
+        return result;
+    }
+
+    bool smallOwns(const void *p)
+    {
+        const std::size_t chunks = g_smallPublishedChunks.load(std::memory_order_acquire);
+        const unsigned char *address = static_cast<const unsigned char *>(p);
+        for (std::size_t index = 0; index < chunks; ++index)
+        {
+            const SmallChunk &chunk = g_smallChunks[index];
+            if (address >= chunk.base && address < chunk.base + chunk.bytes)
+            {
+                return true;
+            }
+        }
+        return false;
+    }
+
+    std::size_t smallUsableSize(const void *p)
+    {
+        const SmallHeader *header =
+            reinterpret_cast<const SmallHeader *>(static_cast<const unsigned char *>(p) - kSmallHeaderBytes);
+        return header->magic == kSmallMagic && header->classIndex < kSmallClassCount
+            ? kSmallSizes[header->classIndex]
+            : 0;
+    }
+
+    void releaseSmall(void *p)
+    {
+        SmallHeader *header = reinterpret_cast<SmallHeader *>(static_cast<unsigned char *>(p) - kSmallHeaderBytes);
+        if (header->magic != kSmallMagic || header->classIndex >= kSmallClassCount)
+        {
+            return;
+        }
+        header->magic = kSmallReleased;
+        const std::size_t classIndex = header->classIndex;
+        std::lock_guard<std::mutex> lock(g_smallMutex);
+        *reinterpret_cast<void **>(p) = g_smallFreeList[classIndex];
+        g_smallFreeList[classIndex] = p;
+        g_smallUsed -= kSmallSizes[classIndex];
+    }
+
     struct BlockHeader
     {
         std::uint32_t magic;
@@ -150,39 +336,117 @@ namespace
 
 namespace
 {
-    // The moment the heap says no. Until this line existed the only record of a failed allocation was the exception it
-    // became, and by then the size, the arena and the fragment count were gone - [gl-alloc] only covers the GL calls.
-    // "what= malloc request_kb=512 free_mb=650 ordblks=256823" says in one line whether the request was too large for
-    // any hole (fragmentation) or the arena was actually empty (budget). Four lines, then silence: an out-of-memory
-    // heap repeats itself and the repeats say nothing new.
-    //
-    // Written with fprintf through the already-open stdio buffer, never with an ostream chain and never into a string:
-    // this runs at the exact moment allocating anything else will fail.
-    void reportAllocationFailure(const char *pWhat, std::size_t bytes)
+    // Every request from 256 KiB up is watched: the largest that succeeded is printed when it sets a new high-water
+    // mark, and every failing request (up to eight) with the arena it failed in. The 186 crash died inside bgfx::alloc
+    // with no request size anywhere in the log - this is that missing number. Success records only fire when the mark
+    // rises (about a dozen a session), so a pass does not walk the heap.
+    constexpr std::size_t kReportMinBytes = 256u << 10;
+
+    void reportCpuAllocation(const char *pWhat, const char *pSource, std::size_t bytes, bool ok)
     {
-        static std::atomic<int> reported{0};
-        if (reported.fetch_add(1, std::memory_order_relaxed) >= 4)
+        if (ok)
         {
-            return;
+            if (bytes < kReportMinBytes)
+            {
+                return;
+            }
+            static std::atomic<std::size_t> largest{0};
+            std::size_t previous = largest.load(std::memory_order_relaxed);
+            while (bytes > previous
+                   && !largest.compare_exchange_weak(previous, bytes, std::memory_order_relaxed))
+            {
+            }
+            if (bytes <= previous)
+            {
+                return;
+            }
+        }
+        else
+        {
+            static std::atomic<int> reported{0};
+            if (reported.fetch_add(1, std::memory_order_relaxed) >= 8)
+            {
+                return;
+            }
         }
 
 #if defined(OPENYAMM_SWITCH_HAS_MALLINFO)
         const struct mallinfo info = mallinfo();
-        fprintf(stdout, "[oom] what=%s request_kb=%lu arena_mb=%lu free_mb=%lu ordblks=%d hblks=%d\n",
-                pWhat, static_cast<unsigned long>(bytes >> 10),
-                static_cast<unsigned long>(static_cast<uint64_t>(info.arena) >> 20),
-                static_cast<unsigned long>(static_cast<uint64_t>(info.fordblks) >> 20), info.ordblks,
-                info.hblks);
+        // sbrk(0) changes nothing; only declared by the probe header, so the break prints 0 without the probe.
+        unsigned long long brk = 0;
+#if defined(OPENYAMM_SWITCH_MEMORY_PROBE)
+        brk = static_cast<unsigned long long>(reinterpret_cast<std::uintptr_t>(sbrk(0)));
+#endif
+        if (ok)
+        {
+            fprintf(stdout,
+                    "[cpu] what=%s src=%s req_kb=%lu ok=1 free_mb=%lu ordblks=%d keepcost_bytes=%lu brk=0x%llx\n",
+                    pWhat, pSource, static_cast<unsigned long>(bytes >> 10),
+                    static_cast<unsigned long>(static_cast<std::uint64_t>(info.fordblks) >> 20), info.ordblks,
+                    static_cast<unsigned long>(static_cast<std::uint64_t>(info.keepcost)), brk);
+        }
+        else
+        {
+            fprintf(stdout,
+                    "[oom] what=%s src=%s req_kb=%lu ok=0 arena_mb=%lu free_mb=%lu ordblks=%d keepcost_bytes=%lu hblks=%d brk=0x%llx\n",
+                    pWhat, pSource, static_cast<unsigned long>(bytes >> 10),
+                    static_cast<unsigned long>(static_cast<std::uint64_t>(info.arena) >> 20),
+                    static_cast<unsigned long>(static_cast<std::uint64_t>(info.fordblks) >> 20), info.ordblks,
+                    static_cast<unsigned long>(static_cast<std::uint64_t>(info.keepcost)), info.hblks, brk);
+        }
         fflush(stdout);
 #else
-        fprintf(stdout, "[oom] what=%s request_kb=%lu\n", pWhat, static_cast<unsigned long>(bytes >> 10));
+        if (ok)
+        {
+            fprintf(stdout, "[cpu] what=%s src=%s req_kb=%lu ok=1\n",
+                    pWhat, pSource, static_cast<unsigned long>(bytes >> 10));
+        }
+        else
+        {
+            fprintf(stdout, "[oom] what=%s src=%s req_kb=%lu ok=0\n",
+                    pWhat, pSource, static_cast<unsigned long>(bytes >> 10));
+        }
         fflush(stdout);
 #endif
+    }
+
+    void reportAllocationFailure(const char *pWhat, std::size_t bytes)
+    {
+        reportCpuAllocation(pWhat, "libc", bytes, false);
     }
 }
 
 void OpenYAMM::Engine::SwitchLargePool::initialize()
 {
+    {
+        bool acquired = false;
+        std::size_t slabBytes = 0;
+        std::size_t slabs = 0;
+        {
+            std::lock_guard<std::mutex> lock(g_smallMutex);
+            if (g_smallChunkCount == 0)
+            {
+                acquired = acquireSmallChunkLocked();
+                if (acquired)
+                {
+                    slabBytes = g_smallChunks[g_smallChunkCount - 1].bytes;
+                    slabs = g_smallChunkCount;
+                }
+            }
+        }
+        if (acquired)
+        {
+            fprintf(stdout, "[small] slab_kb=%lu slabs=%lu used_mb=0 peak_mb=0\n",
+                    static_cast<unsigned long>(slabBytes >> 10), static_cast<unsigned long>(slabs));
+            fflush(stdout);
+        }
+        else if (g_smallChunkCount == 0)
+        {
+            fprintf(stdout, "[small] unavailable; small requests stay in the libc arena\n");
+            fflush(stdout);
+        }
+    }
+
     std::lock_guard<std::mutex> lock(g_mutex);
     if (g_chunkCount != 0)
     {
@@ -393,15 +657,27 @@ extern "C" void *__wrap_malloc(std::size_t bytes)
     {
         if (void *block = OpenYAMM::Engine::SwitchLargePool::allocate(bytes))
         {
+            reportCpuAllocation("malloc", "pool", bytes, true);
             return block;
         }
         OpenYAMM::Engine::SwitchLargePool::noteFallback(bytes);
+    }
+    else if (bytes <= kSmallLargest)
+    {
+        if (void *block = allocateSmall(bytes))
+        {
+            return block;
+        }
     }
 
     void *fallback = __real_malloc(bytes);
     if (fallback == nullptr)
     {
         reportAllocationFailure("malloc", bytes);
+    }
+    else
+    {
+        reportCpuAllocation("malloc", "libc", bytes, true);
     }
     return fallback;
 }
@@ -410,6 +686,11 @@ extern "C" void __wrap_free(void *p)
 {
     if (p == nullptr)
     {
+        return;
+    }
+    if (smallOwns(p))
+    {
+        releaseSmall(p);
         return;
     }
     if (OpenYAMM::Engine::SwitchLargePool::owns(p))
@@ -433,11 +714,30 @@ extern "C" void *__wrap_calloc(std::size_t count, std::size_t size)
         if (void *block = OpenYAMM::Engine::SwitchLargePool::allocate(bytes))
         {
             std::memset(block, 0, bytes);
+            reportCpuAllocation("calloc", "pool", bytes, true);
             return block;
         }
         OpenYAMM::Engine::SwitchLargePool::noteFallback(bytes);
     }
-    return __real_calloc(count, size);
+    else if (bytes <= kSmallLargest)
+    {
+        if (void *block = allocateSmall(bytes))
+        {
+            std::memset(block, 0, bytes);
+            return block;
+        }
+    }
+
+    void *result = __real_calloc(count, size);
+    if (result == nullptr)
+    {
+        reportAllocationFailure("calloc", bytes);
+    }
+    else
+    {
+        reportCpuAllocation("calloc", "libc", bytes, true);
+    }
+    return result;
 }
 
 extern "C" void *__wrap_realloc(void *p, std::size_t bytes)
@@ -447,11 +747,67 @@ extern "C" void *__wrap_realloc(void *p, std::size_t bytes)
         return __wrap_malloc(bytes);
     }
 
+    if (smallOwns(p))
+    {
+        const std::size_t usable = smallUsableSize(p);
+        if (bytes == 0)
+        {
+            releaseSmall(p);
+            return nullptr;
+        }
+        if (usable != 0 && bytes <= usable)
+        {
+            return p;
+        }
+
+        void *block = nullptr;
+        bool fromPool = false;
+        if (bytes >= OpenYAMM::Engine::SwitchLargePool::SmallestBlock)
+        {
+            block = OpenYAMM::Engine::SwitchLargePool::allocate(bytes);
+            if (block == nullptr)
+            {
+                OpenYAMM::Engine::SwitchLargePool::noteFallback(bytes);
+            }
+            fromPool = block != nullptr;
+        }
+        else if (bytes <= kSmallLargest)
+        {
+            block = allocateSmall(bytes);
+        }
+        if (block == nullptr)
+        {
+            block = __real_malloc(bytes);
+            if (block == nullptr)
+            {
+                reportAllocationFailure("realloc", bytes);
+                return nullptr;
+            }
+            reportCpuAllocation("realloc", "libc", bytes, true);
+        }
+        else if (fromPool)
+        {
+            reportCpuAllocation("realloc", "pool", bytes, true);
+        }
+        std::memcpy(block, p, usable < bytes ? usable : bytes);
+        releaseSmall(p);
+        return block;
+    }
+
     if (!OpenYAMM::Engine::SwitchLargePool::owns(p))
     {
         // A block that is not ours stays with libc, even when it grows past SmallestBlock: moving it here would need
         // its current size, and nothing in the C library reports that for a block it owns.
-        return __real_realloc(p, bytes);
+        void *result = __real_realloc(p, bytes);
+        if (result != nullptr)
+        {
+            reportCpuAllocation("realloc", "libc", bytes, true);
+        }
+        else if (bytes != 0)
+        {
+            reportAllocationFailure("realloc", bytes);
+        }
+        return result;
     }
 
     const std::size_t usable = OpenYAMM::Engine::SwitchLargePool::usableSize(p);
@@ -469,6 +825,7 @@ extern "C" void *__wrap_realloc(void *p, std::size_t bytes)
     {
         std::memcpy(block, p, usable);
         OpenYAMM::Engine::SwitchLargePool::release(p);
+        reportCpuAllocation("realloc", "pool", bytes, true);
         return block;
     }
 
@@ -477,22 +834,45 @@ extern "C" void *__wrap_realloc(void *p, std::size_t bytes)
     {
         std::memcpy(fallback, p, usable);
         OpenYAMM::Engine::SwitchLargePool::release(p);
+        reportCpuAllocation("realloc", "libc", bytes, true);
+    }
+    else
+    {
+        reportAllocationFailure("realloc", bytes);
     }
     return fallback;
 }
 
 extern "C" void *__wrap_memalign(std::size_t alignment, std::size_t bytes)
 {
-    // Every payload is page aligned, so any alignment up to that is satisfied by a block of this region.
-    if (alignment <= kHeaderBytes && bytes >= OpenYAMM::Engine::SwitchLargePool::SmallestBlock)
+    // Small cells are 16-byte aligned, so alignments up to that are served without a special path.
+    if (alignment <= 16 && bytes <= kSmallLargest)
     {
+        if (void *block = allocateSmall(bytes))
+        {
+            return block;
+        }
+    }
+    else if (alignment <= kHeaderBytes && bytes >= OpenYAMM::Engine::SwitchLargePool::SmallestBlock)
+    {
+        // Every payload is page aligned, so any alignment up to that is satisfied by a block of this region.
         if (void *block = OpenYAMM::Engine::SwitchLargePool::allocate(bytes))
         {
+            reportCpuAllocation("memalign", "pool", bytes, true);
             return block;
         }
         OpenYAMM::Engine::SwitchLargePool::noteFallback(bytes);
     }
-    return __real_memalign(alignment, bytes);
+    void *result = __real_memalign(alignment, bytes);
+    if (result == nullptr)
+    {
+        reportAllocationFailure("memalign", bytes);
+    }
+    else
+    {
+        reportCpuAllocation("memalign", "libc", bytes, true);
+    }
+    return result;
 }
 
 // libc works this out from a header of its own immediately in front of the pointer. A block of this region has a
@@ -503,6 +883,10 @@ extern "C" std::size_t __wrap_malloc_usable_size(void *p)
     if (p == nullptr)
     {
         return 0;
+    }
+    if (smallOwns(p))
+    {
+        return smallUsableSize(p);
     }
     if (OpenYAMM::Engine::SwitchLargePool::owns(p))
     {

@@ -58,6 +58,27 @@ namespace
 {
 constexpr uint16_t MainViewId = 1;
 constexpr float Pi = 3.14159265358979323846f;
+
+// The size a land-shade page texture actually has on the GPU. createBgraTexture2D halves an upload once the driver
+// has refused a large block ([texdown]), so the atlas size is not always the texture size: an in-place update has to
+// upload the size the texture was created with, and a page whose texture came out smaller is recreated instead.
+std::unordered_map<uint16_t, uint32_t> &landShadePageSizes()
+{
+    static std::unordered_map<uint16_t, uint32_t> sizes;
+    return sizes;
+}
+
+void rememberLandShadePageSize(bgfx::TextureHandle handle, uint16_t width, uint16_t height)
+{
+    landShadePageSizes()[handle.idx] = uint32_t(width) | (uint32_t(height) << 16);
+}
+
+bool matchesLandShadePageSize(bgfx::TextureHandle handle, uint16_t width, uint16_t height)
+{
+    const auto found = landShadePageSizes().find(handle.idx);
+    return found != landShadePageSizes().end()
+        && found->second == (uint32_t(width) | (uint32_t(height) << 16));
+}
 constexpr float CameraVerticalFovDegrees = 60.0f;
 // Far end of the clustered light grid's depth slices; lights fade out over its last 15 %.
 // Surface materials of bmodel faces (devdocs/SURFACE_MATERIALS_PLAN.md): the distance at which their parallax has
@@ -1127,13 +1148,17 @@ bgfx::TextureHandle OutdoorRenderer::bakedSunDirectTexture(OutdoorGameView &view
             throw std::runtime_error("Invalid baked direct sun page");
         }
         const OutdoorLightmapAtlasPage &page = lighting.atlasPages[sunPageIndex];
+        uint16_t uploadedWidth = 0;
+        uint16_t uploadedHeight = 0;
         handle = createBgraTexture2D(uint16_t(page.width), uint16_t(page.height),
             reinterpret_cast<const uint8_t *>(pixels.data()), uint32_t(pixels.size() * sizeof(uint32_t)),
-            TextureFilterProfile::Lightmap, BGFX_SAMPLER_U_CLAMP | BGFX_SAMPLER_V_CLAMP);
+            TextureFilterProfile::Lightmap, BGFX_SAMPLER_U_CLAMP | BGFX_SAMPLER_V_CLAMP,
+            BgraTexturePixelPreparation::Required, &uploadedWidth, &uploadedHeight);
         if (!bgfx::isValid(handle))
         {
             throw std::runtime_error("Cannot allocate baked direct sun page");
         }
+        rememberLandShadePageSize(handle, uploadedWidth, uploadedHeight);
     }
     return handle;
 }
@@ -1169,19 +1194,39 @@ void OutdoorRenderer::syncLandShadePages(OutdoorGameView &view)
     }
 
     const OutdoorLightmapAtlasPage &atlasPage = lighting.atlasPages[page];
-    const auto replace = [&](bgfx::TextureHandle &handle, const std::vector<uint32_t> &pixels)
+    const uint16_t pageWidth = uint16_t(atlasPage.width);
+    const uint16_t pageHeight = uint16_t(atlasPage.height);
+    // In place when the page texture is already ours at the atlas size: a land-shade change used to destroy three
+    // 2048x2048 textures and ask the CPU heap for three new 16 MB copies (and the driver for three new 16 MB
+    // textures) every time the shade revision moved. The update reuses the texture and hands the composed vector
+    // to bgfx as it is, without the copy.
+    const auto replace = [&](bgfx::TextureHandle &handle, std::vector<uint32_t> &pixels)
     {
+        if (bgfx::isValid(handle) && matchesLandShadePageSize(handle, pageWidth, pageHeight))
+        {
+            const bgfx::Memory *pMemory = takeBgraPixelsUploadMemory(std::move(pixels));
+            if (pMemory != nullptr)
+            {
+                bgfx::updateTexture2D(handle, 0, 0, 0, 0, pageWidth, pageHeight, pMemory);
+                return;
+            }
+        }
         if (bgfx::isValid(handle))
         {
             bgfx::destroy(handle);
+            handle = BGFX_INVALID_HANDLE;
         }
-        handle = createBgraTexture2D(uint16_t(atlasPage.width), uint16_t(atlasPage.height),
+        uint16_t uploadedWidth = 0;
+        uint16_t uploadedHeight = 0;
+        handle = createBgraTexture2D(pageWidth, pageHeight,
             reinterpret_cast<const uint8_t *>(pixels.data()), uint32_t(pixels.size() * sizeof(uint32_t)),
-            TextureFilterProfile::Lightmap, BGFX_SAMPLER_U_CLAMP | BGFX_SAMPLER_V_CLAMP);
+            TextureFilterProfile::Lightmap, BGFX_SAMPLER_U_CLAMP | BGFX_SAMPLER_V_CLAMP,
+            BgraTexturePixelPreparation::Required, &uploadedWidth, &uploadedHeight);
         if (!bgfx::isValid(handle))
         {
             throw std::runtime_error("Cannot allocate a land-shade terrain page");
         }
+        rememberLandShadePageSize(handle, uploadedWidth, uploadedHeight);
     };
     replace(view.m_bmodelLightmapTextureHandles[page], sun);
     replace(view.m_bmodelLightmapTextureHandles[page + 1], sky);
@@ -3896,18 +3941,24 @@ bool OutdoorRenderer::initializeWorldRenderResources(
         view.m_bmodelLightmapTextureHandles.reserve(outdoorMapData.lightingData->atlasPages.size());
         for (const OutdoorLightmapAtlasPage &page : outdoorMapData.lightingData->atlasPages)
         {
+            uint16_t uploadedWidth = 0;
+            uint16_t uploadedHeight = 0;
             const bgfx::TextureHandle textureHandle = createBgraTexture2D(
                 uint16_t(page.width),
                 uint16_t(page.height),
                 reinterpret_cast<const uint8_t *>(page.pixelsBgra.data()),
                 uint32_t(page.pixelsBgra.size() * sizeof(uint32_t)),
                 TextureFilterProfile::Lightmap,
-                BGFX_SAMPLER_U_CLAMP | BGFX_SAMPLER_V_CLAMP);
+                BGFX_SAMPLER_U_CLAMP | BGFX_SAMPLER_V_CLAMP,
+                BgraTexturePixelPreparation::Required,
+                &uploadedWidth,
+                &uploadedHeight);
             if (!bgfx::isValid(textureHandle))
             {
                 std::cerr << "Failed to create MM9 lightmap atlas texture\n";
                 return false;
             }
+            rememberLandShadePageSize(textureHandle, uploadedWidth, uploadedHeight);
             view.m_bmodelLightmapTextureHandles.push_back(textureHandle);
         }
         // The pages as baked: the land-shade states, if any, follow at the next frame (syncLandShadePages).

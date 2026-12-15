@@ -498,6 +498,10 @@ function(openyamm_fetch_bgfx_stack)
     # default stack. Ask for one big enough for the GLSL frontend, and print a heartbeat from that thread so a crash
     # can be attributed to it.
     openyamm_patch_bgfx("${bgfxSourceDir}" bgfx-render-thread-stack)
+    # Switch: the CPU heap can refuse a contiguous block. The 186 crash was bgfx::alloc() dereferencing the NULL
+    # bx::alloc returned (far=0x8). Return NULL to the caller instead; copy() and makeRef() get the same check so
+    # a refused request degrades to a missing upload rather than a dead render loop.
+    openyamm_patch_bgfx("${bgfxSourceDir}" bgfx-oom-null-guard)
 
     if (NOT TARGET openyamm_bgfx_headers)
         add_library(openyamm_bgfx_headers INTERFACE)
