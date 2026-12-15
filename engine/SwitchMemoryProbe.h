@@ -132,6 +132,27 @@ inline HeapReading readHeap()
     return reading;
 }
 
+// One mallinfo() call per eight breadcrumbs. The walk is not free: newlib walks the whole chunk list under malloc's
+// lock, and on this port the [stage] interval floor follows its cost linearly - 0.19-0.21 us per chunk, so 66 ms at
+// 300k fragments and 94 ms at 400k (185: 1071 lines, sum(ordblks) * 0.2 us = 67.3 s of a 767 s session spent inside
+// the breadcrumb itself). Sampled lines (reportStage, the crash trail) still read live. A cached reading is at most
+// eight passes old, and a pass does not allocate megabytes.
+inline HeapReading readHeapBatched(bool pSample)
+{
+    static HeapReading sCached;
+    static bool sHasReading = false;
+    static int sLinesSinceReading = 0;
+
+    if (pSample || !sHasReading || ++sLinesSinceReading >= 8)
+    {
+        sCached = readHeap();
+        sHasReading = true;
+        sLinesSinceReading = 0;
+    }
+
+    return sCached;
+}
+
 // How much trim can actually take back, and where the heap is allowed to stop.
 //
 // keepcost is chunksize(top): the one free run that sits against the break, and the only run
@@ -447,7 +468,7 @@ inline void emitStageLine(const char *pWhat, bool pFlushAfter)
     const uint64_t nowMilliseconds = elapsedMilliseconds();
     const uint64_t sinceLastStageMilliseconds = nowMilliseconds - lastStageMilliseconds();
     lastStageMilliseconds() = nowMilliseconds;
-    const HeapReading heap = readHeap();
+    const HeapReading heap = readHeapBatched(pFlushAfter);
     const uint64_t brk = heapBreakAddress();
     const uint64_t sp = static_cast<uint64_t>(stackPointer());
     std::cout << "[stage] " << pWhat

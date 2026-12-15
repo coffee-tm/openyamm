@@ -400,6 +400,67 @@ void bindTexture(
     bgfx::setTexture(stage, sampler, textureHandle, textureBindingSamplerFlags(profile, extraFlags));
 }
 
+// L2 for the uploads that carry no mip chain. The 183 failures were nine 2048x2048 requests and every one of them
+// went through here: createBgraTexture2D calls bgfx::createTexture2D directly when the profile has no mips, so
+// firstUploadLevel (the mip-chain lever) never saw one. Same rule as the chain: once the driver has refused one
+// large block, send a half-size copy - a quarter of the bytes - instead of the top level. A half-size BGRA copy is
+// a 2x2 box average per channel; normalised texture coordinates still cover the whole image, only sharpness is lost.
+bool downscaleBgraUploadForExhaustedPool(
+    uint16_t &width,
+    uint16_t &height,
+    const uint8_t *&pPixels,
+    uint32_t &pixelBytes,
+    std::vector<uint8_t> &storage,
+    bool coverageOnly)
+{
+    if (coverageOnly
+    ||  !switchTexturePoolExhaustedOnce()
+    ||  pixelBytes < SwitchHalfResolutionUploadBytes
+    ||  width < 2 || height < 2
+    ||  size_t(pixelBytes) < size_t(width) * size_t(height) * 4)
+    {
+        return false;
+    }
+
+    const uint16_t halfWidth  = std::max<uint16_t>(1, uint16_t(width / 2));
+    const uint16_t halfHeight = std::max<uint16_t>(1, uint16_t(height / 2));
+    storage.assign(size_t(halfWidth) * size_t(halfHeight) * 4, 0);
+
+    for (uint16_t y = 0; y < halfHeight; ++y)
+    {
+        const size_t row0 = size_t(std::min<uint16_t>(uint16_t(y * 2), uint16_t(height - 1)));
+        const size_t row1 = size_t(std::min<uint16_t>(uint16_t(y * 2 + 1), uint16_t(height - 1)));
+        for (uint16_t x = 0; x < halfWidth; ++x)
+        {
+            const size_t column0 = std::min<size_t>(size_t(x) * 2, size_t(width - 1)) * 4;
+            const size_t column1 = std::min<size_t>(size_t(x) * 2 + 1, size_t(width - 1)) * 4;
+            for (size_t channel = 0; channel < 4; ++channel)
+            {
+                const unsigned sum = unsigned(pPixels[row0 * size_t(width) * 4 + column0 + channel])
+                    + unsigned(pPixels[row0 * size_t(width) * 4 + column1 + channel])
+                    + unsigned(pPixels[row1 * size_t(width) * 4 + column0 + channel])
+                    + unsigned(pPixels[row1 * size_t(width) * 4 + column1 + channel]);
+                storage[(size_t(y) * size_t(halfWidth) + size_t(x)) * 4 + channel] = uint8_t((sum + 2) / 4);
+            }
+        }
+    }
+
+    static std::atomic<uint32_t> reported{0};
+    if (reported.fetch_add(1, std::memory_order_relaxed) < 12)
+    {
+        std::cout << "[texdown] " << width << "x" << height
+                  << " top_bytes=" << pixelBytes
+                  << " -> " << halfWidth << "x" << halfHeight
+                  << " (no mip chain; the driver refused a block this large once)\n" << std::flush;
+    }
+
+    width = halfWidth;
+    height = halfHeight;
+    pPixels = storage.data();
+    pixelBytes = static_cast<uint32_t>(storage.size());
+    return true;
+}
+
 bgfx::TextureHandle createBgraTexture2D(
     uint16_t width,
     uint16_t height,
@@ -442,14 +503,20 @@ bgfx::TextureHandle createBgraTexture2D(
         }
     }
 
+    uint16_t uploadWidth  = width;
+    uint16_t uploadHeight = height;
+    uint32_t uploadBytes  = pixelBytes;
+    std::vector<uint8_t> downscaledPixels;
+    downscaleBgraUploadForExhaustedPool(uploadWidth, uploadHeight, pUploadPixels, uploadBytes, downscaledPixels, false);
+
     return bgfx::createTexture2D(
-        width,
-        height,
+        uploadWidth,
+        uploadHeight,
         false,
         1,
         bgraTextureUploadFormat(),
         textureFilterSamplerFlags(profile) | extraFlags,
-        copyBgraTextureUploadMemory(pUploadPixels, pixelBytes));
+        copyBgraTextureUploadMemory(pUploadPixels, uploadBytes));
 }
 
 PreparedBgraTexture prepareBgraTexture2D(
@@ -578,6 +645,25 @@ bgfx::TextureHandle createPreparedBgraTexture2D(
     }
 
     BgraMipLevel &top = prepared.levels.front();
+    if (!prepared.coverageOnly)
+    {
+        uint16_t uploadWidth  = top.width;
+        uint16_t uploadHeight = top.height;
+        const uint8_t *pUploadPixels = top.pixels.data();
+        uint32_t uploadBytes = static_cast<uint32_t>(top.pixels.size());
+        std::vector<uint8_t> downscaledPixels;
+        if (downscaleBgraUploadForExhaustedPool(uploadWidth, uploadHeight, pUploadPixels, uploadBytes, downscaledPixels, false))
+        {
+            return bgfx::createTexture2D(
+                uploadWidth,
+                uploadHeight,
+                false,
+                1,
+                uploadFormat,
+                textureFilterSamplerFlags(profile) | extraFlags,
+                takeBgraTextureUploadMemory(std::move(downscaledPixels)));
+        }
+    }
     return bgfx::createTexture2D(
         top.width,
         top.height,

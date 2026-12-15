@@ -483,6 +483,10 @@ function(openyamm_fetch_bgfx_stack)
     # written again every frame by whoever owns it (nine GL errors a second in the 181 log). Give the name back, stop
     # writing to it, and bind a 1x1 stand-in, so the failure ends as one flat block and the pool keeps nothing.
     openyamm_patch_bgfx("${bgfxSourceDir}" bgfx-gl-texture-oom-guard)
+    # Switch: the stream-mask loop in submit() misses the instance data buffer - that one is a vertex buffer bound
+    # with divisor 1 instead of through m_streamMask. A draw whose instance buffer failed its allocation still
+    # reads it (Mesa generic_run_elts + 0x94, the 185 crash after a 6 MB glBufferData(vb) returned 0x505).
+    openyamm_patch_bgfx("${bgfxSourceDir}" bgfx-gl-instance-buffer-oom-guard)
     # GLES: mesa hands out a glPolygonMode pointer inside an ES context, where calling it is GL_INVALID_OPERATION.
     openyamm_patch_bgfx("${bgfxSourceDir}" bgfx-gles-polygon-mode)
     openyamm_patch_bgfx("${bgfxSourceDir}" bgfx-egl-opaque-window)

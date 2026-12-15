@@ -1,0 +1,55 @@
+diff --git a/src/renderer_gl.cpp b/src/renderer_gl.cpp
+index 3b02e24..c42d9de 100644
+--- a/src/renderer_gl.cpp
++++ b/src/renderer_gl.cpp
+@@ -8016,9 +8016,15 @@ namespace bgfx { namespace gl
+ 				// size is zero but the draw's counts are not, so the driver would read attributes past the end of an
+ 				// empty buffer - the crash this port takes at nvc0_vertex_arrays_validate. Dropping the draw is the
+ 				// difference between a missing decoration and a dead session.
++				//
++				// The stream loop below cannot see an instance data buffer: that one is a vertex buffer bound with
++				// divisor 1 instead of through m_streamMask. A draw whose instance buffer failed its allocation
++				// still reads it in Mesa's divisor attribute path (generic_run_elts + 0x94, the 185 crash right
++				// after a 6 MB glBufferData(vb) returned 0x505), so it gets the same check, outside the
++				// streamMask branch so an instance-only draw is covered too.
++				bool switchNoStorage = false;
+ 				if (0 != draw.m_streamMask)
+ 				{
+-					bool switchNoStorage = false;
+ 					for (BitMaskToIndexIteratorT it(draw.m_streamMask); !it.isDone(); it.next() )
+ 					{
+ 						if (0 == m_vertexBuffers[draw.m_stream[it.idx].m_handle.idx].m_id)
+@@ -8033,18 +8039,24 @@ namespace bgfx { namespace gl
+ 					{
+ 						switchNoStorage = 0 == m_indexBuffers[draw.m_indexBuffer.idx].m_id;
+ 					}
++				}
+ 
+-					if (switchNoStorage)
+-					{
+-						if (resetState)
+-						{
+-							currentState.clear();
+-							currentState.m_scissor = !draw.m_scissor;
+-							currentBind.clear();
+-						}
++				if (!switchNoStorage
++				&&  isValid(draw.m_instanceDataBuffer) )
++				{
++					switchNoStorage = 0 == m_vertexBuffers[draw.m_instanceDataBuffer.idx].m_id;
++				}
+ 
+-						continue;
++				if (switchNoStorage)
++				{
++					if (resetState)
++					{
++						currentState.clear();
++						currentState.m_scissor = !draw.m_scissor;
++						currentBind.clear();
+ 					}
++
++					continue;
+ 				}
+ #endif
+ 
