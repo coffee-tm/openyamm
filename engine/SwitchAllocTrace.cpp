@@ -1,11 +1,18 @@
-// Diagnostic build 188: where the CPU heap goes, by call site.
+// Diagnostic build 189 (next Switch diagnostic): where the CPU heap goes, by call site, and what the 4K-aligned
+// nouveau buffer objects belong to.
 //
-// 189 ran with the pool on and still died with ~2.9 GB of live heap, so before touching any allocator or guard again
-// the question that has to be answered is who holds the 1.6-2.4 GB and which call sites grow it during a session.
-// Every allocation >= 512 bytes is entered into a fixed open-chained table below (no allocation of its own) and
-// removed on free, so each call site carries a live byte count. A light histogram is printed whenever the tracked
-// live total rises another 128 MB, plus on the first allocation failures and on operator new failure, with the
-// call site as an offset from openyammAllocTraceAnchor so the addresses can be resolved against the built ELF.
+// 190 (the 188 build) showed nouveau_bo_new holding ~1.24 GB live while spending 16 MB / 21.8 MB memaligns; those
+// failures were the ones in front of glTexImage2D 2048x2048 0x505. Three things in the 188 probe were blind:
+//   * operator new called std::malloc, but the compiler treats malloc as a builtin that cannot read program state,
+//     so it dropped the t_newCaller store around the linker-wrapped call. Every `new` was attributed to _Znwm.
+//     operator new now calls __real_malloc and records with its own caller directly.
+//   * __wrap_memalign now captures the caller of the caller (viaPc) for 4K-aligned requests (the page-aligned BO
+//     allocator path) and keeps a size histogram and live bytes per viaPc, so BO users can be told apart.
+//   * allocation failures print their own call site (fail_off) and a per-site failure summary instead of only
+//     appearing when they happen to reach the top-of-live table.
+// Every allocation >= 512 bytes is still tracked live by caller address in a fixed static table (no allocation of
+// its own); a light histogram is printed whenever tracked live bytes rise another 128 MB, on the first failures and
+// on operator new failure, with call sites as offsets from openyammAllocTraceAnchor.
 
 #if defined(OPENYAMM_SWITCH_ALLOC_TRACE)
 
@@ -46,6 +53,15 @@ namespace
     constexpr std::uint64_t kDumpStepBytes = 128ull << 20;
     constexpr int kTopDelta = 12;
     constexpr int kTopLive = 8;
+    constexpr int kTopFail = 8;
+    constexpr int kTopBoCallers = 12;
+    constexpr std::size_t kBoCallerCount = 1u << 10;
+    constexpr std::size_t kBoBucketCount = 11;
+    constexpr std::uint64_t kBoBucketEdgesKb[10] = {4, 16, 64, 256, 1024, 4096, 8192, 16384, 24576, 65536};
+    const char *const kBoBucketLabels[kBoBucketCount] = {"0-4KB", "4-16KB", "16-64KB", "64-256KB", "256KB-1MB",
+                                                         "1-4MB", "4-8MB", "8-16MB", "16-24MB", "24-64MB", ">64MB"};
+    constexpr std::size_t kBoPageAlignment = 4096;
+    constexpr std::uint64_t kMaxFailLines = 512;
 
     struct AllocSite
     {
@@ -55,11 +71,42 @@ namespace
         std::uint64_t totalBytes;
         std::uint64_t totalBlocks;
         std::uint64_t failures;
+        std::uint64_t failBytes;
+        std::uint64_t failMaxBytes;
         std::uint32_t liveBlocks;
         std::uint32_t reserved;
     };
 
     AllocSite g_sites[kSiteCount] = {};
+
+    // 4K-aligned memalign callers (page-aligned BOs) keyed by the caller of the memalign caller. Only filled for
+    // alignment == 4096 so __builtin_return_address(1) is only evaluated on the Mesa/audio paths that keep frame
+    // pointers (astcenc/dav1d use smaller alignments and astcenc has no frame pointer).
+    struct BoCaller
+    {
+        std::uintptr_t pc;
+        std::uint64_t liveBytes;
+        std::uint64_t lastDumpBytes;
+        std::uint64_t totalBytes;
+        std::uint64_t blocks;
+        std::uint64_t failures;
+        std::uint32_t liveBlocks;
+        std::uint32_t reserved;
+    };
+
+    struct BoBucket
+    {
+        std::uint64_t liveBytes;
+        std::uint64_t totalBytes;
+        std::uint64_t allocs;
+        std::uint64_t failures;
+        std::uint32_t liveBlocks;
+        std::uint32_t reserved;
+    };
+
+    BoCaller g_boCallers[kBoCallerCount] = {};
+    BoBucket g_boBuckets[kBoBucketCount] = {};
+    std::uint64_t g_boCallerDropped = 0;
 
     // Separate arrays rather than a struct: this is ~10 MB of BSS whose every byte is walked by the linker and the
     // runtime before main, and keeping the hot pointer array dense keeps the probe's own cost down.
@@ -68,6 +115,7 @@ namespace
     std::uint32_t g_nodeSite[kNodeCount] = {};
     std::uint32_t g_nodeBytes[kNodeCount] = {};
     std::uint32_t g_nodeNext[kNodeCount] = {};
+    std::uint16_t g_nodeVia[kNodeCount] = {};
 
     std::atomic_flag g_lock = ATOMIC_FLAG_INIT;
     std::uint32_t g_freeHead = 0;
@@ -79,9 +127,9 @@ namespace
     std::uint64_t g_nextDumpBytes = kDumpStepBytes;
     std::uint64_t g_dumpCount = 0;
     std::uint64_t g_failureDumps = 0;
+    std::uint64_t g_failLines = 0;
 
     thread_local bool t_inside = false;
-    thread_local std::uintptr_t t_newCaller = 0;
 
     inline void lockProbe()
     {
@@ -103,6 +151,24 @@ namespace
     inline std::size_t ptrSlot(std::uintptr_t p)
     {
         return static_cast<std::size_t>(((p >> 4) * 0x9E3779B97F4A7C15ull) >> 48) & (kBucketCount - 1);
+    }
+
+    inline std::size_t boCallerSlot(std::uintptr_t pc)
+    {
+        return static_cast<std::size_t>(((pc >> 2) * 0x9E3779B97F4A7C15ull) >> 54) & (kBoCallerCount - 1);
+    }
+
+    inline std::size_t boBucketFor(std::size_t bytes)
+    {
+        const std::uint64_t kb = (static_cast<std::uint64_t>(bytes) + 1023ull) >> 10;
+        for (std::size_t i = 0; i + 1 < kBoBucketCount; ++i)
+        {
+            if (kb <= kBoBucketEdgesKb[i])
+            {
+                return i;
+            }
+        }
+        return kBoBucketCount - 1;
     }
 
     // Called with g_lock held.
@@ -129,8 +195,32 @@ namespace
         return 0;
     }
 
+    // Called with g_lock held. Returns index+1 of the record, or 0 when the caller table is full.
+    std::uint32_t boCallerForLocked(std::uintptr_t pc)
+    {
+        if (pc == 0)
+        {
+            return 0;
+        }
+        const std::size_t slot = boCallerSlot(pc);
+        for (std::size_t probe = 0; probe < kBoCallerCount; ++probe)
+        {
+            const std::size_t at = (slot + probe) & (kBoCallerCount - 1);
+            if (g_boCallers[at].pc == pc)
+            {
+                return static_cast<std::uint32_t>(at + 1);
+            }
+            if (g_boCallers[at].pc == 0)
+            {
+                g_boCallers[at].pc = pc;
+                return static_cast<std::uint32_t>(at + 1);
+            }
+        }
+        return 0;
+    }
+
     // Called with g_lock held.
-    void insertLocked(void *p, std::size_t bytes, std::uint32_t site)
+    void insertLocked(void *p, std::size_t bytes, std::uint32_t site, std::uint16_t via)
     {
         std::uint32_t link = 0;
         if (g_freeHead != 0)
@@ -154,13 +244,14 @@ namespace
         g_nodeSite[index] = site;
         g_nodeBytes[index] = static_cast<std::uint32_t>(bytes > 0xFFFFFFFFull ? 0xFFFFFFFFull : bytes);
         g_nodeNext[index] = g_bucket[bucket];
+        g_nodeVia[index] = via;
         g_bucket[bucket] = link;
         g_liveBytes += bytes;
         ++g_trackedBlocks;
     }
 
     // Called with g_lock held. Returns true when the pointer was one of the tracked blocks.
-    bool removeLocked(void *p, std::size_t &bytesOut, std::uint32_t &siteOut)
+    bool removeLocked(void *p, std::size_t &bytesOut, std::uint32_t &siteOut, std::uint16_t &viaOut)
     {
         if (p == nullptr)
         {
@@ -186,6 +277,7 @@ namespace
                 g_freeHead = link;
                 bytesOut = g_nodeBytes[index];
                 siteOut = g_nodeSite[index];
+                viaOut = g_nodeVia[index];
                 g_liveBytes -= bytesOut;
                 --g_trackedBlocks;
                 return true;
@@ -194,15 +286,6 @@ namespace
             link = g_nodeNext[index];
         }
         return false;
-    }
-
-    inline std::uintptr_t callerPc()
-    {
-        if (t_newCaller != 0)
-        {
-            return t_newCaller;
-        }
-        return reinterpret_cast<std::uintptr_t>(__builtin_return_address(0));
     }
 
     struct TopEntry
@@ -216,9 +299,30 @@ namespace
         std::uintptr_t pc;
     };
 
-    void dumpAllocations(const char *pReason, std::size_t pRequestBytes);
+    struct FailEntry
+    {
+        std::uint64_t failures;
+        std::uint64_t failBytes;
+        std::uint64_t maxBytes;
+        std::uint64_t live;
+        std::uintptr_t pc;
+    };
 
-    void recordAllocation(void *p, std::size_t bytes, std::uintptr_t pc)
+    struct BoEntry
+    {
+        std::uint64_t live;
+        std::uint64_t delta;
+        std::uint64_t total;
+        std::uint64_t blocks;
+        std::uint64_t failures;
+        std::uint32_t liveBlocks;
+        std::uintptr_t pc;
+    };
+
+    void dumpAllocations(const char *pReason, std::size_t pRequestBytes, std::uintptr_t pFailPc);
+
+    void recordAllocation(void *p, std::size_t bytes, std::uintptr_t pc, std::uintptr_t pViaPc = 0,
+                          const char *pFailReason = "alloc_fail")
     {
         if (t_inside)
         {
@@ -226,23 +330,57 @@ namespace
         }
 
         bool wantDump = false;
+        bool lineFailure = false;
         const char *reason = nullptr;
         std::size_t requestBytes = 0;
+        std::uintptr_t failPc = 0;
+        std::uint64_t failSiteCount = 0;
 
         lockProbe();
         const std::uint32_t siteIndex = siteForLocked(pc);
         AllocSite &site = g_sites[siteIndex];
         ++site.totalBlocks;
         site.totalBytes += bytes;
+        std::uint16_t viaSlot = 0;
+        std::size_t boBucket = 0;
+        if (pViaPc != 0)
+        {
+            viaSlot = static_cast<std::uint16_t>(boCallerForLocked(pViaPc));
+            if (viaSlot == 0)
+            {
+                ++g_boCallerDropped;
+            }
+            boBucket = boBucketFor(bytes);
+        }
         if (p == nullptr)
         {
             ++site.failures;
+            site.failBytes += bytes;
+            if (bytes > site.failMaxBytes)
+            {
+                site.failMaxBytes = bytes;
+            }
+            failPc = pc;
+            failSiteCount = site.failures;
+            if (pViaPc != 0)
+            {
+                ++g_boBuckets[boBucket].failures;
+                if (viaSlot != 0)
+                {
+                    ++g_boCallers[viaSlot - 1].failures;
+                }
+            }
             if (g_failureDumps < 4)
             {
                 ++g_failureDumps;
                 wantDump = true;
-                reason = "alloc_fail";
+                reason = pFailReason;
                 requestBytes = bytes;
+            }
+            if (g_failLines < kMaxFailLines)
+            {
+                ++g_failLines;
+                lineFailure = true;
             }
         }
         else
@@ -251,8 +389,24 @@ namespace
             {
                 site.liveBytes += bytes;
                 ++site.liveBlocks;
-                insertLocked(p, bytes, siteIndex);
+                insertLocked(p, bytes, siteIndex, viaSlot);
                 g_totalBytes += bytes;
+                if (pViaPc != 0)
+                {
+                    BoBucket &bucket = g_boBuckets[boBucket];
+                    bucket.liveBytes += bytes;
+                    bucket.totalBytes += bytes;
+                    bucket.allocs += 1;
+                    ++bucket.liveBlocks;
+                    if (viaSlot != 0)
+                    {
+                        BoCaller &caller = g_boCallers[viaSlot - 1];
+                        caller.liveBytes += bytes;
+                        caller.totalBytes += bytes;
+                        caller.blocks += 1;
+                        ++caller.liveBlocks;
+                    }
+                }
                 if (g_liveBytes >= g_nextDumpBytes)
                 {
                     g_nextDumpBytes = g_liveBytes + kDumpStepBytes;
@@ -260,12 +414,34 @@ namespace
                     reason = "grow";
                 }
             }
+            else if (pViaPc != 0)
+            {
+                // Page-aligned memaligns are normally well above the tracking floor; count any that are not.
+                BoBucket &bucket = g_boBuckets[boBucket];
+                bucket.totalBytes += bytes;
+                bucket.allocs += 1;
+                if (viaSlot != 0)
+                {
+                    BoCaller &caller = g_boCallers[viaSlot - 1];
+                    caller.totalBytes += bytes;
+                    caller.blocks += 1;
+                }
+            }
         }
         unlockProbe();
 
+        if (lineFailure)
+        {
+            t_inside = true;
+            std::fprintf(stdout, "[alloc-fail] off=0x%llx req_kb=%lu site_fails=%llu\n",
+                         static_cast<unsigned long long>(failPc - reinterpret_cast<std::uintptr_t>(&openyammAllocTraceAnchor)),
+                         static_cast<unsigned long>(bytes >> 10), static_cast<unsigned long long>(failSiteCount));
+            std::fflush(stdout);
+            t_inside = false;
+        }
         if (wantDump)
         {
-            dumpAllocations(reason != nullptr ? reason : "grow", requestBytes);
+            dumpAllocations(reason != nullptr ? reason : "grow", requestBytes, failPc);
         }
     }
 
@@ -278,7 +454,8 @@ namespace
         lockProbe();
         std::size_t bytes = 0;
         std::uint32_t siteIndex = 0;
-        if (removeLocked(p, bytes, siteIndex))
+        std::uint16_t via = 0;
+        if (removeLocked(p, bytes, siteIndex, via))
         {
             AllocSite &site = g_sites[siteIndex];
             if (site.liveBytes >= bytes)
@@ -293,11 +470,40 @@ namespace
             {
                 --site.liveBlocks;
             }
+            if (via != 0)
+            {
+                BoCaller &caller = g_boCallers[via - 1];
+                if (caller.liveBytes >= bytes)
+                {
+                    caller.liveBytes -= bytes;
+                }
+                else
+                {
+                    caller.liveBytes = 0;
+                }
+                if (caller.liveBlocks > 0)
+                {
+                    --caller.liveBlocks;
+                }
+                BoBucket &bucket = g_boBuckets[boBucketFor(bytes)];
+                if (bucket.liveBytes >= bytes)
+                {
+                    bucket.liveBytes -= bytes;
+                }
+                else
+                {
+                    bucket.liveBytes = 0;
+                }
+                if (bucket.liveBlocks > 0)
+                {
+                    --bucket.liveBlocks;
+                }
+            }
         }
         unlockProbe();
     }
 
-    void dumpAllocations(const char *pReason, std::size_t pRequestBytes)
+    void dumpAllocations(const char *pReason, std::size_t pRequestBytes, std::uintptr_t pFailPc)
     {
         if (t_inside)
         {
@@ -308,6 +514,8 @@ namespace
 
         TopEntry topDelta[kTopDelta] = {};
         TopEntry topLive[kTopLive] = {};
+        FailEntry topFail[kTopFail] = {};
+        BoEntry topBo[kTopBoCallers] = {};
 
         lockProbe();
         ++g_dumpCount;
@@ -367,12 +575,87 @@ namespace
                     topLive[freeSlot] = entry;
                 }
             }
+            if (site.failures > 0)
+            {
+                FailEntry fail = {};
+                fail.pc = site.pc;
+                fail.failures = site.failures;
+                fail.failBytes = site.failBytes;
+                fail.maxBytes = site.failMaxBytes;
+                fail.live = site.liveBytes;
+                int freeSlot = -1;
+                for (int k = 0; k < kTopFail; ++k)
+                {
+                    if (topFail[k].failures == 0 || fail.failures > topFail[k].failures)
+                    {
+                        freeSlot = k;
+                        break;
+                    }
+                }
+                if (freeSlot >= 0)
+                {
+                    for (int k = kTopFail - 1; k > freeSlot; --k)
+                    {
+                        topFail[k] = topFail[k - 1];
+                    }
+                    topFail[freeSlot] = fail;
+                }
+            }
+        }
+
+        std::uint64_t boLiveBytes = 0;
+        std::uint64_t boLiveBlocks = 0;
+        std::uint64_t boTotalBytes = 0;
+        std::uint64_t boAllocs = 0;
+        std::uint64_t boFailures = 0;
+        for (std::size_t i = 0; i < kBoBucketCount; ++i)
+        {
+            boLiveBytes += g_boBuckets[i].liveBytes;
+            boLiveBlocks += g_boBuckets[i].liveBlocks;
+            boTotalBytes += g_boBuckets[i].totalBytes;
+            boAllocs += g_boBuckets[i].allocs;
+            boFailures += g_boBuckets[i].failures;
+        }
+        for (std::size_t i = 0; i < kBoCallerCount; ++i)
+        {
+            const BoCaller &caller = g_boCallers[i];
+            if (caller.pc == 0)
+            {
+                continue;
+            }
+            BoEntry entry = {};
+            entry.pc = caller.pc;
+            entry.live = caller.liveBytes;
+            entry.delta = caller.liveBytes > caller.lastDumpBytes ? caller.liveBytes - caller.lastDumpBytes : 0;
+            entry.total = caller.totalBytes;
+            entry.blocks = caller.blocks;
+            entry.failures = caller.failures;
+            entry.liveBlocks = caller.liveBlocks;
+            int freeSlot = -1;
+            for (int k = 0; k < kTopBoCallers; ++k)
+            {
+                if (topBo[k].live == 0 || entry.live > topBo[k].live)
+                {
+                    freeSlot = k;
+                    break;
+                }
+            }
+            if (freeSlot >= 0)
+            {
+                for (int k = kTopBoCallers - 1; k > freeSlot; --k)
+                {
+                    topBo[k] = topBo[k - 1];
+                }
+                topBo[freeSlot] = entry;
+            }
         }
 
         std::fprintf(stdout,
-                     "[alloc] n=%llu reason=%s req_kb=%lu live_mb=%lu tracked_blocks=%llu total_mb=%llu dropped=%llu\n",
+                     "[alloc] n=%llu reason=%s req_kb=%lu fail_off=0x%llx live_mb=%lu tracked_blocks=%llu "
+                     "total_mb=%llu dropped=%llu\n",
                      static_cast<unsigned long long>(g_dumpCount), pReason != nullptr ? pReason : "?",
                      static_cast<unsigned long>(pRequestBytes >> 10),
+                     static_cast<unsigned long long>(pFailPc != 0 ? pFailPc - anchor : 0ull),
                      static_cast<unsigned long>(g_liveBytes >> 20),
                      static_cast<unsigned long long>(g_trackedBlocks),
                      static_cast<unsigned long>(g_totalBytes >> 20),
@@ -407,9 +690,63 @@ namespace
                          static_cast<unsigned long long>(topLive[k].blocks),
                          static_cast<unsigned long long>(topLive[k].failures));
         }
+        for (int k = 0; k < kTopFail; ++k)
+        {
+            if (topFail[k].failures == 0)
+            {
+                break;
+            }
+            std::fprintf(stdout,
+                         "[alloc-fail-site] rank=%d off=0x%llx fails=%llu req_kb_total=%lu max_kb=%lu live_kb=%lu\n",
+                         k + 1, static_cast<unsigned long long>(topFail[k].pc - anchor),
+                         static_cast<unsigned long long>(topFail[k].failures),
+                         static_cast<unsigned long>(topFail[k].failBytes >> 10),
+                         static_cast<unsigned long>(topFail[k].maxBytes >> 10),
+                         static_cast<unsigned long>(topFail[k].live >> 10));
+        }
+        std::fprintf(stdout,
+                     "[bo] live_kb=%lu live_blocks=%llu allocs=%llu total_kb=%lu fails=%llu callers_dropped=%llu\n",
+                     static_cast<unsigned long>(boLiveBytes >> 10),
+                     static_cast<unsigned long long>(boLiveBlocks), static_cast<unsigned long long>(boAllocs),
+                     static_cast<unsigned long>(boTotalBytes >> 10), static_cast<unsigned long long>(boFailures),
+                     static_cast<unsigned long long>(g_boCallerDropped));
+        for (std::size_t i = 0; i < kBoBucketCount; ++i)
+        {
+            const BoBucket &bucket = g_boBuckets[i];
+            if (bucket.allocs == 0 && bucket.failures == 0)
+            {
+                continue;
+            }
+            std::fprintf(stdout,
+                         "[bo-size] range=%s live_kb=%lu live_blocks=%u allocs=%llu total_kb=%lu fails=%llu\n",
+                         kBoBucketLabels[i], static_cast<unsigned long>(bucket.liveBytes >> 10), bucket.liveBlocks,
+                         static_cast<unsigned long long>(bucket.allocs),
+                         static_cast<unsigned long>(bucket.totalBytes >> 10),
+                         static_cast<unsigned long long>(bucket.failures));
+        }
+        for (int k = 0; k < kTopBoCallers; ++k)
+        {
+            if (topBo[k].live == 0)
+            {
+                break;
+            }
+            std::fprintf(stdout,
+                         "[bo-caller] rank=%d off=0x%llx live_kb=%lu delta_kb=%lu total_kb=%lu blocks=%llu "
+                         "live_blocks=%u fails=%llu\n",
+                         k + 1, static_cast<unsigned long long>(topBo[k].pc - anchor),
+                         static_cast<unsigned long>(topBo[k].live >> 10),
+                         static_cast<unsigned long>(topBo[k].delta >> 10),
+                         static_cast<unsigned long>(topBo[k].total >> 10),
+                         static_cast<unsigned long long>(topBo[k].blocks), topBo[k].liveBlocks,
+                         static_cast<unsigned long long>(topBo[k].failures));
+        }
         for (std::size_t i = 0; i < kSiteCount; ++i)
         {
             g_sites[i].lastDumpBytes = g_sites[i].liveBytes;
+        }
+        for (std::size_t i = 0; i < kBoCallerCount; ++i)
+        {
+            g_boCallers[i].lastDumpBytes = g_boCallers[i].liveBytes;
         }
         unlockProbe();
 
@@ -419,25 +756,20 @@ namespace
 
     void *newAllocation(std::size_t bytes, std::uintptr_t caller, bool pThrow)
     {
-        const std::uintptr_t previous = t_newCaller;
-        t_newCaller = caller;
-        void *p = std::malloc(bytes);
-        t_newCaller = previous;
-        if (p == nullptr)
+        void *p = __real_malloc(bytes);
+        recordAllocation(p, bytes, caller, 0, pThrow ? "bad_alloc" : "new_nothrow");
+        if (p == nullptr && pThrow)
         {
-            dumpAllocations("bad_alloc", bytes);
-            if (pThrow)
-            {
-                throw std::bad_alloc();
-            }
+            throw std::bad_alloc();
         }
         return p;
     }
 }
 
 // Global operator new lives here so a `new` request is attributed to the code that wrote `new`, not to the middle of
-// libstdc++'s operator new. Allocation still goes through malloc and the wraps below; t_newCaller carries the caller
-// across that one hop.
+// libstdc++'s operator new. It calls __real_malloc directly: going through std::malloc let the compiler treat the
+// call as a builtin that cannot observe the trace state and drop the caller around the linker-wrapped call, which is
+// why 190 attributed every `new` to _Znwm+0x14.
 void *operator new(std::size_t bytes)
 {
     return newAllocation(bytes, reinterpret_cast<std::uintptr_t>(__builtin_return_address(0)), true);
@@ -462,7 +794,8 @@ void operator delete(void *p) noexcept
 {
     if (p != nullptr)
     {
-        std::free(p);
+        releaseAllocation(p);
+        __real_free(p);
     }
 }
 
@@ -470,7 +803,8 @@ void operator delete[](void *p) noexcept
 {
     if (p != nullptr)
     {
-        std::free(p);
+        releaseAllocation(p);
+        __real_free(p);
     }
 }
 
@@ -478,7 +812,8 @@ void operator delete(void *p, std::size_t) noexcept
 {
     if (p != nullptr)
     {
-        std::free(p);
+        releaseAllocation(p);
+        __real_free(p);
     }
 }
 
@@ -486,7 +821,8 @@ void operator delete[](void *p, std::size_t) noexcept
 {
     if (p != nullptr)
     {
-        std::free(p);
+        releaseAllocation(p);
+        __real_free(p);
     }
 }
 
@@ -496,7 +832,7 @@ extern "C" void *__wrap_malloc(std::size_t bytes)
     {
         return __real_malloc(bytes);
     }
-    const std::uintptr_t pc = callerPc();
+    const std::uintptr_t pc = reinterpret_cast<std::uintptr_t>(__builtin_return_address(0));
     void *p = __real_malloc(bytes);
     recordAllocation(p, bytes, pc);
     return p;
@@ -517,7 +853,7 @@ extern "C" void *__wrap_calloc(std::size_t count, std::size_t size)
     {
         return __real_calloc(count, size);
     }
-    const std::uintptr_t pc = callerPc();
+    const std::uintptr_t pc = reinterpret_cast<std::uintptr_t>(__builtin_return_address(0));
     void *p = __real_calloc(count, size);
     const std::size_t bytes = (size != 0 && count > static_cast<std::size_t>(-1) / size) ? 0 : count * size;
     recordAllocation(p, bytes, pc);
@@ -530,7 +866,7 @@ extern "C" void *__wrap_realloc(void *p, std::size_t bytes)
     {
         return __real_realloc(p, bytes);
     }
-    const std::uintptr_t pc = callerPc();
+    const std::uintptr_t pc = reinterpret_cast<std::uintptr_t>(__builtin_return_address(0));
     void *result = __real_realloc(p, bytes);
     if (result == nullptr && bytes != 0)
     {
@@ -551,9 +887,20 @@ extern "C" void *__wrap_memalign(std::size_t alignment, std::size_t bytes)
     {
         return __real_memalign(alignment, bytes);
     }
-    const std::uintptr_t pc = callerPc();
+    const std::uintptr_t pc = reinterpret_cast<std::uintptr_t>(__builtin_return_address(0));
+    std::uintptr_t via = 0;
+    if (alignment == kBoPageAlignment)
+    {
+        // Only the page-aligned BO path is asked for its caller's caller: the callers that use this alignment keep
+        // frame pointers, while some smaller-alignment callers (astcenc) do not and a frame-walk there could fault.
+        via = reinterpret_cast<std::uintptr_t>(__builtin_return_address(1)) & 0x0000FFFFFFFFFFFFull;
+        if (via == 0)
+        {
+            via = 1;
+        }
+    }
     void *p = __real_memalign(alignment, bytes);
-    recordAllocation(p, bytes, pc);
+    recordAllocation(p, bytes, pc, via);
     return p;
 }
 
@@ -565,7 +912,7 @@ extern "C" std::size_t __wrap_malloc_usable_size(void *p)
 // Called from the existing allocation failure paths. No-op unless a trace build compiled this file.
 extern "C" void openyammAllocDump(const char *pReason)
 {
-    dumpAllocations(pReason != nullptr ? pReason : "external", 0);
+    dumpAllocations(pReason != nullptr ? pReason : "external", 0, 0);
 }
 
 #else
