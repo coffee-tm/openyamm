@@ -705,15 +705,19 @@ target_link_libraries(openyamm_game PRIVATE libzstd_static)
 
 # The allocator regions (engine/SwitchLargePool.cpp): large requests (>= 1 MB) come from reserved chunks, small
 # requests (<= 1 KB) from fixed-size cells, and the rest stays in libc. Also turns on the --wrap= options below and
-# the [cpu]/[oom] request log. It defaults ON for the Switch build from 187 on; build with
-# -DOPENYAMM_LARGE_POOL=OFF to get the pre-region behaviour back.
-option(OPENYAMM_LARGE_POOL "Reserve regions at startup and route large/small allocations through them" ON)
+# the [cpu]/[oom] request log. It defaulted ON in 187 and is OFF again for the 188 baseline; with it OFF the
+# Switch build compiles SwitchAllocTrace.cpp instead and wraps the same entry points for the allocation histogram.
+option(OPENYAMM_LARGE_POOL "Reserve regions at startup and route large/small allocations through them" OFF)
 
 if (OPENYAMM_SWITCH)
     # Public because main.cpp lives in the game library and is what calls initialize(): a translation unit compiled
     # without this definition sees the inline no-op and the region is never reserved.
     if (OPENYAMM_LARGE_POOL)
         target_compile_definitions(openyamm_engine PUBLIC OPENYAMM_SWITCH_LARGE_POOL=1)
+    else()
+        # 188 baseline: the pool is off and SwitchAllocTrace.cpp wraps the same entry points to record which call
+        # sites hold the CPU heap and which ones grow it during a session.
+        target_compile_definitions(openyamm_engine PUBLIC OPENYAMM_SWITCH_ALLOC_TRACE=1)
     endif()
 
     # libnx headers for the libraries, not just the executable: the memory probe reads the applet type and the
@@ -761,16 +765,14 @@ if (OPENYAMM_SWITCH)
     # the region is compiled but never asked, and the failures it exists to prevent come back unchanged. The entry
     # points left out (posix_memalign, aligned_alloc) are safe to leave: a block libc allocated is only ever freed
     # through __wrap_free, which checks the range first and passes anything outside the region straight back.
-    if (OPENYAMM_LARGE_POOL)
-        target_link_options(openyamm_switch PRIVATE
-            "-Wl,--wrap=malloc"
-            "-Wl,--wrap=free"
-            "-Wl,--wrap=calloc"
-            "-Wl,--wrap=realloc"
-            "-Wl,--wrap=memalign"
-            "-Wl,--wrap=malloc_usable_size"
-        )
-    endif()
+    target_link_options(openyamm_switch PRIVATE
+        "-Wl,--wrap=malloc"
+        "-Wl,--wrap=free"
+        "-Wl,--wrap=calloc"
+        "-Wl,--wrap=realloc"
+        "-Wl,--wrap=memalign"
+        "-Wl,--wrap=malloc_usable_size"
+    )
 
     set_target_properties(openyamm_switch PROPERTIES OUTPUT_NAME "openyamm")
 

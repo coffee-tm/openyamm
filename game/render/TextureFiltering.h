@@ -63,9 +63,6 @@ void bindTexture(
 
 bgfx::TextureFormat::Enum bgraTextureUploadFormat();
 const bgfx::Memory *copyBgraTextureUploadMemory(const uint8_t *pPixels, uint32_t pixelBytes);
-// Hands uint32_t BGRA page pixels to bgfx without copying them: the vector's storage moves into the release
-// callback and is freed once the upload has been consumed.
-const bgfx::Memory *takeBgraPixelsUploadMemory(std::vector<uint32_t> &&pixels);
 
 bool prepareBgraTexturePixelsForUploadInPlace(
     uint16_t width,
@@ -80,9 +77,7 @@ bgfx::TextureHandle createBgraTexture2D(
     uint32_t pixelBytes,
     TextureFilterProfile profile,
     uint64_t extraFlags = BGFX_TEXTURE_NONE,
-    BgraTexturePixelPreparation pixelPreparation = BgraTexturePixelPreparation::Required,
-    uint16_t *pUploadedWidth = nullptr,
-    uint16_t *pUploadedHeight = nullptr);
+    BgraTexturePixelPreparation pixelPreparation = BgraTexturePixelPreparation::Required);
 
 // createBgraTexture2D in two steps: the CPU work (transparent edge bleed, the profile's mip chain), safe on any
 // thread, then the upload on the bgfx thread.

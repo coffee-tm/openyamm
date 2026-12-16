@@ -14,6 +14,7 @@ add_library(openyamm_engine
     # Switch only (the whole file is behind OPENYAMM_SWITCH_LARGE_POOL, which game/CMakeLists.txt sets): the region
     # that keeps a request needing contiguous memory out of the fragmented libc arena.
     SwitchLargePool.cpp
+    SwitchAllocTrace.cpp
     update/AppInstallation.cpp
     update/AppUpdater.cpp
     update/HttpTransport.cpp

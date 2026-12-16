@@ -72,9 +72,11 @@ inline uint64_t &uploadedTextureCount()
 
 // What the driver is still holding, as bgfx counts it (textures created minus destroyed, a compressed texture charged
 // at its uncompressed equivalent). It is copied here once per frame instead of being read through bgfx::getStats() at
-// every report, because <bgfx/bgfx.h> is pulled into half the tree and a breadcrumb must not need it. The pool matters
-// because the console gives the CPU heap and every texture the same memory, and a load that dies with
-// GL_OUT_OF_MEMORY dies because this number had nowhere to go - see [world] lines around a world switch.
+// every report, because <bgfx/bgfx.h> is pulled into half the tree and a breadcrumb must not need it. It is a live
+// count (created minus destroyed), not a cumulative upload total, and it is tracked next to the CPU heap only to show
+// which side grew around a world switch. It is NOT one accounting pool with the CPU heap: 189 measured mallinfo arena
+// 3088 MB while this read 491 MB, which already exceeds the fixed used_mb=3185/total_mb=3189 quota pair and proves
+// that pair is not a live sum of the two - see readHeap() below.
 inline uint64_t &driverTextureBytes()
 {
     static uint64_t bytes = 0;
@@ -87,9 +89,9 @@ inline void noteTextureUpload(uint64_t bytes)
     ++uploadedTextureCount();
 }
 
-// The CPU side of the pool: bytes the allocator has handed out and not got back. Textures are the other side, and the
-// two compete for one pool, so a load that dies with GL_OUT_OF_MEMORY while the driver reports only a few hundred
-// megabytes of textures is a CPU-side number, not a texture one. Reading it at every stage is what makes that visible.
+// The CPU side: bytes the libc allocator has handed out and not got back (mallinfo.uordblks). It is read next to the
+// driver texture bytes so a GL_OUT_OF_MEMORY can be attributed to the CPU side or the texture side; the two counters
+// do not share an accounting pool (see the note above). Reading it at every stage is what makes growth visible.
 inline uint64_t cpuHeapBytes()
 {
 #if defined(OPENYAMM_SWITCH_HAS_MALLINFO)
