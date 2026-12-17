@@ -14132,6 +14132,7 @@ uint32_t GameApplication::renderLoadingOverlayProgress(int progressPercent)
                     }
                 }
             }
+#endif
         }
     }
 #endif
