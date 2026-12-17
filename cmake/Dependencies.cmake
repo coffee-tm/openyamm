@@ -505,6 +505,9 @@ function(openyamm_fetch_bgfx_stack)
     # Switch: split the minutes inside one bgfx::frame() by which GL work the render thread was doing (texture
     # create/update, buffer create/update, shader compile, program link, submit, flip). Fixed eight-slot counters.
     openyamm_patch_bgfx("${bgfxSourceDir}" bgfx-gl-phase-trace)
+    # Switch: [glphase] per-frame snapshot boundaries, [gltex-slow] size/format/caller of slow TextureGL::create
+    # calls, and [bufcaller] create/destroy totals per vertex/index buffer API call site (bgfx-frame-load-trace.patch).
+    openyamm_patch_bgfx("${bgfxSourceDir}" bgfx-frame-load-trace)
 
 
     if (NOT TARGET openyamm_bgfx_headers)

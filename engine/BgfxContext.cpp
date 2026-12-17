@@ -450,6 +450,10 @@ std::optional<BgfxContext::ScreenshotCapture> BgfxContext::consumeScreenshot(con
 // a slow loading frame costs eight slots of five uint64_t and two clock reads per create/update - no allocation, no
 // growing log. Slot order matches openyamm_gl_phase::Enum in renderer_gl.h:
 // texc, texu, bufc, bufu, shd, prg, sub, flip.
+// The allocation trace's anchor is in SwitchAllocTrace.cpp. Declared weak so builds without it still link; the
+// offsets printed by the trace hooks below are compatible with [alloc]'s because both subtract the same anchor.
+extern "C" __attribute__((weak)) void openyammAllocTraceAnchor();
+
 namespace
 {
 struct GlPhaseSlot
@@ -462,7 +466,170 @@ struct GlPhaseSlot
 };
 
 GlPhaseSlot g_glPhaseSlots[8] = {};
+// The same fields for one frame only: cleared at the top of bgfx's render loop (bgfx.cpp) and copied to
+// g_glPhaseLastFrame when that iteration ends, so the game thread reads what this frame did instead of the delta
+// between two prints (which also counted every play frame in between).
+GlPhaseSlot g_glPhaseFrame[8] = {};
+GlPhaseSlot g_glPhaseLastFrame[8] = {};
+std::atomic<uint32_t> g_glPhaseFrameSeq{0};
+
+// Last known caller of bgfx's createTexture* API, keyed by texture handle index: the GL object is created later on
+// the render thread, where the game call site is no longer on the stack. Fixed ring, no allocation; a miss only
+// prints caller 0.
+constexpr size_t kTexTraceSlots = 1024;
+uint16_t g_texTraceIdx[kTexTraceSlots] = {};
+uintptr_t g_texTraceCaller[kTexTraceSlots] = {};
+
+// Per-call-site totals for the vertex/index buffer API, which is what keeps creating and destroying 4-8 MB dynamic
+// buffers each frame. Small linear table: there are only a handful of call sites, and 46k lookups over minutes cost
+// nothing next to a GL call.
+constexpr size_t kBufTraceSlots = 64;
+struct BufTraceSlot
+{
+    uintptr_t caller;
+    uint64_t createCount;
+    uint64_t createBytes;
+    uint64_t maxBytes;
+    uint64_t destroyCount;
+    uint32_t kind;
+    uint32_t reserved;
+};
+BufTraceSlot g_bufTraceSlots[kBufTraceSlots] = {};
+
 } // namespace
+
+extern "C" void openyammSwitchGlPhaseFrameBegin()
+{
+    for (int ii = 0; ii < 8; ++ii)
+    {
+        g_glPhaseFrame[ii] = GlPhaseSlot{};
+    }
+}
+
+extern "C" void openyammSwitchGlPhaseFrameEnd()
+{
+    const uint32_t seq = g_glPhaseFrameSeq.load(std::memory_order_relaxed);
+    g_glPhaseFrameSeq.store(seq + 1, std::memory_order_release);
+    for (int ii = 0; ii < 8; ++ii)
+    {
+        g_glPhaseLastFrame[ii] = g_glPhaseFrame[ii];
+    }
+    g_glPhaseFrameSeq.store(seq + 2, std::memory_order_release);
+}
+
+extern "C" uintptr_t openyammSwitchTraceOff(uintptr_t pc)
+{
+    const uintptr_t anchor = reinterpret_cast<uintptr_t>(&openyammAllocTraceAnchor);
+    if (anchor == 0)
+    {
+        return pc;
+    }
+    return pc - anchor;
+}
+
+extern "C" void openyammSwitchTraceTextureApi(uint16_t idx, uintptr_t caller)
+{
+    const size_t slot = static_cast<size_t>(idx) & (kTexTraceSlots - 1);
+    g_texTraceIdx[slot] = idx;
+    g_texTraceCaller[slot] = caller;
+}
+
+extern "C" uintptr_t openyammSwitchTraceTextureCaller(uint16_t idx)
+{
+    const size_t slot = static_cast<size_t>(idx) & (kTexTraceSlots - 1);
+    return g_texTraceIdx[slot] == idx ? g_texTraceCaller[slot] : 0;
+}
+
+extern "C" void openyammSwitchTraceBufferApi(uintptr_t caller, unsigned int kind, unsigned int isDestroy, uint64_t bytes)
+{
+    if (caller == 0)
+    {
+        return;
+    }
+    BufTraceSlot *pSlot = nullptr;
+    for (size_t ii = 0; ii < kBufTraceSlots; ++ii)
+    {
+        if (g_bufTraceSlots[ii].caller == caller)
+        {
+            pSlot = &g_bufTraceSlots[ii];
+            break;
+        }
+        if (pSlot == nullptr && g_bufTraceSlots[ii].caller == 0)
+        {
+            pSlot = &g_bufTraceSlots[ii];
+        }
+    }
+    if (pSlot == nullptr)
+    {
+        return;
+    }
+    if (pSlot->caller == 0)
+    {
+        pSlot->caller = caller;
+    }
+    if (isDestroy != 0)
+    {
+        ++pSlot->destroyCount;
+    }
+    else
+    {
+        ++pSlot->createCount;
+        pSlot->createBytes += bytes;
+        if (bytes > pSlot->maxBytes)
+        {
+            pSlot->maxBytes = bytes;
+        }
+        pSlot->kind = kind;
+    }
+}
+
+// Rows of six uint64_t: off, createCount, createKb, maxKb, destroyCount, kind; returns the number written.
+extern "C" int openyammSwitchTraceBufferRead(uint64_t *pOut, int capacity)
+{
+    bool used[kBufTraceSlots] = {};
+    if (capacity > 12)
+    {
+        capacity = 12;
+    }
+    int written = 0;
+    while (written < capacity)
+    {
+        int best = -1;
+        for (size_t ii = 0; ii < kBufTraceSlots; ++ii)
+        {
+            if (used[ii])
+            {
+                continue;
+            }
+            const BufTraceSlot &slot = g_bufTraceSlots[ii];
+            if (slot.caller == 0 || (slot.createCount == 0 && slot.destroyCount == 0))
+            {
+                continue;
+            }
+            if (best < 0
+            ||  slot.createBytes > g_bufTraceSlots[best].createBytes
+            || (slot.createBytes == g_bufTraceSlots[best].createBytes
+                && slot.createCount > g_bufTraceSlots[best].createCount))
+            {
+                best = static_cast<int>(ii);
+            }
+        }
+        if (best < 0)
+        {
+            break;
+        }
+        used[best] = true;
+        const BufTraceSlot &slot = g_bufTraceSlots[best];
+        pOut[written * 6 + 0] = static_cast<uint64_t>(openyammSwitchTraceOff(slot.caller));
+        pOut[written * 6 + 1] = slot.createCount;
+        pOut[written * 6 + 2] = slot.createBytes >> 10;
+        pOut[written * 6 + 3] = slot.maxBytes >> 10;
+        pOut[written * 6 + 4] = slot.destroyCount;
+        pOut[written * 6 + 5] = slot.kind;
+        ++written;
+    }
+    return written;
+}
 
 // The monotonic tick SDL already maintains for the game thread's own timestamps; one clock for both sides.
 extern "C" uint64_t openyammSwitchGlPhaseNowNs()
@@ -487,6 +654,16 @@ extern "C" void openyammSwitchGlPhaseAdd(int phase, uint64_t nanoseconds, uint64
         slot.maxNanoseconds = nanoseconds;
         slot.maxBytes = bytes;
     }
+
+    GlPhaseSlot &frame = g_glPhaseFrame[phase];
+    frame.nanoseconds += nanoseconds;
+    ++frame.count;
+    frame.bytes += bytes;
+    if (nanoseconds > frame.maxNanoseconds)
+    {
+        frame.maxNanoseconds = nanoseconds;
+        frame.maxBytes = bytes;
+    }
 }
 
 // Five uint64_t per phase: total ns, calls, bytes, and the worst single call's ns and bytes.
@@ -499,6 +676,36 @@ extern "C" void openyammSwitchGlPhaseRead(uint64_t *pOut)
         pOut[ii * 5 + 2] = g_glPhaseSlots[ii].bytes;
         pOut[ii * 5 + 3] = g_glPhaseSlots[ii].maxNanoseconds;
         pOut[ii * 5 + 4] = g_glPhaseSlots[ii].maxBytes;
+    }
+}
+
+// Same layout, but only the most recently completed render-loop iteration.
+extern "C" void openyammSwitchGlPhaseFrameRead(uint64_t *pOut)
+{
+    for (int ii = 0; ii < 40; ++ii)
+    {
+        pOut[ii] = 0;
+    }
+    for (int attempt = 0; attempt < 8; ++attempt)
+    {
+        const uint32_t seq = g_glPhaseFrameSeq.load(std::memory_order_acquire);
+        if (0 != (seq & 1u))
+        {
+            continue;
+        }
+        for (int ii = 0; ii < 8; ++ii)
+        {
+            pOut[ii * 5 + 0] = g_glPhaseLastFrame[ii].nanoseconds;
+            pOut[ii * 5 + 1] = g_glPhaseLastFrame[ii].count;
+            pOut[ii * 5 + 2] = g_glPhaseLastFrame[ii].bytes;
+            pOut[ii * 5 + 3] = g_glPhaseLastFrame[ii].maxNanoseconds;
+            pOut[ii * 5 + 4] = g_glPhaseLastFrame[ii].maxBytes;
+        }
+        std::atomic_thread_fence(std::memory_order_acquire);
+        if (g_glPhaseFrameSeq.load(std::memory_order_acquire) == seq)
+        {
+            return;
+        }
     }
 }
 

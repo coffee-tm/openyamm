@@ -22,6 +22,7 @@
 #include <cstdio>
 #include <cstdlib>
 #include <new>
+#include <unwind.h>
 
 extern "C"
 {
@@ -62,6 +63,55 @@ namespace
                                                          "1-4MB", "4-8MB", "8-16MB", "16-24MB", "24-64MB", ">64MB"};
     constexpr std::size_t kBoPageAlignment = 4096;
     constexpr std::uint64_t kMaxFailLines = 512;
+
+    // 4096-aligned BO requests come from Mesa's nouveau_bo_new, whose caller is what separates "texture upload
+    // allocates a BO" from "buffer upload allocates a BO" or "audio does". __builtin_return_address(1) read the
+    // frame above the wrapper with an offset that was garbage on the console (190: 0xfffffff2e8f80b71), so walk
+    // the real unwind tables instead: find the frame whose return address is pc0 (the call inside nouveau_bo_new)
+    // and report the next frame up as the BO's creator. No allocation; the unwinder reads .eh_frame only.
+    constexpr int kBoBtFrames = 8;
+    std::uintptr_t g_boBtSample[kBoBtFrames] = {};
+    int g_boBtSampleCount = 0;
+
+    struct BoUnwindState
+    {
+        std::uintptr_t pcs[kBoBtFrames];
+        int count;
+    };
+
+    _Unwind_Reason_Code boUnwindCb(struct _Unwind_Context *pContext, void *pArg)
+    {
+        BoUnwindState *pState = static_cast<BoUnwindState *>(pArg);
+        if (pState->count < kBoBtFrames)
+        {
+            pState->pcs[pState->count++] = static_cast<std::uintptr_t>(_Unwind_GetIP(pContext)) & 0x0000FFFFFFFFFFFFull;
+        }
+        return pState->count < kBoBtFrames ? _URC_NO_REASON : _URC_NORMAL_STOP;
+    }
+
+    std::uintptr_t captureBoVia(std::uintptr_t pc0)
+    {
+        BoUnwindState state = {};
+        const std::uintptr_t needle = pc0 & 0x0000FFFFFFFFFFFFull;
+        _Unwind_Backtrace(boUnwindCb, &state);
+        if (g_boBtSampleCount == 0 && state.count > 0)
+        {
+            g_boBtSampleCount = state.count;
+            for (int ii = 0; ii < state.count; ++ii)
+            {
+                g_boBtSample[ii] = state.pcs[ii];
+            }
+        }
+        for (int ii = 0; ii + 1 < state.count; ++ii)
+        {
+            const std::uintptr_t pc = state.pcs[ii];
+            if (pc == needle || (pc > needle && pc - needle <= 16) || (needle > pc && needle - pc <= 16))
+            {
+                return state.pcs[ii + 1];
+            }
+        }
+        return 0;
+    }
 
     struct AllocSite
     {
@@ -740,6 +790,16 @@ namespace
                          static_cast<unsigned long long>(topBo[k].blocks), topBo[k].liveBlocks,
                          static_cast<unsigned long long>(topBo[k].failures));
         }
+        if (g_boBtSampleCount > 0)
+        {
+            std::fprintf(stdout, "[bo-bt] frames=%d", g_boBtSampleCount);
+            for (int k = 0; k < g_boBtSampleCount; ++k)
+            {
+                std::fprintf(stdout, " off=0x%llx",
+                             static_cast<unsigned long long>(g_boBtSample[k] - anchor));
+            }
+            std::fprintf(stdout, "\n");
+        }
         for (std::size_t i = 0; i < kSiteCount; ++i)
         {
             g_sites[i].lastDumpBytes = g_sites[i].liveBytes;
@@ -893,7 +953,11 @@ extern "C" void *__wrap_memalign(std::size_t alignment, std::size_t bytes)
     {
         // Only the page-aligned BO path is asked for its caller's caller: the callers that use this alignment keep
         // frame pointers, while some smaller-alignment callers (astcenc) do not and a frame-walk there could fault.
-        via = reinterpret_cast<std::uintptr_t>(__builtin_return_address(1)) & 0x0000FFFFFFFFFFFFull;
+        // Unwind tables work regardless of frame pointers, and suppress the trace wrapper while reading them.
+        const bool wasInside = t_inside;
+        t_inside = true;
+        via = captureBoVia(pc);
+        t_inside = wasInside;
         if (via == 0)
         {
             via = 1;

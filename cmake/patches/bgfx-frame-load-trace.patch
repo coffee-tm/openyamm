@@ -1,0 +1,265 @@
+diff --git a/src/bgfx.cpp b/src/bgfx.cpp
+index a4fa8e4..d897e5f 100644
+--- a/src/bgfx.cpp
++++ b/src/bgfx.cpp
+@@ -12,6 +12,19 @@
+ 
+ #include "topology.h"
+ 
++#if defined(OPENYAMM_SWITCH_GL_PHASE_TRACE)
++// Hooks into engine/BgfxContext.cpp (Switch diagnostic builds): frame boundaries for the per-frame [glphase]
++// snapshot, the last createTexture caller for [gltex-slow], and per-call-site create/destroy totals for the
++// vertex/index buffer API ([bufcaller]). Fixed tables, no allocation.
++extern "C"
++{
++void openyammSwitchGlPhaseFrameBegin();
++void openyammSwitchGlPhaseFrameEnd();
++void openyammSwitchTraceTextureApi(uint16_t _idx, uintptr_t _caller);
++void openyammSwitchTraceBufferApi(uintptr_t _caller, unsigned int _kind, unsigned int _isDestroy, uint64_t _bytes);
++}
++#endif
++
+ #if BX_PLATFORM_OSX || BX_PLATFORM_IOS || BX_PLATFORM_VISIONOS
+ #	include <objc/message.h>
+ #elif BX_PLATFORM_WINDOWS
+@@ -2622,6 +2635,10 @@ namespace bgfx
+ 		NSAutoreleasePoolScope pool;
+ #endif // BX_PLATFORM_OSX || BX_PLATFORM_IOS || BX_PLATFORM_VISIONOS
+ 
++#if defined(OPENYAMM_SWITCH_GL_PHASE_TRACE)
++		// Starts before the leading flip() so a frame's slots cover every render-thread step until FrameEnd below.
++		openyammSwitchGlPhaseFrameBegin();
++#endif
+ 		if (!m_flipAfterRender)
+ 		{
+ 			if (!m_render->m_flush)
+@@ -2671,6 +2688,9 @@ namespace bgfx
+ 					flip();
+ 				}
+ 			}
++#if defined(OPENYAMM_SWITCH_GL_PHASE_TRACE)
++			openyammSwitchGlPhaseFrameEnd();
++#endif
+ 		}
+ 		else
+ 		{
+@@ -4455,7 +4475,14 @@ namespace bgfx
+ 			, "32-bit indices are not supported. Use bgfx::getCaps to check BGFX_CAPS_INDEX32 backend renderer capabilities."
+ 			);
+ 		BX_ASSERT(NULL != _mem, "_mem can't be NULL");
+-		return s_ctx->createIndexBuffer(_mem, _flags);
++#if defined(OPENYAMM_SWITCH_GL_PHASE_TRACE)
++		const uintptr_t openyammCaller = reinterpret_cast<uintptr_t>(__builtin_return_address(0));
++#endif
++		const IndexBufferHandle openyammHandle = s_ctx->createIndexBuffer(_mem, _flags);
++#if defined(OPENYAMM_SWITCH_GL_PHASE_TRACE)
++		openyammSwitchTraceBufferApi(openyammCaller, 1, 0, _mem->size);
++#endif
++		return openyammHandle;
+ 	}
+ 
+ 	void setName(IndexBufferHandle _handle, const char* _name, int32_t _len)
+@@ -4465,7 +4492,13 @@ namespace bgfx
+ 
+ 	void destroy(IndexBufferHandle _handle)
+ 	{
++#if defined(OPENYAMM_SWITCH_GL_PHASE_TRACE)
++		const uintptr_t openyammCaller = reinterpret_cast<uintptr_t>(__builtin_return_address(0));
++#endif
+ 		s_ctx->destroyIndexBuffer(_handle);
++#if defined(OPENYAMM_SWITCH_GL_PHASE_TRACE)
++		openyammSwitchTraceBufferApi(openyammCaller, 1, 1, 0);
++#endif
+ 	}
+ 
+ 	VertexLayoutHandle createVertexLayout(const VertexLayout& _layout)
+@@ -4482,7 +4515,14 @@ namespace bgfx
+ 	{
+ 		BX_ASSERT(NULL != _mem, "_mem can't be NULL");
+ 		BX_ASSERT(isValid(_layout), "Invalid VertexLayout.");
+-		return s_ctx->createVertexBuffer(_mem, _layout, _flags);
++#if defined(OPENYAMM_SWITCH_GL_PHASE_TRACE)
++		const uintptr_t openyammCaller = reinterpret_cast<uintptr_t>(__builtin_return_address(0));
++#endif
++		const VertexBufferHandle openyammHandle = s_ctx->createVertexBuffer(_mem, _layout, _flags);
++#if defined(OPENYAMM_SWITCH_GL_PHASE_TRACE)
++		openyammSwitchTraceBufferApi(openyammCaller, 0, 0, _mem->size);
++#endif
++		return openyammHandle;
+ 	}
+ 
+ 	void setName(VertexBufferHandle _handle, const char* _name, int32_t _len)
+@@ -4492,12 +4532,25 @@ namespace bgfx
+ 
+ 	void destroy(VertexBufferHandle _handle)
+ 	{
++#if defined(OPENYAMM_SWITCH_GL_PHASE_TRACE)
++		const uintptr_t openyammCaller = reinterpret_cast<uintptr_t>(__builtin_return_address(0));
++#endif
+ 		s_ctx->destroyVertexBuffer(_handle);
++#if defined(OPENYAMM_SWITCH_GL_PHASE_TRACE)
++		openyammSwitchTraceBufferApi(openyammCaller, 0, 1, 0);
++#endif
+ 	}
+ 
+ 	DynamicIndexBufferHandle createDynamicIndexBuffer(uint32_t _num, uint16_t _flags)
+ 	{
+-		return s_ctx->createDynamicIndexBuffer(_num, _flags);
++#if defined(OPENYAMM_SWITCH_GL_PHASE_TRACE)
++		const uintptr_t openyammCaller = reinterpret_cast<uintptr_t>(__builtin_return_address(0));
++#endif
++		const DynamicIndexBufferHandle openyammHandle = s_ctx->createDynamicIndexBuffer(_num, _flags);
++#if defined(OPENYAMM_SWITCH_GL_PHASE_TRACE)
++		openyammSwitchTraceBufferApi(openyammCaller, 3, 0, uint64_t(_num) * (0 != (_flags & BGFX_BUFFER_INDEX32) ? 4 : 2) );
++#endif
++		return openyammHandle;
+ 	}
+ 
+ 	DynamicIndexBufferHandle createDynamicIndexBuffer(const Memory* _mem, uint16_t _flags)
+@@ -4507,7 +4560,14 @@ namespace bgfx
+ 			, "32-bit indices are not supported. Use bgfx::getCaps to check BGFX_CAPS_INDEX32 backend renderer capabilities."
+ 			);
+ 		BX_ASSERT(NULL != _mem, "_mem can't be NULL");
+-		return s_ctx->createDynamicIndexBuffer(_mem, _flags);
++#if defined(OPENYAMM_SWITCH_GL_PHASE_TRACE)
++		const uintptr_t openyammCaller = reinterpret_cast<uintptr_t>(__builtin_return_address(0));
++#endif
++		const DynamicIndexBufferHandle openyammHandle = s_ctx->createDynamicIndexBuffer(_mem, _flags);
++#if defined(OPENYAMM_SWITCH_GL_PHASE_TRACE)
++		openyammSwitchTraceBufferApi(openyammCaller, 3, 0, _mem->size);
++#endif
++		return openyammHandle;
+ 	}
+ 
+ 	void update(DynamicIndexBufferHandle _handle, uint32_t _startIndex, const Memory* _mem)
+@@ -4518,20 +4578,40 @@ namespace bgfx
+ 
+ 	void destroy(DynamicIndexBufferHandle _handle)
+ 	{
++#if defined(OPENYAMM_SWITCH_GL_PHASE_TRACE)
++		const uintptr_t openyammCaller = reinterpret_cast<uintptr_t>(__builtin_return_address(0));
++#endif
+ 		s_ctx->destroyDynamicIndexBuffer(_handle);
++#if defined(OPENYAMM_SWITCH_GL_PHASE_TRACE)
++		openyammSwitchTraceBufferApi(openyammCaller, 3, 1, 0);
++#endif
+ 	}
+ 
+ 	DynamicVertexBufferHandle createDynamicVertexBuffer(uint32_t _num, const VertexLayout& _layout, uint16_t _flags)
+ 	{
+ 		BX_ASSERT(isValid(_layout), "Invalid VertexLayout.");
+-		return s_ctx->createDynamicVertexBuffer(_num, _layout, _flags);
++#if defined(OPENYAMM_SWITCH_GL_PHASE_TRACE)
++		const uintptr_t openyammCaller = reinterpret_cast<uintptr_t>(__builtin_return_address(0));
++#endif
++		const DynamicVertexBufferHandle openyammHandle = s_ctx->createDynamicVertexBuffer(_num, _layout, _flags);
++#if defined(OPENYAMM_SWITCH_GL_PHASE_TRACE)
++		openyammSwitchTraceBufferApi(openyammCaller, 2, 0, uint64_t(_num) * _layout.getStride() );
++#endif
++		return openyammHandle;
+ 	}
+ 
+ 	DynamicVertexBufferHandle createDynamicVertexBuffer(const Memory* _mem, const VertexLayout& _layout, uint16_t _flags)
+ 	{
+ 		BX_ASSERT(NULL != _mem, "_mem can't be NULL");
+ 		BX_ASSERT(isValid(_layout), "Invalid VertexLayout.");
+-		return s_ctx->createDynamicVertexBuffer(_mem, _layout, _flags);
++#if defined(OPENYAMM_SWITCH_GL_PHASE_TRACE)
++		const uintptr_t openyammCaller = reinterpret_cast<uintptr_t>(__builtin_return_address(0));
++#endif
++		const DynamicVertexBufferHandle openyammHandle = s_ctx->createDynamicVertexBuffer(_mem, _layout, _flags);
++#if defined(OPENYAMM_SWITCH_GL_PHASE_TRACE)
++		openyammSwitchTraceBufferApi(openyammCaller, 2, 0, _mem->size);
++#endif
++		return openyammHandle;
+ 	}
+ 
+ 	void update(DynamicVertexBufferHandle _handle, uint32_t _startVertex, const Memory* _mem)
+@@ -4542,7 +4622,13 @@ namespace bgfx
+ 
+ 	void destroy(DynamicVertexBufferHandle _handle)
+ 	{
++#if defined(OPENYAMM_SWITCH_GL_PHASE_TRACE)
++		const uintptr_t openyammCaller = reinterpret_cast<uintptr_t>(__builtin_return_address(0));
++#endif
+ 		s_ctx->destroyDynamicVertexBuffer(_handle);
++#if defined(OPENYAMM_SWITCH_GL_PHASE_TRACE)
++		openyammSwitchTraceBufferApi(openyammCaller, 2, 1, 0);
++#endif
+ 	}
+ 
+ 	uint32_t getAvailTransientIndexBuffer(uint32_t _num, bool _index32)
+@@ -5207,13 +5293,33 @@ namespace bgfx
+ 			  "Use bgfx::getCaps to check `BGFX_CAPS_TEXTURE_EXTERNAL` backend renderer capabilities."
+ 			);
+ 		BX_ASSERT(_width > 0 && _height > 0, "Invalid texture size (width %d, height %d).", _width, _height);
+-		return createTexture2D(BackbufferRatio::Count, _width, _height, _hasMips, _numLayers, _format, _flags, _mem, _external);
++#if defined(OPENYAMM_SWITCH_GL_PHASE_TRACE)
++		const uintptr_t openyammCaller = reinterpret_cast<uintptr_t>(__builtin_return_address(0));
++#endif
++		const TextureHandle openyammHandle = createTexture2D(BackbufferRatio::Count, _width, _height, _hasMips, _numLayers, _format, _flags, _mem, _external);
++#if defined(OPENYAMM_SWITCH_GL_PHASE_TRACE)
++		if (isValid(openyammHandle) )
++		{
++			openyammSwitchTraceTextureApi(openyammHandle.idx, openyammCaller);
++		}
++#endif
++		return openyammHandle;
+ 	}
+ 
+ 	TextureHandle createTexture2D(BackbufferRatio::Enum _ratio, bool _hasMips, uint16_t _numLayers, TextureFormat::Enum _format, uint64_t _flags)
+ 	{
+ 		BX_ASSERT(_ratio < BackbufferRatio::Count, "Invalid back buffer ratio.");
+-		return createTexture2D(_ratio, 0, 0, _hasMips, _numLayers, _format, _flags, NULL, 0);
++#if defined(OPENYAMM_SWITCH_GL_PHASE_TRACE)
++		const uintptr_t openyammCaller = reinterpret_cast<uintptr_t>(__builtin_return_address(0));
++#endif
++		const TextureHandle openyammHandle = createTexture2D(_ratio, 0, 0, _hasMips, _numLayers, _format, _flags, NULL, 0);
++#if defined(OPENYAMM_SWITCH_GL_PHASE_TRACE)
++		if (isValid(openyammHandle) )
++		{
++			openyammSwitchTraceTextureApi(openyammHandle.idx, openyammCaller);
++		}
++#endif
++		return openyammHandle;
+ 	}
+ 
+ 	TextureHandle createTexture3D(uint16_t _width, uint16_t _height, uint16_t _depth, bool _hasMips, TextureFormat::Enum _format, uint64_t _flags, const Memory* _mem, uint64_t _external)
+@@ -5264,7 +5370,17 @@ namespace bgfx
+ 		tc.m_mem       = _mem;
+ 		bx::write(&writer, tc, bx::ErrorAssert{});
+ 
+-		return s_ctx->createTexture(mem, _flags, 0, NULL, BackbufferRatio::Count, NULL != _mem, _external);
++#if defined(OPENYAMM_SWITCH_GL_PHASE_TRACE)
++		const uintptr_t openyammCaller = reinterpret_cast<uintptr_t>(__builtin_return_address(0));
++#endif
++		const TextureHandle openyammHandle = s_ctx->createTexture(mem, _flags, 0, NULL, BackbufferRatio::Count, NULL != _mem, _external);
++#if defined(OPENYAMM_SWITCH_GL_PHASE_TRACE)
++		if (isValid(openyammHandle) )
++		{
++			openyammSwitchTraceTextureApi(openyammHandle.idx, openyammCaller);
++		}
++#endif
++		return openyammHandle;
+ 	}
+ 
+ 	TextureHandle createTextureCube(uint16_t _size, bool _hasMips, uint16_t _numLayers, TextureFormat::Enum _format, uint64_t _flags, const Memory* _mem, uint64_t _external)
+@@ -5316,7 +5432,17 @@ namespace bgfx
+ 		tc.m_mem       = _mem;
+ 		bx::write(&writer, tc, bx::ErrorAssert{});
+ 
+-		return s_ctx->createTexture(mem, _flags, 0, NULL, BackbufferRatio::Count, NULL != _mem, _external);
++#if defined(OPENYAMM_SWITCH_GL_PHASE_TRACE)
++		const uintptr_t openyammCaller = reinterpret_cast<uintptr_t>(__builtin_return_address(0));
++#endif
++		const TextureHandle openyammHandle = s_ctx->createTexture(mem, _flags, 0, NULL, BackbufferRatio::Count, NULL != _mem, _external);
++#if defined(OPENYAMM_SWITCH_GL_PHASE_TRACE)
++		if (isValid(openyammHandle) )
++		{
++			openyammSwitchTraceTextureApi(openyammHandle.idx, openyammCaller);
++		}
++#endif
++		return openyammHandle;
+ 	}
+ 
+ 	void setName(TextureHandle _handle, const char* _name, int32_t _len)

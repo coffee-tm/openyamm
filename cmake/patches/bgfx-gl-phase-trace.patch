@@ -1,8 +1,60 @@
 diff --git a/src/renderer_gl.cpp b/src/renderer_gl.cpp
-index 9fd5f82..08639ec 100644
+index 9fd5f82..f4ce503 100644
 --- a/src/renderer_gl.cpp
 +++ b/src/renderer_gl.cpp
-@@ -3298,6 +3298,9 @@ namespace bgfx { namespace gl
+@@ -11,6 +11,10 @@
+ 
+ #if (BGFX_CONFIG_RENDERER_OPENGLES || BGFX_CONFIG_RENDERER_OPENGL)
+ #	include "renderer_gl.h"
++#	if defined(OPENYAMM_SWITCH_GL_PHASE_TRACE)
++#		include <cstdio>
++#		include <cstdint>
++#	endif
+ #	include <bx/timer.h>
+ #	include <bx/uint32_t.h>
+ #	include "emscripten.h"
+@@ -19,6 +23,40 @@ namespace bgfx { namespace gl
+ {
+ 	static char s_viewName[BGFX_CONFIG_MAX_VIEWS][BGFX_CONFIG_MAX_VIEW_NAME];
+ 
++#if defined(OPENYAMM_SWITCH_GL_PHASE_TRACE)
++	// Caller of bgfx's createTexture* API for the texture currently being created on the render thread (set in
++	// RendererContextGL::createTexture from the game-thread lookup table in engine/BgfxContext.cpp).
++	static uintptr_t s_openyammTexApiCaller = 0;
++
++	// Prints one line for a texture whose GL creation crossed 50 ms. 192's big loading frames spent 38 s and 21 s in
++	// TextureGL::create over ~300 calls that carried almost no pixel bytes, so what matters is which size/format/mip
++	// shape those are and which createTexture call asked for them.
++	struct OpenYammSlowTexScope
++	{
++		uint64_t m_beginNs;
++		uintptr_t m_caller;
++		const Memory* m_mem;
++		const TextureGL* m_tex;
++
++		~OpenYammSlowTexScope()
++		{
++			const uint64_t elapsedNs = openyammSwitchGlPhaseNowNs() - m_beginNs;
++			if (elapsedNs >= 50000000ull)
++			{
++				std::fprintf(stdout,
++					"[gltex-slow] ms=%llu w=%u h=%u d=%u mips=%u layers=%u fmt=%u->%u mem_kb=%llu off=0x%llx\n",
++					static_cast<unsigned long long>(elapsedNs / 1000000ull),
++					m_tex->m_width, m_tex->m_height, m_tex->m_depth,
++					unsigned(m_tex->m_numMips), m_tex->m_numLayers,
++					unsigned(m_tex->m_requestedFormat), unsigned(m_tex->m_textureFormat),
++					static_cast<unsigned long long>((m_mem != nullptr ? m_mem->size : 0) >> 10),
++					static_cast<unsigned long long>(m_caller != 0 ? openyammSwitchTraceOff(m_caller) : 0));
++				std::fflush(stdout);
++			}
++		}
++	};
++#endif
++
+ 	inline void setViewType(ViewId _view, const bx::StringView _str)
+ 	{
+ 		if (BX_ENABLED(BGFX_CONFIG_DEBUG_ANNOTATION || BGFX_CONFIG_PROFILER) )
+@@ -3298,6 +3336,9 @@ namespace bgfx { namespace gl
  
  		void flip() override
  		{
@@ -12,7 +64,17 @@ index 9fd5f82..08639ec 100644
  			if (m_flip)
  			{
  				for (uint32_t ii = 1, num = m_numWindows; ii < num; ++ii)
-@@ -5133,6 +5136,9 @@ namespace bgfx { namespace gl
+@@ -3410,6 +3451,9 @@ namespace bgfx { namespace gl
+ 		void* createTexture(TextureHandle _handle, const Memory* _mem, uint64_t _flags, uint8_t _skip, uint64_t _external) override
+ 		{
+ 			BX_UNUSED(_external);
++#if defined(OPENYAMM_SWITCH_GL_PHASE_TRACE)
++			s_openyammTexApiCaller = openyammSwitchTraceTextureCaller(_handle.idx);
++#endif
+ 			m_textures[_handle.idx].create(_mem, _flags, _skip);
+ 			return NULL;
+ 		}
+@@ -5133,6 +5177,9 @@ namespace bgfx { namespace gl
  
  	void ProgramGL::create(const ShaderGL& _vsh, const ShaderGL& _fsh)
  	{
@@ -22,17 +84,18 @@ index 9fd5f82..08639ec 100644
  		m_id = glCreateProgram();
  		BX_TRACE("Program create: GL%d: GL%d, GL%d", m_id, _vsh.m_id, _fsh.m_id);
  
-@@ -5811,6 +5817,9 @@ namespace bgfx { namespace gl
+@@ -5811,6 +5858,10 @@ namespace bgfx { namespace gl
  
  	void TextureGL::create(const Memory* _mem, uint64_t _flags, uint8_t _skip)
  	{
 +#if defined(OPENYAMM_SWITCH_GL_PHASE_TRACE)
 +		openyamm_gl_phase::Scope openyammPhase(openyamm_gl_phase::TexCreate, NULL != _mem ? _mem->size : 0);
++		OpenYammSlowTexScope openyammSlowTex{ openyammSwitchGlPhaseNowNs(), s_openyammTexApiCaller, _mem, this };
 +#endif
  		bimg::ImageContainer imageContainer;
  
  		if (bimg::imageParse(imageContainer, _mem->data, _mem->size) )
-@@ -6120,6 +6129,9 @@ namespace bgfx { namespace gl
+@@ -6120,6 +6171,9 @@ namespace bgfx { namespace gl
  
  	void TextureGL::update(uint8_t _side, uint8_t _mip, const Rect& _rect, uint16_t _z, uint16_t _depth, uint16_t _pitch, const Memory* _mem)
  	{
@@ -42,7 +105,7 @@ index 9fd5f82..08639ec 100644
  #if defined(OPENYAMM_GL_ERROR_HOOK) || defined(OPENYAMM_GL_ERROR_SAMPLING)
  		if (0 == m_id)
  		{
-@@ -6412,6 +6424,9 @@ namespace bgfx { namespace gl
+@@ -6412,6 +6466,9 @@ namespace bgfx { namespace gl
  
  	void ShaderGL::create(const Memory* _mem)
  	{
@@ -52,7 +115,7 @@ index 9fd5f82..08639ec 100644
  		bx::MemoryReader reader(_mem->data, _mem->size);
  		m_hash = bx::hash<bx::HashMurmur2A>(_mem->data, _mem->size);
  
-@@ -7676,6 +7691,9 @@ namespace bgfx { namespace gl
+@@ -7676,6 +7733,9 @@ namespace bgfx { namespace gl
  
  	void RendererContextGL::submit(Frame* _render, ClearQuad& _clearQuad, TextVideoMemBlitter& _textVideoMemBlitter)
  	{
@@ -63,10 +126,10 @@ index 9fd5f82..08639ec 100644
  		{
  			renderDocTriggerCapture();
 diff --git a/src/renderer_gl.h b/src/renderer_gl.h
-index 5f66c7b..6072f3e 100644
+index 5f66c7b..edea657 100644
 --- a/src/renderer_gl.h
 +++ b/src/renderer_gl.h
-@@ -1230,6 +1230,50 @@ inline void openyammSwitchGlErrorSample()
+@@ -1230,6 +1230,52 @@ inline void openyammSwitchGlErrorSample()
  // An expression, not BX_NOOP: this one is spliced into a comma expression, where a do/while block does not parse.
  #	define OPENYAMM_GL_ERROR_SAMPLE_CALL() ((void)0)
  #endif
@@ -77,6 +140,8 @@ index 5f66c7b..6072f3e 100644
 +// no allocation, so the probe stays inside the console's memory budget. [glphase] prints the totals for a slow frame.
 +extern "C" uint64_t openyammSwitchGlPhaseNowNs();
 +extern "C" void openyammSwitchGlPhaseAdd(int _phase, uint64_t _ns, uint64_t _bytes);
++extern "C" uintptr_t openyammSwitchTraceTextureCaller(uint16_t _idx);
++extern "C" uintptr_t openyammSwitchTraceOff(uintptr_t _pc);
 +
 +namespace openyamm_gl_phase
 +{
@@ -117,7 +182,7 @@ index 5f66c7b..6072f3e 100644
  
  #if defined(OPENYAMM_GL_ERROR_HOOK) || defined(OPENYAMM_GL_ERROR_SAMPLING)
  // A resource the driver could not back. The sampled hook only says "some call in the last 256 failed"; these guards
-@@ -1423,6 +1467,9 @@ inline GLenum openyammSwitchAllocGuard(const char* _what, unsigned int _a, unsig
+@@ -1423,6 +1469,9 @@ inline GLenum openyammSwitchAllocGuard(const char* _what, unsigned int _a, unsig
  	{
  		void create(uint32_t _size, void* _data, uint16_t _flags)
  		{
@@ -127,7 +192,7 @@ index 5f66c7b..6072f3e 100644
  			m_size  = _size;
  			m_flags = _flags;
  
-@@ -1448,6 +1495,9 @@ inline GLenum openyammSwitchAllocGuard(const char* _what, unsigned int _a, unsig
+@@ -1448,6 +1497,9 @@ inline GLenum openyammSwitchAllocGuard(const char* _what, unsigned int _a, unsig
  
  		void update(uint32_t _offset, uint32_t _size, void* _data, bool _discard = false)
  		{
@@ -137,7 +202,7 @@ index 5f66c7b..6072f3e 100644
  			if (0 == m_id)
  			{
  				// The buffer never received storage (see create); its size is zero, so no draw reads it either.
-@@ -1483,6 +1533,9 @@ inline GLenum openyammSwitchAllocGuard(const char* _what, unsigned int _a, unsig
+@@ -1483,6 +1535,9 @@ inline GLenum openyammSwitchAllocGuard(const char* _what, unsigned int _a, unsig
  	{
  		void create(uint32_t _size, void* _data, VertexLayoutHandle _layoutHandle, uint16_t _flags)
  		{
@@ -147,7 +212,7 @@ index 5f66c7b..6072f3e 100644
  			m_size = _size;
  			m_layoutHandle = _layoutHandle;
  			const bool drawIndirect = 0 != (_flags & BGFX_BUFFER_DRAW_INDIRECT);
-@@ -1510,6 +1563,9 @@ inline GLenum openyammSwitchAllocGuard(const char* _what, unsigned int _a, unsig
+@@ -1510,6 +1565,9 @@ inline GLenum openyammSwitchAllocGuard(const char* _what, unsigned int _a, unsig
  
  		void update(uint32_t _offset, uint32_t _size, void* _data, bool _discard = false)
  		{

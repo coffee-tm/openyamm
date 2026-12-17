@@ -14031,7 +14031,8 @@ void GameApplication::drawLoadingOverlay()
 }
 
 #if defined(OPENYAMM_SWITCH_MEMORY_PROBE)
-extern "C" void openyammSwitchGlPhaseRead(uint64_t *pOut);
+extern "C" void openyammSwitchGlPhaseFrameRead(uint64_t *pOut);
+extern "C" int openyammSwitchTraceBufferRead(uint64_t *pOut, int capacity);
 #endif
 
 uint32_t GameApplication::renderLoadingOverlayProgress(int progressPercent)
@@ -14078,14 +14079,12 @@ uint32_t GameApplication::renderLoadingOverlayProgress(int progressPercent)
             Engine::CrashLog::noteFailure(line);
 #if defined(OPENYAMM_SWITCH_MEMORY_PROBE)
             {
-                // Where the frame's minutes went on bgfx's render thread (bgfx-gl-phase-trace.patch). Cumulative
-                // fixed counters, diffed against the previous [glphase] line, so the first line covers everything
-                // since start - including uploads the render thread ran while the game was still parsing. Each
-                // phase is ms/calls/kb/ followed by the slowest single call so far in ms/kb: one 21 MB upload that
-                // ate the frame is a different fix from a thousand small ones that added up to it.
+                // Where this frame's minutes went on bgfx's render thread (bgfx-gl-phase-trace.patch). The render
+                // loop now snapshots the counters at the start and end of each iteration, so these are exactly the
+                // frame that just returned (no play frames in between). Each phase is ms/calls/kb/ followed by the
+                // slowest single call in this frame in ms/kb.
                 uint64_t phaseNow[40];
-                openyammSwitchGlPhaseRead(phaseNow);
-                static uint64_t sPhasePrinted[40] = {};
+                openyammSwitchGlPhaseFrameRead(phaseNow);
                 static const char *const kPhaseNames[8] = { "texc", "texu", "bufc", "bufu", "shd", "prg", "sub", "flip" };
                 char phaseLine[768];
                 int phaseLength = std::snprintf(
@@ -14096,20 +14095,14 @@ uint32_t GameApplication::renderLoadingOverlayProgress(int progressPercent)
                      ++phase)
                 {
                     const uint64_t *pNow = phaseNow + phase * 5;
-                    const uint64_t *pWas = sPhasePrinted + phase * 5;
-                    const uint64_t phaseMs = (pNow[0] - pWas[0]) / 1000000u;
-                    const uint64_t phaseCalls = pNow[1] - pWas[1];
-                    const uint64_t phaseKb = (pNow[2] - pWas[2]) >> 10;
-                    const uint64_t phaseMaxMs = pNow[3] / 1000000u;
-                    const uint64_t phaseMaxKb = pNow[4] >> 10;
                     phaseLength += std::snprintf(
                         phaseLine + phaseLength, sizeof(phaseLine) - static_cast<size_t>(phaseLength),
                         " %s=%llu/%llu/%lluk/%llu/%lluk", kPhaseNames[phase],
-                        static_cast<unsigned long long>(phaseMs),
-                        static_cast<unsigned long long>(phaseCalls),
-                        static_cast<unsigned long long>(phaseKb),
-                        static_cast<unsigned long long>(phaseMaxMs),
-                        static_cast<unsigned long long>(phaseMaxKb));
+                        static_cast<unsigned long long>(pNow[0] / 1000000u),
+                        static_cast<unsigned long long>(pNow[1]),
+                        static_cast<unsigned long long>(pNow[2] >> 10),
+                        static_cast<unsigned long long>(pNow[3] / 1000000u),
+                        static_cast<unsigned long long>(pNow[4] >> 10));
                 }
                 if (phaseLength > 0 && static_cast<size_t>(phaseLength) + 1 < sizeof(phaseLine))
                 {
@@ -14118,12 +14111,27 @@ uint32_t GameApplication::renderLoadingOverlayProgress(int progressPercent)
                     std::cout << phaseLine << std::flush;
                     Engine::CrashLog::noteFailure(phaseLine);
                 }
-                for (int ii = 0; ii < 40; ++ii)
+                uint64_t bufRows[12 * 6];
+                const int bufCount = openyammSwitchTraceBufferRead(bufRows, 12);
+                static const char *const kBufKinds[4] = { "vb", "ib", "dvb", "dib" };
+                for (int row = 0; row < bufCount && row < 12; ++row)
                 {
-                    sPhasePrinted[ii] = phaseNow[ii];
+                    const uint64_t *pRow = bufRows + row * 6;
+                    const uint64_t kind = pRow[5] < 4u ? pRow[5] : 0u;
+                    char bufLine[256];
+                    const int bufLength = std::snprintf(
+                        bufLine, sizeof(bufLine),
+                        "[bufcaller] rank=%d off=0x%llx kind=%s create=%llu create_kb=%llu max_kb=%llu destroy=%llu\n",
+                        row + 1, static_cast<unsigned long long>(pRow[0]), kBufKinds[kind],
+                        static_cast<unsigned long long>(pRow[1]), static_cast<unsigned long long>(pRow[2]),
+                        static_cast<unsigned long long>(pRow[3]), static_cast<unsigned long long>(pRow[4]));
+                    if (bufLength > 0 && static_cast<size_t>(bufLength) < sizeof(bufLine))
+                    {
+                        std::cout << bufLine << std::flush;
+                        Engine::CrashLog::noteFailure(bufLine);
+                    }
                 }
             }
-#endif
         }
     }
 #endif
