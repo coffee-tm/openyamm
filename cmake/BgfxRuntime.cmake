@@ -332,6 +332,10 @@ function(openyamm_configure_bgfx_runtime)
         # hands back an invalid handle ("Failed to create embedded blit shaders"). Keep the ESSL table for the console.
         if (OPENYAMM_SWITCH)
             target_compile_definitions(openyamm_bgfx PUBLIC BGFX_PLATFORM_SUPPORTS_ESSL=1)
+
+            # Switch: per-phase GL timing for [glphase] (bgfx-gl-phase-trace.patch). Eight fixed slots in the
+            # engine, two clock reads per create/update: a load frame's minutes attributed without allocating.
+            target_compile_definitions(openyamm_bgfx PRIVATE OPENYAMM_SWITCH_GL_PHASE_TRACE=1)
             # Mesa's GLSL frontend runs on the renderer thread; see bgfx-render-thread-stack.patch. This is a compile
             # definition rather than #if defined(__SWITCH__) because devkitPro only defines that macro from its own
             # makefile, so the CMake build never had it and the patch was asking for a stack of 0.

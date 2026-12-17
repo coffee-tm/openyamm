@@ -12449,12 +12449,11 @@ bool GameApplication::activateWorldForMap(const MapStatsEntry &map)
             return false;
         }
 
-        if (!m_gameDataLoader.loadWorldScopedTables(*m_pAssetFileSystem))
-        {
-            std::cerr << "GameApplication: failed to load the world tables of " << targetWorldId << '\n';
-            return false;
-        }
-
+        // The world-scoped tables (MM9's dialogue, trainers, routes, hirelings) are already reloaded by the call
+        // above: ensureCommonGameDataLoaded -> loadCommonForGameplay -> loadInternal runs loadWorldScopedTables for
+        // the active world, which switchActiveWorld has already moved to the target. Calling it again here parsed
+        // every one of them a second time on every world switch. The repository bind stays: the table objects were
+        // just rebuilt, and the party still points at the previous world's hireling table.
         m_gameDataRepository.bind(m_gameDataLoader);
 
         if (m_gameSession.partyState())
@@ -14031,6 +14030,10 @@ void GameApplication::drawLoadingOverlay()
         1.0f / 60.0f);
 }
 
+#if defined(OPENYAMM_SWITCH_MEMORY_PROBE)
+extern "C" void openyammSwitchGlPhaseRead(uint64_t *pOut);
+#endif
+
 uint32_t GameApplication::renderLoadingOverlayProgress(int progressPercent)
 {
     if (!m_loadingOverlayActive || m_pLoadingOverlayScreen == nullptr)
@@ -14073,6 +14076,54 @@ uint32_t GameApplication::renderLoadingOverlayProgress(int progressPercent)
                 static_cast<unsigned long long>(Engine::SwitchProbe::driverTextureBytes() >> 20),
                 static_cast<unsigned long long>(Engine::SwitchProbe::cpuHeapBytes() >> 20));
             Engine::CrashLog::noteFailure(line);
+#if defined(OPENYAMM_SWITCH_MEMORY_PROBE)
+            {
+                // Where the frame's minutes went on bgfx's render thread (bgfx-gl-phase-trace.patch). Cumulative
+                // fixed counters, diffed against the previous [glphase] line, so the first line covers everything
+                // since start - including uploads the render thread ran while the game was still parsing. Each
+                // phase is ms/calls/kb/ followed by the slowest single call so far in ms/kb: one 21 MB upload that
+                // ate the frame is a different fix from a thousand small ones that added up to it.
+                uint64_t phaseNow[40];
+                openyammSwitchGlPhaseRead(phaseNow);
+                static uint64_t sPhasePrinted[40] = {};
+                static const char *const kPhaseNames[8] = { "texc", "texu", "bufc", "bufu", "shd", "prg", "sub", "flip" };
+                char phaseLine[768];
+                int phaseLength = std::snprintf(
+                    phaseLine, sizeof(phaseLine), "[glphase] overlay_ms=%llu",
+                    static_cast<unsigned long long>(loadingSwapMilliseconds));
+                for (int phase = 0;
+                     phase < 8 && phaseLength > 0 && static_cast<size_t>(phaseLength) < sizeof(phaseLine);
+                     ++phase)
+                {
+                    const uint64_t *pNow = phaseNow + phase * 5;
+                    const uint64_t *pWas = sPhasePrinted + phase * 5;
+                    const uint64_t phaseMs = (pNow[0] - pWas[0]) / 1000000u;
+                    const uint64_t phaseCalls = pNow[1] - pWas[1];
+                    const uint64_t phaseKb = (pNow[2] - pWas[2]) >> 10;
+                    const uint64_t phaseMaxMs = pNow[3] / 1000000u;
+                    const uint64_t phaseMaxKb = pNow[4] >> 10;
+                    phaseLength += std::snprintf(
+                        phaseLine + phaseLength, sizeof(phaseLine) - static_cast<size_t>(phaseLength),
+                        " %s=%llu/%llu/%lluk/%llu/%lluk", kPhaseNames[phase],
+                        static_cast<unsigned long long>(phaseMs),
+                        static_cast<unsigned long long>(phaseCalls),
+                        static_cast<unsigned long long>(phaseKb),
+                        static_cast<unsigned long long>(phaseMaxMs),
+                        static_cast<unsigned long long>(phaseMaxKb));
+                }
+                if (phaseLength > 0 && static_cast<size_t>(phaseLength) + 1 < sizeof(phaseLine))
+                {
+                    phaseLine[phaseLength++] = '\n';
+                    phaseLine[phaseLength] = '\0';
+                    std::cout << phaseLine << std::flush;
+                    Engine::CrashLog::noteFailure(phaseLine);
+                }
+                for (int ii = 0; ii < 40; ++ii)
+                {
+                    sPhasePrinted[ii] = phaseNow[ii];
+                }
+            }
+#endif
         }
     }
 #endif

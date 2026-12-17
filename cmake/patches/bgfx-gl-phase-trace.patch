@@ -1,0 +1,159 @@
+diff --git a/src/renderer_gl.cpp b/src/renderer_gl.cpp
+index 9fd5f82..08639ec 100644
+--- a/src/renderer_gl.cpp
++++ b/src/renderer_gl.cpp
+@@ -3298,6 +3298,9 @@ namespace bgfx { namespace gl
+ 
+ 		void flip() override
+ 		{
++#if defined(OPENYAMM_SWITCH_GL_PHASE_TRACE)
++			openyamm_gl_phase::Scope openyammPhase(openyamm_gl_phase::Flip, 0);
++#endif
+ 			if (m_flip)
+ 			{
+ 				for (uint32_t ii = 1, num = m_numWindows; ii < num; ++ii)
+@@ -5133,6 +5136,9 @@ namespace bgfx { namespace gl
+ 
+ 	void ProgramGL::create(const ShaderGL& _vsh, const ShaderGL& _fsh)
+ 	{
++#if defined(OPENYAMM_SWITCH_GL_PHASE_TRACE)
++		openyamm_gl_phase::Scope openyammPhase(openyamm_gl_phase::ProgramLink, 0);
++#endif
+ 		m_id = glCreateProgram();
+ 		BX_TRACE("Program create: GL%d: GL%d, GL%d", m_id, _vsh.m_id, _fsh.m_id);
+ 
+@@ -5811,6 +5817,9 @@ namespace bgfx { namespace gl
+ 
+ 	void TextureGL::create(const Memory* _mem, uint64_t _flags, uint8_t _skip)
+ 	{
++#if defined(OPENYAMM_SWITCH_GL_PHASE_TRACE)
++		openyamm_gl_phase::Scope openyammPhase(openyamm_gl_phase::TexCreate, NULL != _mem ? _mem->size : 0);
++#endif
+ 		bimg::ImageContainer imageContainer;
+ 
+ 		if (bimg::imageParse(imageContainer, _mem->data, _mem->size) )
+@@ -6120,6 +6129,9 @@ namespace bgfx { namespace gl
+ 
+ 	void TextureGL::update(uint8_t _side, uint8_t _mip, const Rect& _rect, uint16_t _z, uint16_t _depth, uint16_t _pitch, const Memory* _mem)
+ 	{
++#if defined(OPENYAMM_SWITCH_GL_PHASE_TRACE)
++		openyamm_gl_phase::Scope openyammPhase(openyamm_gl_phase::TexUpdate, NULL != _mem ? _mem->size : 0);
++#endif
+ #if defined(OPENYAMM_GL_ERROR_HOOK) || defined(OPENYAMM_GL_ERROR_SAMPLING)
+ 		if (0 == m_id)
+ 		{
+@@ -6412,6 +6424,9 @@ namespace bgfx { namespace gl
+ 
+ 	void ShaderGL::create(const Memory* _mem)
+ 	{
++#if defined(OPENYAMM_SWITCH_GL_PHASE_TRACE)
++		openyamm_gl_phase::Scope openyammPhase(openyamm_gl_phase::ShaderCompile, NULL != _mem ? _mem->size : 0);
++#endif
+ 		bx::MemoryReader reader(_mem->data, _mem->size);
+ 		m_hash = bx::hash<bx::HashMurmur2A>(_mem->data, _mem->size);
+ 
+@@ -7676,6 +7691,9 @@ namespace bgfx { namespace gl
+ 
+ 	void RendererContextGL::submit(Frame* _render, ClearQuad& _clearQuad, TextVideoMemBlitter& _textVideoMemBlitter)
+ 	{
++#if defined(OPENYAMM_SWITCH_GL_PHASE_TRACE)
++		openyamm_gl_phase::Scope openyammPhase(openyamm_gl_phase::Submit, 0);
++#endif
+ 		if (_render->m_capture)
+ 		{
+ 			renderDocTriggerCapture();
+diff --git a/src/renderer_gl.h b/src/renderer_gl.h
+index 5f66c7b..6072f3e 100644
+--- a/src/renderer_gl.h
++++ b/src/renderer_gl.h
+@@ -1230,6 +1230,50 @@ inline void openyammSwitchGlErrorSample()
+ // An expression, not BX_NOOP: this one is spliced into a comma expression, where a do/while block does not parse.
+ #	define OPENYAMM_GL_ERROR_SAMPLE_CALL() ((void)0)
+ #endif
++#if defined(OPENYAMM_SWITCH_GL_PHASE_TRACE)
++// Switch: a map load's minutes sit inside one bgfx::frame() on the game thread while the real GL calls run on bgfx's
++// render thread, so the game's own timers only see one gap. These scopes time the render-thread work per kind of
++// call, into eight fixed counters kept by the engine (engine/BgfxContext.cpp); two clock reads per create/update,
++// no allocation, so the probe stays inside the console's memory budget. [glphase] prints the totals for a slow frame.
++extern "C" uint64_t openyammSwitchGlPhaseNowNs();
++extern "C" void openyammSwitchGlPhaseAdd(int _phase, uint64_t _ns, uint64_t _bytes);
++
++namespace openyamm_gl_phase
++{
++	enum Enum
++	{
++		TexCreate = 0,
++		TexUpdate = 1,
++		BufferCreate = 2,
++		BufferUpdate = 3,
++		ShaderCompile = 4,
++		ProgramLink = 5,
++		Submit = 6,
++		Flip = 7,
++		Count = 8,
++	};
++
++	struct Scope
++	{
++		Scope(int _phase, uint64_t _bytes)
++			: m_phase(_phase)
++			, m_beginNs(openyammSwitchGlPhaseNowNs() )
++			, m_bytes(_bytes)
++		{
++		}
++
++		~Scope()
++		{
++			openyammSwitchGlPhaseAdd(m_phase, openyammSwitchGlPhaseNowNs() - m_beginNs, m_bytes);
++		}
++
++		int m_phase;
++		uint64_t m_beginNs;
++		uint64_t m_bytes;
++	};
++} // namespace openyamm_gl_phase
++#endif
++
+ 
+ #if defined(OPENYAMM_GL_ERROR_HOOK) || defined(OPENYAMM_GL_ERROR_SAMPLING)
+ // A resource the driver could not back. The sampled hook only says "some call in the last 256 failed"; these guards
+@@ -1423,6 +1467,9 @@ inline GLenum openyammSwitchAllocGuard(const char* _what, unsigned int _a, unsig
+ 	{
+ 		void create(uint32_t _size, void* _data, uint16_t _flags)
+ 		{
++#if defined(OPENYAMM_SWITCH_GL_PHASE_TRACE)
++			openyamm_gl_phase::Scope openyammPhase(openyamm_gl_phase::BufferCreate, _size);
++#endif
+ 			m_size  = _size;
+ 			m_flags = _flags;
+ 
+@@ -1448,6 +1495,9 @@ inline GLenum openyammSwitchAllocGuard(const char* _what, unsigned int _a, unsig
+ 
+ 		void update(uint32_t _offset, uint32_t _size, void* _data, bool _discard = false)
+ 		{
++#if defined(OPENYAMM_SWITCH_GL_PHASE_TRACE)
++			openyamm_gl_phase::Scope openyammPhase(openyamm_gl_phase::BufferUpdate, _size);
++#endif
+ 			if (0 == m_id)
+ 			{
+ 				// The buffer never received storage (see create); its size is zero, so no draw reads it either.
+@@ -1483,6 +1533,9 @@ inline GLenum openyammSwitchAllocGuard(const char* _what, unsigned int _a, unsig
+ 	{
+ 		void create(uint32_t _size, void* _data, VertexLayoutHandle _layoutHandle, uint16_t _flags)
+ 		{
++#if defined(OPENYAMM_SWITCH_GL_PHASE_TRACE)
++			openyamm_gl_phase::Scope openyammPhase(openyamm_gl_phase::BufferCreate, _size);
++#endif
+ 			m_size = _size;
+ 			m_layoutHandle = _layoutHandle;
+ 			const bool drawIndirect = 0 != (_flags & BGFX_BUFFER_DRAW_INDIRECT);
+@@ -1510,6 +1563,9 @@ inline GLenum openyammSwitchAllocGuard(const char* _what, unsigned int _a, unsig
+ 
+ 		void update(uint32_t _offset, uint32_t _size, void* _data, bool _discard = false)
+ 		{
++#if defined(OPENYAMM_SWITCH_GL_PHASE_TRACE)
++			openyamm_gl_phase::Scope openyammPhase(openyamm_gl_phase::BufferUpdate, _size);
++#endif
+ 			if (0 == m_id)
+ 			{
+ 				// The buffer never received storage (see create); its size is zero, so no draw reads it either.

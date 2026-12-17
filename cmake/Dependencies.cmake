@@ -502,6 +502,10 @@ function(openyamm_fetch_bgfx_stack)
     # bx::alloc returned (far=0x8). Return NULL to the caller instead; copy() and makeRef() get the same check so
     # a refused request degrades to a missing upload rather than a dead render loop.
     openyamm_patch_bgfx("${bgfxSourceDir}" bgfx-oom-null-guard)
+    # Switch: split the minutes inside one bgfx::frame() by which GL work the render thread was doing (texture
+    # create/update, buffer create/update, shader compile, program link, submit, flip). Fixed eight-slot counters.
+    openyamm_patch_bgfx("${bgfxSourceDir}" bgfx-gl-phase-trace)
+
 
     if (NOT TARGET openyamm_bgfx_headers)
         add_library(openyamm_bgfx_headers INTERFACE)

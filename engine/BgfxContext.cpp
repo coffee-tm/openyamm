@@ -445,6 +445,63 @@ std::optional<BgfxContext::ScreenshotCapture> BgfxContext::consumeScreenshot(con
 }
 
 #if defined(OPENYAMM_SWITCH)
+// Per-phase GL timings from bgfx's render thread (see bgfx-gl-phase-trace.patch and OPENYAMM_SWITCH_GL_PHASE_TRACE).
+// The render thread fills this fixed table and the game thread reads it after bgfx::frame() returns, so attributing
+// a slow loading frame costs eight slots of five uint64_t and two clock reads per create/update - no allocation, no
+// growing log. Slot order matches openyamm_gl_phase::Enum in renderer_gl.h:
+// texc, texu, bufc, bufu, shd, prg, sub, flip.
+namespace
+{
+struct GlPhaseSlot
+{
+    uint64_t nanoseconds;
+    uint64_t count;
+    uint64_t bytes;
+    uint64_t maxNanoseconds;
+    uint64_t maxBytes;
+};
+
+GlPhaseSlot g_glPhaseSlots[8] = {};
+} // namespace
+
+// The monotonic tick SDL already maintains for the game thread's own timestamps; one clock for both sides.
+extern "C" uint64_t openyammSwitchGlPhaseNowNs()
+{
+    return static_cast<uint64_t>(SDL_GetTicksNS());
+}
+
+extern "C" void openyammSwitchGlPhaseAdd(int phase, uint64_t nanoseconds, uint64_t bytes)
+{
+    if (phase < 0 || phase >= 8)
+    {
+        return;
+    }
+
+    GlPhaseSlot &slot = g_glPhaseSlots[phase];
+    slot.nanoseconds += nanoseconds;
+    ++slot.count;
+    slot.bytes += bytes;
+
+    if (nanoseconds > slot.maxNanoseconds)
+    {
+        slot.maxNanoseconds = nanoseconds;
+        slot.maxBytes = bytes;
+    }
+}
+
+// Five uint64_t per phase: total ns, calls, bytes, and the worst single call's ns and bytes.
+extern "C" void openyammSwitchGlPhaseRead(uint64_t *pOut)
+{
+    for (int ii = 0; ii < 8; ++ii)
+    {
+        pOut[ii * 5 + 0] = g_glPhaseSlots[ii].nanoseconds;
+        pOut[ii * 5 + 1] = g_glPhaseSlots[ii].count;
+        pOut[ii * 5 + 2] = g_glPhaseSlots[ii].bytes;
+        pOut[ii * 5 + 3] = g_glPhaseSlots[ii].maxNanoseconds;
+        pOut[ii * 5 + 4] = g_glPhaseSlots[ii].maxBytes;
+    }
+}
+
 // Called from bgfx's GL_CHECK macro (see the patch): one call per failed GL call, at the point the error is read.
 extern "C" void openyammSwitchGlErrorRecord(unsigned int error, const char *pCall)
 {
