@@ -140,6 +140,8 @@ namespace
         std::uint64_t totalBytes;
         std::uint64_t blocks;
         std::uint64_t failures;
+        std::uint64_t frees;
+        std::uint64_t freedBytes;
         std::uint32_t liveBlocks;
         std::uint32_t reserved;
     };
@@ -150,6 +152,8 @@ namespace
         std::uint64_t totalBytes;
         std::uint64_t allocs;
         std::uint64_t failures;
+        std::uint64_t frees;
+        std::uint64_t freedBytes;
         std::uint32_t liveBlocks;
         std::uint32_t reserved;
     };
@@ -365,6 +369,8 @@ namespace
         std::uint64_t total;
         std::uint64_t blocks;
         std::uint64_t failures;
+        std::uint64_t frees;
+        std::uint64_t freedBytes;
         std::uint32_t liveBlocks;
         std::uintptr_t pc;
     };
@@ -535,6 +541,8 @@ namespace
                 {
                     --caller.liveBlocks;
                 }
+                ++caller.frees;
+                caller.freedBytes += bytes;
                 BoBucket &bucket = g_boBuckets[boBucketFor(bytes)];
                 if (bucket.liveBytes >= bytes)
                 {
@@ -548,6 +556,8 @@ namespace
                 {
                     --bucket.liveBlocks;
                 }
+                ++bucket.frees;
+                bucket.freedBytes += bytes;
             }
         }
         unlockProbe();
@@ -680,6 +690,8 @@ namespace
             entry.total = caller.totalBytes;
             entry.blocks = caller.blocks;
             entry.failures = caller.failures;
+            entry.frees = caller.frees;
+            entry.freedBytes = caller.freedBytes;
             entry.liveBlocks = caller.liveBlocks;
             int freeSlot = -1;
             for (int k = 0; k < kTopBoCallers; ++k)
@@ -768,11 +780,14 @@ namespace
                 continue;
             }
             std::fprintf(stdout,
-                         "[bo-size] range=%s live_kb=%lu live_blocks=%u allocs=%llu total_kb=%lu fails=%llu\n",
+                         "[bo-size] range=%s live_kb=%lu live_blocks=%u allocs=%llu total_kb=%lu fails=%llu "
+                         "frees=%llu freed_kb=%lu\n",
                          kBoBucketLabels[i], static_cast<unsigned long>(bucket.liveBytes >> 10), bucket.liveBlocks,
                          static_cast<unsigned long long>(bucket.allocs),
                          static_cast<unsigned long>(bucket.totalBytes >> 10),
-                         static_cast<unsigned long long>(bucket.failures));
+                         static_cast<unsigned long long>(bucket.failures),
+                         static_cast<unsigned long long>(bucket.frees),
+                         static_cast<unsigned long>(bucket.freedBytes >> 10));
         }
         for (int k = 0; k < kTopBoCallers; ++k)
         {
@@ -782,13 +797,15 @@ namespace
             }
             std::fprintf(stdout,
                          "[bo-caller] rank=%d off=0x%llx live_kb=%lu delta_kb=%lu total_kb=%lu blocks=%llu "
-                         "live_blocks=%u fails=%llu\n",
+                         "live_blocks=%u fails=%llu frees=%llu freed_kb=%lu\n",
                          k + 1, static_cast<unsigned long long>(topBo[k].pc - anchor),
                          static_cast<unsigned long>(topBo[k].live >> 10),
                          static_cast<unsigned long>(topBo[k].delta >> 10),
                          static_cast<unsigned long>(topBo[k].total >> 10),
                          static_cast<unsigned long long>(topBo[k].blocks), topBo[k].liveBlocks,
-                         static_cast<unsigned long long>(topBo[k].failures));
+                         static_cast<unsigned long long>(topBo[k].failures),
+                         static_cast<unsigned long long>(topBo[k].frees),
+                         static_cast<unsigned long>(topBo[k].freedBytes >> 10));
         }
         if (g_boBtSampleCount > 0)
         {

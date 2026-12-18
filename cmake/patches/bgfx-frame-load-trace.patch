@@ -1,8 +1,8 @@
 diff --git a/src/bgfx.cpp b/src/bgfx.cpp
-index a4fa8e4..d897e5f 100644
+index a4fa8e4..77f18e7 100644
 --- a/src/bgfx.cpp
 +++ b/src/bgfx.cpp
-@@ -12,6 +12,19 @@
+@@ -12,6 +12,21 @@
  
  #include "topology.h"
  
@@ -16,13 +16,15 @@ index a4fa8e4..d897e5f 100644
 +void openyammSwitchGlPhaseFrameEnd();
 +void openyammSwitchTraceTextureApi(uint16_t _idx, uintptr_t _caller);
 +void openyammSwitchTraceBufferApi(uintptr_t _caller, unsigned int _kind, unsigned int _isDestroy, uint64_t _bytes);
++void openyammSwitchTraceTransientAlloc(uintptr_t _caller, unsigned int _kind, uint64_t _bytes);
++void openyammSwitchTraceBufferUpdateApi(uintptr_t _caller, unsigned int _kind, uint64_t _bytes);
 +}
 +#endif
 +
  #if BX_PLATFORM_OSX || BX_PLATFORM_IOS || BX_PLATFORM_VISIONOS
  #	include <objc/message.h>
  #elif BX_PLATFORM_WINDOWS
-@@ -2622,6 +2635,10 @@ namespace bgfx
+@@ -2622,6 +2637,10 @@ namespace bgfx
  		NSAutoreleasePoolScope pool;
  #endif // BX_PLATFORM_OSX || BX_PLATFORM_IOS || BX_PLATFORM_VISIONOS
  
@@ -33,7 +35,7 @@ index a4fa8e4..d897e5f 100644
  		if (!m_flipAfterRender)
  		{
  			if (!m_render->m_flush)
-@@ -2671,6 +2688,9 @@ namespace bgfx
+@@ -2671,6 +2690,9 @@ namespace bgfx
  					flip();
  				}
  			}
@@ -43,7 +45,7 @@ index a4fa8e4..d897e5f 100644
  		}
  		else
  		{
-@@ -4455,7 +4475,14 @@ namespace bgfx
+@@ -4455,7 +4477,14 @@ namespace bgfx
  			, "32-bit indices are not supported. Use bgfx::getCaps to check BGFX_CAPS_INDEX32 backend renderer capabilities."
  			);
  		BX_ASSERT(NULL != _mem, "_mem can't be NULL");
@@ -59,7 +61,7 @@ index a4fa8e4..d897e5f 100644
  	}
  
  	void setName(IndexBufferHandle _handle, const char* _name, int32_t _len)
-@@ -4465,7 +4492,13 @@ namespace bgfx
+@@ -4465,7 +4494,13 @@ namespace bgfx
  
  	void destroy(IndexBufferHandle _handle)
  	{
@@ -73,7 +75,7 @@ index a4fa8e4..d897e5f 100644
  	}
  
  	VertexLayoutHandle createVertexLayout(const VertexLayout& _layout)
-@@ -4482,7 +4515,14 @@ namespace bgfx
+@@ -4482,7 +4517,14 @@ namespace bgfx
  	{
  		BX_ASSERT(NULL != _mem, "_mem can't be NULL");
  		BX_ASSERT(isValid(_layout), "Invalid VertexLayout.");
@@ -89,7 +91,7 @@ index a4fa8e4..d897e5f 100644
  	}
  
  	void setName(VertexBufferHandle _handle, const char* _name, int32_t _len)
-@@ -4492,12 +4532,25 @@ namespace bgfx
+@@ -4492,12 +4534,25 @@ namespace bgfx
  
  	void destroy(VertexBufferHandle _handle)
  	{
@@ -116,7 +118,7 @@ index a4fa8e4..d897e5f 100644
  	}
  
  	DynamicIndexBufferHandle createDynamicIndexBuffer(const Memory* _mem, uint16_t _flags)
-@@ -4507,7 +4560,14 @@ namespace bgfx
+@@ -4507,42 +4562,81 @@ namespace bgfx
  			, "32-bit indices are not supported. Use bgfx::getCaps to check BGFX_CAPS_INDEX32 backend renderer capabilities."
  			);
  		BX_ASSERT(NULL != _mem, "_mem can't be NULL");
@@ -132,7 +134,13 @@ index a4fa8e4..d897e5f 100644
  	}
  
  	void update(DynamicIndexBufferHandle _handle, uint32_t _startIndex, const Memory* _mem)
-@@ -4518,20 +4578,40 @@ namespace bgfx
+ 	{
+ 		BX_ASSERT(NULL != _mem, "_mem can't be NULL");
++#if defined(OPENYAMM_SWITCH_GL_PHASE_TRACE)
++		openyammSwitchTraceBufferUpdateApi(reinterpret_cast<uintptr_t>(__builtin_return_address(0)), 3, _mem->size);
++#endif
+ 		s_ctx->update(_handle, _startIndex, _mem);
+ 	}
  
  	void destroy(DynamicIndexBufferHandle _handle)
  	{
@@ -175,7 +183,13 @@ index a4fa8e4..d897e5f 100644
  	}
  
  	void update(DynamicVertexBufferHandle _handle, uint32_t _startVertex, const Memory* _mem)
-@@ -4542,7 +4622,13 @@ namespace bgfx
+ 	{
+ 		BX_ASSERT(NULL != _mem, "_mem can't be NULL");
++#if defined(OPENYAMM_SWITCH_GL_PHASE_TRACE)
++		openyammSwitchTraceBufferUpdateApi(reinterpret_cast<uintptr_t>(__builtin_return_address(0)), 2, _mem->size);
++#endif
+ 		s_ctx->update(_handle, _startVertex, _mem);
+ 	}
  
  	void destroy(DynamicVertexBufferHandle _handle)
  	{
@@ -189,7 +203,29 @@ index a4fa8e4..d897e5f 100644
  	}
  
  	uint32_t getAvailTransientIndexBuffer(uint32_t _num, bool _index32)
-@@ -5207,13 +5293,33 @@ namespace bgfx
+@@ -4574,6 +4668,10 @@ namespace bgfx
+ 			);
+ 
+ 		s_ctx->allocTransientIndexBuffer(_tib, _num, _index32);
++#if defined(OPENYAMM_SWITCH_GL_PHASE_TRACE)
++		openyammSwitchTraceTransientAlloc(reinterpret_cast<uintptr_t>(__builtin_return_address(0)), 1,
++			uint64_t(_num) * (_index32 ? 4 : 2) );
++#endif
+ 
+ 		const uint32_t indexSize = _tib->isIndex16 ? 2 : 4;
+ 		BX_ASSERT(_num == _tib->size/ indexSize
+@@ -4599,6 +4697,10 @@ namespace bgfx
+ 		BX_ASSERT(isValid(layoutHandle), "Failed to allocate vertex layout handle (BGFX_CONFIG_MAX_VERTEX_LAYOUTS, max: %d).", BGFX_CONFIG_MAX_VERTEX_LAYOUTS);
+ 
+ 		s_ctx->allocTransientVertexBuffer(_tvb, _num, layoutHandle, _layout.m_stride);
++#if defined(OPENYAMM_SWITCH_GL_PHASE_TRACE)
++		openyammSwitchTraceTransientAlloc(reinterpret_cast<uintptr_t>(__builtin_return_address(0)), 0,
++			uint64_t(_num) * _layout.m_stride);
++#endif
+ 
+ 		BX_ASSERT(_num == _tvb->size / _layout.m_stride
+ 			, "Failed to allocate transient vertex buffer (requested %d, available %d). "
+@@ -5207,13 +5309,33 @@ namespace bgfx
  			  "Use bgfx::getCaps to check `BGFX_CAPS_TEXTURE_EXTERNAL` backend renderer capabilities."
  			);
  		BX_ASSERT(_width > 0 && _height > 0, "Invalid texture size (width %d, height %d).", _width, _height);
@@ -225,7 +261,7 @@ index a4fa8e4..d897e5f 100644
  	}
  
  	TextureHandle createTexture3D(uint16_t _width, uint16_t _height, uint16_t _depth, bool _hasMips, TextureFormat::Enum _format, uint64_t _flags, const Memory* _mem, uint64_t _external)
-@@ -5264,7 +5370,17 @@ namespace bgfx
+@@ -5264,7 +5386,17 @@ namespace bgfx
  		tc.m_mem       = _mem;
  		bx::write(&writer, tc, bx::ErrorAssert{});
  
@@ -244,7 +280,7 @@ index a4fa8e4..d897e5f 100644
  	}
  
  	TextureHandle createTextureCube(uint16_t _size, bool _hasMips, uint16_t _numLayers, TextureFormat::Enum _format, uint64_t _flags, const Memory* _mem, uint64_t _external)
-@@ -5316,7 +5432,17 @@ namespace bgfx
+@@ -5316,7 +5448,17 @@ namespace bgfx
  		tc.m_mem       = _mem;
  		bx::write(&writer, tc, bx::ErrorAssert{});
  

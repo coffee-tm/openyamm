@@ -968,6 +968,16 @@ GameplayHudTextureData cookedHudTextureData(
         cell.blocks = Engine::cookedTextureRegionBlocks(*cooked, cellX, cellY, cellWidth, cellHeight);
         texture.textureHandle = createCookedTexture2D(cell, profile, BGFX_SAMPLER_U_CLAMP | BGFX_SAMPLER_V_CLAMP);
     }
+    if (cooked->width >= 1024 || cooked->height >= 1024 || cellWidth >= 1024 || cellHeight >= 1024)
+    {
+        // 194 diagnostic: the name and cooked layout of every large HUD texture handed to bgfx, so the slow
+        // [gltex-slow] creations can be tied to the UI page that asked for them and repeated rebuilds are visible.
+        std::printf("[hudtex] name=%s gpu=%ux%u content=%dx%d levels=%u cell=%dx%d+%d+%d blocks=%zu handle=%u\n",
+            textureName.c_str(), unsigned(cooked->width), unsigned(cooked->height), contentWidth, contentHeight,
+            unsigned(cooked->levels), cellWidth, cellHeight, cellX, cellY, cooked->blocks.size(),
+            unsigned(texture.textureHandle.idx));
+        std::fflush(stdout);
+    }
     if (!bgfx::isValid(texture.textureHandle))
     {
         throw std::runtime_error("Cannot create cooked HUD texture " + textureName);

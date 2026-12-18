@@ -14033,6 +14033,10 @@ void GameApplication::drawLoadingOverlay()
 #if defined(OPENYAMM_SWITCH_MEMORY_PROBE)
 extern "C" void openyammSwitchGlPhaseFrameRead(uint64_t *pOut);
 extern "C" int openyammSwitchTraceBufferRead(uint64_t *pOut, int capacity);
+extern "C" void openyammSwitchTraceTransientRead(uint64_t *pOut);
+extern "C" int openyammSwitchTraceTransientCallerRead(uint64_t *pOut, int capacity);
+extern "C" int openyammSwitchTraceTextureCallerRead(uint64_t *pOut, int capacity);
+extern "C" int openyammSwitchTraceBufferUpdateRead(uint64_t *pOut, int capacity);
 #endif
 
 uint32_t GameApplication::renderLoadingOverlayProgress(int progressPercent)
@@ -14129,6 +14133,84 @@ uint32_t GameApplication::renderLoadingOverlayProgress(int progressPercent)
                     {
                         std::cout << bufLine << std::flush;
                         Engine::CrashLog::noteFailure(bufLine);
+                    }
+                }
+                {
+                    // 194: transient buffer footprint and recreate counters of this frame, then the game call sites
+                    // that fill transient buffers, update dynamic buffers, or own live GPU textures.
+                    uint64_t tr[12];
+                    openyammSwitchTraceTransientRead(tr);
+                    char trLine[384];
+                    const int trLength = std::snprintf(trLine, sizeof(trLine),
+                        "[transient] vb_frames=%llu vb_kb=%llu vb_cap_kb=%llu vb_max_kb=%llu "
+                        "ib_frames=%llu ib_kb=%llu ib_cap_kb=%llu ib_max_kb=%llu "
+                        "discard_vb=%llu discard_vb_kb=%llu discard_ib=%llu discard_ib_kb=%llu\n",
+                        static_cast<unsigned long long>(tr[0]), static_cast<unsigned long long>(tr[1]),
+                        static_cast<unsigned long long>(tr[2]), static_cast<unsigned long long>(tr[3]),
+                        static_cast<unsigned long long>(tr[4]), static_cast<unsigned long long>(tr[5]),
+                        static_cast<unsigned long long>(tr[6]), static_cast<unsigned long long>(tr[7]),
+                        static_cast<unsigned long long>(tr[8]), static_cast<unsigned long long>(tr[9]),
+                        static_cast<unsigned long long>(tr[10]), static_cast<unsigned long long>(tr[11]));
+                    if (trLength > 0 && static_cast<size_t>(trLength) < sizeof(trLine))
+                    {
+                        std::cout << trLine << std::flush;
+                        Engine::CrashLog::noteFailure(trLine);
+                    }
+
+                    uint64_t trcRows[8 * 5];
+                    const int trcCount = openyammSwitchTraceTransientCallerRead(trcRows, 8);
+                    static const char *const kTransientKinds[2] = { "tvb", "tib" };
+                    for (int row = 0; row < trcCount && row < 8; ++row)
+                    {
+                        const uint64_t *pRow = trcRows + row * 5;
+                        const uint64_t kind = pRow[1] < 2u ? pRow[1] : 0u;
+                        char line[256];
+                        const int length = std::snprintf(line, sizeof(line),
+                            "[tvbcaller] rank=%d off=0x%llx kind=%s calls=%llu kb=%llu max_kb=%llu\n",
+                            row + 1, static_cast<unsigned long long>(pRow[0]), kTransientKinds[kind],
+                            static_cast<unsigned long long>(pRow[2]), static_cast<unsigned long long>(pRow[3]),
+                            static_cast<unsigned long long>(pRow[4]));
+                        if (length > 0 && static_cast<size_t>(length) < sizeof(line))
+                        {
+                            std::cout << line << std::flush;
+                        }
+                    }
+
+                    uint64_t updRows[8 * 5];
+                    const int updCount = openyammSwitchTraceBufferUpdateRead(updRows, 8);
+                    for (int row = 0; row < updCount && row < 8; ++row)
+                    {
+                        const uint64_t *pRow = updRows + row * 5;
+                        const uint64_t kind = pRow[1] < 4u ? pRow[1] : 0u;
+                        char line[256];
+                        const int length = std::snprintf(line, sizeof(line),
+                            "[bufupdate] rank=%d off=0x%llx kind=%s calls=%llu kb=%llu max_kb=%llu\n",
+                            row + 1, static_cast<unsigned long long>(pRow[0]), kBufKinds[kind],
+                            static_cast<unsigned long long>(pRow[2]), static_cast<unsigned long long>(pRow[3]),
+                            static_cast<unsigned long long>(pRow[4]));
+                        if (length > 0 && static_cast<size_t>(length) < sizeof(line))
+                        {
+                            std::cout << line << std::flush;
+                        }
+                    }
+
+                    uint64_t texRows[8 * 7];
+                    const int texCount = openyammSwitchTraceTextureCallerRead(texRows, 8);
+                    for (int row = 0; row < texCount && row < 8; ++row)
+                    {
+                        const uint64_t *pRow = texRows + row * 7;
+                        char line[288];
+                        const int length = std::snprintf(line, sizeof(line),
+                            "[texcaller] rank=%d off=0x%llx create=%llu destroy=%llu live=%llu live_kb=%llu "
+                            "total_kb=%llu max_dim=%llu\n",
+                            row + 1, static_cast<unsigned long long>(pRow[0]),
+                            static_cast<unsigned long long>(pRow[1]), static_cast<unsigned long long>(pRow[2]),
+                            static_cast<unsigned long long>(pRow[3]), static_cast<unsigned long long>(pRow[4]),
+                            static_cast<unsigned long long>(pRow[5]), static_cast<unsigned long long>(pRow[6]));
+                        if (length > 0 && static_cast<size_t>(length) < sizeof(line))
+                        {
+                            std::cout << line << std::flush;
+                        }
                     }
                 }
             }

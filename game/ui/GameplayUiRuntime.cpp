@@ -1918,6 +1918,12 @@ void GameplayUiRuntime::releaseHudGpuResources(bool destroyBgfxResources)
         clearHudResources();
         return;
     }
+    if (!m_hudTextureHandles.empty())
+    {
+        // 194 diagnostic: handles are forgotten without bgfx::destroy, so any HUD texture left here stays resident.
+        std::printf("[hudtex-clear] mode=detach count=%zu\n", m_hudTextureHandles.size());
+        std::fflush(stdout);
+    }
 
     for (GameplayHudTextureData &textureHandle : m_hudTextureHandles)
     {
@@ -3235,6 +3241,21 @@ void GameplayUiRuntime::clearHudResources()
         return;
     }
 
+    if (!m_hudTextureHandles.empty())
+    {
+        size_t openyammHudValid = 0;
+        for (const GameplayHudTextureData &textureHandle : m_hudTextureHandles)
+        {
+            if (bgfx::isValid(textureHandle.textureHandle))
+            {
+                ++openyammHudValid;
+            }
+        }
+        // 194 diagnostic: every HUD texture destroyed here is followed by [texcaller] destroy counts in the log.
+        std::printf("[hudtex-clear] mode=destroy count=%zu valid=%zu\n", m_hudTextureHandles.size(),
+            openyammHudValid);
+        std::fflush(stdout);
+    }
     for (GameplayHudTextureData &textureHandle : m_hudTextureHandles)
     {
         if (bgfx::isValid(textureHandle.textureHandle))

@@ -496,6 +496,73 @@ struct BufTraceSlot
 };
 BufTraceSlot g_bufTraceSlots[kBufTraceSlots] = {};
 
+// 194: texture lifecycle per creating call site. The game-thread table above already remembers which createTexture
+// call owns each handle index; these two fixed tables add the dimensions the GL backend settled on and count each
+// destroy, so the log can say whether the big HUD textures are still resident or are rebuilt on every UI open.
+constexpr size_t kTexHandleSlots = 4096;
+struct TexHandleSlot
+{
+    uint32_t kb;
+    uint16_t idx;
+    uint8_t callerSlot;
+    uint8_t used;
+};
+TexHandleSlot g_texHandleSlots[kTexHandleSlots] = {};
+
+constexpr size_t kTexCallerSlots = 32;
+struct TexCallerSlot
+{
+    uintptr_t caller;
+    uint64_t created;
+    uint64_t destroyed;
+    uint64_t liveKb;
+    uint64_t createdKb;
+    uint32_t maxDim;
+    uint32_t reserved;
+};
+TexCallerSlot g_texCallerSlots[kTexCallerSlots] = {};
+
+// 194: transient vertex/index buffers. bgfx's GL backend rebuilds the whole transient buffer (glBufferData with NULL
+// on a fresh GL buffer) each submit when the frame used it, and the capacity is fixed (6 MB / 2 MB by default), so
+// every rendered frame frees and allocates a 6 MB driver BO even when a frame uses 150 KB. These counters measure
+// the churn per frame, the capacity, and which game call sites put data into the transient buffer.
+struct TransientFrameSlot
+{
+    uint64_t calls;
+    uint64_t usedBytes;
+    uint64_t capacityBytes;
+    uint64_t maxUsedBytes;
+};
+TransientFrameSlot g_transientFrame[2] = {};
+TransientFrameSlot g_transientLastFrame[2] = {};
+uint64_t g_discardCount[2] = {};
+uint64_t g_discardBytes[2] = {};
+uint64_t g_transientFrameCount = 0;
+
+constexpr size_t kTransientCallerSlots = 32;
+struct TransientCallerSlot
+{
+    uintptr_t caller;
+    uint64_t count;
+    uint64_t bytes;
+    uint64_t maxBytes;
+    uint32_t kind;
+    uint32_t reserved;
+};
+TransientCallerSlot g_transientCallerSlots[kTransientCallerSlots] = {};
+
+constexpr size_t kUpdateCallerSlots = 32;
+struct UpdateCallerSlot
+{
+    uintptr_t caller;
+    uint64_t count;
+    uint64_t bytes;
+    uint64_t maxBytes;
+    uint32_t kind;
+    uint32_t reserved;
+};
+UpdateCallerSlot g_updateCallerSlots[kUpdateCallerSlots] = {};
+
 } // namespace
 
 extern "C" void openyammSwitchGlPhaseFrameBegin()
@@ -503,6 +570,10 @@ extern "C" void openyammSwitchGlPhaseFrameBegin()
     for (int ii = 0; ii < 8; ++ii)
     {
         g_glPhaseFrame[ii] = GlPhaseSlot{};
+    }
+    for (int ii = 0; ii < 2; ++ii)
+    {
+        g_transientFrame[ii] = TransientFrameSlot{};
     }
 }
 
@@ -515,6 +586,29 @@ extern "C" void openyammSwitchGlPhaseFrameEnd()
         g_glPhaseLastFrame[ii] = g_glPhaseFrame[ii];
     }
     g_glPhaseFrameSeq.store(seq + 2, std::memory_order_release);
+
+    for (int ii = 0; ii < 2; ++ii)
+    {
+        g_transientLastFrame[ii] = g_transientFrame[ii];
+    }
+    ++g_transientFrameCount;
+    if (0 == (g_transientFrameCount & 511u))
+    {
+        // One line per 512 rendered frames: enough to see the steady-state transient footprint and the
+        // destroy/recreate count that keeps the 6 MB BO on the move.
+        std::fprintf(stdout,
+            "[transient] frames=%llu vb_kb=%llu vb_cap_kb=%llu ib_kb=%llu ib_cap_kb=%llu "
+            "discard_vb=%llu discard_ib=%llu discard_mb=%llu\n",
+            static_cast<unsigned long long>(g_transientFrameCount),
+            static_cast<unsigned long long>(g_transientFrame[0].usedBytes >> 10),
+            static_cast<unsigned long long>(g_transientFrame[0].capacityBytes >> 10),
+            static_cast<unsigned long long>(g_transientFrame[1].usedBytes >> 10),
+            static_cast<unsigned long long>(g_transientFrame[1].capacityBytes >> 10),
+            static_cast<unsigned long long>(g_discardCount[0]),
+            static_cast<unsigned long long>(g_discardCount[1]),
+            static_cast<unsigned long long>((g_discardBytes[0] + g_discardBytes[1]) >> 20));
+        std::fflush(stdout);
+    }
 }
 
 extern "C" uintptr_t openyammSwitchTraceOff(uintptr_t pc)
@@ -626,6 +720,352 @@ extern "C" int openyammSwitchTraceBufferRead(uint64_t *pOut, int capacity)
         pOut[written * 6 + 3] = slot.maxBytes >> 10;
         pOut[written * 6 + 4] = slot.destroyCount;
         pOut[written * 6 + 5] = slot.kind;
+        ++written;
+    }
+    return written;
+}
+
+
+// ---- 194 probes: transient buffers, buffer updates, texture lifecycle ----
+
+extern "C" void openyammSwitchTraceTransientAlloc(uintptr_t caller, unsigned int kind, uint64_t bytes)
+{
+    if (caller == 0 || kind > 1)
+    {
+        return;
+    }
+    TransientCallerSlot *pSlot = nullptr;
+    for (size_t ii = 0; ii < kTransientCallerSlots; ++ii)
+    {
+        if (g_transientCallerSlots[ii].caller == caller)
+        {
+            pSlot = &g_transientCallerSlots[ii];
+            break;
+        }
+        if (pSlot == nullptr && g_transientCallerSlots[ii].caller == 0)
+        {
+            pSlot = &g_transientCallerSlots[ii];
+        }
+    }
+    if (pSlot == nullptr)
+    {
+        return;
+    }
+    if (pSlot->caller == 0)
+    {
+        pSlot->caller = caller;
+        pSlot->kind = kind;
+    }
+    ++pSlot->count;
+    pSlot->bytes += bytes;
+    if (bytes > pSlot->maxBytes)
+    {
+        pSlot->maxBytes = bytes;
+    }
+}
+
+// Rows of five uint64_t: off, kind (0 tvb, 1 tib), count, total KB, max KB.
+extern "C" int openyammSwitchTraceTransientCallerRead(uint64_t *pOut, int capacity)
+{
+    bool used[kTransientCallerSlots] = {};
+    if (capacity > 8)
+    {
+        capacity = 8;
+    }
+    int written = 0;
+    while (written < capacity)
+    {
+        int best = -1;
+        for (size_t ii = 0; ii < kTransientCallerSlots; ++ii)
+        {
+            if (used[ii])
+            {
+                continue;
+            }
+            const TransientCallerSlot &slot = g_transientCallerSlots[ii];
+            if (slot.caller == 0 || slot.count == 0)
+            {
+                continue;
+            }
+            if (best < 0 || slot.bytes > g_transientCallerSlots[best].bytes
+            || (slot.bytes == g_transientCallerSlots[best].bytes
+                && slot.count > g_transientCallerSlots[best].count))
+            {
+                best = static_cast<int>(ii);
+            }
+        }
+        if (best < 0)
+        {
+            break;
+        }
+        used[best] = true;
+        const TransientCallerSlot &slot = g_transientCallerSlots[best];
+        pOut[written * 5 + 0] = static_cast<uint64_t>(openyammSwitchTraceOff(slot.caller));
+        pOut[written * 5 + 1] = slot.kind;
+        pOut[written * 5 + 2] = slot.count;
+        pOut[written * 5 + 3] = slot.bytes >> 10;
+        pOut[written * 5 + 4] = slot.maxBytes >> 10;
+        ++written;
+    }
+    return written;
+}
+
+extern "C" void openyammSwitchTraceBufferUpdateApi(uintptr_t caller, unsigned int kind, uint64_t bytes)
+{
+    if (caller == 0)
+    {
+        return;
+    }
+    UpdateCallerSlot *pSlot = nullptr;
+    for (size_t ii = 0; ii < kUpdateCallerSlots; ++ii)
+    {
+        if (g_updateCallerSlots[ii].caller == caller)
+        {
+            pSlot = &g_updateCallerSlots[ii];
+            break;
+        }
+        if (pSlot == nullptr && g_updateCallerSlots[ii].caller == 0)
+        {
+            pSlot = &g_updateCallerSlots[ii];
+        }
+    }
+    if (pSlot == nullptr)
+    {
+        return;
+    }
+    if (pSlot->caller == 0)
+    {
+        pSlot->caller = caller;
+        pSlot->kind = kind;
+    }
+    ++pSlot->count;
+    pSlot->bytes += bytes;
+    if (bytes > pSlot->maxBytes)
+    {
+        pSlot->maxBytes = bytes;
+    }
+}
+
+// Rows of five uint64_t: off, kind (0 vb, 1 ib, 2 dvb, 3 dib), count, total KB, max KB.
+extern "C" int openyammSwitchTraceBufferUpdateRead(uint64_t *pOut, int capacity)
+{
+    bool used[kUpdateCallerSlots] = {};
+    if (capacity > 8)
+    {
+        capacity = 8;
+    }
+    int written = 0;
+    while (written < capacity)
+    {
+        int best = -1;
+        for (size_t ii = 0; ii < kUpdateCallerSlots; ++ii)
+        {
+            if (used[ii])
+            {
+                continue;
+            }
+            const UpdateCallerSlot &slot = g_updateCallerSlots[ii];
+            if (slot.caller == 0 || slot.count == 0)
+            {
+                continue;
+            }
+            if (best < 0 || slot.bytes > g_updateCallerSlots[best].bytes
+            || (slot.bytes == g_updateCallerSlots[best].bytes
+                && slot.count > g_updateCallerSlots[best].count))
+            {
+                best = static_cast<int>(ii);
+            }
+        }
+        if (best < 0)
+        {
+            break;
+        }
+        used[best] = true;
+        const UpdateCallerSlot &slot = g_updateCallerSlots[best];
+        pOut[written * 5 + 0] = static_cast<uint64_t>(openyammSwitchTraceOff(slot.caller));
+        pOut[written * 5 + 1] = slot.kind;
+        pOut[written * 5 + 2] = slot.count;
+        pOut[written * 5 + 3] = slot.bytes >> 10;
+        pOut[written * 5 + 4] = slot.maxBytes >> 10;
+        ++written;
+    }
+    return written;
+}
+
+// Called from RendererContextGL::submit for each transient upload it is about to do.
+extern "C" void openyammSwitchTraceTransientFrame(unsigned int kind, uint32_t usedBytes, uint32_t capacityBytes)
+{
+    if (kind > 1)
+    {
+        return;
+    }
+    TransientFrameSlot &slot = g_transientFrame[kind];
+    ++slot.calls;
+    slot.usedBytes += usedBytes;
+    if (usedBytes > slot.maxUsedBytes)
+    {
+        slot.maxUsedBytes = usedBytes;
+    }
+    if (capacityBytes > slot.capacityBytes)
+    {
+        slot.capacityBytes = capacityBytes;
+    }
+}
+
+// Called from the discard path of VertexBufferGL/IndexBufferGL::update: that is where the GL buffer is destroyed
+// and recreated at full capacity.
+extern "C" void openyammSwitchTraceBufferDiscard(unsigned int kind, uint32_t bytes)
+{
+    if (kind > 1)
+    {
+        return;
+    }
+    ++g_discardCount[kind];
+    g_discardBytes[kind] += bytes;
+}
+
+// Twelve uint64_t: for kind 0/1 (vb, ib) of the last frame: calls, used KB, capacity KB, max used KB; then discard
+// totals: vb count, vb KB, ib count, ib KB.
+extern "C" void openyammSwitchTraceTransientRead(uint64_t *pOut)
+{
+    for (int ii = 0; ii < 2; ++ii)
+    {
+        const TransientFrameSlot &slot = g_transientLastFrame[ii];
+        pOut[ii * 4 + 0] = slot.calls;
+        pOut[ii * 4 + 1] = slot.usedBytes >> 10;
+        pOut[ii * 4 + 2] = slot.capacityBytes >> 10;
+        pOut[ii * 4 + 3] = slot.maxUsedBytes >> 10;
+    }
+    pOut[8] = g_discardCount[0];
+    pOut[9] = g_discardBytes[0] >> 10;
+    pOut[10] = g_discardCount[1];
+    pOut[11] = g_discardBytes[1] >> 10;
+}
+
+// Called from RendererContextGL::createTexture after the GL texture was built: dimensions are the ones bgfx
+// actually allocated, caller is the game call site that asked for it.
+extern "C" void openyammSwitchTraceTextureCreated(uint16_t idx, uintptr_t caller, uint32_t width, uint32_t height,
+    uint32_t layers, uint32_t mips)
+{
+    int callerSlot = -1;
+    if (caller != 0)
+    {
+        for (size_t ii = 0; ii < kTexCallerSlots; ++ii)
+        {
+            if (g_texCallerSlots[ii].caller == caller)
+            {
+                callerSlot = static_cast<int>(ii);
+                break;
+            }
+        }
+        if (callerSlot < 0)
+        {
+            for (size_t ii = 0; ii < kTexCallerSlots; ++ii)
+            {
+                if (g_texCallerSlots[ii].caller == 0)
+                {
+                    g_texCallerSlots[ii].caller = caller;
+                    callerSlot = static_cast<int>(ii);
+                    break;
+                }
+            }
+        }
+    }
+
+    uint64_t bytes = uint64_t(width) * uint64_t(height) * uint64_t(layers != 0 ? layers : 1u) * 4u;
+    if (mips > 1u)
+    {
+        bytes += bytes / 3u;
+    }
+    const uint32_t kb = static_cast<uint32_t>(bytes >> 10);
+
+    const size_t slotIndex = static_cast<size_t>(idx) & (kTexHandleSlots - 1);
+    TexHandleSlot &handle = g_texHandleSlots[slotIndex];
+    if (handle.used && handle.idx == idx && handle.callerSlot != 0)
+    {
+        // Same handle index created again without a matching destroy: retract it from the old call site.
+        TexCallerSlot &old = g_texCallerSlots[handle.callerSlot - 1];
+        ++old.destroyed;
+        old.liveKb = old.liveKb >= handle.kb ? old.liveKb - handle.kb : 0;
+    }
+    handle.kb = kb;
+    handle.idx = idx;
+    handle.callerSlot = static_cast<uint8_t>(callerSlot >= 0 ? callerSlot + 1 : 0);
+    handle.used = 1;
+
+    if (callerSlot >= 0)
+    {
+        TexCallerSlot &slot = g_texCallerSlots[callerSlot];
+        ++slot.created;
+        slot.liveKb += kb;
+        slot.createdKb += kb;
+        const uint32_t dim = width > height ? width : height;
+        if (dim > slot.maxDim)
+        {
+            slot.maxDim = dim;
+        }
+    }
+}
+
+extern "C" void openyammSwitchTraceTextureDestroyed(uint16_t idx)
+{
+    TexHandleSlot &handle = g_texHandleSlots[static_cast<size_t>(idx) & (kTexHandleSlots - 1)];
+    if (!handle.used || handle.idx != idx)
+    {
+        return;
+    }
+    handle.used = 0;
+    if (handle.callerSlot != 0)
+    {
+        TexCallerSlot &slot = g_texCallerSlots[handle.callerSlot - 1];
+        ++slot.destroyed;
+        slot.liveKb = slot.liveKb >= handle.kb ? slot.liveKb - handle.kb : 0;
+    }
+}
+
+// Rows of seven uint64_t: off, created, destroyed, live, live KB, created KB, max dimension. Sorted by live KB.
+extern "C" int openyammSwitchTraceTextureCallerRead(uint64_t *pOut, int capacity)
+{
+    bool used[kTexCallerSlots] = {};
+    if (capacity > 8)
+    {
+        capacity = 8;
+    }
+    int written = 0;
+    while (written < capacity)
+    {
+        int best = -1;
+        for (size_t ii = 0; ii < kTexCallerSlots; ++ii)
+        {
+            if (used[ii])
+            {
+                continue;
+            }
+            const TexCallerSlot &slot = g_texCallerSlots[ii];
+            if (slot.caller == 0 || (slot.created == 0 && slot.destroyed == 0))
+            {
+                continue;
+            }
+            if (best < 0 || slot.liveKb > g_texCallerSlots[best].liveKb
+            || (slot.liveKb == g_texCallerSlots[best].liveKb && slot.createdKb > g_texCallerSlots[best].createdKb))
+            {
+                best = static_cast<int>(ii);
+            }
+        }
+        if (best < 0)
+        {
+            break;
+        }
+        used[best] = true;
+        const TexCallerSlot &slot = g_texCallerSlots[best];
+        const uint64_t live = slot.created >= slot.destroyed ? slot.created - slot.destroyed : 0;
+        pOut[written * 7 + 0] = static_cast<uint64_t>(openyammSwitchTraceOff(slot.caller));
+        pOut[written * 7 + 1] = slot.created;
+        pOut[written * 7 + 2] = slot.destroyed;
+        pOut[written * 7 + 3] = live;
+        pOut[written * 7 + 4] = slot.liveKb;
+        pOut[written * 7 + 5] = slot.createdKb;
+        pOut[written * 7 + 6] = slot.maxDim;
         ++written;
     }
     return written;
