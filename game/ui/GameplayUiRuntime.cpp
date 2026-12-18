@@ -328,11 +328,11 @@ void GameplayUiRuntime::clearHudLayoutLookupCaches() const
     m_hudLayoutResolutionCache.clear();
 }
 
-void GameplayUiRuntime::clear()
+void GameplayUiRuntime::clear(bool keepSharedHudArt)
 {
     shutdownHouseVideoPlayer();
     clearPortraitRuntime();
-    clearHudResources();
+    clearHudResources(keepSharedHudArt);
     m_hudArcMeshCache.clear();
     m_layoutManager.clear();
     clearHudLayoutLookupCaches();
@@ -390,13 +390,24 @@ void GameplayUiRuntime::bindAssetFileSystem(const Engine::AssetFileSystem *pAsse
         return;
     }
 
-    clear();
+    // 197: a world change inside the same package changes only the map the asset file system points at. The
+    // obsidian_* illustration pages are shared by every world and cost ~0.5 s each to upload on the console, so
+    // keep them resident instead of destroying 17 of them and decoding them again during the next load. A
+    // different package or icon scale tier can carry different art, so those still drop everything. The previous
+    // binding is remembered separately because the world change calls clear() before this bind.
+    const bool samePackageWorldChange =
+        pAssetFileSystem != nullptr
+        && m_openyammLastSharedArtPackage == pAssetFileSystem
+        && m_openyammLastSharedArtIconTier == pAssetFileSystem->getAssetScaleTier(Engine::AssetScaleCategory::Icons);
+    clear(samePackageWorldChange);
     m_pAssetFileSystem = pAssetFileSystem;
 
     if (pAssetFileSystem != nullptr)
     {
         m_assetWorldId = pAssetFileSystem->getActiveWorldId();
         m_iconAssetScaleTier = pAssetFileSystem->getAssetScaleTier(Engine::AssetScaleCategory::Icons);
+        m_openyammLastSharedArtPackage = pAssetFileSystem;
+        m_openyammLastSharedArtIconTier = m_iconAssetScaleTier;
     }
 }
 
@@ -1925,8 +1936,15 @@ void GameplayUiRuntime::releaseHudGpuResources(bool destroyBgfxResources)
         std::fflush(stdout);
     }
 
+    // 197: a renderer shutdown on a world change keeps the obsidian_* pages alive through clearHudResources(true).
+    // Forgetting their handles here would leave them resident but unreachable (and clear() would then leak them).
+    std::vector<GameplayHudTextureData> openyammKeptTextures;
     for (GameplayHudTextureData &textureHandle : m_hudTextureHandles)
     {
+        if (bgfx::isValid(textureHandle.textureHandle) && textureHandle.textureName.starts_with("obsidian_"))
+        {
+            openyammKeptTextures.push_back(std::move(textureHandle));
+        }
         textureHandle.textureHandle = BGFX_INVALID_HANDLE;
     }
 
@@ -1949,6 +1967,16 @@ void GameplayUiRuntime::releaseHudGpuResources(bool destroyBgfxResources)
     m_hudTextureColorTextureHandles.clear();
     m_hudPaletteTextureHandle = BGFX_INVALID_HANDLE;
     m_hudPaletteSlotByColor.clear();
+
+    if (!openyammKeptTextures.empty())
+    {
+        m_hudTextureHandles = std::move(openyammKeptTextures);
+        for (size_t index = 0; index < m_hudTextureHandles.size(); ++index)
+        {
+            m_hudTextureIndexByName[m_hudTextureHandles[index].textureName] = index;
+        }
+        registerHudTextureUvScales(0);
+    }
 }
 
 void GameplayUiRuntime::bindHudRenderBackend(const GameplayHudRenderBackend &backend)
@@ -3199,7 +3227,7 @@ void GameplayUiRuntime::clearPortraitRuntime()
     m_portraitPresentationState = {};
 }
 
-void GameplayUiRuntime::clearHudResources()
+void GameplayUiRuntime::clearHudResources(bool keepSharedHudArt)
 {
     m_hudDrawList.clear();
     m_hudHitPixelsByKey.clear();
@@ -3241,6 +3269,23 @@ void GameplayUiRuntime::clearHudResources()
         return;
     }
 
+    std::vector<GameplayHudTextureData> openyammKeptTextures;
+    if (keepSharedHudArt)
+    {
+        // 197: obsidian_* pages are shared by every world; see GameplayUiRuntime::clear(bool). They are moved out
+        // before the destroy loop and put back below, so their handles and UV scales survive the world change.
+        openyammKeptTextures.reserve(m_hudTextureHandles.size());
+        for (GameplayHudTextureData &textureHandle : m_hudTextureHandles)
+        {
+            if (bgfx::isValid(textureHandle.textureHandle)
+                && textureHandle.textureName.starts_with("obsidian_"))
+            {
+                openyammKeptTextures.push_back(std::move(textureHandle));
+                textureHandle.textureHandle = BGFX_INVALID_HANDLE;
+            }
+        }
+    }
+
     if (!m_hudTextureHandles.empty())
     {
         size_t openyammHudValid = 0;
@@ -3252,8 +3297,9 @@ void GameplayUiRuntime::clearHudResources()
             }
         }
         // 194 diagnostic: every HUD texture destroyed here is followed by [texcaller] destroy counts in the log.
-        std::printf("[hudtex-clear] mode=destroy count=%zu valid=%zu\n", m_hudTextureHandles.size(),
-            openyammHudValid);
+        // 197: kept= is the number of obsidian_* pages left resident by a world change inside the same package.
+        std::printf("[hudtex-clear] mode=destroy count=%zu valid=%zu kept=%zu\n", m_hudTextureHandles.size(),
+            openyammHudValid, openyammKeptTextures.size());
         std::fflush(stdout);
     }
     for (GameplayHudTextureData &textureHandle : m_hudTextureHandles)
@@ -3289,5 +3335,16 @@ void GameplayUiRuntime::clearHudResources()
     m_hudFontHandles.clear();
     m_hudTextureColorTextureHandles.clear();
     m_hudPaletteSlotByColor.clear();
+
+    if (!openyammKeptTextures.empty())
+    {
+        m_hudTextureHandles = std::move(openyammKeptTextures);
+        for (size_t index = 0; index < m_hudTextureHandles.size(); ++index)
+        {
+            m_hudTextureIndexByName[m_hudTextureHandles[index].textureName] = index;
+        }
+        // The draw-texture table was cleared with the other caches; restore the UV scales the kept pages need.
+        registerHudTextureUvScales(0);
+    }
 }
 }

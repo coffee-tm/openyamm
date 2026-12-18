@@ -520,7 +520,7 @@ public:
     void bindHudRenderBackend(const GameplayHudRenderBackend &backend);
     void clearHudRenderBackend();
     void releaseHudGpuResources(bool destroyBgfxResources);
-    void clearSharedUiRuntime();
+    void clearSharedUiRuntime(bool keepSharedHudArt = false);
     // The combat log the damage rules and the hit wording feed while the combat_log setting is on; cleared with the
     // shared UI (a new game or a load).
     CombatLog &combatLog();

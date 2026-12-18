@@ -677,8 +677,14 @@ bool filterIndoorRuntimeToUniqueActor(
 
 bool mapLoadTimingEnabled()
 {
+#if defined(OPENYAMM_SWITCH_MEMORY_PROBE)
+    // 197: the switch probe build always prints the [MapLoadTiming] stage deltas, so the next load log shows which
+    // stage owns the tens of seconds the loading bar cannot attribute on its own.
+    return true;
+#else
     const char *pValue = std::getenv("OPENYAMM_MAP_LOAD_TIMING");
     return pValue != nullptr && std::string_view(pValue) != "0" && std::string_view(pValue) != "false";
+#endif
 }
 
 std::string traceEnvironmentValue(const char *pName)
@@ -1283,10 +1289,10 @@ public:
     {
         if (m_enabled)
         {
-            std::cerr
+            std::cout
                 << "[MapLoadTiming] map=" << m_mapFileName
                 << " begin=" << m_scope
-                << '\n';
+                << '\n' << std::flush;
         }
     }
 
@@ -1298,13 +1304,13 @@ public:
         }
 
         const uint64_t totalNanoseconds = SDL_GetTicksNS() - m_startTickNanoseconds;
-        std::cerr
+        std::cout
             << "[MapLoadTiming] map=" << m_mapFileName
             << " scope=" << m_scope
             << " stage=\"" << stageName << "\""
             << " event=begin"
             << " total_ms=" << millisecondsFromNanoseconds(totalNanoseconds)
-            << '\n';
+            << '\n' << std::flush;
     }
 
     void stage(const std::string &stageName)
@@ -1319,13 +1325,13 @@ public:
         const uint64_t totalNanoseconds = nowNanoseconds - m_startTickNanoseconds;
         m_lastTickNanoseconds = nowNanoseconds;
 
-        std::cerr
+        std::cout
             << "[MapLoadTiming] map=" << m_mapFileName
             << " scope=" << m_scope
             << " stage=\"" << stageName << "\""
             << " delta_ms=" << millisecondsFromNanoseconds(stageNanoseconds)
             << " total_ms=" << millisecondsFromNanoseconds(totalNanoseconds)
-            << '\n';
+            << '\n' << std::flush;
     }
 
 private:
@@ -12380,7 +12386,8 @@ bool GameApplication::activateWorldForMap(const MapStatsEntry &map)
                                                worldTextureBytes());
 #endif
 
-        m_gameSession.gameplayScreenRuntime().clearSharedUiRuntime();
+        // 197: a world change inside the same package keeps the obsidian_* HUD illustration pages resident.
+        m_gameSession.gameplayScreenRuntime().clearSharedUiRuntime(true);
     }
 
     std::string manifestError;
@@ -14032,6 +14039,7 @@ void GameApplication::drawLoadingOverlay()
 
 #if defined(OPENYAMM_SWITCH_MEMORY_PROBE)
 extern "C" void openyammSwitchGlPhaseFrameRead(uint64_t *pOut);
+extern "C" void openyammSwitchGlPhaseRead(uint64_t *pOut);
 extern "C" int openyammSwitchTraceBufferRead(uint64_t *pOut, int capacity);
 extern "C" void openyammSwitchTraceTransientRead(uint64_t *pOut);
 extern "C" int openyammSwitchTraceTransientCallerRead(uint64_t *pOut, int capacity);
@@ -14058,6 +14066,12 @@ uint32_t GameApplication::renderLoadingOverlayProgress(int progressPercent)
 #endif
 #if defined(OPENYAMM_SWITCH_MEMORY_PROBE)
     const uint64_t loadingSwapBeginNanoseconds = SDL_GetTicksNS();
+    // 197: monotonic per-phase GL totals before the frame. The difference to the totals after bgfx::frame() returns
+    // is exactly what this frame's render-thread work did, including the long resource-creation frames where the
+    // per-frame snapshot (openyammSwitchGlPhaseFrameRead) came back all zero because the render loop had started
+    // its next iteration.
+    uint64_t loadingPhaseBefore[40];
+    openyammSwitchGlPhaseRead(loadingPhaseBefore);
 #endif
     const uint32_t frameIdentifier = bgfx::frame();
 #if defined(OPENYAMM_SWITCH_MEMORY_PROBE)
@@ -14088,7 +14102,14 @@ uint32_t GameApplication::renderLoadingOverlayProgress(int progressPercent)
                 // frame that just returned (no play frames in between). Each phase is ms/calls/kb/ followed by the
                 // slowest single call in this frame in ms/kb.
                 uint64_t phaseNow[40];
-                openyammSwitchGlPhaseFrameRead(phaseNow);
+                openyammSwitchGlPhaseRead(phaseNow);
+                for (int phase = 0; phase < 8; ++phase)
+                {
+                    // 197: totals delta across the frame (ms/calls/bytes); the worst-call fields stay global maxima.
+                    phaseNow[phase * 5 + 0] -= loadingPhaseBefore[phase * 5 + 0];
+                    phaseNow[phase * 5 + 1] -= loadingPhaseBefore[phase * 5 + 1];
+                    phaseNow[phase * 5 + 2] -= loadingPhaseBefore[phase * 5 + 2];
+                }
                 static const char *const kPhaseNames[8] = { "texc", "texu", "bufc", "bufu", "shd", "prg", "sub", "flip" };
                 char phaseLine[768];
                 int phaseLength = std::snprintf(

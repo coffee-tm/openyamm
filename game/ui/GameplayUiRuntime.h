@@ -167,7 +167,9 @@ public:
         const GameplayUiOverlayFramePerformanceDiagnostics &diagnostics);
     const GameplayUiOverlayFramePerformanceDiagnostics &lastOverlayFramePerformanceDiagnostics() const;
 
-    void clear();
+    // 197: keepSharedHudArt leaves the obsidian_* illustration textures (and their UV scales) resident; a world
+    // change inside the same asset package passes it so those pages are not destroyed and uploaded again.
+    void clear(bool keepSharedHudArt = false);
     void bindDataRepository(const GameDataRepository *pDataRepository);
     void bindAssetFileSystem(const Engine::AssetFileSystem *pAssetFileSystem);
     void bindSpriteAtlasCache(SpriteAtlasCache &cache);
@@ -455,7 +457,7 @@ private:
         int height,
         bool hasColor = false,
         uint32_t colorAbgr = 0);
-    void clearHudResources();
+    void clearHudResources(bool keepSharedHudArt = false);
     void clearPortraitRuntime();
 
     struct HudLayoutResolutionCacheKey
@@ -504,6 +506,11 @@ private:
     const Engine::AssetFileSystem *m_pAssetFileSystem = nullptr;
     std::string m_assetWorldId;
     Engine::AssetScaleTier m_iconAssetScaleTier = Engine::AssetScaleTier::X1;
+    // 197: the package/tier the last bindAssetFileSystem() saw. clear() nulls m_pAssetFileSystem (layouts and assets
+    // are reloaded), so these remember whether the next bind still names the same shared-art package across a map
+    // world change and the obsidian_* pages kept by clearHudResources(true) can stay.
+    const Engine::AssetFileSystem *m_openyammLastSharedArtPackage = nullptr;
+    Engine::AssetScaleTier m_openyammLastSharedArtIconTier = Engine::AssetScaleTier::X1;
     bool m_layoutsLoaded = false;
     bool m_assetsPreloaded = false;
     bool m_portraitRuntimeLoaded = false;

@@ -3637,7 +3637,7 @@ void OutdoorGameView::shutdown()
         OutdoorRenderer::invalidateSkyResources(*this);
         screenRuntime.releaseHudGpuResources(false);
         m_interactiveDecorationBindings.clear();
-        screenRuntime.clearSharedUiRuntime();
+        screenRuntime.clearSharedUiRuntime(true);
         resetRuntimeState();
         return;
     }

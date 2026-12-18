@@ -5134,9 +5134,9 @@ void GameplayScreenRuntime::releaseHudGpuResources(bool destroyBgfxResources)
     uiRuntime().releaseHudGpuResources(destroyBgfxResources);
 }
 
-void GameplayScreenRuntime::clearSharedUiRuntime()
+void GameplayScreenRuntime::clearSharedUiRuntime(bool keepSharedHudArt)
 {
-    uiRuntime().clear();
+    uiRuntime().clear(keepSharedHudArt);
     m_combatLog.clear();
 }
 

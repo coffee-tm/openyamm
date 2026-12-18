@@ -948,33 +948,46 @@ GameplayHudTextureData cookedHudTextureData(
     texture.width = Engine::scalePhysicalPixelsToLogical(contentWidth, tier);
     texture.height = Engine::scalePhysicalPixelsToLogical(contentHeight, tier);
     texture.assetScaleTier = tier;
-    texture.uScale = float(contentWidth) / float(cellWidth);
-    texture.vScale = float(contentHeight) / float(cellHeight);
     texture.cookedSource = cooked;
-    texture.cookedCellX = cellX;
-    texture.cookedCellY = cellY;
-    texture.cookedCellWidth = cellWidth;
-    texture.cookedCellHeight = cellHeight;
+
+    int regionX = cellX;
+    int regionY = cellY;
+    int regionWidth = cellWidth;
+    int regionHeight = cellHeight;
     if (cellX == 0 && cellY == 0 && cellWidth == cooked->width && cellHeight == cooked->height)
     {
-        texture.textureHandle = createCookedTexture2D(*cooked, profile, BGFX_SAMPLER_U_CLAMP | BGFX_SAMPLER_V_CLAMP);
+        // 197: a whole-image HUD texture is cooked padded to whole 4x4 blocks (2048x2048 for a 1254x1254 page) with
+        // a mip chain for the padded layout. The HUD only ever samples the content rectangle, and on the Switch
+        // driver a compressed upload decodes every mip level on the CPU into RGBA8 (the 16 MB 2048^2 base that
+        // failed at the journal open, 12 mip levels), so the padding is ~3.4x the pixels and memory of the content.
+        // Upload only the content's block-aligned rectangle at level 0; uScale/vScale cut the padding like a cell.
+        regionX = 0;
+        regionY = 0;
+        regionWidth = (contentWidth > 0 ? contentWidth : cellWidth + 3) / 4 * 4;
+        regionHeight = (contentHeight > 0 ? contentHeight : cellHeight + 3) / 4 * 4;
     }
-    else
-    {
-        Engine::CookedTexture cell = {};
-        cell.codec = cooked->codec;
-        cell.width = uint16_t(cellWidth);
-        cell.height = uint16_t(cellHeight);
-        cell.blocks = Engine::cookedTextureRegionBlocks(*cooked, cellX, cellY, cellWidth, cellHeight);
-        texture.textureHandle = createCookedTexture2D(cell, profile, BGFX_SAMPLER_U_CLAMP | BGFX_SAMPLER_V_CLAMP);
-    }
-    if (cooked->width >= 1024 || cooked->height >= 1024 || cellWidth >= 1024 || cellHeight >= 1024)
+    texture.uScale = float(contentWidth) / float(regionWidth);
+    texture.vScale = float(contentHeight) / float(regionHeight);
+    texture.cookedCellX = regionX;
+    texture.cookedCellY = regionY;
+    texture.cookedCellWidth = regionWidth;
+    texture.cookedCellHeight = regionHeight;
+
+    Engine::CookedTexture cell = {};
+    cell.codec = cooked->codec;
+    cell.width = uint16_t(regionWidth);
+    cell.height = uint16_t(regionHeight);
+    cell.levels = 1;
+    cell.blocks = Engine::cookedTextureRegionBlocks(*cooked, regionX, regionY, regionWidth, regionHeight);
+    texture.textureHandle = createCookedTexture2D(cell, profile, BGFX_SAMPLER_U_CLAMP | BGFX_SAMPLER_V_CLAMP);
+    if (cooked->width >= 1024 || cooked->height >= 1024 || regionWidth >= 1024 || regionHeight >= 1024)
     {
         // 194 diagnostic: the name and cooked layout of every large HUD texture handed to bgfx, so the slow
         // [gltex-slow] creations can be tied to the UI page that asked for them and repeated rebuilds are visible.
+        // 197: gpu= is now the uploaded content rectangle (not the padded cooked page) and levels is always 1.
         std::printf("[hudtex] name=%s gpu=%ux%u content=%dx%d levels=%u cell=%dx%d+%d+%d blocks=%zu handle=%u\n",
-            textureName.c_str(), unsigned(cooked->width), unsigned(cooked->height), contentWidth, contentHeight,
-            unsigned(cooked->levels), cellWidth, cellHeight, cellX, cellY, cooked->blocks.size(),
+            textureName.c_str(), unsigned(regionWidth), unsigned(regionHeight), contentWidth, contentHeight,
+            1u, regionWidth, regionHeight, regionX, regionY, cell.blocks.size(),
             unsigned(texture.textureHandle.idx));
         std::fflush(stdout);
     }
