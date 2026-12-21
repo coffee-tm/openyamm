@@ -69,7 +69,7 @@ constexpr const char *PreviewPackages[] = {"hesper"};
 constexpr const char *PreviewSetting = "include_preview_worlds";
 
 // Bumped whenever this file changes so a log can be matched to an NRO build.
-constexpr const char *BootstrapTag = "bootstrap-2026-12-02-e";
+constexpr const char *BootstrapTag = "bootstrap-2026-12-21-a";
 // The download worker gets its own stack: std::thread inherits newlib's default,
 // which is far too small for curl + TLS + the JSON parse (a silent overflow).
 constexpr size_t WorkerStackSize = 512 * 1024;
@@ -1326,14 +1326,41 @@ bool switchBootstrapContent(const std::filesystem::path &assetRoot)
     // asked for the rest (topup_content.on), waits here.
     const bool bootable = contentReady(assetRoot);
     const bool wantsTopUp = topUpRequested(assetRoot.parent_path());
+    bool contentUpdateRequired = false;
 
     if (contentCoversGames(assetRoot, includePreview))
     {
-        blog("every wanted world is installed; nothing to do");
-        return true;
+#if defined(OPENYAMM_SWITCH_VERSION)
+        // Prefer the newer channel content even when every world is already present. The
+        // world-presence shortcut alone let a 3.27 build mount 3.15's UI layout, which lacks
+        // menu actions the newer build expects, so the game crashed before the in-game update
+        // screen could observe the release mismatch.
+        std::string networkError;
+        if (ensureNetworkServices(networkError))
+        {
+            const ContentUpdateCheck check = switchCheckForContentUpdate(assetRoot, OPENYAMM_SWITCH_VERSION);
+            contentUpdateRequired = check.available;
+            if (contentUpdateRequired)
+            {
+                blog("content update required before game start: card %s, channel %s (%zu packs)",
+                     check.installedRelease.c_str(), check.channelRelease.c_str(), check.packCount);
+            }
+        }
+        else
+        {
+            blog("content update check skipped: %s", networkError.c_str());
+        }
+#else
+        blog("content update check skipped: this build names no upstream version");
+#endif
+        if (!contentUpdateRequired)
+        {
+            blog("every wanted world is installed; nothing to do");
+            return true;
+        }
     }
 
-    if (bootable && !wantsTopUp)
+    if (bootable && !wantsTopUp && !contentUpdateRequired)
     {
         blog("the installed content starts; missing worlds stay uninstalled until %s exists",
              TopUpMarkerFile);
@@ -1342,7 +1369,14 @@ bool switchBootstrapContent(const std::filesystem::path &assetRoot)
 
     if (bootable)
     {
-        blog("top-up requested by %s; offering the worlds that are missing", TopUpMarkerFile);
+        if (contentUpdateRequired)
+        {
+            blog("content update available; downloading the channel content before the menu");
+        }
+        else
+        {
+            blog("top-up requested by %s; offering the worlds that are missing", TopUpMarkerFile);
+        }
     }
     else
     {
@@ -1666,8 +1700,11 @@ bool switchBootstrapContent(const std::filesystem::path &assetRoot)
          state.cancel.load() ? 1 : 0);
 
     // A cancelled or failed top-up must not take a card that already plays away from the
-    // player: the index was left untouched, so the installed continents still mount.
-    if (!ready && bootable)
+    // player: the index was left untouched, so the installed continents still mount. When
+    // the card's content is older than the build (a required release update), the old
+    // content is not safe to start with this build, so refuse to enter the game instead
+    // of crashing later on a missing UI action.
+    if (!ready && bootable && !contentUpdateRequired)
     {
         blog("starting with the content that was already installed");
         return true;
