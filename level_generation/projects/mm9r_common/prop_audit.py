@@ -16,7 +16,7 @@ MoveToFloor props are compared in plan only (LithTech drops them at load), their
 
     python3 level_generation/projects/mm9r_common/prop_audit.py [stem ...]   # all maps without stems
     python3 level_generation/projects/mm9r_common/prop_audit.py --props stem  # props.json as a convert would place it
-writes output/mm9_rework/prop_audit_20261107/<stem>.json and the summary table devdocs/mm9_rework/PROP_PLACEMENT_AUDIT.md
+writes output/mm9_rework/prop_audit_20261107/<stem>.json and the summary table docs/mm9_rework/PROP_PLACEMENT_AUDIT.md
 """
 
 from __future__ import annotations
@@ -243,6 +243,8 @@ def props_entities(directory: Path, source: Source, binds: dict, ids: dict, geom
         points, triangles = prop_pose.decoration_mesh(binding, float(yaw))
         items.append({"key": index, "points": points, "triangles": triangles, "position": tuple(position),
                       "move_to_floor": bool(obj["properties"].get("MoveToFloor", 0)) and not binding.get("z_offset"),
+                      "settle": not binding.get("z_offset"),
+                      "holds": prop_pose.holds(obj["properties"], points),
                       "dat_z": float(source.project.native(np.asarray(obj["properties"]["Pos"], float))[2])})
 
     for key, z in prop_pose.move_to_floor(items, floor_at).items():
@@ -385,13 +387,13 @@ def flags(row: dict) -> list[str]:
     return out
 
 
-REPORT = ROOT / "devdocs/mm9_rework/PROP_PLACEMENT_AUDIT.md"
+REPORT = ROOT / "docs/mm9_rework/PROP_PLACEMENT_AUDIT.md"
 # Decorations that stand for something else on purpose: the regions' trees (trees.py), the drinkable stat barrels.
 REPORT_SKIP = ("mm9v_", "mm9_statbarrel")
 
 
 def report() -> None:
-    """devdocs/mm9_rework/PROP_PLACEMENT_AUDIT.md: its hand-written part (everything before "## Per map") kept and,
+    """docs/mm9_rework/PROP_PLACEMENT_AUDIT.md: its hand-written part (everything before "## Per map") kept and,
     per map audited (OUT/<stem>.json), the flagged decorations grouped by decoration and flag set."""
     def median(values):
         values = [v for v in values if v is not None]

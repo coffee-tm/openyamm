@@ -1,6 +1,6 @@
 #!/usr/bin/env python3
 """
-MM9's own DAT lightmaps as the static light of a rebuilt MM9 dungeon (devdocs/mm9_rework/MM9_LIGHTMAP_TRANSFER.md).
+MM9's own DAT lightmaps as the static light of a rebuilt MM9 dungeon (docs/mm9_rework/MM9_LIGHTMAP_TRANSFER.md).
 One command per map:
 
     python3 level_generation/projects/mm9r_common/lightmap_transfer.py level_generation/projects/mm9r_<map> --install
@@ -27,7 +27,7 @@ default 20 where the WorldInfo string has none) for every polygon: the stored si
 of every map, and the rest fit no single other grid.
 
 **Encoding** `display` (default): stored value = byte / 255, our shader's `texture * lighting` then shows exactly MM9's
-`texture * lightmap` (devdocs/mm9_rework/MM9_LIGHTING_GLOBAL_MODEL.md). `linear` ((byte/255)^2.2) is for comparison.
+`texture * lightmap` (docs/mm9_rework/MM9_LIGHTING_GLOBAL_MODEL.md). `linear` ((byte/255)^2.2) is for comparison.
 
 **World models** (doors, movers, destructible brushes) use their own lightmaps in the same frame: LithTech's preprocessor
 lights them in world space (`CLightMapMaker::SetupWorldModels` leaves `m_bUsingTransform` false), and their stored values
@@ -54,7 +54,7 @@ every texel, the stand-in for a player light. MM9's PlayerLightOn is a grey ligh
 
 **Daylight pages** (a map whose scene has a `daylight` block: the cities and regions open to the sky; display
 encoding). MM9's lightmaps hold its AmbientLight, its StaticSunLight (with shadows) and its lamps in one value, which
-showed noon at midnight in our streets. The sidecar is then version 2 (devdocs/INDOOR_BAKED_LIGHTING.md "Daylight
+showed noon at midnight in our streets. The sidecar is then version 2 (docs/INDOOR_BAKED_LIGHTING.md "Daylight
 pages"): per page, the open air's share D and the rest (lamps, interiors), V = rest + D. Per texel and channel, the lamps
 are predicted as MM9's preprocessor lights them, unshadowed (LithTech LightMapMaker CalcLightSample: Light and DirLight
 colour x BrightScale, the quartic window, N.L, a DirLight's cone; on MM9's own shaded faces the prediction matches the
@@ -103,6 +103,8 @@ import review_root  # noqa: E402
 
 PLANE_TOLERANCE = 1.5      # LT units between our face's plane and a DAT polygon's
 NORMAL_DOT = 0.998
+TILTED_DOT = 0.98          # a sliver whose corners were rounded off its plane: up to 11 degrees, all its corners within
+TILTED_TOLERANCE = 0.8     # LT (two native units) of the polygon's plane
 INSIDE_EPS = 4.5           # LT: a core texel within about half of our texel (16 native = 6.25 LT) of a polygon
 OUTSIDE_REACH = 24.0       # LT: chart texels outside our faces sample a polygon this close (clamped)
 VOXEL = 64.0               # LT: fallback neighbourhood cells
@@ -281,13 +283,15 @@ class DatLightmaps:
         self.unlit_normals = np.array([p["n"] for p in self.unlit_polys]).reshape(-1, 3)
         self.unlit_dists = np.array([p["d"] for p in self.unlit_polys])
 
-    def unlit_fraction(self, normal, points) -> float:
-        """The share of LT points (n, 3) on a coplanar polygon MM9 lit per vertex (no lightmap)."""
+    def unlit_fraction(self, normal, points, corners) -> float:
+        """The share of LT points (n, 3) on a coplanar polygon MM9 lit per vertex (no lightmap); corners: the face's
+        own, for a tilted sliver (`on_planes`)."""
         if not len(points) or not len(self.unlit_polys):
             return 0.0
         centre = points.mean(0)
         cand = np.nonzero((self.unlit_normals @ normal > NORMAL_DOT)
                           & (np.abs(self.unlit_normals @ centre - self.unlit_dists) < PLANE_TOLERANCE))[0]
+        cand = np.union1d(cand, on_planes(self.unlit_normals, self.unlit_dists, normal, corners))
         if not len(cand):
             return 0.0
         a2, b2 = plane_basis_2d(normal)
@@ -329,6 +333,13 @@ class DatLightmaps:
         return top * (1 - fy) + bottom * fy
 
 
+def on_planes(normals: np.ndarray, dists: np.ndarray, normal: np.ndarray, corners: np.ndarray) -> np.ndarray:
+    """The polygons a face lies on although its own normal is off: every corner (LT) in the polygon's plane."""
+    turned = np.nonzero(normals @ normal > TILTED_DOT)[0]
+    off = np.abs(normals[turned] @ corners.T - dists[turned][:, None])
+    return turned[(off < TILTED_TOLERANCE).all(1)]
+
+
 def margins(points2d: np.ndarray, ring2d: np.ndarray) -> np.ndarray:
     """Signed distance inside a convex ring (positive inside), the minimum over its edges."""
     area = np.sum(ring2d[:, 0] * np.roll(ring2d[:, 1], -1) - np.roll(ring2d[:, 0], -1) * ring2d[:, 1])
@@ -363,7 +374,7 @@ def lt_forward(rotation) -> np.ndarray:
 # MM9's lights over the open land (radius 750 LT and up: the regions' huge white or sun-coloured Lights that stand in
 # for the sun on their terrain and structures, a few city squares'); its lamps reach at most 700 LT (survey of the 12
 # regions and 7 cities, 2026-11-07). Their light is the open air's (D), so it goes with the sun at night; the engine
-# treats the same lights in the vertex light alike (IndoorOpenAirLightMinRadius, devdocs/INDOOR_OPEN_SKY.md
+# treats the same lights in the vertex light alike (IndoorOpenAirLightMinRadius, docs/INDOOR_OPEN_SKY.md
 # "Open-air lights").
 OPEN_AIR_LIGHT_RADIUS_LT = 750.0
 
@@ -616,13 +627,16 @@ def transfer(m: Map, encoding: str, min_light: float, cache: dict) -> dict:
         if texture in emitter_textures:
             continue                     # the sky or a lit pane: the bake's display value
         cand = dat.candidates(n_lt, lt[core].mean(0) if core.any() else lt.mean(0))
+        corners = m.native_to_lt(np.concatenate([points for _face, points in members]))
         best = np.full(len(lt), -np.inf)
         best_index = np.full(len(lt), -1)
-        if len(cand):
+
+        def match(polygons):
+            """Keeps the polygon each texel lies most inside (best, best_index); returns the texels that take one."""
             a2, b2 = plane_basis_2d(n_lt)
             p2 = np.stack([lt @ a2, lt @ b2], 1)
             lo2, hi2 = p2.min(0) - OUTSIDE_REACH, p2.max(0) + OUTSIDE_REACH
-            for index in cand:
+            for index in polygons:
                 poly = dat.polys[index]
                 ring2 = np.stack([poly["ring"] @ a2, poly["ring"] @ b2], 1)
                 if (ring2.max(0) < lo2).any() or (ring2.min(0) > hi2).any():
@@ -637,10 +651,20 @@ def transfer(m: Map, encoding: str, min_light: float, cache: dict) -> dict:
                 better = margin > best[sel]
                 best[sel[better]] = margin[better]
                 best_index[sel[better]] = index
-        take = np.where(core, best >= -INSIDE_EPS, best >= -OUTSIDE_REACH) & (best_index >= 0)
+            return np.where(core, best >= -INSIDE_EPS, best >= -OUTSIDE_REACH) & (best_index >= 0)
+
+        take = match(cand)
+        if core.any() and (core & take).sum() < 0.5 * core.sum():
+            # A thin triangle of a split face (package.repair_t_junctions) tilts by some degrees as its corners round to
+            # native units; with no polygon facing its way it took the fallback's average light and showed as a line
+            # across the surface (Thronheim City's door, pin 122 of 2026-12-17)
+            tilted = np.setdiff1d(on_planes(dat.normals, dat.dists, n_lt, corners), cand)
+            if len(tilted):
+                take = match(tilted)
+                stats["tilted_charts_matched"] = stats.get("tilted_charts_matched", 0) + int(take.any())
         # Mostly on polygons MM9 lit per vertex (a region's terrain, cliffs, sea): the face stays vertex-lit, as there
         if core.any() and (core & take).sum() < 0.5 * core.sum() \
-                and dat.unlit_fraction(n_lt, lt[core & ~take]) > 0.5:
+                and dat.unlit_fraction(n_lt, lt[core & ~take], corners) > 0.5:
             for face, _points in members:
                 faces[face["index"]] = None
             stats["vertex_lit_charts"] = stats.get("vertex_lit_charts", 0) + 1

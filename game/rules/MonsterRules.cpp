@@ -2,13 +2,61 @@
 
 #include "engine/Localization.h"
 
+#include "game/gameplay/GameplayRuntimeInterfaces.h"
+#include "game/party/Party.h"
+#include "game/rules/ExperienceRules.h"
+#include "game/rules/BossAffixes.h"
+#include "game/rules/DoomfallAffixes.h"
+#include "game/rules/RandomStreams.h"
 #include "game/tables/MapStats.h"
 
 #include <algorithm>
+#include <cctype>
 #include <cmath>
+#include <limits>
+#include <map>
 
 namespace OpenYAMM::Game
 {
+namespace
+{
+void scaleMonster(GameplayMonsterBolsterResult &result, const DoomfallDifficultyFactors &factors)
+{
+    const auto scale = [](double value, double factor)
+    {
+        return int(std::clamp(std::round(value * factor), double(std::numeric_limits<int>::min()),
+            double(std::numeric_limits<int>::max())));
+    };
+    const auto scaleAttack = [&](int rolls, int &sides, int &bonus)
+    {
+        // Scale the mean of each die once. Scaling both the count and sides would square the multiplier.
+        if (rolls > 0 && sides > 0)
+        {
+            sides = std::max(1, scale(sides + 1.0, factors.damage) - 1);
+        }
+        bonus = scale(bonus, factors.damage);
+    };
+    const auto scaleSkill = [&](uint32_t skill)
+    {
+        return skill == 0 ? 0u : uint32_t(std::clamp(std::round(skill * factors.spell), 1.0, double(UINT32_MAX)));
+    };
+
+    result.maxHp = std::max(1, scale(result.maxHp, factors.health));
+    if (result.rulesetFacts.maxHp > 0)
+    {
+        result.rulesetFacts.maxHp = result.maxHp;
+    }
+    result.moveSpeed = uint16_t(std::min(65535, scale(result.moveSpeed, factors.speed)));
+    result.calmMoveSpeed = uint16_t(std::min(65535, scale(result.calmMoveSpeed, factors.speed)));
+    scaleAttack(result.attack1DamageDiceRolls, result.attack1DamageDiceSides, result.attack1DamageBonus);
+    scaleAttack(result.attack2DamageDiceRolls, result.attack2DamageDiceSides, result.attack2DamageBonus);
+    result.rulesetFacts.attack1Damage *= float(factors.damage);
+    result.rulesetFacts.attack2Damage *= float(factors.damage);
+    result.spell1SkillLevel = scaleSkill(result.spell1SkillLevel);
+    result.spell2SkillLevel = scaleSkill(result.spell2SkillLevel);
+}
+}
+
 GameplayMonsterBolsterResult MonsterRules::resolveMonster(
     const GameplayBolsterRuntimeContext &context,
     const MonsterTable::MonsterStatsEntry &stats,
@@ -17,7 +65,86 @@ GameplayMonsterBolsterResult MonsterRules::resolveMonster(
     GameplayMonsterBolsterResult result = resolveMonsterByRules(context, stats, pMonsterEntry);
     result.maxHp = healthForPlayers(context.playerCount, result.maxHp);
     result.rulesetFacts.maxHp = healthForPlayers(context.playerCount, result.rulesetFacts.maxHp);
+    if (context.pParty != nullptr && context.pParty->doomfall().difficulty != 2)
+    {
+        scaleMonster(result, context.pParty->doomfall().factors());
+    }
     return result;
+}
+
+void MonsterRules::limitGuardStrength(GameplayMonsterBolsterResult &guard, int baseLevel,
+    GameplayBolsterRuntimeContext context, std::span<const int16_t> opponents) const
+{
+    if (!context.pMonsterTable || opponents.empty())
+    {
+        return;
+    }
+
+    // Resolve each distinct troop type once at the map's current difficulty, without the guard's unique/boss rolls.
+    context.pExistingFacts = nullptr;
+    std::map<int16_t, int> counts;
+    for (int16_t id : opponents)
+    {
+        ++counts[id];
+    }
+
+    int count = 0;
+    double hp = 0;
+    double armor = 0;
+    double damage = 0;
+    double level = 0;
+    const auto meanDamage = [](int rolls, int sides, int bonus)
+    {
+        return rolls * (sides + 1.0) / 2 + bonus;
+    };
+    for (const auto &[id, weight] : counts)
+    {
+        const MonsterTable::MonsterStatsEntry *pStats = context.pMonsterTable->findStatsById(id);
+        if (!pStats)
+        {
+            continue;
+        }
+        const GameplayMonsterBolsterResult troop =
+            resolveMonster(context, *pStats, context.pMonsterTable->findById(id));
+        const ActorRulesetFacts &facts = troop.rulesetFacts;
+        count += weight;
+        hp += double(troop.maxHp) * weight;
+        armor += double(troop.armorClass) * weight;
+        level += double(facts.level > 0 ? facts.level : pStats->level) * weight;
+        damage += weight * (facts.attack1Damage > 0 ? facts.attack1Damage
+            : meanDamage(troop.attack1DamageDiceRolls, troop.attack1DamageDiceSides, troop.attack1DamageBonus));
+    }
+    if (count == 0)
+    {
+        return;
+    }
+
+    // Guards can hold off a soldier, but leave the advantage to the occupying force.
+    guard.maxHp = std::min(guard.maxHp, int(std::round(hp / count)));
+    guard.armorClass = std::min(guard.armorClass, int(std::round(armor / count)));
+    const int levelLimit = std::max(1, int(std::round(level / count)));
+    const double damageLimit = std::max(1.0, 0.75 * damage / count);
+    const auto limitAttack = [&](int &rolls, int &sides, int &bonus, float &baseDamage)
+    {
+        // Standard rolls dice. MAW also reads the undivided base directly for monster-versus-monster blows.
+        baseDamage = std::min(baseDamage, float(damageLimit));
+        if (meanDamage(rolls, sides, bonus) > damageLimit)
+        {
+            rolls = 1;
+            sides = std::max(1, int(damageLimit));
+            bonus = int(damageLimit - (sides + 1.0) / 2);
+        }
+    };
+    ActorRulesetFacts &facts = guard.rulesetFacts;
+    facts.maxHp = guard.maxHp;
+    facts.level = std::min(facts.level > 0 ? facts.level : baseLevel, levelLimit);
+    facts.familyLevel = std::min(facts.familyLevel, levelLimit);
+    limitAttack(guard.attack1DamageDiceRolls, guard.attack1DamageDiceSides, guard.attack1DamageBonus,
+        facts.attack1Damage);
+    limitAttack(guard.attack2DamageDiceRolls, guard.attack2DamageDiceSides, guard.attack2DamageBonus,
+        facts.attack2Damage);
+    guard.spell1SkillLevel = std::min(guard.spell1SkillLevel, uint32_t(levelLimit));
+    guard.spell2SkillLevel = std::min(guard.spell2SkillLevel, uint32_t(levelLimit));
 }
 
 float MonsterRules::playerHealthFactor(size_t playerCount)
@@ -47,12 +174,41 @@ GameplayMonsterBolsterResult MonsterRules::resolveMonsterByRules(
     const MonsterTable::MonsterStatsEntry &stats,
     const MonsterEntry *pMonsterEntry) const
 {
-    return resolveGameplayMonsterBolster(context, stats, pMonsterEntry);
+    GameplayMonsterBolsterResult result = resolveGameplayMonsterBolster(context, stats, pMonsterEntry);
+
+    if (context.pExistingFacts != nullptr && context.pExistingFacts->bossAffix != 0)
+    {
+        result.rulesetFacts = *context.pExistingFacts;
+        result.rulesetFacts.maxHp = result.maxHp;
+        applyBossAbilities(result, result.rulesetFacts);
+        scaleMonster(result,
+            {result.rulesetFacts.bossHealthMultiplier, result.rulesetFacts.bossDamageMultiplier, 1, 1});
+    }
+
+    return result;
 }
 
-bool MonsterRules::placeMapMonsters(const GameplayBolsterRuntimeContext &, std::vector<MapMonsterPlacement> &) const
+bool MonsterRules::placeMapMonsters(
+    const GameplayBolsterRuntimeContext &context, std::vector<MapMonsterPlacement> &monsters) const
 {
-    return false;
+    if (context.pParty == nullptr || context.pParty->doomfall().bosses == 0 || context.pMap == nullptr)
+    {
+        return false;
+    }
+
+    const uint64_t map = randomNameKey(context.pMap->fileName);
+    const uint64_t selection = randomStreamKey(context.visitSeed, RandomDomain::BossSelect, map);
+    const std::vector<size_t> chosen =
+        doomfallBosses(context, monsters, context.pParty->doomfall().bosses, selection);
+
+    for (size_t index : chosen)
+    {
+        MapMonsterPlacement &monster = monsters[index];
+        monster.pFacts->level = std::max(1, monster.pStats->level);
+        makeBoss(*monster.pFacts, randomStreamKey(context.visitSeed, RandomDomain::BossStats, map, 0, index), 0);
+    }
+
+    return !chosen.empty();
 }
 
 void MonsterRules::adjustMapEncounters(MapStatsEntry &) const
@@ -79,8 +235,24 @@ std::optional<RulesTopicReply> MonsterRules::rulesTopic(
     return std::nullopt;
 }
 
-void MonsterRules::updateMonsters(IGameplayWorldRuntime &, float) const
+void MonsterRules::updateMonsters(IGameplayWorldRuntime &world, float deltaSeconds) const
 {
+    if (world.party() == nullptr)
+    {
+        return;
+    }
+
+    const bool bosses = world.party()->doomfall().bosses != 0;
+
+    if (bosses)
+    {
+        world.bossRuntime().updateHatching(world, randomNameKey(world.mapName()));
+        world.bossRuntime().updateAuras(world, deltaSeconds);
+        world.bossRuntime().updateDoomfall(world, deltaSeconds);
+    }
+
+    // Also back to full speed when the bosses are switched off beside a Mudguard.
+    world.party()->setRulesMovementMultiplier(bosses && world.bossRuntime().mudNearby() ? 0.5f : 1.0f);
 }
 
 std::vector<std::pair<std::string, std::string>> MonsterRules::liveMapInstances() const
@@ -115,6 +287,11 @@ bool MonsterRules::teleportBlockedNearEnemies() const
     return false;
 }
 
+bool MonsterRules::savesCanCostFood() const
+{
+    return false;
+}
+
 int MonsterRules::saveFoodCost(const std::string &, bool, bool, bool) const
 {
     return 0;
@@ -132,19 +309,61 @@ bool MonsterRules::keepsDeathDrop(const ItemDefinition &, std::mt19937 &) const
 
 CorpseLoot MonsterRules::corpseLoot(const CorpseLootContext &context) const
 {
-    // Standard has no extra drops.
-    if (context.part == CorpseLootPart::Extras)
+    CorpseLoot result;
+
+    if (context.part != CorpseLootPart::Extras)
     {
-        return CorpseLoot{};
+        result.loot = gameplayBolsterLootPrototype(
+            context.pStats->loot, context.pStats->hitPoints, context.bolsterRewardMultiplier);
+
+        if (context.pFacts != nullptr && context.pFacts->bossAffix != 0)
+        {
+            result.boss = true;
+            result.loot.goldDiceRolls *= 3;
+            result.loot.itemChance = 100;
+            const int grade = context.pMap != nullptr ? context.pMap->treasureLevel : result.loot.itemLevel;
+            result.loot.itemLevel = std::clamp(std::max(result.loot.itemLevel, grade + 1), 1, 6);
+            result.loot.itemKind = MonsterTable::LootItemKind::Any;
+        }
     }
 
-    return CorpseLoot{gameplayBolsterLootPrototype(
-        context.pStats->loot, context.pStats->hitPoints, context.bolsterRewardMultiplier)};
+    return result;
 }
 
-std::optional<RulesetMapProgress> MonsterRules::mapProgress(const IGameplayWorldRuntime &) const
+std::optional<RulesetMapProgress> MonsterRules::mapProgress(const IGameplayWorldRuntime &world) const
 {
-    return std::nullopt;
+    MapKillProgress kills;
+
+    if (!world.mapKillProgress(kills) || kills.countedMonsters <= 0)
+    {
+        return std::nullopt;
+    }
+
+    // The Arena's bouts are no map to clear.
+    std::string mapFileName = kills.mapFileName;
+    std::transform(mapFileName.begin(), mapFileName.end(), mapFileName.begin(),
+        [](unsigned char character) { return char(std::tolower(character)); });
+
+    if (mapFileName == "d42.blv")
+    {
+        return std::nullopt;
+    }
+
+    // MAW's threshold (mawMapCompletion): every counted monster, one in a hundred spared per full hundred, the hidden
+    // ones not counted. Clearing pays nothing here: it only opens the gather key's loot-all
+    // (GameplayActionController::gatherLoot; Tyrkys on Discord, 2026-12-18).
+    RulesetMapProgress result;
+    const int counted = kills.countedMonsters;
+    const double share = std::min(1.0, double(kills.slainMonsters) / counted);
+    result.requiredShare = std::pow(0.99, counted / 100);
+    result.complete = share >= result.requiredShare;
+    result.percent = result.complete ? 100.0 : std::round(share * 1000 / result.requiredShare) / 10;
+    result.slain = std::min(kills.slainMonsters, counted);
+    result.counted = counted;
+    result.needed = int(std::ceil(result.requiredShare * counted - 1e-9));
+    result.hidden = kills.hiddenMonsters;
+    result.reward = Engine::tr("loot it all at once");
+    return result;
 }
 
 bool MonsterRules::countsForMapCompletion(const MapStatsEntry &, const MonsterTable::MonsterStatsEntry &) const
@@ -217,6 +436,16 @@ bool MonsterRules::bountyKillCounts(const ActorRulesetFacts &) const
 bool MonsterRules::bountyKillCountsElsewhere() const
 {
     return true;
+}
+
+std::string MonsterRules::petRulesetRow() const
+{
+    return "standard";
+}
+
+std::optional<SummonedPetAnchor> MonsterRules::petAnchor(int, int) const
+{
+    return std::nullopt;
 }
 
 bool MonsterRules::bountyCancelledByOtherKill() const
@@ -297,9 +526,50 @@ void MonsterRules::mapLoaded(const std::string &, bool) const
 {
 }
 
-std::vector<std::string> MonsterRules::actorBadges(const ActorRulesetFacts &) const
+std::string MonsterRules::actorDisplayName(const ActorRulesetFacts &facts, const std::string &name) const
 {
-    return {};
+    const std::string named =
+        facts.bossAffix != 0 ? bossAffixName(facts.bossAffix) + " " + name : name;
+    return facts.risen ? "Resurrected " + named : named;
+}
+
+float MonsterRules::actorDrawScale(const ActorRulesetFacts &facts, bool indoor) const
+{
+    if (facts.bossAffix == 0)
+    {
+        return 1.0f;
+    }
+
+    const float scale = indoor ? 1.4f : 2.0f;
+    const DoomfallAffixEntry *pDoomfall = findDoomfallAffix(facts.bossAffix);
+    const bool larger = facts.bossAffix == uint8_t(MawBossAffix::Omnipotent)
+        || (pDoomfall != nullptr && pDoomfall->elite());
+    return larger ? scale + (scale - 1) * 0.5f : scale;
+}
+
+std::vector<std::string> MonsterRules::actorBadges(const ActorRulesetFacts &facts) const
+{
+    if (facts.bossAffix == 0)
+    {
+        return {};
+    }
+
+    // The special bosses and the elites show the skull alone, and so do the affixes without badge art: the art is for
+    // MAW's first fourteen, and for Doomfall's powers of the same name.
+    const std::string name = bossAffixName(facts.bossAffix);
+
+    for (uint8_t affix = 1; omnipotentCovers(MawBossAffix(affix)); ++affix)
+    {
+        if (mawBossAffixName(MawBossAffix(affix)) == name)
+        {
+            std::string icon = name;
+            std::transform(
+                icon.begin(), icon.end(), icon.begin(), [](unsigned char c) { return char(std::tolower(c)); });
+            return {"maw_boss_skull", "maw_boss_" + icon};
+        }
+    }
+
+    return {"maw_boss_skull"};
 }
 
 std::vector<std::string> healthBarBadges(const MonsterRules &rules, const ActorRulesetFacts &facts, bool bossModifier)
@@ -314,19 +584,23 @@ std::vector<std::string> healthBarBadges(const MonsterRules &rules, const ActorR
     return badges;
 }
 
-float MonsterRules::actorDrawScale(const ActorRulesetFacts &, bool) const
+bool MonsterRules::makeBoss(ActorRulesetFacts &facts, uint64_t seed, uint8_t forcedAffix) const
 {
-    return 1.0f;
-}
+    // A MAW affix is only ever asked for: the Broodlings of a boss from before Standard rolled Doomfall's.
+    if (forcedAffix > uint8_t(MawBossAffix::Skilled) && findDoomfallAffix(forcedAffix) == nullptr)
+    {
+        return false;
+    }
 
-bool MonsterRules::makeBoss(ActorRulesetFacts &, uint64_t, uint8_t) const
-{
-    return false;
-}
+    RandomStream affix(randomStreamKey(seed, RandomDomain::BossAffix));
+    const uint8_t chosen = forcedAffix != 0 ? forcedAffix : uint8_t(rollDoomfallAffix(affix));
+    rollBossAffix(facts, seed, chosen, facts.level, false, 0, affix);
 
-std::string MonsterRules::actorDisplayName(const ActorRulesetFacts &, const std::string &name) const
-{
-    return name;
+    if (const DoomfallAffixEntry *pDoomfall = findDoomfallAffix(chosen))
+    {
+        facts.bossHealthMultiplier *= pDoomfall->healthMultiplier;
+    }
+    return true;
 }
 
 std::string MonsterRules::monsterResistanceText(int resistance, const ActorRulesetFacts &) const

@@ -11,6 +11,7 @@
 #include <limits>
 #include <optional>
 #include <random>
+#include <utility>
 
 namespace OpenYAMM::Game
 {
@@ -64,7 +65,7 @@ constexpr float LeashPullDistance = 128.0f;
 // A traverse eases out of its turn: within traverse rate x this of its goal it closes the rest exponentially.
 constexpr float TacticTraverseEaseSeconds = 0.1f;
 // Skirmishers (ActorTacticsFacts::skirmish): MM9's BaseMelee and BaseEvade scripts
-// (devdocs/mm9_rework/MM9_ACTOR_ANIMATION_BLENDING_RE.md); MM9 distances x 2.56.
+// (docs/mm9_rework/MM9_ACTOR_ANIMATION_BLENDING_RE.md); MM9 distances x 2.56.
 // A strafe attack runs 45 degrees off the line to the target, at half speed until the blow lands.
 constexpr float SkirmishStrafeAttackAngleRadians = Pi / 4.0f;
 constexpr float SkirmishStrafeWindupSpeedShare = 0.5f;
@@ -1455,7 +1456,7 @@ float attackAnimationSecondsForAbility(
 }
 
 // Action time left when the attack applies. MM8 applies every attack when its sprite animation has played
-// (re_mm8/ACTOR_ATTACK_TIMING.md); an attack sprite with an authored contact frame applies it as that frame appears
+// (docs/reverse_engineering/ACTOR_ATTACK_TIMING.md); an attack sprite with an authored contact frame applies it as that frame appears
 // and the action runs on to the end of the animation.
 float attackImpactLeadSecondsForAbility(
     const ActorAiFacts &actor,
@@ -2119,8 +2120,8 @@ ActorFrameTimerAging ageActorFrameTimers(const ActorAiFacts &actor, const ActorA
     ActorFrameTimerAging result = {};
     const float deltaSeconds = std::max(0.0f, frame.fixedStepSeconds);
     const GameplayActorService actorService = {};
-    const float recoveryStepSeconds =
-        deltaSeconds * actorService.effectiveRecoveryProgressMultiplier(actor.status.spellEffects);
+    const float recoveryStepSeconds = deltaSeconds * actorService.effectiveRecoveryProgressMultiplier(
+        actor.status.spellEffects, actor.pet ? actor.pet->ownerHaste : 1.0f);
     const bool attacking = actor.runtime.motionState == ActorAiMotionState::Attacking;
 
     result.idleDecisionSeconds = std::max(0.0f, actor.runtime.idleDecisionSeconds - deltaSeconds);
@@ -3320,17 +3321,24 @@ void applyDelayedAttackSound(const ActorAiFacts &actor, ActorAiUpdate &update)
 void applyMm9PodLaunch(const ActorAiFacts &actor, ActorAiUpdate &update, float actionLeftSeconds)
 {
     constexpr float PodLaunchDistance = 128.0f;
+    constexpr uint32_t PodCooldownSalt = 0x7c2d5e13u;
     ActorMm9State state = update.state.mm9.value_or(actor.runtime.mm9);
     state.podLaunchPending = false;
     state.hitRecoveryArmed = true;
     state.hitActionLeftSeconds = actionLeftSeconds;
-    update.state.mm9 = state;
     update.state.attackImpactTriggered = true;
 
     if (!actor.tactics.mm9Profile || actor.tactics.mm9Profile->podLaunchMonsterId == 0)
     {
+        update.state.mm9 = state;
         return;
     }
+
+    // The data's 5-10 s between launches (lobber.scr's own wait), drawn at each launch.
+    const Mm9AiProfile &profile = *actor.tactics.mm9Profile;
+    state.podCooldownSeconds = mm9TurretPodCooldownSeconds(profile.podCooldownMinSeconds,
+        profile.podCooldownMaxSeconds, mm9Unit(actor.actorId, state.rollCount++, PodCooldownSalt));
+    update.state.mm9 = state;
 
     float directionX = std::cos(actor.runtime.yawRadians);
     float directionY = std::sin(actor.runtime.yawRadians);
@@ -5664,6 +5672,7 @@ Mm9PreludeResult AI_Mm9Prelude(ActorAiFacts &actor, const ActorAiFrameFacts &fra
     state.chaseSeconds += stepSeconds;
     state.searchDelaySeconds = std::max(0.0f, state.searchDelaySeconds - stepSeconds);
     state.shotCheckSeconds = std::max(0.0f, state.shotCheckSeconds - timerStep);
+    state.podCooldownSeconds = std::max(0.0f, state.podCooldownSeconds - stepSeconds);
     state.sinceShotSeconds = state.sinceShotSeconds >= 0.0f ? state.sinceShotSeconds + stepSeconds : -1.0f;
     state.sinceFleeSeconds += stepSeconds;
     state.reachRetrySeconds = std::max(0.0f, state.reachRetrySeconds - timerStep);
@@ -6777,7 +6786,9 @@ bool AI_Mm9TurretEngage(ActorAiCommandContext &ai)
     state.shotCheckSeconds = Mm9TurretAttackCheckSeconds;
     const bool ready = actorAttackReady(actor, frame);
 
-    if (profile.podLaunchMonsterId != 0 && mm9TurretCanLob(ready, actor.mm9World.livePods))
+    if (profile.podLaunchMonsterId != 0
+        && mm9TurretCanLob(ready, actor.mm9World.livePods, actor.mm9World.launchedPods, profile.podTotal,
+            state.podCooldownSeconds))
     {
         const GameplayActorAttackAbility ability = actor.stats.attackConstraints.attack1IsRanged
             || !actor.stats.attackConstraints.attack2IsRanged ? GameplayActorAttackAbility::Attack1
@@ -6822,6 +6833,32 @@ bool AI_Mm9TurretEngage(ActorAiCommandContext &ai)
 // Phase 5: a monster whose behaviour script picks its attacks (Dragon.scr; ActorMm9ScriptFacts::drivesAttacks). It
 // holds and faces its target, turning at the script's rate (FaceObject), and starts an attack only when the script
 // names one and its attack is ready (else the attack is dropped: note not_ready, and the script tries again).
+// A Lobber in turn-based combat, where MM9's loops do not run (ruling Q1 of pin archive p11): its granted action is a
+// pod while it may lob (the caps, and its cooldown run by the world time of completed turns), else its native action.
+bool AI_Mm9TurretTurnBasedPod(ActorAiCommandContext &ai)
+{
+    const ActorAiFacts &actor = ai.actor();
+    const ActorAiFrameFacts &frame = *ai.frame();
+    const Mm9AiProfile *pProfile = mm9LoopProfile(actor);
+
+    if (frame.turnBased.mode == ActorTurnBasedMode::RealTime || pProfile == nullptr
+        || pProfile->archetype != Mm9AiArchetype::Turret || pProfile->podLaunchMonsterId == 0
+        || actor.behavior.mm9Script.drivesAttacks
+        || !mm9TurretCanLob(actorAttackReady(actor, frame), actor.mm9World.livePods, actor.mm9World.launchedPods,
+            pProfile->podTotal, actor.runtime.mm9.podCooldownSeconds))
+    {
+        return false;
+    }
+
+    const GameplayActorAttackAbility ability = actor.stats.attackConstraints.attack1IsRanged
+        || !actor.stats.attackConstraints.attack2IsRanged ? GameplayActorAttackAbility::Attack1
+        : GameplayActorAttackAbility::Attack2;
+    mm9State(ai).podLaunchPending = true;
+    AI_Mm9Strike(ai, ability, false);
+    ai.decide(ActorAiDecisionKind::PodLaunch, "turn_based");
+    return true;
+}
+
 bool AI_Mm9ScriptedEngage(ActorAiCommandContext &ai)
 {
     const ActorAiFacts &actor = ai.actor();
@@ -7022,6 +7059,10 @@ void AI_Mm9WanderMove(ActorAiCommandContext &ai, float directionX, float directi
     ai.setActionSeconds(0.0f);
     AI_RandomMove(ai, directionX, directionY);
 }
+
+// How far from the walls a walker keeps its middle where the street has room (pins 075, 077, 082, 091, 092 and 094 of
+// 2026-12-17: townspeople scraped along the houses).
+constexpr float Mm9WalkWallClearance = 96.0f;
 
 // RunTo or WalkTo a point (a marker, a hiding place): MM9 steers along its rails, OpenYAMM along the path planner's
 // route, so the move is a pursuit of the point (motionState sets its pace: a walk or a run).
@@ -7346,7 +7387,7 @@ bool AI_Mm9Chat(ActorAiCommandContext &ai, bool socializes, std::optional<Gamepl
     return false;
 }
 
-// Its routine (Mm9AiRoutine: MM9's scripted work and scenes, devdocs/mm9_rework/monster_ai/MM9_AMBIENT_ANIMATION.md
+// Its routine (Mm9AiRoutine: MM9's scripted work and scenes, docs/mm9_rework/monster_ai/MM9_AMBIENT_ANIMATION.md
 // section 4 item 9) while it holds no target: its steps in turn, round and round, in place of its wander. A clip step
 // stands without fidgets (MM9's LoopAnim and PlayAnim), a wait stands idle, a walk it cannot make (it may not move, or
 // 40 s pass) is given up. Returns where a walk heads.
@@ -8618,6 +8659,11 @@ bool AI_AttackOrPursue(ActorAiCommandContext &ai)
         return AI_Mm9Engage(ai, engagement);
     }
 
+    if (AI_Mm9TurretTurnBasedPod(ai))
+    {
+        return true;
+    }
+
     // A pursuit under way keeps the ability rolled as it began (the roll before the stored count): MM8 decides only
     // when an action ends, so a monster that rolled its blow walks into reach instead of stopping to shoot or cast at
     // each recovery, and one that rolled its missile circles and shoots as it is ready.
@@ -9028,14 +9074,20 @@ void AI_RandomMove(ActorAiCommandContext &ai, float moveDirectionX, float moveDi
     }
 }
 
+void holdIdle(ActorAiUpdate &update, ActorAiAnimationState animation)
+{
+    update.state.motionState = ActorAiMotionState::Standing;
+    update.animation.animationState = animation == ActorAiAnimationState::Bored
+        ? ActorAiAnimationState::Bored : ActorAiAnimationState::Standing;
+    update.movementIntent.action = ActorAiMovementAction::Stand;
+    update.movementIntent.moveDirectionX = 0.0f;
+    update.movementIntent.moveDirectionY = 0.0f;
+    update.movementIntent.clearVelocity = true;
+}
+
 void AI_HoldIdle(ActorAiCommandContext &ai)
 {
-    ai.setMotionState(ActorAiMotionState::Standing);
-    ai.setAnimationState(ai.actor().runtime.animationState == ActorAiAnimationState::Bored
-        ? ActorAiAnimationState::Bored : ActorAiAnimationState::Standing);
-    ai.setMovementAction(ActorAiMovementAction::Stand);
-    ai.clearMovementDirection();
-    ai.clearVelocity();
+    holdIdle(ai.update(), ai.actor().runtime.animationState);
 }
 
 void AI_StartIdleStand(ActorAiCommandContext &ai)
@@ -9400,6 +9452,11 @@ ActorAiUpdate AI_ActiveBehavior(
         if (moveTarget)
         {
             applyMm9MoveTarget(update, actor, *moveTarget);
+
+            if (update.state.motionState.value_or(actor.runtime.motionState) == ActorAiMotionState::Wandering)
+            {
+                update.movementIntent.preferredWallClearance = Mm9WalkWallClearance;
+            }
         }
 
         // A wander walks at MM9's walking speed (WalkVel).
@@ -9622,10 +9679,8 @@ ActorAiUpdate updateActorSteps(ActorAiFacts &actorFacts, const ActorAiFrameFacts
     return AI_ActiveBehavior(actorFacts, frame, statusContinuation, hasTarget);
 }
 
-void appendActorUpdate(ActorAiFrameResult &result, const ActorAiUpdate &update)
+void appendActorUpdate(ActorAiFrameResult &result, ActorAiUpdate &&update)
 {
-    result.actorUpdates.push_back(update);
-
     if (update.attackRequest)
     {
         if (update.attackRequest->kind == ActorAiAttackRequestKind::RangedProjectile
@@ -9663,6 +9718,7 @@ void appendActorUpdate(ActorAiFrameResult &result, const ActorAiUpdate &update)
     {
         result.spawnRequests.push_back(*update.spawnRequest);
     }
+    result.actorUpdates.push_back(std::move(update));
 }
 
 // A post's leash travels with the step to the world (keepStepOnLeash), which steers last; a script's walk is free of it.
@@ -9711,7 +9767,7 @@ void updateBackgroundActors(const ActorAiFrameFacts &facts, ActorAiFrameResult &
             AI_Mm9DeathSpawn(actor, update);
         }
 
-        appendActorUpdate(result, update);
+        appendActorUpdate(result, std::move(update));
     }
 }
 
@@ -9722,7 +9778,7 @@ void updateActiveActors(const ActorAiFrameFacts &facts, ActorAiFrameResult &resu
         result.activeActorIndices.push_back(actor.actorIndex);
         ActorAiUpdate update = updateActor(actor, facts);
         attachPostLeash(actor, update);
-        appendActorUpdate(result, update);
+        appendActorUpdate(result, std::move(update));
     }
 }
 
@@ -9739,6 +9795,36 @@ ActorAiUpdate updateActorAfterWorldMovementInternal(const ActorAiFacts &actor)
 
     return ai.finish();
 }
+}
+
+bool BackgroundIdleSteps::hold(size_t actorIndex, const ActorAiFrameFacts &frame,
+    ActorAiAnimationState animation, float actionSeconds, float animationTicks)
+{
+    // On the expiry tick updateBackgroundActor must choose the next action, facing and fidget as usual.
+    if (actionSeconds <= frame.fixedStepSeconds
+        || (animation != ActorAiAnimationState::Standing && animation != ActorAiAnimationState::Bored))
+    {
+        return false;
+    }
+    m_holds.push_back({actorIndex, frame.backgroundActors.size(), animation,
+        actionSeconds - frame.fixedStepSeconds, animationTicks + frame.fixedStepSeconds * ActorAiTicksPerSecond});
+    return true;
+}
+
+const ActorAiUpdate *BackgroundIdleSteps::next(const ActorAiFrameResult &result)
+{
+    // updateActors visits background actors in collection order before any active actor.
+    if (m_holdIndex < m_holds.size() && m_holds[m_holdIndex].precedingUpdates == m_updateIndex)
+    {
+        const Hold &hold = m_holds[m_holdIndex++];
+        m_stand.actorIndex = hold.actorIndex;
+        m_stand.state.actionSeconds = hold.seconds;
+        m_stand.state.idleDecisionSeconds = hold.seconds;
+        m_stand.animation.animationTimeTicks = hold.ticks;
+        holdIdle(m_stand, hold.animation);
+        return &m_stand;
+    }
+    return m_updateIndex < result.actorUpdates.size() ? &result.actorUpdates[m_updateIndex++] : nullptr;
 }
 
 ActorAiFrameResult GameplayActorAiSystem::updateActors(const ActorAiFrameFacts &facts) const
@@ -9763,6 +9849,8 @@ ActorAiFrameResult GameplayActorAiSystem::updateActors(const ActorAiFrameFacts &
     }
 
     ActorAiFrameResult result = {};
+    result.actorUpdates.reserve(facts.backgroundActors.size() + facts.activeActors.size());
+    result.activeActorIndices.reserve(facts.activeActors.size());
 
     if (facts.turnBased.mode == ActorTurnBasedMode::Hold)
     {

@@ -69,56 +69,6 @@ int highestMinorConditionWeekdayMultiplier(const Character &member)
 
     return highestMultiplier;
 }
-
-int classTierForClassName(const std::string &className)
-{
-    const std::string canonicalClass = canonicalClassName(className);
-
-    if (canonicalClass == "PriestLight"
-        || canonicalClass == "PriestDark"
-        || canonicalClass == "HighPriest"
-        || canonicalClass == "MasterArcher"
-        || canonicalClass == "Sniper"
-        || canonicalClass == "Warlock"
-        || canonicalClass == "ArchDruid"
-        || canonicalClass == "BlackKnight"
-        || canonicalClass == "Champion"
-        || canonicalClass == "Master"
-        || canonicalClass == "Ninja"
-        || canonicalClass == "Hero"
-        || canonicalClass == "Villain"
-        || canonicalClass == "BountyHunter"
-        || canonicalClass == "RangerLord"
-        || canonicalClass == "Assassin"
-        || canonicalClass == "Spy"
-        || canonicalClass == "ArchMage"
-        || canonicalClass == "DarkArchMage"
-        || canonicalClass == "MasterWizard")
-    {
-        return 3;
-    }
-
-    if (canonicalClass == "WarriorMage"
-        || canonicalClass == "Priest"
-        || canonicalClass == "Patriarch"
-        || canonicalClass == "GreatWyrm"
-        || canonicalClass == "GreatDruid"
-        || canonicalClass == "Cavalier"
-        || canonicalClass == "MinotaurLord"
-        || canonicalClass == "Initiate"
-        || canonicalClass == "Crusader"
-        || canonicalClass == "Hunter"
-        || canonicalClass == "Rogue"
-        || canonicalClass == "WarTroll"
-        || canonicalClass == "Nosferatu"
-        || canonicalClass == "Wizard"
-        || canonicalClass == "Lich")
-    {
-        return 2;
-    }
-
-    return 1;
-}
 }
 
 int PriceCalculator::playerMerchant(const Character *pCharacter, int effectiveReputation)
@@ -332,6 +282,13 @@ int PriceCalculator::tavernFoodPrice(
 
 int PriceCalculator::templeHealPrice(const Character *pCharacter, const HouseEntry &houseEntry)
 {
+    // A temple whose row prices it at 0 heals for nothing (no MM6-MM8 temple does; the Kreegans' Brood Pool until the
+    // first city falls, house_data's price switch then sets its price).
+    if (!(houseEntry.priceMultiplier > 0.0f))
+    {
+        return 0;
+    }
+
     const Character dummy = {};
     const Character &member = pCharacter != nullptr ? *pCharacter : dummy;
     int conditionTimeMultiplier = 1;
@@ -385,7 +342,7 @@ int PriceCalculator::trainingPrice(
     }
 
     // Whether the character has the experience is the party's rules' call (HouseInteraction checks it first).
-    const int classTier = std::max(1, classTierForClassName(canonicalClassName(pCharacter->className)));
+    const int classTier = classTrainingTier(pCharacter->className);
     const int basePrice = std::max(
             1,
             static_cast<int>(std::round(

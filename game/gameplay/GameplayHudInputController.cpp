@@ -1,9 +1,11 @@
 #include "game/gameplay/PlayerCommands.h"
 #include "game/gameplay/TurnBasedCombatRuntime.h"
+#include "game/ui/GameplayHiveMind.h"
 #include "game/ui/GameplayBuffHud.h"
 #include "game/ui/GameplayFormationBuilder.h"
 #include "game/ui/GameplayJournalAuras.h"
 #include "game/ui/GameplayMapProgressBar.h"
+#include "game/ui/GameplayPetHud.h"
 #include "game/ui/GameplayMenuRing.h"
 #include "game/ui/MinimapClusterLayout.h"
 #include "game/ui/GameplaySoloHud.h"
@@ -472,6 +474,13 @@ void GameplayHudInputController::handleGameplayHudButtonInput(
             {
                 return {GameplayHudPointerTargetType::MapProgressTab};
             }
+            // The Summoner's pet orders (GameplayPetHud); a badge only shows its pet's line on the status plate.
+            if (const std::optional<GameplayHudPointerTarget> petTarget = GameplayPetHud::targetAt(
+                    context, config.screenWidth, config.screenHeight, pointerX, pointerY);
+                petTarget && petTarget->type != GameplayHudPointerTargetType::PetBadge)
+            {
+                return *petTarget;
+            }
             if (context.interactionState().partyBuffPopupOpen || context.interactionState().personalBuffPopupMember)
             {
                 return {GameplayHudPointerTargetType::DismissBuffs};
@@ -580,6 +589,17 @@ void GameplayHudInputController::handleGameplayHudButtonInput(
                 }
 
                 return {GameplayHudPointerTargetType::ContextActionButton, contextActionState.primaryIndex};
+            }
+
+            if (MinimapCluster::CommandStudsShown && GameplayHiveMind::available(context))
+            {
+                const std::optional<GameplayResolvedHudLayoutElement> stud =
+                    GameplayHiveMind::studRect(context, config.screenWidth, config.screenHeight);
+
+                if (stud && context.isPointerInsideResolvedElement(*stud, pointerX, pointerY))
+                {
+                    return {GameplayHudPointerTargetType::HiveMindButton};
+                }
             }
 
             const std::pair<const char *, GameplayHudPointerTargetType> targets[] = {
@@ -790,6 +810,9 @@ void GameplayHudInputController::handleGameplayHudButtonInput(
             case GameplayHudPointerTargetType::StatisticsButton:
                 context.openQuickReferenceOverlay(GameplayUiController::QuickReferencePage::Statistics);
                 break;
+            case GameplayHudPointerTargetType::HiveMindButton:
+                GameplayHiveMind::toggle(context);
+                break;
             case GameplayHudPointerTargetType::QuickCastButton:
                 context.interactionState().gameplayHudQuickCastRequested = true;
                 break;
@@ -798,6 +821,13 @@ void GameplayHudInputController::handleGameplayHudButtonInput(
                 break;
             case GameplayHudPointerTargetType::MapProgressTab:
                 context.interactionState().pulsedAction = KeyboardAction::GatherLoot;
+                break;
+            case GameplayHudPointerTargetType::PetOrder:
+            case GameplayHudPointerTargetType::PetCompartment:
+            case GameplayHudPointerTargetType::PetButton:
+            case GameplayHudPointerTargetType::PetBadge:
+            case GameplayHudPointerTargetType::PetFrame:
+                GameplayPetHud::activate(context, target);
                 break;
             case GameplayHudPointerTargetType::AttackButton:
                 // Its press attacked and its hold repeated (GameSession holds the Attack action): the release adds

@@ -37,6 +37,13 @@ void OutdoorPartyRuntime::teleportTo(float x, float y, float footZHint, bool kee
     m_movementDriver.initialize(x, y, footZHint, keepHeight);
 }
 
+void OutdoorPartyRuntime::teleportFlying(float x, float y, float footZ)
+{
+    m_movementDriver.initialize(x, y, footZ, true);
+    syncSpellMovementStatesFromPartyBuffs();
+    m_movementDriver.setFlying(true);
+}
+
 void OutdoorPartyRuntime::update(
     const OutdoorMovementInput &input,
     float deltaSeconds,
@@ -175,6 +182,11 @@ const OutdoorPartyMovementState &OutdoorPartyRuntime::partyMovementState() const
 bool OutdoorPartyRuntime::specialJumpActive() const
 {
     return m_movementDriver.specialJumpActive();
+}
+
+bool OutdoorPartyRuntime::dashActive() const
+{
+    return m_movementDriver.dashActive();
 }
 
 const Party &OutdoorPartyRuntime::party() const

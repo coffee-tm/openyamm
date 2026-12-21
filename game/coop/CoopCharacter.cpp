@@ -1,6 +1,8 @@
 #include "game/coop/CoopCharacter.h"
 
 #include "engine/Localization.h"
+#include "engine/net/RendezvousProtocol.h"
+#include "game/rules/ClassResources.h"
 
 #include <algorithm>
 #include <cstdint>
@@ -43,14 +45,14 @@ bool sameBuff(const PartyBuffState &left, const PartyBuffState &right)
 {
     return left.active() == right.active() && left.spellId == right.spellId && left.skillLevel == right.skillLevel
         && left.skillMastery == right.skillMastery && left.power == right.power
-        && left.casterMemberIndex == right.casterMemberIndex;
+        && left.casterMemberIndex == right.casterMemberIndex && left.displaySpellId == right.displaySpellId;
 }
 
 bool sameBuff(const CharacterBuffState &left, const CharacterBuffState &right)
 {
     return left.active() == right.active() && left.spellId == right.spellId && left.skillLevel == right.skillLevel
         && left.skillMastery == right.skillMastery && left.power == right.power
-        && left.casterMemberIndex == right.casterMemberIndex;
+        && left.casterMemberIndex == right.casterMemberIndex && left.displaySpellId == right.displaySpellId;
 }
 
 // What a character carries and wears.
@@ -65,6 +67,14 @@ void mergeMember(const Character &base, const Character &host, Character &merged
 {
     merged.health = withHostChange(base.health, host.health, merged.health);
     merged.spellPoints = withHostChange(base.spellPoints, host.spellPoints, merged.spellPoints);
+    // The guest earns points on melee hits, the host awards them for arrows and spends them on finishers.
+    double &combo = merged.rulesetState.runtime.comboPoints;
+    combo = std::clamp(combo + host.rulesetState.runtime.comboPoints - base.rulesetState.runtime.comboPoints, 0.0, 5.0);
+    // A class bar (ClassResources.h): the guest's game fills it with its blows, the host's with hits taken and its
+    // drain. The hold before the drain runs on the host's clock, unless the guest's game filled the bar (a fight).
+    const float putBar = merged.classResource;
+    ClassResources::set(merged, putBar + (host.classResource - base.classResource));
+    merged.classResourceIdleSeconds = putBar > base.classResource ? 0.0f : host.classResourceIdleSeconds;
     merged.experience = withHostChange(base.experience, host.experience, merged.experience);
     merged.skillPoints = withHostChange(base.skillPoints, host.skillPoints, merged.skillPoints);
     merged.techPoints = withHostChange(base.techPoints, host.techPoints, merged.techPoints);
@@ -135,6 +145,35 @@ void mergeMember(const Character &base, const Character &host, Character &merged
     // A spell's cooldown starts with the host's cast and runs on the host's clock.
     merged.spellCooldowns = host.spellCooldowns;
     merged.channelledSpellId = host.channelledSpellId;
+    // The Summoning spells' state on the caster comes with the host's cast and runs on its clock.
+    merged.spiritLinkSeconds = host.spiritLinkSeconds;
+    merged.spiritLinkPercent = host.spiritLinkPercent;
+    merged.lastSummonedPetKind = host.lastSummonedPetKind;
+    merged.greaterSummoningSpent = host.greaterSummoningSpent;
+    // The class abilities (ClassAbilities.h) begin with the host's cast and run on its clock; the guest's game uses
+    // Cleave's blows with its own blows, strikes Whirlwind's spins and adds Frenzy's seconds for its kills. Enrage
+    // comes with the host's cast too, or from the guest's game when it spent the bar itself (an Arms talent): then its
+    // seconds there grew since the base.
+    const ClassAbilityState put = merged.classAbilities;
+    merged.classAbilities = host.classAbilities;
+    merged.classAbilities.cleaveBlows =
+        hostChangeFirst(base.classAbilities.cleaveBlows, host.classAbilities.cleaveBlows, put.cleaveBlows);
+    merged.classAbilities.whirlwindSpinsLeft = hostChangeFirst(
+        base.classAbilities.whirlwindSpinsLeft, host.classAbilities.whirlwindSpinsLeft, put.whirlwindSpinsLeft);
+
+    if (put.enrageSeconds > base.classAbilities.enrageSeconds)
+    {
+        merged.classAbilities.enrageSeconds = put.enrageSeconds;
+        merged.classAbilities.enragePercent = put.enragePercent;
+    }
+
+    if (const float killSeconds = put.frenzyKillSeconds - base.classAbilities.frenzyKillSeconds;
+        killSeconds > 0.0f && host.classAbilities.frenzySeconds > 0.0f)
+    {
+        merged.classAbilities.frenzySeconds += killSeconds;
+        merged.classAbilities.frenzyTotalSeconds += killSeconds;
+        merged.classAbilities.frenzyKillSeconds += killSeconds;
+    }
 
     // A skill the host taught or raised; the guest's own raises of the others stay.
     for (const auto &[name, skill] : host.skills)
@@ -283,10 +322,15 @@ Party::Snapshot mergeGuestCharacter(
         withHostChange(baseRules.heldFood, hostRules.heldFood, put.rulesetState.heldFood);
 
     // The host's alone: these follow its world and its clock.
+    merged.rulesetState.createdFoodDay = hostRules.createdFoodDay;
     merged.campaign = {};
     merged.adventurersInnMembers = host.adventurersInnMembers;
     merged.hiredNpcFollowers = host.hiredNpcFollowers;
     merged.mm9Hirelings = host.mm9Hirelings;
+    // The Summoners' pets: the host's world runs them (their bodies, health and deaths), and does the player's pet
+    // keys for it (ReplicaWorldCalls::petOrder).
+    merged.summonedPets = host.summonedPets;
+    merged.petMode = host.petMode;
     merged.itemEffectElapsedGameSeconds = host.itemEffectElapsedGameSeconds;
     merged.itemWeeklyEffectSequence = host.itemWeeklyEffectSequence;
     merged.daysWithoutRest = host.daysWithoutRest;
@@ -297,16 +341,62 @@ Party::Snapshot mergeGuestCharacter(
 
 std::string coopRulesText(const RulesetSelection &ruleset)
 {
-    if (ruleset.isStandard())
+    const RulesetOptions &options = ruleset.options;
+    std::string text = ruleset.id;
+    if (!ruleset.isStandard())
     {
-        return ruleset.id;
+        text += " " + std::string(rulesetDifficultyId(options.difficulty));
+        if (options.challengeMode != RulesetChallengeMode::None)
+        {
+            text += " " + std::string(rulesetChallengeModeId(options.challengeMode));
+        }
+        if (options.soloRun)
+        {
+            text += " solo";
+        }
+    }
+    if (options.scenario != AdventureScenario::Original)
+    {
+        text += " " + std::string(adventureScenarioId(options.scenario));
+    }
+    return text + options.doomfall.optionIds();
+}
+
+std::string coopRulesTag(const RulesetSelection &ruleset)
+{
+    const std::string text = coopRulesText(ruleset);
+    if (text.size() <= Engine::MaxSessionTagLength)
+    {
+        return text;
     }
 
+    // Both discovery protocols truncate at 24 bytes. A cut-off option disables the Join button even for a
+    // matching game. The long form's eight settings each fit one decimal digit in the order saved below.
     const RulesetOptions &options = ruleset.options;
-    return ruleset.id + " " + std::string(rulesetDifficultyId(options.difficulty))
-        + (options.challengeMode != RulesetChallengeMode::None
-                ? " " + std::string(rulesetChallengeModeId(options.challengeMode)) : std::string())
-        + (options.soloRun ? " solo" : "");
+    return ruleset.id + "#" + std::to_string(int(options.difficulty)) + std::to_string(int(options.challengeMode))
+        + std::to_string(options.soloRun) + std::to_string(int(options.scenario))
+        + std::to_string(options.doomfall.difficulty) + std::to_string(options.doomfall.density)
+        + std::to_string(options.doomfall.bosses) + std::to_string(options.doomfall.densityRewards);
+}
+
+std::string coopRulesFromTag(const std::string &tag)
+{
+    const size_t marker = tag.find('#');
+    if (marker == std::string::npos || marker == 0 || tag.size() - marker != 9
+        || tag.find_first_not_of("0123456789", marker + 1) != std::string::npos)
+    {
+        return tag;
+    }
+    const auto digit = [&](size_t index) { return uint8_t(tag[marker + index] - '0'); };
+    RulesetSelection selection;
+    selection.id = tag.substr(0, marker);
+    RulesetOptions &options = selection.options;
+    options.difficulty = RulesetDifficulty(digit(1));
+    options.challengeMode = RulesetChallengeMode(digit(2));
+    options.soloRun = digit(3) != 0;
+    options.scenario = AdventureScenario(digit(4));
+    options.doomfall = {digit(5), digit(6), digit(7), digit(8) != 0};
+    return digit(3) <= 1 && digit(8) <= 1 && rulesetOptionsValid(options) ? coopRulesText(selection) : tag;
 }
 
 std::optional<std::string> coopRulesRefusal(const std::string &host, const std::string &guest)
@@ -344,6 +434,19 @@ std::optional<std::string> coopRulesRefusal(const std::string &host, const std::
     const Rules guestRules = read(guest);
     const std::string both = Engine::tr("the host plays \"{host}\" and this game \"{guest}\"",
         {{"host", host}, {"guest", guest}});
+
+    if (hostRules.id == guestRules.id && hostRules.readable && guestRules.readable)
+    {
+        if (hostRules.options.scenario != guestRules.options.scenario)
+        {
+            return Engine::tr("The host plays \"{host}\" and this game \"{guest}\". Adventure scenarios must match.",
+                {{"host", host}, {"guest", guest}});
+        }
+        if (hostRules.options.doomfall != guestRules.options.doomfall)
+        {
+            return both + ": " + Engine::tr("Doomfall settings must match");
+        }
+    }
 
     if (hostRules.id != guestRules.id || hostRules.hasOptions != guestRules.hasOptions || !hostRules.readable
         || !guestRules.readable)
@@ -443,7 +546,9 @@ CharacterVitals takeCharacterVitals(const Party::Snapshot &party)
 
     for (const Character &member : party.members)
     {
-        vitals.members.push_back({member.health, member.spellPoints, member.recoverySecondsRemaining});
+        vitals.members.push_back({member.health, member.spellPoints, member.recoverySecondsRemaining,
+            member.classResource, member.classAbilities.whirlwindSeconds,
+            uint8_t(member.rulesetState.runtime.comboPoints * 2)});
     }
 
     for (size_t buff = 0; buff < party.partyBuffs.size(); ++buff)
@@ -470,6 +575,18 @@ CharacterVitals takeCharacterVitals(const Party::Snapshot &party)
     }
 
     vitals.itemEffectElapsedGameSeconds = party.itemEffectElapsedGameSeconds;
+
+    for (const SummonedPet &pet : party.summonedPets)
+    {
+        vitals.pets.push_back({pet.currentHp, pet.wardHp, pet.remainingSeconds, pet.wardSeconds, pet.empowerSeconds,
+            pet.bulwarkSeconds, pet.targetActorId});
+    }
+
+    for (const Character &member : party.members)
+    {
+        vitals.spiritLinkSeconds.push_back(member.spiritLinkSeconds);
+    }
+
     return vitals;
 }
 
@@ -480,6 +597,8 @@ Party::Snapshot withoutCharacterVitals(Party::Snapshot party)
         member.health = 0;
         member.spellPoints = 0;
         member.recoverySecondsRemaining = 0.0f;
+        member.classResource = 0.0f;
+        member.rulesetState.runtime.comboPoints = 0;
         // What else runs with the host's clock. A guest's game does not need these between two whole states: the
         // times it shows of them are then a little old.
         member.healthRegenAccumulator = 0.0f;
@@ -501,6 +620,28 @@ Party::Snapshot withoutCharacterVitals(Party::Snapshot party)
         {
             cooldown.remainingSeconds = 1.0f;
         }
+
+        member.spiritLinkSeconds = 0.0f;
+        // The class abilities' timers (Thunder Rune, Frenzy, Enrage) keep a mark that they run: one that began or ended
+        // is no change of vitals alone. Frenzy's bar is the class bar, a vital.
+        ClassAbilityState &abilities = member.classAbilities;
+        abilities.thunderRuneSeconds = abilities.thunderRuneSeconds > 0.0f ? 1.0f : 0.0f;
+        abilities.frenzySeconds = abilities.frenzySeconds > 0.0f ? 1.0f : 0.0f;
+        abilities.frenzyTotalSeconds = abilities.frenzyTotalSeconds > 0.0f ? 1.0f : 0.0f;
+        abilities.whirlwindSeconds = abilities.whirlwindSeconds > 0.0f ? 1.0f : 0.0f;
+        abilities.enrageSeconds = abilities.enrageSeconds > 0.0f ? 1.0f : 0.0f;
+    }
+
+    // The pets' HP, wards, the Summoning spells' timers on them and what they fight change all the time in a fight.
+    for (SummonedPet &pet : party.summonedPets)
+    {
+        pet.currentHp = 0;
+        pet.wardHp = 0;
+        pet.remainingSeconds = 0.0f;
+        pet.wardSeconds = 0.0f;
+        pet.empowerSeconds = 0.0f;
+        pet.bulwarkSeconds = 0.0f;
+        pet.targetActorId = 0;
     }
 
     // A buff that is there keeps a mark of it: one that began or ended is no change of vitals alone.
@@ -588,8 +729,14 @@ bool applyCharacterVitals(Party::Snapshot &party, const CharacterVitals &vitals)
         spellCooldownCount += member.spellCooldowns.size();
     }
 
-    if (vitals.members.size() != party.members.size() || vitals.characterBuffSeconds.size() != characterBuffCount * 2
-        || vitals.spellCooldownSeconds.size() != spellCooldownCount)
+    // The pets' and Spirit Link's: none from an older host.
+    const bool summonerVitals = !vitals.pets.empty() || !vitals.spiritLinkSeconds.empty();
+
+    if (std::ranges::any_of(vitals.members, [](const CharacterVitals::Member &m) { return m.comboHalves > 10; })
+        || vitals.members.size() != party.members.size() || vitals.characterBuffSeconds.size() != characterBuffCount * 2
+        || vitals.spellCooldownSeconds.size() != spellCooldownCount
+        || (summonerVitals && (vitals.pets.size() != party.summonedPets.size()
+            || vitals.spiritLinkSeconds.size() != party.members.size())))
     {
         return false;
     }
@@ -599,6 +746,9 @@ bool applyCharacterVitals(Party::Snapshot &party, const CharacterVitals &vitals)
         party.members[member].health = vitals.members[member].health;
         party.members[member].spellPoints = vitals.members[member].spellPoints;
         party.members[member].recoverySecondsRemaining = vitals.members[member].recoverySecondsRemaining;
+        party.members[member].classResource = vitals.members[member].classResource;
+        party.members[member].classAbilities.whirlwindSeconds = vitals.members[member].whirlwindSeconds;
+        party.members[member].rulesetState.runtime.comboPoints = vitals.members[member].comboHalves * 0.5;
     }
 
     for (size_t buff = 0; buff < party.partyBuffs.size(); ++buff)
@@ -628,6 +778,28 @@ bool applyCharacterVitals(Party::Snapshot &party, const CharacterVitals &vitals)
     }
 
     party.itemEffectElapsedGameSeconds = vitals.itemEffectElapsedGameSeconds;
+
+    if (summonerVitals)
+    {
+        for (size_t index = 0; index < party.summonedPets.size(); ++index)
+        {
+            SummonedPet &pet = party.summonedPets[index];
+            const CharacterVitals::Pet &sent = vitals.pets[index];
+            pet.currentHp = sent.currentHp;
+            pet.wardHp = sent.wardHp;
+            pet.remainingSeconds = sent.remainingSeconds;
+            pet.wardSeconds = sent.wardSeconds;
+            pet.empowerSeconds = sent.empowerSeconds;
+            pet.bulwarkSeconds = sent.bulwarkSeconds;
+            pet.targetActorId = sent.targetActorId;
+        }
+
+        for (size_t member = 0; member < party.members.size(); ++member)
+        {
+            party.members[member].spiritLinkSeconds = vitals.spiritLinkSeconds[member];
+        }
+    }
+
     return true;
 }
 }

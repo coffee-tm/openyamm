@@ -1,4 +1,4 @@
-# Thjorgard as a BLV open to the sky (devdocs/mm9_rework/OUTDOOR_BLV_ALL.md; template: Sturmford).
+# Thjorgard as a BLV open to the sky (docs/mm9_rework/OUTDOOR_BLV_ALL.md; template: Sturmford).
 # First draft by ../mm9r_common/outdoor_blv_draft.py --overrides; read by the shared converter.
 map:
   ambient_triggers: true             # touch Triggers switch AmbientSounds (dungeon/objects.py ambient_triggers)
@@ -109,10 +109,15 @@ terrain:
     thjorgardcliffgrass2: grass       # 2 %: lush grass
   slope: cliff
 
-# Ground treasure hints (dungeon/treasure.py, devdocs/mm9_rework/GROUND_TREASURE_PLAN.md section 4): DAT
+# Ground treasure hints (dungeon/treasure.py, docs/mm9_rework/GROUND_TREASURE_PLAN.md section 4): DAT
 # objects whose surroundings count as secrets or bosses (bonus markers), rewarding set dressing, and places
 # to keep clear.
 treasure:
   bonus_near: [Magreeb0, HalfOrcCaptain0]
   avoid_near:
     - {name: TicketMaster, radius: 3000}
+# Walking surfaces MM9 left out, where its rails crossed (rail_check 2026-12-17; floors.walk_ramps, native corners):
+# the plank walk north of the shore (top 1679, x -9643 to -9233) ends at y 7745 43 over the terrain (1623-1643):
+# a step over the monsters' 40 (AITrk42>AITrk44); a wedge from under the terrain up to its end
+walk_ramps:
+  plank_walk_end: [[-9643, 7605, 1610], [-9233, 7605, 1610], [-9233, 7745, 1679], [-9643, 7745, 1679]]

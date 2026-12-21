@@ -3,11 +3,13 @@
 #include "game/content/ContentManifest.h"
 #include "game/gameplay/HouseInteraction.h"
 
+#include "engine/Localization.h"
 #include "engine/net/LoopbackTransport.h"
 #include "game/coop/CoopSession.h"
 
 #include "game/events/EventRuntime.h"
 #include "game/events/ScriptedEventProgram.h"
+#include "game/gameplay/GameMechanics.h"
 #include "game/gameplay/GameplayMonsterSpawn.h"
 #include "game/gameplay/GameplayActionController.h"
 #include "game/gameplay/GameplayHeldItemController.h"
@@ -19,11 +21,14 @@
 #include "game/party/PartySpellSystem.h"
 #include "game/party/SpellSchool.h"
 #include "game/ui/GameplayCraftingBenchView.h"
+#include "game/ui/GameplayPetHud.h"
 #include "game/gameplay/GameplayInputFrame.h"
 #include "game/gameplay/GameplayInputController.h"
 #include "game/gameplay/GameplayOverlayInputController.h"
 #include "game/gameplay/GameplayScreenRuntime.h"
 #include "game/gameplay/GameplayScreenState.h"
+#include "game/gameplay/HouseServiceRuntime.h"
+#include "game/gameplay/ReputationRuntime.h"
 #include "game/gameplay/TravelRuntime.h"
 #include "game/gameplay/TurnBasedCombatRuntime.h"
 #include "game/debug/GameplayDebugTrace.h"
@@ -32,7 +37,11 @@
 #include "game/pathfinding/PathPlanner.h"
 #include "game/scene/IndoorSceneRuntime.h"
 #include "game/scene/OutdoorSceneRuntime.h"
+#include "game/data/GameDataRepository.h"
 #include "game/data/MapScriptSources.h"
+#include "game/events/EventDialogContent.h"
+#include "game/gameplay/QuestHandInMarkers.h"
+#include "game/tables/HouseTable.h"
 #include "game/tables/MapStats.h"
 
 #include <SDL3/SDL.h>
@@ -206,6 +215,14 @@ uint64_t dialogLinesHash(const EventDialogContent &dialog)
 
 struct ScenarioGameApplicationAccess
 {
+    // As the game's frame does after the gameplay update: a Dimension Door or Town Portal window an event asked for
+    // (a pedestal, a gate stone) opens.
+    static void openPendingTravelWindows(GameApplication &application)
+    {
+        application.processPendingDimensionDoorOverlay();
+        application.processPendingTownPortalOverlay();
+    }
+
     static bool loadGameData(GameApplication &application, Engine::AssetFileSystem &assetFileSystem)
     {
         // Headless scenarios do not render the menu frames that trigger deferred common-data loading.
@@ -232,8 +249,14 @@ struct ScenarioGameApplicationAccess
         // Looted items go to the bags in every ruleset, as the MAW scenarios expect, whatever the local New loot pouch
         // setting (unit tests cover the loot pouch: *loot pouch*).
         application.m_settings.lootPouch = false;
+        // The Potions key opens the basebar's potion popup, as the default does, whatever the local Quick item rings
+        // setting (`new_game_flow: {quick_item_rings: true}` turns them on).
+        application.m_settings.quickItemRings = false;
         // Scenarios check the combat log (the combat_log step) in every ruleset and world.
         application.m_settings.combatLog = CombatLogMode::On;
+        // The quest hand-in markers are drawn (assert quest_marker reads them), whatever the local Quest markers
+        // setting.
+        application.m_settings.questMarkers = true;
         // A scenario's `pin` never lands in the player's pin inbox, which the Map Studio imports.
         application.m_settings.pinInboxPath = (std::filesystem::temp_directory_path() / "openyamm-scenario-pins").string();
         return true;
@@ -247,6 +270,13 @@ struct ScenarioGameApplicationAccess
     static bool activateWorldForMapFileName(GameApplication &application, const std::string &mapFileName)
     {
         return application.activateWorldForMapFileName(mapFileName);
+    }
+
+    // A new game's first map, as the New Game screen loads it: its load events and the mods' map_enter observers see
+    // the cause "new_game" (review S5#7).
+    static bool loadNewGameSessionMap(GameApplication &application)
+    {
+        return application.loadNewGameSessionMap(true);
     }
 
     static GameDataLoader &gameDataLoader(GameApplication &application)
@@ -294,6 +324,22 @@ struct ScenarioGameApplicationAccess
     static int musicTrackAt(const GameApplication &application, float x, float y)
     {
         return application.musicTrackAt(x, y);
+    }
+
+    static std::string musicTrackPath(const GameApplication &application, int track)
+    {
+        return application.m_gameAudioSystem.musicTrackPath(track);
+    }
+
+    static GameAudioSystem &gameAudioSystem(GameApplication &application)
+    {
+        return application.m_gameAudioSystem;
+    }
+
+    static std::vector<std::string> loadingPagesForMap(GameApplication &application, const std::string &mapFileName)
+    {
+        std::unordered_map<std::string, std::vector<WorldLoadingLayer>> animations;
+        return application.loadingPagesForMap(mapFileName, true, animations);
     }
 
     static uint32_t playedSoundCount(const GameApplication &application, uint32_t soundId)
@@ -422,9 +468,9 @@ struct ScenarioGameApplicationAccess
         return application.processPendingQuickSaveInput();
     }
 
-    static bool activateRuleset(GameApplication &application, const std::string &rulesetId, std::string &error)
+    static bool activateRuleset(GameApplication &application, const RulesetSelection &ruleset, std::string &error)
     {
-        return application.activateRuleset(rulesetId, error);
+        return application.activateRuleset(ruleset.id, error, ruleset.options.scenario);
     }
 
     static void captureCurrentSceneState(GameApplication &application)
@@ -631,6 +677,8 @@ bool ScenarioRuntimeDriver::initialize(std::string &failure)
 
     ScenarioGameApplicationAccess::gameSession(m_application).gameplayUiController().setStatusBarEventLog(
         &m_statusLines);
+    // With the fixed root seed below (startNewGame), every map visit rolls the same chests, encounters and actors.
+    ScenarioGameApplicationAccess::gameSession(m_application).setMapVisitSeedsFromRootSeed(true);
     m_initialized = true;
     return true;
 }
@@ -658,7 +706,7 @@ bool ScenarioRuntimeDriver::startNewGame(
     }
 
     // The same ruleset activation and option check as a new game from party creation.
-    if (!ScenarioGameApplicationAccess::activateRuleset(m_application, ruleset.id, failure))
+    if (!ScenarioGameApplicationAccess::activateRuleset(m_application, ruleset, failure))
     {
         return false;
     }
@@ -706,10 +754,23 @@ bool ScenarioRuntimeDriver::startNewGame(
     }
     session.setGameMinutes(9.0f * 60.0f);
     static_cast<void>(continentId);
-    return loadSelectedMapRuntime(startMapFileName, failure);
+    // The first map through the game's own new-game load (GameApplication::loadNewGameSessionMap), not a scenario map
+    // change: no scene of the game left behind is captured, and the map's load events run with the cause new_game.
+    session.setMapInstanceId({});
+    session.setCurrentMapFileName(startMapFileName);
+
+    if (!ScenarioGameApplicationAccess::loadNewGameSessionMap(m_application)
+        || ScenarioGameApplicationAccess::mapSceneRuntime(m_application) == nullptr)
+    {
+        failure = "could not load the new game's first map '" + startMapFileName + "'";
+        return false;
+    }
+
+    return true;
 }
 
-bool ScenarioRuntimeDriver::holdGameplayAction(KeyboardAction action, float seconds, std::string &failure)
+bool ScenarioRuntimeDriver::holdGameplayAction(KeyboardAction action, float seconds, std::string &failure,
+    const std::optional<std::array<float, 2>> &pointer)
 {
     if (!std::isfinite(seconds) || seconds <= 0.0f || worldRuntime() == nullptr)
     {
@@ -717,12 +778,40 @@ bool ScenarioRuntimeDriver::holdGameplayAction(KeyboardAction action, float seco
         return false;
     }
 
+    // A pointer of its own: the Classic scheme, whose cursor is free over play (no mouse look), held for the step. The
+    // views keep their own copy of the settings, which the gameplay reads.
+    GameSettings &settings = ScenarioGameApplicationAccess::settings(m_application);
+    const GameSettings savedSettings = settings;
+    const auto applySettings = [this](const GameSettings &applied)
+    {
+        ScenarioGameApplicationAccess::settings(m_application) = applied;
+        ScenarioGameApplicationAccess::outdoorGameView(m_application).setSettingsSnapshot(applied);
+        ScenarioGameApplicationAccess::indoorGameView(m_application).setSettingsSnapshot(applied);
+    };
+
+    if (pointer)
+    {
+        GameSettings classicSettings = savedSettings;
+        classicSettings.controlScheme = ControlScheme::Classic;
+        applySettings(classicSettings);
+    }
+
+    const auto finish = [&](bool success)
+    {
+        if (pointer)
+        {
+            applySettings(savedSettings);
+        }
+
+        return success;
+    };
+
     GameSession &session = ScenarioGameApplicationAccess::gameSession(m_application);
     GameplayInputFrame input = {};
     input.screenWidth = ScenarioViewWidth;
     input.screenHeight = ScenarioViewHeight;
-    input.pointerX = ScenarioViewWidth * 0.5f;
-    input.pointerY = ScenarioViewHeight * 0.5f;
+    input.pointerX = pointer ? (*pointer)[0] : ScenarioViewWidth * 0.5f;
+    input.pointerY = pointer ? (*pointer)[1] : ScenarioViewHeight * 0.5f;
     GameplayButtonInputState &button = input.actions[keyboardActionIndex(action)];
     button.held = true;
     button.pressed = true;
@@ -753,7 +842,7 @@ bool ScenarioRuntimeDriver::holdGameplayAction(KeyboardAction action, float seco
         {
             session.bindCurrentGameplayInputFrame(nullptr);
             failure = "gameplay action lost its active world";
-            return false;
+            return finish(false);
         }
         if (!session.sharedInputFrameResult().worldInputBlocked
             && !session.sharedWorldInteractionBlockedThisFrame()
@@ -774,13 +863,52 @@ bool ScenarioRuntimeDriver::holdGameplayAction(KeyboardAction action, float seco
             && !processPendingMapMove(failure))
         {
             session.bindCurrentGameplayInputFrame(nullptr);
-            return false;
+            return finish(false);
         }
     }
     button.held = false;
     button.released = true;
     session.updateGameplay(input, 0.0f, false);
     session.bindCurrentGameplayInputFrame(nullptr);
+    return finish(true);
+}
+
+bool ScenarioRuntimeDriver::clickPointer(float x, float y, std::string &failure)
+{
+    if (worldRuntime() == nullptr)
+    {
+        failure = "a click requires an active world";
+        return false;
+    }
+
+    GameSettings &settings = ScenarioGameApplicationAccess::settings(m_application);
+    const GameSettings savedSettings = settings;
+    const auto applySettings = [this](const GameSettings &applied)
+    {
+        ScenarioGameApplicationAccess::settings(m_application) = applied;
+        ScenarioGameApplicationAccess::outdoorGameView(m_application).setSettingsSnapshot(applied);
+        ScenarioGameApplicationAccess::indoorGameView(m_application).setSettingsSnapshot(applied);
+    };
+    GameSettings classicSettings = savedSettings;
+    classicSettings.controlScheme = ControlScheme::Classic;
+    applySettings(classicSettings);
+
+    // A window an event opened (the gate stone's Town Portal) is up before the player clicks in it.
+    ScenarioGameApplicationAccess::openPendingTravelWindows(m_application);
+    GameSession &session = ScenarioGameApplicationAccess::gameSession(m_application);
+    GameplayInputFrame input = {};
+    input.screenWidth = ScenarioViewWidth;
+    input.screenHeight = ScenarioViewHeight;
+    input.pointerX = x;
+    input.pointerY = y;
+    input.leftMouseButton = {true, true, false};
+    session.updateGameplay(input, 0.0f, false);
+    input.leftMouseButton = {false, false, true};
+    session.updateGameplay(input, 0.0f, false);
+    input.leftMouseButton = {};
+    session.updateGameplay(input, 0.0f, false);
+    session.bindCurrentGameplayInputFrame(nullptr);
+    applySettings(savedSettings);
     return true;
 }
 
@@ -879,9 +1007,9 @@ bool ScenarioRuntimeDriver::holdGamepad(const GamepadState &state, float seconds
 
 bool ScenarioRuntimeDriver::selectPartyMember(size_t memberIndex, std::string &failure)
 {
-    if (party() == nullptr || memberIndex >= 5 || party()->member(memberIndex) == nullptr)
+    if (party() == nullptr || memberIndex >= Party::MaxMembers || party()->member(memberIndex) == nullptr)
     {
-        failure = "select_member requires an existing party member index from zero to four";
+        failure = "select_member requires an existing party member index from zero to five";
         return false;
     }
     if (party()->activeMemberIndex() == memberIndex)
@@ -959,7 +1087,9 @@ bool ScenarioRuntimeDriver::loadSelectedMapRuntime(const std::string &mapFileNam
 
     if (!ScenarioGameApplicationAccess::gameDataLoader(m_application).loadMapByFileNameForGameplay(
             *m_pAssetFileSystem,
-            mapFileName))
+            mapFileName,
+            {},
+            ScenarioGameApplicationAccess::gameSession(m_application).savedMapDoomfall(mapFileName).density))
     {
         failure = "could not load scenario map '" + mapFileName + "'";
         return false;
@@ -1211,9 +1341,20 @@ bool ScenarioRuntimeDriver::loadGameFromPath(const std::filesystem::path &path, 
         return false;
     }
 
+    // A refused load names its reason on the status line (the player's sentence); cleared first, so an older line is
+    // never taken for this load's reason.
+    if (EventRuntimeState *pState = eventRuntimeState())
+    {
+        pState->lastActivationResult.reset();
+    }
+
     if (!ScenarioGameApplicationAccess::quickLoadFromPath(m_application, path))
     {
-        failure = "could not load scenario game from '" + path.string() + "'";
+        const EventRuntimeState *pState = eventRuntimeState();
+        const std::string reason =
+            pState != nullptr && pState->lastActivationResult ? *pState->lastActivationResult : std::string();
+        failure = "could not load scenario game from '" + path.string() + "': "
+            + (reason.empty() ? std::string("no reason given") : reason);
         return false;
     }
 
@@ -1410,6 +1551,19 @@ bool ScenarioRuntimeDriver::simulateMovementSegment(
     if (!setPose(command.startPose, failure))
     {
         return false;
+    }
+
+    if (command.startFlying)
+    {
+        OutdoorPartyRuntime *pPartyRuntime = ScenarioGameApplicationAccess::outdoorPartyRuntime(m_application);
+
+        if (pPartyRuntime == nullptr)
+        {
+            failure = "a flying movement start needs an outdoor map";
+            return false;
+        }
+
+        pPartyRuntime->teleportFlying(command.startPose.x, command.startPose.y, command.startPose.z);
     }
 
     IGameplayWorldRuntime *pWorldRuntime = worldRuntime();
@@ -1670,6 +1824,51 @@ std::vector<ScenarioPose> ScenarioRuntimeDriver::planWalkRoute(
     return route;
 }
 
+namespace
+{
+// killHostilesNear's reach: a living, visible enemy of the party within `radius` across the ground and `heightBand`
+// above or below the party's feet; `state` gets the actor's state.
+bool hostileNear(
+    IGameplayWorldRuntime &world, size_t actorIndex, float radius, float heightBand, GameplayRuntimeActorState &state)
+{
+    return world.actorRuntimeState(actorIndex, state) && !state.isDead && !state.isInvisible && state.hostileToParty
+        && std::hypot(state.preciseX - world.partyX(), state.preciseY - world.partyY()) <= radius
+        && std::abs(state.preciseZ - world.partyFootZ()) <= heightBand;
+}
+
+float hostilesHeightBand(const IGameplayWorldRuntime &world, float radius, std::optional<float> height)
+{
+    const bool storeyBand = world.isIndoorMap() && radius < ScenarioRuntimeDriver::MapClearHostilesRadius;
+    return height.value_or(storeyBand ? std::min(radius, ScenarioRuntimeDriver::DefaultClearHostilesHeight) : radius);
+}
+}
+
+bool ScenarioRuntimeDriver::countHostilesNear(
+    float radius,
+    std::optional<float> height,
+    size_t &count,
+    std::string &failure)
+{
+    count = 0;
+    IGameplayWorldRuntime *pWorldRuntime = worldRuntime();
+
+    if (pWorldRuntime == nullptr)
+    {
+        failure = "cannot count hostiles without an active world runtime";
+        return false;
+    }
+
+    const float heightBand = hostilesHeightBand(*pWorldRuntime, radius, height);
+
+    for (size_t actorIndex = 0; actorIndex < pWorldRuntime->mapActorCount(); ++actorIndex)
+    {
+        GameplayRuntimeActorState state = {};
+        count += hostileNear(*pWorldRuntime, actorIndex, radius, heightBand, state) ? 1 : 0;
+    }
+
+    return true;
+}
+
 bool ScenarioRuntimeDriver::killHostilesNear(
     float radius,
     std::optional<float> height,
@@ -1685,17 +1884,13 @@ bool ScenarioRuntimeDriver::killHostilesNear(
         return false;
     }
 
-    const bool storeyBand = pWorldRuntime->isIndoorMap() && radius < MapClearHostilesRadius;
-    const float heightBand = height.value_or(storeyBand ? std::min(radius, DefaultClearHostilesHeight) : radius);
+    const float heightBand = hostilesHeightBand(*pWorldRuntime, radius, height);
 
     for (size_t actorIndex = 0; actorIndex < pWorldRuntime->mapActorCount(); ++actorIndex)
     {
         GameplayRuntimeActorState state = {};
 
-        if (!pWorldRuntime->actorRuntimeState(actorIndex, state) || state.isDead || state.isInvisible
-            || !state.hostileToParty
-            || std::hypot(state.preciseX - pWorldRuntime->partyX(), state.preciseY - pWorldRuntime->partyY()) > radius
-            || std::abs(state.preciseZ - pWorldRuntime->partyFootZ()) > heightBand)
+        if (!hostileNear(*pWorldRuntime, actorIndex, radius, heightBand, state))
         {
             continue;
         }
@@ -2161,6 +2356,15 @@ bool ScenarioRuntimeDriver::setPartyImmortal(bool immortal, std::string &failure
 void ScenarioRuntimeDriver::setPartyPouches(bool enabled)
 {
     ScenarioGameApplicationAccess::settings(m_application).partyPouches = enabled;
+}
+
+void ScenarioRuntimeDriver::setQuickItemRings(bool enabled)
+{
+    // The views keep their own copy of the settings, which the gameplay reads.
+    GameSettings &settings = ScenarioGameApplicationAccess::settings(m_application);
+    settings.quickItemRings = enabled;
+    ScenarioGameApplicationAccess::outdoorGameView(m_application).setSettingsSnapshot(settings);
+    ScenarioGameApplicationAccess::indoorGameView(m_application).setSettingsSnapshot(settings);
 }
 
 void ScenarioRuntimeDriver::setSmartClickLeftAction(KeyboardAction action)
@@ -2866,7 +3070,7 @@ bool ScenarioRuntimeDriver::setRulesetOptions(const std::string &optionIds, std:
 }
 
 bool ScenarioRuntimeDriver::damageActor(
-    size_t actorIndex, int amount, ShieldAttackTier shieldTier, std::string &failure)
+    size_t actorIndex, int amount, ShieldAttackTier shieldTier, std::string &failure, bool byMonster)
 {
     IGameplayWorldRuntime *pWorldRuntime = worldRuntime();
     GameplayRuntimeActorState state = {};
@@ -2881,8 +3085,9 @@ bool ScenarioRuntimeDriver::damageActor(
 
     const ScenarioPose pose = currentPose();
 
-    if (!pWorldRuntime->applyPartyAttackMeleeDamage(
-            actorIndex, amount, GameplayWorldPoint{pose.x, pose.y, pose.z}, shieldTier))
+    if (byMonster ? !pWorldRuntime->debugDamageActorUnattributed(actorIndex, amount)
+                  : !pWorldRuntime->applyPartyAttackMeleeDamage(
+                        actorIndex, amount, GameplayWorldPoint{pose.x, pose.y, pose.z}, shieldTier))
     {
         failure = "damage_actor could not damage actor " + std::to_string(actorIndex);
         return false;
@@ -3622,6 +3827,52 @@ void ScenarioRuntimeDriver::clickHud(float x, float y)
     session.bindCurrentGameplayInputFrame(nullptr);
 }
 
+bool ScenarioRuntimeDriver::clickPetOrder(size_t order, std::string &failure)
+{
+    GameSession &session = ScenarioGameApplicationAccess::gameSession(m_application);
+    GameplayScreenRuntime &screen = session.gameplayScreenRuntime();
+    const std::optional<PetHud::Rect> button =
+        GameplayPetHud::orderButtonRect(screen, ScenarioViewWidth, ScenarioViewHeight, order);
+
+    if (!button)
+    {
+        failure = "pet_hud_click: no pet order buttons are shown (the party has no pet)";
+        return false;
+    }
+
+    // The Classic scheme: the cursor is free over play (no mouse look), so the HUD takes the click.
+    GameSettings &settings = ScenarioGameApplicationAccess::settings(m_application);
+    const GameSettings savedSettings = settings;
+    const auto applySettings = [this](const GameSettings &applied)
+    {
+        ScenarioGameApplicationAccess::settings(m_application) = applied;
+        ScenarioGameApplicationAccess::outdoorGameView(m_application).setSettingsSnapshot(applied);
+        ScenarioGameApplicationAccess::indoorGameView(m_application).setSettingsSnapshot(applied);
+    };
+    GameSettings clickSettings = savedSettings;
+    clickSettings.controlScheme = ControlScheme::Classic;
+    applySettings(clickSettings);
+    clickHud(button->centerX(), button->centerY());
+    applySettings(savedSettings);
+    // The application holds a pulsed action for the next frame (GameApplication); here the step holds it.
+    std::optional<KeyboardAction> &pulsed = screen.interactionState().pulsedAction;
+
+    if (pulsed != GameplayPetHud::orderAction(order))
+    {
+        const std::optional<GameplayHudPointerTarget> target = GameplayPetHud::targetAt(
+            screen, ScenarioViewWidth, ScenarioViewHeight, button->centerX(), button->centerY());
+        failure = "pet_hud_click: the click on " + GameplayPetHud::orderName(order) + " at "
+            + std::to_string(int(button->centerX())) + "," + std::to_string(int(button->centerY()))
+            + " gave no order (the pet HUD's target there: "
+            + (target ? std::to_string(int(target->type)) + "/" + std::to_string(target->index) : "none") + ")";
+        pulsed.reset();
+        return false;
+    }
+
+    pulsed.reset();
+    return holdGameplayAction(GameplayPetHud::orderAction(order), RuntimeStepSeconds, failure);
+}
+
 bool ScenarioRuntimeDriver::runConsoleLine(const std::string &line, std::string &output, std::string &failure)
 {
     if (!ScenarioGameApplicationAccess::runConsoleLine(m_application, line, output))
@@ -3783,6 +4034,51 @@ bool takeCarriedItemToCursor(GameplayScreenRuntime &runtime, const BagItemRef &p
 }
 }
 
+bool ScenarioRuntimeDriver::shopSlot(size_t slot, uint32_t &itemId, int &price, std::string &failure)
+{
+    itemId = 0;
+    price = 0;
+    GameSession &session = ScenarioGameApplicationAccess::gameSession(m_application);
+    GameDataLoader &data = ScenarioGameApplicationAccess::gameDataLoader(m_application);
+    const GameplayScreenRuntime &screenRuntime = session.gameplayScreenRuntime();
+    const GameplayUiController::HouseShopOverlayState &overlay = screenRuntime.houseShopOverlay();
+    const HouseEntry *pHouseEntry = overlay.active ? data.getHouseTable().get(overlay.houseId) : nullptr;
+    const std::optional<HouseStockMode> stockMode =
+        overlay.mode == GameplayUiController::HouseShopMode::BuyStandard ? std::optional(HouseStockMode::ShopStandard)
+        : overlay.mode == GameplayUiController::HouseShopMode::BuySpecial ? std::optional(HouseStockMode::ShopSpecial)
+        : overlay.mode == GameplayUiController::HouseShopMode::BuySpellbooks
+            ? std::optional(HouseStockMode::GuildSpellbooks)
+            : std::nullopt;
+    Party *pParty = party();
+
+    if (pHouseEntry == nullptr || !stockMode || pParty == nullptr)
+    {
+        failure = "no stock screen is open";
+        return false;
+    }
+
+    const IGameplayWorldRuntime *pWorldRuntime = screenRuntime.worldRuntime();
+    const std::vector<InventoryItem> &stock = HouseServiceRuntime::ensureStock(*pParty, data.getItemTable(),
+        data.getStandardItemEnchantTable(), data.getSpecialItemEnchantTable(), *pHouseEntry,
+        pWorldRuntime != nullptr ? pWorldRuntime->gameMinutes() : 0.0f, *stockMode);
+
+    if (slot >= stock.size() || stock[slot].objectDescriptionId == 0)
+    {
+        return true;
+    }
+
+    // One item of the slot at the reputation the stock screen charges with (GameplayOverlayInputController).
+    InventoryItem item = stock[slot];
+    item.quantity = 1;
+    const int reputation = pWorldRuntime != nullptr
+        ? effectivePartyReputation(pWorldRuntime->currentLocationReputation(), pWorldRuntime->eventRuntimeState())
+        : 0;
+    itemId = item.objectDescriptionId;
+    price = HouseServiceRuntime::buyPrice(*pParty, data.getItemTable(), data.getStandardItemEnchantTable(),
+        data.getSpecialItemEnchantTable(), *pHouseEntry, item, reputation);
+    return true;
+}
+
 bool ScenarioRuntimeDriver::liftCarriedItem(uint32_t itemId, std::string &refusal)
 {
     GameplayScreenRuntime &runtime =
@@ -3901,6 +4197,87 @@ bool ScenarioRuntimeDriver::equipCarriedItem(
         return false;
     }
 
+    return true;
+}
+
+bool ScenarioRuntimeDriver::equipCarriedItemByPaperdoll(
+    size_t memberIndex,
+    uint32_t itemId,
+    EquipmentSlot slot,
+    bool &applied,
+    std::string &status,
+    std::string &failure)
+{
+    applied = false;
+    status.clear();
+    Party *pParty = party();
+    const Character *pMember = pParty != nullptr ? pParty->member(memberIndex) : nullptr;
+
+    if (pMember == nullptr || pParty->itemTable() == nullptr)
+    {
+        failure = "equip_item needs a party member " + std::to_string(memberIndex);
+        return false;
+    }
+
+    std::optional<BagItemRef> found = findCarriedItem(*pParty, memberIndex, itemId);
+
+    for (size_t carrier = 0; !found && carrier < pParty->memberCount(); ++carrier)
+    {
+        found = findCarriedItem(*pParty, carrier, itemId);
+    }
+
+    const ItemDefinition *pItemDefinition = pParty->itemTable()->get(itemId);
+
+    if (!found || pItemDefinition == nullptr)
+    {
+        failure = "equip_item: no member carries item " + std::to_string(itemId);
+        return false;
+    }
+
+    // As GameplayPartyOverlayInputController's drop on the paperdoll (no doll type: no doll's own restriction): a
+    // hand has no slot of its own there, the doll's right half prefers the off hand.
+    const bool hand = slot == EquipmentSlot::MainHand || slot == EquipmentSlot::OffHand;
+    const std::optional<CharacterEquipPlan> plan = GameMechanics::resolveCharacterEquipPlan(*pMember,
+        *pItemDefinition, pParty->itemTable(), nullptr, hand ? std::nullopt : std::optional<EquipmentSlot>(slot),
+        slot == EquipmentSlot::OffHand);
+
+    if (!plan)
+    {
+        status = GameMechanics::equipRefusalReason(*pMember, *pItemDefinition, nullptr)
+                     .value_or(Engine::tr("Can't equip that item there"));
+        return true;
+    }
+
+    InventoryItem item;
+    const int bagCount = pParty->rules().items.bagCount(*pParty);
+
+    if (!InventoryBags::takeFromBag(*pParty, found->memberIndex, found->bag, bagCount, found->gridX, found->gridY,
+            item))
+    {
+        failure = "equip_item: no member carries item " + std::to_string(itemId);
+        return false;
+    }
+
+    std::optional<InventoryItem> held;
+
+    if (!pParty->tryEquipItemOnMember(
+            memberIndex, plan->targetSlot, item, plan->displacedSlot, plan->autoStoreDisplacedItem, held))
+    {
+        std::optional<InventoryItem> replaced;
+        InventoryBags::placeInBag(
+            *pParty, found->memberIndex, found->bag, bagCount, item, found->gridX, found->gridY, replaced);
+        status = pParty->lastStatus();
+        return true;
+    }
+
+    // A swap the plan did not store hands the old item back: the packs take it, as the cursor would drop it there.
+    if (held && !pParty->member(memberIndex)->addInventoryItem(*held))
+    {
+        failure = "equip_item: no room for the swapped item " + std::to_string(held->objectDescriptionId);
+        return false;
+    }
+
+    applied = true;
     return true;
 }
 
@@ -4198,6 +4575,63 @@ bool ScenarioRuntimeDriver::castSpell(
         hit.container->sourceKind = GameplayWorldContainerSourceKind::Chest;
         hit.container->sourceIndex = *request.telekinesisChest;
         castRequest.telekinesisTarget = hit;
+    }
+
+    if (request.townPortalLabel)
+    {
+        GameplayScreenRuntime &runtime =
+            ScenarioGameApplicationAccess::gameSession(m_application).gameplayScreenRuntime();
+        const GameplayTownPortalDestination *pDestination = nullptr;
+
+        if (runtime.ensureTownPortalDestinationsLoaded())
+        {
+            for (const GameplayTownPortalContinent &continent : runtime.townPortalContinents())
+            {
+                for (const GameplayTownPortalDestination &destination : continent.destinations)
+                {
+                    const bool unlocked =
+                        destination.unlockQBitId == 0 || pParty->campaign().hasQuestBit(destination.unlockQBitId);
+
+                    if (destination.label == *request.townPortalLabel && unlocked)
+                    {
+                        pDestination = &destination;
+                    }
+                }
+            }
+        }
+
+        if (pDestination == nullptr)
+        {
+            status = PartySpellCastStatus::Failed;
+            statusText = "Town Portal offers no " + *request.townPortalLabel;
+            return true;
+        }
+
+        castRequest.utilityAction = PartySpellUtilityActionKind::TownPortalDestination;
+        castRequest.hasUtilityMapMove = true;
+        castRequest.utilityActionId = pDestination->id;
+        castRequest.utilityMapMoveMapName = pDestination->mapName;
+        castRequest.utilityMapMoveX = pDestination->x;
+        castRequest.utilityMapMoveY = pDestination->y;
+        castRequest.utilityMapMoveZ = pDestination->z;
+        castRequest.utilityMapMoveDirectionDegrees = pDestination->directionDegrees;
+        castRequest.utilityMapMoveUseMapStartPosition = pDestination->useMapStartPosition;
+        castRequest.utilityStatusText = pDestination->label;
+    }
+
+    if (request.beaconSet)
+    {
+        castRequest.utilityAction = *request.beaconSet
+            ? PartySpellUtilityActionKind::LloydsBeaconSet : PartySpellUtilityActionKind::LloydsBeaconRecall;
+        castRequest.utilitySlotIndex = request.beaconSlot;
+
+        // As the window's set: the map's file and the view's heading.
+        if (*request.beaconSet)
+        {
+            castRequest.utilityMapMoveMapName = currentMapFileName();
+            castRequest.utilityMapMoveDirectionDegrees =
+                int32_t(std::lround(currentPose().yawRadians * 180.0f / 3.14159265358979323846f));
+        }
     }
 
     if (request.scroll)
@@ -5383,6 +5817,57 @@ const TurnBasedCombatRuntime &ScenarioRuntimeDriver::turnBasedCombat() const
     return ScenarioGameApplicationAccess::gameSession(m_application).turnBasedCombatRuntime();
 }
 
+Mm9QuestMarkerState ScenarioRuntimeDriver::questMarker(uint32_t npcId, uint32_t houseId, bool &onMapDoor,
+    std::vector<QuestMarkerHandIn> &handIns)
+{
+    const GameSession &session = ScenarioGameApplicationAccess::gameSession(m_application);
+    Mm9QuestMarkerState marker = Mm9QuestMarkerState::None;
+    onMapDoor = false;
+    handIns.clear();
+
+    // The doors' markers as drawn: a house's own door, or the doors an NPC hands in behind (its records there).
+    for (const QuestMarkerDoor &door : session.questMarkerDoors())
+    {
+        if (houseId != 0 && door.door.houseId == houseId)
+        {
+            onMapDoor = true;
+            marker = std::max(marker, door.state);
+            handIns.insert(handIns.end(), door.handIns.begin(), door.handIns.end());
+            continue;
+        }
+
+        if (houseId == 0)
+        {
+            for (const QuestMarkerHandIn &handIn : door.handIns)
+            {
+                if (handIn.npcId == npcId)
+                {
+                    marker = std::max(marker, handIn.state);
+                    handIns.push_back(handIn);
+                }
+            }
+        }
+    }
+
+    // An NPC placed on the map: the marker over its actor.
+    const IGameplayWorldRuntime *pWorld = worldRuntime();
+
+    if (houseId == 0 && pWorld != nullptr)
+    {
+        for (size_t actorIndex = 0; actorIndex < pWorld->mapActorCount(); ++actorIndex)
+        {
+            GameplayRuntimeActorState actor = {};
+
+            if (pWorld->actorRuntimeState(actorIndex, actor) && actor.npcId > 0 && uint32_t(actor.npcId) == npcId)
+            {
+                marker = std::max(marker, session.questMarkerForActor(actorIndex));
+            }
+        }
+    }
+
+    return marker;
+}
+
 bool ScenarioRuntimeDriver::playTurnBasedTurns(
     int turns,
     float maxSeconds,
@@ -5596,6 +6081,11 @@ const EventRuntimeState *ScenarioRuntimeDriver::eventRuntimeState() const
     return pSceneRuntime != nullptr ? pSceneRuntime->eventRuntimeState() : nullptr;
 }
 
+Party *ScenarioRuntimeDriver::partyOfPlayer(PlayerId player)
+{
+    return ScenarioGameApplicationAccess::gameSession(m_application).partyOfPlayer(player);
+}
+
 std::optional<GameplayPlayerBody> ScenarioRuntimeDriver::guestPlayerBody(PlayerId player)
 {
     const GameSession::GuestPlayer *pGuest =
@@ -5682,10 +6172,37 @@ uint32_t ScenarioRuntimeDriver::playedSoundCount(uint32_t soundId)
     return count;
 }
 
+int ScenarioRuntimeDriver::playingMusicTrack(std::string &file)
+{
+    GameAudioSystem &audio = ScenarioGameApplicationAccess::gameAudioSystem(m_application);
+
+    // Scenario frames do not run the audio system: its fades (out of the last map's track, into this one's) run here,
+    // three seconds of them, as the game's frames would have run them since the map was entered. A track whose stream
+    // stopped is no longer the playing one after an update.
+    for (int step = 0; step < 30; ++step)
+    {
+        audio.update(0.0f, 0.0f, 0.0f, 0.1f);
+    }
+
+    const int track = audio.isBackgroundMusicPaused() ? 0 : audio.currentBackgroundMusicTrack();
+    file = track != 0 ? audio.musicTrackPath(track) : std::string();
+    return track;
+}
+
 int ScenarioRuntimeDriver::musicTrack() const
 {
     const IGameplayWorldRuntime *pWorld = worldRuntime();
     return pWorld != nullptr ? ScenarioGameApplicationAccess::musicTrackAt(m_application, pWorld->partyX(), pWorld->partyY())
                              : 0;
+}
+
+std::string ScenarioRuntimeDriver::musicFile() const
+{
+    return ScenarioGameApplicationAccess::musicTrackPath(m_application, musicTrack());
+}
+
+std::vector<std::string> ScenarioRuntimeDriver::loadingPictures()
+{
+    return ScenarioGameApplicationAccess::loadingPagesForMap(m_application, currentMapFileName());
 }
 }

@@ -9,7 +9,9 @@
 
 #include <array>
 #include <cstdint>
+#include <optional>
 #include <string>
+#include <unordered_map>
 #include <vector>
 
 namespace OpenYAMM::Engine
@@ -38,6 +40,9 @@ public:
 
     void clear();
     void syncProjectilePresentation();
+    void setBlasterMuzzle(std::optional<std::array<float, 2>> screenPoint);
+    std::optional<GameplayWorldPoint> blasterSource(const IGameplayWorldRuntime &world) const;
+    void noteBlasterShot(const IGameplayWorldRuntime &world, uint32_t firstProjectileId);
     GameplayProjectileService::ProjectileImpactSpawnResult spawnProjectileImpactVisual(
         const GameplayProjectileService::ProjectileState &projectile,
         const GameplayProjectileService::ProjectileImpactVisualDefinition &definition,
@@ -67,6 +72,8 @@ public:
         size_t memberIndex,
         PortraitFxEventKind kind) const;
     void triggerPortraitSpellFx(const PartySpellCastResult &result) const;
+    void triggerSpellHud(uint32_t spellId, const std::vector<size_t> &healed = {});
+    void renderSpellHud(GameplayScreenRuntime &runtime, int width, int height) const;
     void triggerGameplayScreenOverlay(const PartySpellCastResult::ScreenOverlayRequest &request);
     void advanceGameplayScreenOverlay(float deltaSeconds);
     void renderGameplayScreenOverlay(GameplayScreenRuntime &runtime, int width, int height) const;
@@ -86,6 +93,13 @@ public:
         const std::array<float, 3> &position,
         const std::array<float, 4> &rotation,
         float scale);
+    // A spell's visual leap from a point to a creature on the next world FX update (WorldFxSystem::spawnSpellJumpFx:
+    // Thunder Rune's lightning jumping from the struck monster to the next).
+    void queueSpellJump(
+        uint32_t spellId,
+        const std::array<float, 3> &origin,
+        size_t targetActorIndex,
+        const std::array<float, 3> &target);
     void consumePendingEventFxRequests(GameplayScreenRuntime &runtime) const;
     void consumePendingWorldFxRequests(
         EventRuntimeState *pEventRuntimeState,
@@ -102,6 +116,15 @@ private:
         std::array<float, 3> position = {};
         std::array<float, 4> rotation = {0.0f, 0.0f, 0.0f, 1.0f};
         float scale = 1.0f;
+        uint32_t seed = 1;
+    };
+
+    struct PendingSpellJump
+    {
+        uint32_t spellId = 0;
+        std::array<float, 3> origin = {};
+        size_t targetActorIndex = 0;
+        std::array<float, 3> target = {};
         uint32_t seed = 1;
     };
 
@@ -122,10 +145,27 @@ private:
 
     GameSession &m_session;
     GameplayScreenOverlayState m_gameplayScreenOverlayState;
+    struct SpellHud
+    {
+        uint32_t spellId = 0;
+        float elapsed = 0.0f;
+        std::vector<size_t> healed;
+    };
+    SpellHud m_spellHud;
+    struct BlasterLaunch
+    {
+        std::array<float, 3> eye;
+        std::array<float, 3> source;
+        float anchorOffset;
+        bool started = false;
+    };
+    std::optional<std::array<float, 2>> m_blasterMuzzle;
+    std::unordered_map<uint32_t, BlasterLaunch> m_blasterLaunches;
     std::vector<GameplayProjectilePresentationState> m_activeProjectilePresentationStates;
     std::vector<GameplayProjectileImpactPresentationState> m_activeProjectileImpactPresentationStates;
     std::vector<GameplayProjectileEndPresentationState> m_endedProjectilePresentationStates;
     std::vector<PendingWorldEffect> m_pendingWorldEffects;
+    std::vector<PendingSpellJump> m_pendingSpellJumps;
     uint32_t m_nextWorldEffectSeed = 1;
     TimeStopScreenTimeline m_timeStopScreen;
     uint64_t m_timeStopLoopInstance = 0;

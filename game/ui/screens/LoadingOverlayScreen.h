@@ -1,8 +1,10 @@
 #pragma once
 
+#include "game/content/ContentManifest.h"
 #include "game/ui/MenuDesignScreen.h"
 
 #include <string>
+#include <vector>
 
 namespace OpenYAMM::Game
 {
@@ -22,7 +24,10 @@ public:
 
     void setPresentation(Presentation presentation);
     void setBackgroundTextureName(const std::string &textureName);
-    void setProgressPercent(int progressPercent);
+    // How full the bar is, 0 to 1.
+    void setProgress(float progress);
+    // The page's own progress animation (world.yml loadingAnimations); empty: the loading bar.
+    void setProgressLayers(const std::vector<WorldLoadingLayer> &layers);
     bgfx::FrameBufferHandle createTransitionBackground(int width, int height);
 
 private:
@@ -32,7 +37,8 @@ private:
 
     Presentation m_presentation = Presentation::Fullscreen;
     std::string m_backgroundTextureName = "loading1";
-    int m_progressPercent = 0;
+    float m_progress = 0.0f;
+    std::vector<WorldLoadingLayer> m_progressLayers;
     uint64_t m_animationStartTicks = 0;
     bgfx::FrameBufferHandle m_transitionBackground = BGFX_INVALID_HANDLE;
 };

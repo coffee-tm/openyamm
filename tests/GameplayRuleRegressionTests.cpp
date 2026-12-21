@@ -55,6 +55,7 @@
 #include "tests/RegressionGameData.h"
 #include "tests/RegressionMapLoader.h"
 #include "tests/PartySpellTestHarness.h"
+#include "tests/TestTempPath.h"
 
 #include <algorithm>
 #include <array>
@@ -5588,7 +5589,7 @@ TEST_CASE("harden item potion hardens a weapon once")
     CHECK_FALSE(repeatResult.heldItemConsumed);
 }
 
-TEST_CASE("harden item potion refuses artifacts, broken items and reagents")
+TEST_CASE("harden item potion takes artifacts and refuses broken items and reagents")
 {
     constexpr uint32_t HardenItemPotionId = 236;
     const OpenYAMM::Tests::RegressionGameData &gameData = requireRegressionGameData();
@@ -5608,9 +5609,9 @@ TEST_CASE("harden item potion refuses artifacts, broken items and reagents")
         OpenYAMM::Game::InventoryItem heldPotion = makeTestInventoryItem(HardenItemPotionId);
         const OpenYAMM::Game::InventoryItemMixResult result = applyHeldPotion(gameData, party, heldPotion);
         CHECK(result.handled);
-        CHECK_FALSE(result.success);
-        CHECK_FALSE(result.heldItemConsumed);
-        CHECK_FALSE(pMember->inventoryItemAt(0, 0)->hardened);
+        CHECK(result.success);
+        CHECK(result.heldItemConsumed);
+        CHECK(pMember->inventoryItemAt(0, 0)->hardened);
     }
 
     {
@@ -5633,6 +5634,76 @@ TEST_CASE("harden item potion refuses artifacts, broken items and reagents")
         CHECK_FALSE(result.handled);
         CHECK_FALSE(pMember->inventoryItemAt(0, 0)->hardened);
     }
+}
+
+TEST_CASE("potions for equipment work on worn items")
+{
+    using namespace OpenYAMM::Game;
+    const OpenYAMM::Tests::RegressionGameData &gameData = requireRegressionGameData();
+    PartySeed seed = {};
+    seed.members.push_back(makeRegressionPartyMember("Ariel", "Knight", "PC01-01", 1));
+    Party party = {};
+    party.setItemTable(&gameData.itemTable);
+    party.setItemEnchantTables(&gameData.standardItemEnchantTable, &gameData.specialItemEnchantTable);
+    party.seed(seed);
+    Character *pMember = party.member(0);
+    REQUIRE(pMember != nullptr);
+
+    const auto wear = [&](uint32_t itemId)
+    {
+        pMember->equipment.mainHand = itemId;
+        pMember->equipmentRuntime.mainHand = {};
+    };
+    const auto pour = [&](uint32_t potionId, uint16_t power = 4)
+    {
+        InventoryItem potion = makeTestInventoryItem(potionId);
+        potion.standardEnchantPower = power;
+        return InventoryItemMixingRuntime::tryApplyHeldItemToEquippedItem(
+            party, 0, potion, EquipmentSlot::MainHand, gameData.itemTable, gameData.mergedPotionSettingTable);
+    };
+    const EquippedItemRuntimeState &worn = pMember->equipmentRuntime.mainHand;
+
+    // Harden Item (236): a plain weapon once, an artifact, never a broken item; a refusal keeps the potion.
+    for (const uint32_t itemId : {1u, 500u})
+    {
+        CAPTURE(itemId);
+        wear(itemId);
+        InventoryItemMixResult result = pour(236);
+        CHECK(result.success);
+        CHECK(result.heldItemConsumed);
+        CHECK(worn.hardened);
+        CHECK(party.equippedItem(0, EquipmentSlot::MainHand)->hardened);
+        result = pour(236);
+        CHECK(result.handled);
+        CHECK_FALSE(result.heldItemConsumed);
+    }
+
+    wear(1);
+    pMember->equipmentRuntime.mainHand.broken = true;
+    CHECK_FALSE(pour(236).heldItemConsumed);
+    CHECK_FALSE(worn.hardened);
+
+    // A weapon potion on a plain weapon, not on an artifact.
+    wear(1);
+    CHECK(pour(246).success);
+    CHECK_EQ(worn.specialEnchantId, gameData.specialItemEnchantTable.findId(SpecialItemEnchantKind::Flame));
+    CHECK(worn.temporaryBonusRemainingSeconds == doctest::Approx(4.0f * 30.0f * 60.0f));
+    wear(500);
+    CHECK_FALSE(pour(246).success);
+
+    // Recharge Item (233) on a wand (152).
+    wear(152);
+    pMember->equipmentRuntime.mainHand.maxCharges = 20;
+    CHECK(pour(233, 30).success);
+    const uint16_t recharged = InventoryItemMixingRuntime::calculatePotionRechargeCharges(20, 0, 30);
+    CHECK_GT(recharged, 0);
+    CHECK_EQ(worn.currentCharges, recharged);
+    CHECK_EQ(worn.maxCharges, recharged);
+
+    // A drinkable potion and an empty slot are left to the other uses of the click.
+    CHECK_FALSE(pour(222).handled);
+    wear(0);
+    CHECK_FALSE(pour(236).handled);
 }
 
 TEST_CASE("weapon potions add a timed special enchantment to plain weapons only")
@@ -5723,7 +5794,7 @@ TEST_CASE("hardened item flag survives save round trip")
     saveData.party = party.snapshot();
 
     const std::filesystem::path savePath =
-        std::filesystem::temp_directory_path() / "openyamm_hardened_items_roundtrip.oysav";
+        OpenYAMM::Tests::processTempPath("openyamm_hardened_items_roundtrip.oysav");
     std::string error;
     REQUIRE(OpenYAMM::Game::saveGameDataToPath(savePath, saveData, error));
 
@@ -6215,7 +6286,7 @@ TEST_CASE("outdoor steep terrain keeps uphill input against the slide")
         0.1f);
 
     // MM8 0x474cea keeps the input on a steep terrain triangle, so walking uphill gains ground against the slide
-    // (re_mm8/PARTY_SLOPE_CLIMBING.md, gap 2).
+    // (docs/reverse_engineering/PARTY_SLOPE_CLIMBING.md, gap 2).
     CHECK_GT(resolved.footZ, state.footZ);
     CHECK_FALSE(resolved.airborne);
 }
@@ -7974,7 +8045,7 @@ TEST_CASE("event experience variable awards direct member experience without lea
     const std::optional<OpenYAMM::Game::ScriptedEventProgram> scriptedProgram = loadSyntheticScriptedProgram(
         "evt.map[1] = function()\n"
         "    evt._BeginEvent(1)\n"
-        "    evt.ForPlayer(5)\n"
+        "    evt.ForPlayer(evt.Players.All)\n"
         "    evt.Add(13, 50)\n"
         "    return\n"
         "end\n",
@@ -7988,6 +8059,52 @@ TEST_CASE("event experience variable awards direct member experience without lea
     REQUIRE(eventRuntime.executeEventById(scriptedProgram, std::nullopt, 1, runtimeState, &party, nullptr));
     CHECK_EQ(pFirst->experience, 50u);
     CHECK_EQ(pSecond->experience, 50u);
+}
+
+TEST_CASE("event scripts reach the sixth member by index, and everyone by Players.All")
+{
+    using namespace OpenYAMM::Game;
+    PartySeed seed = createRegressionPartySeed();
+    while (seed.members.size() < Party::MaxMembers)
+    {
+        seed.members.push_back(seed.members.front());
+    }
+    Party party = {};
+    party.seed(seed);
+    REQUIRE_EQ(party.members().size(), 6);
+    CHECK(party.isFull());
+
+    const std::optional<ScriptedEventProgram> program = loadSyntheticScriptedProgram(
+        "evt.map[1] = function()\n"
+        "    evt._BeginEvent(1)\n"
+        "    evt.ForPlayer(evt.GetPartyMemberCount() - 1)\n"
+        "    evt.Add(13, 50)\n"
+        "    evt.ForPlayer(evt.Players.Player5)\n"
+        "    evt.Add(13, 50)\n"
+        "    return\n"
+        "end\n"
+        "evt.map[2] = function()\n"
+        "    evt._BeginEvent(2)\n"
+        "    evt.ForPlayer(evt.Players.All)\n"
+        "    evt.Add(13, 1)\n"
+        "    return\n"
+        "end\n",
+        "@SyntheticSixthMember.lua", ScriptedEventScope::Map);
+    REQUIRE(program.has_value());
+    EventRuntime eventRuntime = {};
+    EventRuntimeState runtimeState = {};
+
+    for (uint32_t eventId : {1u, 2u})
+    {
+        REQUIRE(eventRuntime.executeEventById(program, std::nullopt, eventId, runtimeState, &party, nullptr));
+
+        for (size_t member = 0; member < 6; ++member)
+        {
+            CAPTURE(eventId);
+            CAPTURE(member);
+            CHECK_EQ(party.member(member)->experience, (member == 5 ? 100u : 0u) + (eventId - 1));
+        }
+    }
 }
 
 TEST_CASE("lua evt.GiveItem grants an item identified when asked (audit FCOR-2-82)")
@@ -8033,6 +8150,80 @@ TEST_CASE("lua evt.GiveItem grants an item identified when asked (audit FCOR-2-8
 
     // Without the option an amulet keeps the generator's state: unidentified.
     CHECK(plainUnidentified);
+}
+
+TEST_CASE("lua evt.GiveItem with {enchant = true} rolls a fixed item's loot enchantment (Xeen's gemsmiths, D-255)")
+{
+    constexpr uint32_t LeatherJerkin = 84;
+    constexpr size_t Gifts = 80;
+    const OpenYAMM::Tests::RegressionGameData &gameData = requireRegressionGameData();
+    const std::optional<OpenYAMM::Game::ScriptedEventProgram> scriptedProgram = loadSyntheticScriptedProgram(
+        "evt.map[1] = function()\n"
+        "    for _ = 1, 80 do\n"
+        "        evt.GiveItem(5, 0, 84, {enchant = true, identified = true})\n"
+        "    end\n"
+        "    for _ = 1, 80 do\n"
+        "        evt.GiveItem(5, 0, 84)\n"
+        "        evt.GiveItem(5, 0, 84, {identified = true})\n"
+        "    end\n"
+        "end\n",
+        "@SyntheticGiveItemEnchant.lua",
+        OpenYAMM::Game::ScriptedEventScope::Map);
+    REQUIRE(scriptedProgram.has_value());
+
+    std::ifstream mawItems(
+        std::filesystem::path(OPENYAMM_SOURCE_DIR) / "assets_dev/engine/rulesets/maw/data/items.yml");
+    const std::string mawItemsText((std::istreambuf_iterator<char>(mawItems)), std::istreambuf_iterator<char>());
+    OpenYAMM::Game::MawItemData mawItemData;
+    std::string error;
+    REQUIRE_MESSAGE(mawItemData.loadFromYaml(mawItemsText, error), error);
+    OpenYAMM::Game::MawRules maw(OpenYAMM::Game::RulesetOptions{}, OpenYAMM::Game::MawMapLevels{}, mawItemData);
+
+    for (const OpenYAMM::Game::GameRules *pRules : {&OpenYAMM::Game::standardGameRules(), &maw.gameRules()})
+    {
+        CAPTURE(pRules == &maw.gameRules());
+        OpenYAMM::Game::Party party = {};
+        party.setRules(pRules);
+        party.setItemTable(&gameData.itemTable);
+        party.setItemEnchantTables(&gameData.standardItemEnchantTable, &gameData.specialItemEnchantTable);
+        party.seed(createRegressionPartySeed());
+        OpenYAMM::Game::EventRuntime eventRuntime = {};
+        OpenYAMM::Game::EventRuntimeState runtimeState = {};
+        REQUIRE(eventRuntime.executeEventById(scriptedProgram, std::nullopt, 1, runtimeState, &party, nullptr));
+        REQUIRE_EQ(runtimeState.grantedItems.size(), 3 * Gifts);
+        size_t enchanted = 0;
+
+        for (size_t index = 0; index < runtimeState.grantedItems.size(); ++index)
+        {
+            const OpenYAMM::Game::InventoryItem &item = runtimeState.grantedItems[index];
+            const bool hasEnchantment = item.standardEnchantId != 0 || item.specialEnchantId != 0
+                || item.rulesetFields.secondStandardEnchantId != 0;
+            // The fixed item stays itself (no ruleset swaps it for an artifact).
+            CHECK_EQ(item.objectDescriptionId, LeatherJerkin);
+            CHECK_EQ(item.artifactId, 0);
+
+            if (index < Gifts)
+            {
+                CHECK(item.identified);
+                enchanted += hasEnchantment ? 1 : 0;
+            }
+            else
+            {
+                // Without the option the level stays ignored, as MM6-MM8 scripts expect.
+                CHECK_FALSE(hasEnchantment);
+                CHECK_EQ(item.rulesetFields.lootRarity, 0);
+
+                if ((index - Gifts) % 2 == 1)
+                {
+                    CHECK(item.identified);
+                }
+            }
+        }
+
+        // Level 5 enchants some and leaves some plain.
+        CHECK_GT(enchanted, 0u);
+        CHECK_LT(enchanted, Gifts);
+    }
 }
 
 TEST_CASE("lua event runtime supports evt jump alias")
@@ -9367,7 +9558,7 @@ TEST_CASE("lua event runtime door locked reaction targets active member")
     const std::optional<OpenYAMM::Game::ScriptedEventProgram> scriptedProgram = loadSyntheticScriptedProgram(
         "evt.map[1] = function()\n"
         "    evt._BeginEvent(1)\n"
-        "    evt.ForPlayer(5)\n"
+        "    evt.ForPlayer(evt.Players.All)\n"
         "    evt.FaceAnimation(18)\n"
         "    return\n"
         "end\n",
@@ -9424,7 +9615,7 @@ TEST_CASE("lua event CheckSkill supports effective checks and explicit mastery c
     const std::optional<OpenYAMM::Game::ScriptedEventProgram> scriptedProgram = loadSyntheticScriptedProgram(
         "evt.map[1] = function()\n"
         "    evt._BeginEvent(1)\n"
-        "    evt.ForPlayer(5)\n"
+        "    evt.ForPlayer(evt.Players.All)\n"
         "    if evt.CheckSkill(31, 0, 8) then\n"
         "        evt.StatusText(\"skill pass\")\n"
         "    else\n"
@@ -9434,7 +9625,7 @@ TEST_CASE("lua event CheckSkill supports effective checks and explicit mastery c
         "end\n"
         "evt.map[2] = function()\n"
         "    evt._BeginEvent(2)\n"
-        "    evt.ForPlayer(5)\n"
+        "    evt.ForPlayer(evt.Players.All)\n"
         "    if evt.CheckSkill(94, 3, 40) then\n"
         "        evt.StatusText(\"gm pass\")\n"
         "    else\n"
@@ -9478,7 +9669,7 @@ TEST_CASE("lua event CheckSkill supports effective checks and explicit mastery c
     const std::optional<OpenYAMM::Game::ScriptedEventProgram> disarmProgram = loadSyntheticScriptedProgram(
         "evt.map[1] = function()\n"
         "    evt._BeginEvent(1)\n"
-        "    evt.ForPlayer(5)\n"
+        "    evt.ForPlayer(evt.Players.All)\n"
         "    if evt.CheckSkill(33, 3, 40) then\n"
         "        evt.StatusText(\"disarm pass\")\n"
         "    else\n"
@@ -9509,7 +9700,7 @@ TEST_CASE("lua event DamagePlayer uses its explicit player argument")
     const std::optional<OpenYAMM::Game::ScriptedEventProgram> scriptedProgram = loadSyntheticScriptedProgram(
         "evt.map[1] = function()\n"
         "    evt._BeginEvent(1)\n"
-        "    evt.ForPlayer(5)\n"
+        "    evt.ForPlayer(evt.Players.All)\n"
         "    evt.DamagePlayer(0, 0, 10)\n"
         "    return\n"
         "end\n",
@@ -9542,7 +9733,7 @@ TEST_CASE("lua event DamagePlayer all can move unconscious member to dead")
     const std::optional<OpenYAMM::Game::ScriptedEventProgram> scriptedProgram = loadSyntheticScriptedProgram(
         "evt.map[1] = function()\n"
         "    evt._BeginEvent(1)\n"
-        "    evt.DamagePlayer(5, 0, 5)\n"
+        "    evt.DamagePlayer(evt.Players.All, 0, 5)\n"
         "    return\n"
         "end\n",
         "@SyntheticDamagePlayerAllUnconscious.lua",
@@ -9665,7 +9856,7 @@ TEST_CASE("lua event inventory possession checks include equipped items")
     const std::optional<OpenYAMM::Game::ScriptedEventProgram> scriptedProgram = loadSyntheticScriptedProgram(
         std::string("evt.map[1] = function()\n")
         + "    evt._BeginEvent(1)\n"
-        + "    evt.ForPlayer(5)\n"
+        + "    evt.ForPlayer(evt.Players.All)\n"
         "    if evt.Cmp(" + std::to_string(cloakInventoryVariable) + ", 1) then\n"
         "        evt.StatusText(\"has cloak\")\n"
         "    else\n"
@@ -9996,6 +10187,36 @@ TEST_CASE("save preview bmp decoder accepts current 32 bit preview payloads")
     CHECK_EQ(width, 2);
     CHECK_EQ(height, 1);
     CHECK_EQ(decodedPixels, sourcePixels);
+}
+
+TEST_CASE("save preview bmp decoder refuses a shared save's preview with an impossible size")
+{
+    const std::vector<uint8_t> sourcePixels = {10, 20, 30, 255, 40, 50, 60, 128};
+    const std::vector<uint8_t> valid = OpenYAMM::Game::SavePreviewImage::encodeBgraToBmp(2, 1, sourcePixels);
+    REQUIRE_FALSE(valid.empty());
+
+    const auto withSize = [&valid](uint32_t width, uint32_t height)
+    {
+        std::vector<uint8_t> bytes = valid;
+        for (size_t i = 0; i < 4; ++i)
+        {
+            bytes[18 + i] = uint8_t(width >> (8 * i));
+            bytes[22 + i] = uint8_t(height >> (8 * i));
+        }
+        return bytes;
+    };
+
+    int width = 0;
+    int height = 0;
+    std::vector<uint8_t> pixels;
+    // The smallest int32 height (std::abs of it is undefined), a width and height whose row arithmetic would wrap,
+    // and a width far over the decoders' limit.
+    CHECK_FALSE(OpenYAMM::Game::SavePreviewImage::decodeBmpBytesToBgra(
+        withSize(2, 0x80000000u), width, height, pixels));
+    CHECK_FALSE(OpenYAMM::Game::SavePreviewImage::decodeBmpBytesToBgra(
+        withSize(0x7fffffffu, 0x7fffffffu), width, height, pixels));
+    CHECK_FALSE(OpenYAMM::Game::SavePreviewImage::decodeBmpBytesToBgra(withSize(1u << 20, 1), width, height, pixels));
+    CHECK(pixels.empty());
 }
 
 TEST_CASE("lua MoveToMap with transition ids opens shared transition dialog instead of immediate move")
@@ -12498,6 +12719,9 @@ TEST_CASE("MMerge monster kill reputation ignores ordinary monsters")
 
 TEST_CASE("item class restrictions accept role-only base classes and promotions")
 {
+    // Promotions are read from the class registry, which the shared test data registers.
+    requireRegressionGameData();
+
     OpenYAMM::Game::ItemDefinition broderickItem = {};
     broderickItem.allowedClassRoots = {"Paladin"};
 

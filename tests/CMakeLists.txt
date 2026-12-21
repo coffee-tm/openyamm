@@ -1,5 +1,7 @@
 add_executable(openyamm_unit_tests
+    LoadingProgressTests.cpp
     AssetFileSystemTests.cpp
+    ContentModCookTests.cpp
     CoopRulesTests.cpp
     UserDataPathsTests.cpp
     LogFileTests.cpp
@@ -26,6 +28,27 @@ add_executable(openyamm_unit_tests
     WorldDecorationTests.cpp
     RulesetTests.cpp
     NamedModsTests.cpp
+    ContentModSelectionTests.cpp
+    ContentModFormatTests.cpp
+    ContentModLoaderTests.cpp
+    ContentModHandInTests.cpp
+    ContentModMonsterTests.cpp
+    ContentModMawTests.cpp
+    ModsPageTests.cpp
+    ModRegistryTests.cpp
+    ContentModSoundTests.cpp
+    ContentModMediaTests.cpp
+    ContentModCharacterTests.cpp
+    ContentModMapAdditionTests.cpp
+    ContentModReviewFixTests.cpp
+    ContentModReviewTwoTests.cpp
+    ContentModTestReviewTwoTests.cpp
+    ContentModLifecycleTests.cpp
+    ContentModArchiveTests.cpp
+    ContentModLifecycleReviewTests.cpp
+    FileReaderHardeningTests.cpp
+    SaveReaderHardeningTests.cpp
+    AssetReaderHardeningTests.cpp
     MapLayoutIdentityTests.cpp
     WorldScriptSourcesTests.cpp
     PlaythroughStatisticsTests.cpp
@@ -52,6 +75,7 @@ add_executable(openyamm_unit_tests
     CombatActorHealthBarPolicyTests.cpp
     ActorBehaviorRuntimeTests.cpp
     StandardRulesGoldenTests.cpp
+    StockGameRegressionTests.cpp
     RulesSeamTests.cpp
     MawBalanceModelTests.cpp
     MawCombatFormulaTests.cpp
@@ -64,6 +88,14 @@ add_executable(openyamm_unit_tests
     MawDimensionMapTests.cpp
     MawGapTests.cpp
     MawUpstreamSyncTests.cpp
+    MawSync37601b87EconomyTests.cpp
+    MawSync37601b87SpellTests.cpp
+    MawSync37601b87CombatTests.cpp
+    MawSync37601b87AscensionTests.cpp
+    MawSync37601b87CrowdControlTests.cpp
+    MawSync37601b87RepairIdentifyTests.cpp
+    MawSync37601b87SpellstrikeTests.cpp
+    DoomfallAffixTests.cpp
     MawBossAffixTests.cpp
     MawSpellClassTests.cpp
     MawAuraReportTests.cpp
@@ -92,10 +124,12 @@ add_executable(openyamm_unit_tests
     PotionUpkeepTests.cpp
     GameplayRuleRegressionTests.cpp
     GameInputSystemTests.cpp
-    GamepadInputTests.cpp
+    GamepadTests.cpp
     GlUniformCacheTests.cpp
     HudDrawListTests.cpp
     HudReadingTests.cpp
+    PetHudLayoutTests.cpp
+    ../game/ui/LoadingProgress.cpp
     ../game/ui/HudDrawList.cpp
     AwardRuntimeTests.cpp
     GameplayProjectileServiceTests.cpp
@@ -116,6 +150,8 @@ add_executable(openyamm_unit_tests
     IndoorActorActivationTests.cpp
     IndoorActorPlacementTests.cpp
     IndoorBakedLightingTests.cpp
+    BackFaceCullingTests.cpp
+    OutdoorTerrainFloorCoverTests.cpp
     IndoorFaceDrawGroupsTests.cpp
     IndoorFogTests.cpp
     MistTests.cpp
@@ -135,6 +171,8 @@ add_executable(openyamm_unit_tests
     InventoryEquipRegressionTests.cpp
     LegacyLuaExportTests.cpp
     EventScriptingTests.cpp
+    LuaSandboxTests.cpp
+    ModLuaApiTests.cpp
     VoiceLineQueueTests.cpp
     MapStatsRegressionTests.cpp
     MapDeltaDataTests.cpp
@@ -156,6 +194,7 @@ add_executable(openyamm_unit_tests
     QuestHandInMarkerTests.cpp
     MapItemSourceTests.cpp
     DecorationModelPlacementTests.cpp
+    DecorationMeshCollisionTests.cpp
     TalkPortraitTests.cpp
     MapDecorationTexturesTests.cpp
     MapPresentationTests.cpp
@@ -180,6 +219,20 @@ add_executable(openyamm_unit_tests
     PartyRegressionTests.cpp
     TechnologySkillTests.cpp
     ArcaneSchoolTests.cpp
+    SummonerLayerTests.cpp
+    AdvancedClassesLayerTests.cpp
+    AdvancedClassesPromotionTests.cpp
+    ClassInfoTests.cpp
+    ClassResourcesTests.cpp
+    ClassAbilitiesTests.cpp
+    ClassWeaponsTests.cpp
+    MarksmanDamageTests.cpp
+    SummonerPetTests.cpp
+    SchoolEnchantTests.cpp
+    SummonerSpellTests.cpp
+    SummonerPetLooksTests.cpp
+    SummonerCommandTests.cpp
+    SummonerFlyingTests.cpp
     ArcaneSpellTests.cpp
     TimeStopScreenEffectTests.cpp
     ImplantTests.cpp
@@ -229,8 +282,11 @@ add_executable(openyamm_unit_tests
     GameplayScreenRuntimeTestStubs.cpp
     ../game/app/GameSettings.cpp
     ../game/app/GameInputSystem.cpp
-    ../game/app/GamepadInput.cpp
     ../game/app/KeyboardBindings.cpp
+    ../game/app/GamepadBindings.cpp
+    ../game/app/GamepadDevices.cpp
+    ../game/app/GamepadMapper.cpp
+    ../game/app/GamepadNavigation.cpp
     ../game/app/ScreenManager.cpp
     ../engine/AudioSystem.cpp
     ../engine/UserDataPaths.cpp
@@ -267,13 +323,19 @@ add_executable(openyamm_unit_tests
     ../game/audio/SoundCatalog.cpp
     ../game/content/CompletionCertificates.cpp
     ../game/content/ContentManifest.cpp
-    ../game/content/ContentTableComposer.cpp
+    ../game/content/ContentModArchive.cpp
+    ../game/content/ModsFolderState.cpp
     ../game/content/NamedMods.cpp
+    ../game/ui/ModsPageText.cpp
+    ../game/mods/ModRegistry.cpp
+    ../game/mods/ModRegistryClient.cpp
     ../game/content/WorldDecorations.cpp
     ../game/content/RulesetDefinition.cpp
     ../game/content/RulesetOptions.cpp
+    ../game/coop/CoopCharacter.cpp
     ../game/data/ActorNameResolver.cpp
     ../game/data/GameDataLoader.cpp
+    ../game/data/GameDataRepository.cpp
     ../game/debug/GameplayDebugTrace.cpp
     ../game/debug/MawTestParties.cpp
     ../game/events/EventRuntime.cpp
@@ -291,6 +353,12 @@ add_executable(openyamm_unit_tests
     ../game/gameplay/ActorBehaviorRuntime.cpp
     ../game/gameplay/GameplayActorAiSystem.cpp
     ../game/gameplay/ScriptedActorMoves.cpp
+    ../game/gameplay/SummonerPetRules.cpp
+    ../game/gameplay/SummonerPetRuntime.cpp
+    ../game/gameplay/SummoningSpellCasts.cpp
+    ../game/gameplay/ClassAbilityCasts.cpp
+    ../game/gameplay/ClassAbilityLooks.cpp
+    ../game/gameplay/SummonerPetLooks.cpp
     ../game/gameplay/Mm9ActorRules.cpp
     ../game/gameplay/GameplayActorHitFeedback.cpp
     ../game/gameplay/GameplayActorShields.cpp
@@ -323,6 +391,7 @@ add_executable(openyamm_unit_tests
     ../game/gameplay/JournalArcomageRuntime.cpp
     ../game/gameplay/JournalQuestRuntime.cpp
     ../game/gameplay/MasteryTeacherDialog.cpp
+    ../game/gameplay/HiveMindServices.cpp
     ../game/gameplay/TrainerDirectory.cpp
     ../game/gameplay/HouseDoors.cpp
     ../game/gameplay/QuestHandInMarkers.cpp
@@ -339,6 +408,8 @@ add_executable(openyamm_unit_tests
     ../game/gameplay/ArcaneWorldEffects.cpp
     ../game/gameplay/MonsterDeathExplosion.cpp
     ../game/gameplay/SavePreviewImage.cpp
+    ../game/maps/BackFaceCulling.cpp
+    ../game/maps/MapBackFaceCulling.cpp
     ../game/maps/MapAssetLoader.cpp
     ../game/maps/DecorationModelPlacement.cpp
     ../game/maps/ActorModelManifest.cpp
@@ -357,6 +428,7 @@ add_executable(openyamm_unit_tests
     ../game/indoor/IndoorLightReach.cpp
     ../game/indoor/IndoorPortalVisibility.cpp
     ../game/fx/ParticleRecipes.cpp
+    ../game/fx/SpellGeometry.cpp
     ../game/fx/TimeStopScreenEffect.cpp
     ../game/fx/ProjectileEffectBindings.cpp
     ../game/fx/ProjectileModelBindings.cpp
@@ -383,6 +455,7 @@ add_executable(openyamm_unit_tests
     ../game/items/WorldItemShape.cpp
     ../game/party/Party.cpp
     ../game/party/SpellCooldowns.cpp
+    ../game/party/SummonerPets.cpp
     ../game/party/CampaignState.cpp
     ../game/party/BattleOrders.cpp
     ../game/party/PlaythroughNames.cpp
@@ -414,10 +487,16 @@ add_executable(openyamm_unit_tests
     ../game/tables/MonsterProjectileTable.cpp
     ../game/tables/MergedBaseTables.cpp
     ../game/tables/WebOfWorldsTable.cpp
+    ../game/tables/HiveMindTable.cpp
     ../game/tables/MapEntranceTable.cpp
     ../game/tables/PotionEffectTable.cpp
+    ../game/rules/BossAffixes.cpp
+    ../game/rules/BossRuntime.cpp
+    ../game/rules/DoomfallAffixes.cpp
+    ../game/rules/DoomfallBossRuntime.cpp
     ../game/rules/CombatRules.cpp
     ../game/rules/ArcaneSpellRules.cpp
+    ../game/rules/SummoningSpellRules.cpp
     ../game/rules/CrowdControlDiminishing.cpp
     ../game/rules/ExperienceRules.cpp
     ../game/rules/GameRules.cpp
@@ -458,6 +537,10 @@ add_executable(openyamm_unit_tests
     ../game/rules/maw/MawTexts.cpp
     ../game/rules/maw/MawTrainerHints.cpp
     ../game/rules/RandomStreams.cpp
+    ../game/rules/ClassResources.cpp
+    ../game/rules/ClassAbilities.cpp
+    ../game/rules/ClassWeapons.cpp
+    ../game/rules/ClassTraits.cpp
     ../game/rules/ClassRules.cpp
     ../game/rules/CraftingRules.cpp
     ../game/rules/PotionRules.cpp
@@ -504,7 +587,9 @@ add_executable(openyamm_unit_tests
     ../game/ui/SpellbookUiLayout.cpp
     ../game/ui/UiLayoutManager.cpp
     ../game/ui/GameplayHudCommon.cpp
+    ../game/ui/GameplayClassInfoHeader.cpp
     ../game/ui/GameplayMm9TalkBarScroll.cpp
+    ../game/outdoor/OutdoorTerrainFloorCover.cpp
     ../game/outdoor/OutdoorMeadow.cpp
     ../game/outdoor/OutdoorLightingRuntime.cpp
     ../game/outdoor/OutdoorLightingData.cpp
@@ -598,12 +683,14 @@ add_executable(openyamm_runtime_tests
     IndoorDecorationInteractionTests.cpp
     OutdoorLightingProbeRuntimeTests.cpp
     OutdoorEventSpellProjectileTests.cpp
+    QuestMarkerDoorRuntimeTests.cpp
     OutdoorClassicMechanismTests.cpp
     MawSync37601b87SpellRuntimeTests.cpp
     MawSync37601b87RepairIdentifyRuntimeTests.cpp
     MawSync37601b87SpellstrikeRuntimeTests.cpp
     HeldHourRuntimeTests.cpp
     MonsterModifierWorldTests.cpp
+    BarbarianSoloPageWorldTests.cpp
     StealingInputRuntimeTests.cpp
     HoverReachTests.cpp
     MapStateResetRuntimeTests.cpp
@@ -649,3 +736,12 @@ target_link_libraries(openyamm_video_streaming_tests
 )
 
 add_test(NAME openyamm_video_streaming_tests COMMAND openyamm_video_streaming_tests)
+
+# Only the bundled static build exposes SDL's internal device-change notification to the test.
+if (TARGET SDL3-static AND SDL_DUMMYAUDIO)
+    add_executable(openyamm_sdl_audio_test SdlAudioDeviceChange.c)
+    target_include_directories(openyamm_sdl_audio_test PRIVATE "$<TARGET_PROPERTY:SDL3-static,INCLUDE_DIRECTORIES>")
+    target_compile_definitions(openyamm_sdl_audio_test PRIVATE USING_GENERATED_CONFIG_H)
+    target_link_libraries(openyamm_sdl_audio_test PRIVATE SDL3-static)
+    add_test(NAME openyamm_sdl_audio_test COMMAND openyamm_sdl_audio_test)
+endif()

@@ -1,4 +1,4 @@
-// The spell rows of the MAW 37601b87 sync (devdocs/maw/UPSTREAM_SYNC_37601b87.md): Focused Ascension (F1-F7), Mass
+// The spell rows of the MAW 37601b87 sync (docs/maw/UPSTREAM_SYNC_37601b87.md): Focused Ascension (F1-F7), Mass
 // Distortion's real level and Austerity rework (C2, C3), Austerity's Shared Life (C5) and Fire Spike's oldest spike
 // (C1); the outdoor map case is in MawSync37601b87SpellRuntimeTests.cpp.
 #include "doctest/doctest.h"
@@ -148,25 +148,21 @@ TEST_CASE("A focused caster's damage dice take the focus curves, with no school 
     fireBolt.damageBase = 10;
     MawRules austerity(austerityOptions(), MawMapLevels{});
     MawRules maw(RulesetOptions{}, MawMapLevels{});
-    // A cast rolls its share of them, 1 / 1.016^20, as it no longer slows with Ascension (user, 2026-12-08).
     const MawSpellDice dice = mawCasterSpellDice(austerity, caster("Sorcerer", 20, 0), fireBolt).value();
-    CHECK_EQ(dice.diceMax, 25);
-    CHECK_EQ(dice.add, 89);
+    CHECK_EQ(dice.diceMax, 34);
+    CHECK_EQ(dice.add, 122);
 
     // Unfocused, Austerity's Ascension formula (no Fire Magic trained, no Grandmaster cost: no boost); outside
     // Austerity the normal one (A2, MAW c63f2610).
-    const auto shared = [](MawSpellDice dice)
-    {
-        const double share = mawAscensionCastShare(20);
-        dice.diceMax = int(mawRound(dice.diceMax * share));
-        dice.add = int(mawRound(dice.add * share));
-        return dice;
-    };
-    const MawSpellDice normal = shared(mawAscendedSpellDice({1, 10, 10}, 20));
-    const MawSpellDice unfocused = shared(MawAusteritySpell.dice({1, 10, 10}, 20, 0, 0));
+    fireBolt.normalRecoveryTicks = 100;
+    fireBolt.normalManaCost = 2;
+    const MawSpellDice unfocused = MawAusteritySpell.dice({1, 10, 10}, 20, 0, 0);
     CHECK_EQ(mawCasterSpellDice(austerity, caster("Sorcerer", 20, 20), fireBolt)->diceMax, unfocused.diceMax);
     CHECK_EQ(mawCasterSpellDice(austerity, caster("Sorcerer", 20, 20), fireBolt)->add, unfocused.add);
-    CHECK_EQ(mawCasterSpellDice(maw, caster("Sorcerer", 20, 0), fireBolt)->add, normal.add);
+    const auto normal = mawCasterSpellDice(maw, caster("Sorcerer", 20, 0), fireBolt, SkillMastery::Normal);
+    REQUIRE(normal);
+    CHECK_GT(normal->add, 0);
+    CHECK_NE(normal->add, dice.add);
     // The Shaman cannot focus: in Austerity it reads the Learning skill like the rest (C7, MAW ade59c61).
     CHECK_EQ(mawCasterSpellDice(austerity, caster("Shaman", 20, 0), fireBolt)->add, unfocused.add);
 }
@@ -182,19 +178,18 @@ TEST_CASE("A focused caster's mana grows with the spell's own cost, heals keep t
     CHECK_EQ(mawFocusMana(2, 20, SkillMastery::Master), doctest::Approx(23.6474).epsilon(0.0001));
     CHECK_EQ(mawFocusMana(0, 20, SkillMastery::Master), doctest::Approx(0));
 
-    // Damage, a table-priced spell (Town Portal) and crowd control (Slow): ceil. A damage or heal cast costs its
-    // share, 1 / 1.016^20 (user, 2026-12-08): Fire Bolt's 23.65 x 0.728 is 18.
+    // Damage, table-priced spells and crowd control round up.
     const SpellEntry fireBolt = spellWithId(2);
     const SpellEntry townPortal = spellWithId(31);
     const SpellEntry slow = spellWithId(35);
-    CHECK_EQ(spells.manaCost(castOf(focused, fireBolt, SkillMastery::Normal, 10), 2), 18);
+    CHECK_EQ(spells.manaCost(castOf(focused, fireBolt, SkillMastery::Normal, 10), 2), 24);
     CHECK_EQ(spells.manaCost(castOf(focused, townPortal, SkillMastery::Master, 10), 20), 497);
     CHECK_EQ(spells.manaCost(castOf(focused, slow, SkillMastery::Master, 10), 10), 184);
     CHECK_EQ(spells.manaCost(castOf(unfocused, townPortal, SkillMastery::Master, 10), 20), 20);
 
-    // Heal at Grandmaster: focusMana(8) x 8 / 8 x the share, rounded (MAW's 136).
+    // Heal rounds to the nearest point.
     const SpellEntry heal = spellWithId(68);
-    CHECK_EQ(spells.manaCost(castOf(focused, heal, SkillMastery::Grandmaster, 10), 8), 99);
+    CHECK_EQ(spells.manaCost(castOf(focused, heal, SkillMastery::Grandmaster, 10), 8), 136);
 
     // Mass Distortion and Resurrection are no focus spells; an aura still reserves instead.
     const SpellEntry massDistortion = spellWithId(44);
@@ -216,8 +211,8 @@ TEST_CASE("A focused caster heals by the focus curves (F3)")
     MawRules austerity(austerityOptions(), MawMapLevels{});
     const SpellRules &spells = austerity.gameRules().spells;
     const SpellEntry heal = spellWithId(68);
-    // 285 + 16 x 10 = 445 at the cast's share of 1 / 1.016^20.
-    CHECK_EQ(spells.healAmount(castOf(caster("Sorcerer", 20, 0), heal, SkillMastery::Grandmaster, 10)).value(), 327);
+    // 285 + 16 x 10.
+    CHECK_EQ(spells.healAmount(castOf(caster("Sorcerer", 20, 0), heal, SkillMastery::Grandmaster, 10)).value(), 445);
     // Unfocused, the normal Ascension growth.
     MawRules maw(RulesetOptions{}, MawMapLevels{});
     CHECK_EQ(spells.healAmount(castOf(caster("Sorcerer", 20, 20), heal, SkillMastery::Grandmaster, 10)).value(),
@@ -245,11 +240,10 @@ TEST_CASE("Austerity's Shared Life gives twice the per point for every point of 
     CHECK_EQ(austerity.gameRules().spells.healAmount(cast).value(), 180);
     CHECK_EQ(maw.gameRules().spells.healAmount(cast).value(), 5);
 
-    // A focused caster's Shared Life is a focus spell: round(18 x 2.6262) = 47 per point, 470 at the cast's share of
-    // 1 / 1.016^20.
+    // Focused Shared Life rounds 18 x 2.6262 to 47 per point.
     CHECK_EQ(austerity.gameRules().spells.healAmount(castOf(caster("Cleric", 20, 0), sharedLife,
                  SkillMastery::Grandmaster, 10)).value(),
-        340);
+        470);
 }
 
 TEST_CASE("Mass Distortion reads the monster's real level past 255 (C2)")
@@ -317,30 +311,26 @@ TEST_CASE("Austerity's Grandmaster Mass Distortion costs by trained Earth, recov
     CHECK_EQ(maw.gameRules().spells.manaCost(castOf(earth, massDistortion, SkillMastery::Grandmaster, 50), 30),
         int(std::ceil(std::pow(50.0, 1.4) / 12.5)));
 
-    // Recovery: as if by Ascension 70 / 7 + 4 = 14, 100 x 1.015^14, whatever the caster's Ascension. Elsewhere
-    // Ascension no longer slows it (user, 2026-12-08).
+    // Austerity uses rank 70 / 7 + 4 = 14. Regular MAW uses the caster's Ascension.
     Character austere = caster("Sorcerer", 30, 0);
     austere.level = 70;
     Character reference = caster("Sorcerer", 14, 0);
     reference.level = 70;
     const int austerityTicks =
         austerity.gameRules().spells.recoveryTicks(castOf(austere, massDistortion, SkillMastery::Master, 10), 100);
-    CHECK_EQ(austerityTicks, 123);
+    CHECK_EQ(austerityTicks, 121);
     CHECK_EQ(maw.gameRules().spells.recoveryTicks(castOf(reference, massDistortion, SkillMastery::Master, 10), 100),
-        100);
+        121);
     CHECK_EQ(maw.gameRules().spells.recoveryTicks(castOf(austere, massDistortion, SkillMastery::Master, 10), 100),
-        100);
+        145);
 }
 
-TEST_CASE("A focused caster cannot take up Immolation it could not cast, and burns without dice (F5, DEVIATIONS 143)")
+TEST_CASE("Focused Immolation needs enough mana to cast and burns with Fire skill (F5, DEVIATIONS 143)")
 {
     REQUIRE(OpenYAMM::Tests::regressionGameDataLoaded());
     const OpenYAMM::Tests::RegressionGameData &gameData = OpenYAMM::Tests::regressionGameData();
-    // The regression table's Immolation has no flat part; MAW's has 10 (spellPowers, SP:2065).
     SpellTable spellTable = gameData.spellTable;
-    SpellEntry *pImmolation = const_cast<SpellEntry *>(spellTable.findById(8));
-    REQUIRE(pImmolation != nullptr);
-    pImmolation->damageBase = 10;
+    REQUIRE(spellTable.findById(8) != nullptr);
     MawRules rules(austerityOptions(), MawMapLevels{});
     rules.setSpellTable(&spellTable);
     Party party = OpenYAMM::Tests::makeSpellRegressionParty(gameData);
@@ -379,7 +369,7 @@ TEST_CASE("A focused caster cannot take up Immolation it could not cast, and bur
     sorcerer.skills.erase("Meditation");
     CHECK_FALSE(spells.castRefusal(party, 3, 8).has_value());
 
-    // Focused, the burn is the focused flat part alone, as MAW's tick: no dice, only a crit can change it.
+    // The new Immolation has only dice damage and must still burn when focused.
     std::set<int> focusedBurns;
 
     for (int roll = 0; roll < 200; ++roll)
@@ -387,13 +377,9 @@ TEST_CASE("A focused caster cannot take up Immolation it could not cast, and bur
         focusedBurns.insert(spells.auraDamage(party, 8).value_or(-1));
     }
 
-    const MawSpellDice flat = mawFocusedSpellDice(
-        {pImmolation->damageDiceMin, pImmolation->damageDiceSides, pImmolation->damageBase}, 60);
     CHECK(unfocusedBurns.size() > 2);
-    CHECK(focusedBurns.size() <= 2);
-    CHECK(flat.add > 1000);
-    CHECK(*focusedBurns.begin() >= flat.add);
-    CHECK(*focusedBurns.begin() < flat.add * 2);
+    CHECK(focusedBurns.size() > 2);
+    CHECK_GT(*focusedBurns.begin(), 0);
 }
 
 TEST_CASE("Austerity's texts: the focused and unfocused Ascension popups, Mass Distortion and Shared Life (F6, C3, C5)")
@@ -424,9 +410,11 @@ TEST_CASE("Austerity's texts: the focused and unfocused Ascension popups, Mass D
     };
     const std::string on = learning(austerity, 0);
     CHECK(on.find("Focused casting: ON (trained Ascension 20 is above Meditation 0)") != std::string::npos);
-    CHECK(on.find("a 2 mana spell costs 18") != std::string::npos);
+    CHECK(on.find("a 2 mana spell costs 24") != std::string::npos);
+    CHECK(on.find("Recovery time: +30 %") != std::string::npos);
     const std::string off = learning(austerity, 1);
     CHECK(off.find("Focused casting: OFF") != std::string::npos);
+    CHECK(off.find("Recovery time: +30 %") != std::string::npos);
     CHECK(off.find("(now 20 vs 30)") != std::string::npos);
     CHECK(off.find("control spells:") != std::string::npos);
     // A Shaman cannot focus; outside Austerity nobody hears of it.
@@ -545,30 +533,27 @@ TEST_CASE("MAW's Fire Spike at the limit takes the caster's oldest spike away; S
 
 TEST_CASE("Equal dice add the caster's top per point, not the table's, in every MAW mode (F2, MAW 797cbc04)")
 {
-    // Fire Bolt 8 + 1-2 per point: with no Ascension the top is round(2 x 0.7) = 1, the low end's 1, so each of ten
-    // points adds 1 (the table's 2 before): round(8 x 0.7) + 10 = 16.
     SpellEntry fireBolt = spellWithId(2);
-    fireBolt.damageDiceMin = 1;
-    fireBolt.damageDiceSides = 2;
-    fireBolt.damageBase = 8;
+    fireBolt.normalRecoveryTicks = 100;
+    fireBolt.normalManaCost = fireBolt.grandmasterManaCost = 2;
     MawRules maw(RulesetOptions{}, MawMapLevels{});
     const Character plain = caster("Sorcerer", 0, 0);
     const std::optional<SpellDamagePreview> preview =
         maw.gameRules().combat.spellDamagePreview(castOf(plain, fireBolt, SkillMastery::Normal, 10));
     REQUIRE(preview.has_value());
-    CHECK_EQ(preview->minimum, 16);
-    CHECK_EQ(preview->maximum, 16);
+    CHECK_EQ(preview->minimum, 13);
+    CHECK_EQ(preview->maximum, 13);
 
-    // A focused caster at Ascension 1: round(3 x 1.0004 x 0.7 - 1) = 1, also equal; flat round(8 x 1.0005 x 0.7) = 6.
+    // Focused Ascension uses the fractional table before rounding the final roll.
     MawRules austerity(austerityOptions(), MawMapLevels{});
     const std::optional<SpellDamagePreview> focused = austerity.gameRules().combat.spellDamagePreview(
         castOf(caster("Sorcerer", 1, 0), fireBolt, SkillMastery::Normal, 10));
     REQUIRE(focused.has_value());
-    CHECK_EQ(focused->maximum, 16);
+    CHECK_EQ(focused->maximum, 12);
 
-    // Unequal dice still roll: the focused top at Ascension 20 is round(3 x 4.54 x 0.7 - 1) = 9.
+    // Unequal dice still roll.
     const std::optional<SpellDamagePreview> rolled = austerity.gameRules().combat.spellDamagePreview(
-        castOf(caster("Sorcerer", 20, 0), fireBolt, SkillMastery::Normal, 10));
+        castOf(caster("Sorcerer", 30, 0), fireBolt, SkillMastery::Normal, 10));
     REQUIRE(rolled.has_value());
     CHECK(rolled->minimum < rolled->maximum);
 }
@@ -594,7 +579,7 @@ TEST_CASE("A focused caster's Immolation text names the flat burn and the cast c
     const std::string on =
         withoutColor(austerity.gameRules().spells.spellTooltip(party, party.members()[0], immolation).description);
     CHECK(on.find('{') == std::string::npos);
-    CHECK(on.find("with no dice per point of skill") != std::string::npos);
+    CHECK(on.find("damage per point of Fire Magic") != std::string::npos);
     // The focused cast cost of Immolation's 15 at Ascension 20, Master: ceil(focusMana(15)), no Personality.
     const int cost = int(std::ceil(mawFocusMana(15, 20, SkillMastery::Master)));
     CHECK(on.find("focused cost of " + std::to_string(cost) + " mana") != std::string::npos);

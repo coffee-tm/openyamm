@@ -339,8 +339,8 @@ public:
             return;
         }
 
-        const GameplayScreenRuntime::HudLayoutElement *pLayout = m_context.findHudLayoutElement(
-            spellbookSpellLayoutId(pSchool->school, spellId - pSchool->firstSpellId + 1));
+        const GameplayScreenRuntime::HudLayoutElement *pLayout =
+            m_context.findHudLayoutElement(spellbookSpellLayoutIdForSpell(spellId));
 
         if (pLayout == nullptr || (pLayout->hoverAsset.empty() && pLayout->primaryAsset.empty()))
         {
@@ -442,7 +442,6 @@ public:
         }
     }
 
-protected:
     struct Segment
     {
         float x1;
@@ -495,6 +494,7 @@ protected:
         m_context.submitHudQuadBatch(quads);
     }
 
+protected:
     GameplayScreenRuntime &m_context;
     GameplayResolvedHudLayoutElement m_page;
 };

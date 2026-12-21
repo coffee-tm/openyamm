@@ -11,7 +11,7 @@ namespace OpenYAMM::Game
 class MawRules;
 struct ItemDefinition;
 
-// MAW's crafting (devdocs/maw/CRAFTING.md §3-4, rulesets/maw/data/crafting.yml) with the Workbench's fixes
+// MAW's crafting (docs/maw/CRAFTING.md §3-4, rulesets/maw/data/crafting.yml) with the Workbench's fixes
 // (CRAFTING_BENCH_DESIGN.md §12): every random choice comes from the item's craft stream, so a preview is exact;
 // failures say why; levels are checked against the item's owner.
 class MawCraftingRules : public CraftingRules
@@ -33,7 +33,7 @@ public:
 
     int gemTier(uint32_t itemId) const override;
     int gemCombineCount() const override;
-    uint32_t combinedGem(uint32_t itemId) const override;
+    uint32_t gemItemId(int tier) const override;
     // MAW's Alt view (Tooltip.lua:295-340, 471-474), here where it is used: "Item Bonus Power: x/cap", each base
     // enchantment's reach with the strongest gem, and the exact step the Hourglass and the Eye of Void would make
     // (from the item's own craft stream, as their preview does).
@@ -52,11 +52,9 @@ public:
     };
     Forecast forecast(const InventoryItem &target, const CraftingContext &context) const;
 
-    // The strongest enchantment of a Primordial drop at this difficulty, the gems' cap at tier 20 on a x1 item:
-    // round(ceil(100 x difficulty power) x 1.25), 125 up to Hell, 131 Nightmare, 138 Doom, 150 Insanity and Madness.
+    // The strongest Primordial enchantment at this difficulty sets the last gem tier's cap.
     int primordialMaxStrength() const;
-    // GetGemCap: r = round(tier / 20 x primordialMax); a skill enchantment ceil(max(sqrt(r), r / 10)); times the slot
-    // multiplier, rounded up.
+    // Scale by tier before applying the skill curve and the slot multiplier.
     int gemCap(int tier, double slotMultiplier, bool skillEnchant) const;
 
 private:
@@ -79,6 +77,8 @@ private:
     CraftResult duplicateItem(CraftResult result, const ItemDefinition &definition, uint32_t streamSeed) const;
     CraftResult upgradeBaseType(CraftResult result, const ItemDefinition &definition,
         const CraftingContext &context) const;
+    // The Emerald's result: the item becomes `upgrade`, warned when its owner is too low in level for it.
+    CraftResult becomeUpgrade(CraftResult result, const ItemDefinition &upgrade, const CraftingContext &context) const;
     // Removes the enchantment the player picks (context.choice), each named as the inspect popup reads it.
     CraftResult removeEnchant(
         CraftResult result,

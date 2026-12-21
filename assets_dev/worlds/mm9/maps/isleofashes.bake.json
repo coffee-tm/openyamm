@@ -2,13 +2,13 @@
   "base": {
     "bake": "output/mm9_rework/bakes/isleofashes",
     "carried_over": false,
-    "geometry_hash": "327d23c536b1e6b5",
-    "lighting_sha256": "0b723cf9e212d0ed117b539259dfceb13ee13c5abc25ce8255b00a17b51f9f71",
+    "geometry_hash": "6319f62d7b2bf932",
+    "lighting_sha256": "283616a3a888f7bc339c5c1090c2a5c7795851794e3a74d03079521394af09a0",
     "recipe": {
-      "backend": "5.3.0",
+      "backend": "5.3.1",
       "extra_lights": [],
-      "geometry_helper_sha256": "aa0823810bcf2fbed4da16c0d50b7ddc57e1e54e684f1a31381fc0eee3e49332",
-      "producer_sha256": "ded3384081980de459a4782726c59e6e20303caca10503ab4a5efa2b4aebca71",
+      "geometry_helper_sha256": "ad6d96bcb290762a5a57b52f62f7b0fbab466e51cf32bad2c327db1a8f1aca81",
+      "producer_sha256": "c688e8a8ed37da008286c1e63913205978f0a9cbd4e73945f21a682c284c1537",
       "profile": {
         "ambient_colour": [
           1.0,
@@ -38,14 +38,14 @@
         ],
         "glass": [],
         "keep_faces": [
-          2332,
-          2334,
-          2335,
-          2336,
-          2337,
-          2386,
-          2387,
-          2395
+          2306,
+          2308,
+          2309,
+          2310,
+          2311,
+          2360,
+          2361,
+          2369
         ],
         "layout_only": true,
         "light_size": 24,
@@ -88,5 +88,5 @@
     "plane_tolerance_lt": 1.5
   },
   "producer": "mm9r_common/lightmap_transfer.py",
-  "producer_sha256": "04ee0c2223a812928fa2f99d81b9bb3fe859beba8137a28859fc8a6e3dada5d3"
+  "producer_sha256": "3f0c54691d790535af43af9e05062752dee7a926c9dc2b11e0f3723ec0d617a8"
 }

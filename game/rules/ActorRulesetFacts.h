@@ -5,9 +5,8 @@
 
 namespace OpenYAMM::Game
 {
-// What a ruleset resolved for one monster when it spawned (devdocs/maw/HANDOFF.md phase 3); empty under Standard,
-// whose numbers live in the actor's own fields. Saved with the actor, so random rolls (bosses) survive a reload and a
-// difficulty change can re-resolve the numbers from the same level and rolls.
+// Saved with the actor so boss rolls survive a reload and MAW can recalculate stats when difficulty changes.
+// Standard keeps ordinary stats on the actor and uses these facts for Doomfall bosses.
 struct ActorRulesetFacts
 {
     // The actor's level (not capped at 255), its family's B-tier level and its tier (1-3 for A-C, 0 when unknown).
@@ -47,6 +46,9 @@ struct ActorRulesetFacts
     // A Cryptic boss's hidden affix, the one it fights with (MAW's bossData Skills); 0 for every other boss, whose
     // bossAffix is its own.
     uint8_t crypticAffix = 0;
+    // How often a Doomfall boss used a power it has only so many times (DoomfallAffixes.h): a Clayey's buds, a Healer's
+    // own heals, a Survivor's recovery. No boss has two of them.
+    uint8_t bossPowerUses = 0;
 
     bool empty() const
     {

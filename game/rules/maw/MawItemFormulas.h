@@ -6,7 +6,7 @@
 
 namespace OpenYAMM::Game
 {
-// MAW's item formulas (devdocs/maw/data/loot.yml, ITEMS.md §1). Pure: random draws are passed in, so the golden tables
+// MAW's item formulas (docs/maw/data/loot.yml, ITEMS.md §1). Pure: random draws are passed in, so the golden tables
 // of loot.yml and data/rarity_golden.csv can be checked exactly.
 
 // The loot rarity of a MAW item, stored on the item (ItemRulesetFields::lootRarity); 0 for an item MAW never rolled.
@@ -34,8 +34,7 @@ struct MawLootConfig
     double enchantPower = 1;
 };
 
-// The enchant strength of a loot tier (encStrUp): 1 + 2t to tier 12, then +3 per tier to 100 at tier 37. Tiers may be
-// fractional (Celestial items and artifacts scale with a level).
+// A normal enchant grows to 200 at level 1000. Austerity keeps its own curve.
 double mawEnchantStrengthCurve(double lootTier, bool austerity);
 
 // The per-twentieth range a rarity rolls its enchant strength from (8-20 Common to Epic, 16-20 Legendary, 20-25
@@ -97,13 +96,16 @@ MawRarity mawRollRarity(const MawRarityRollInputs &inputs, MawRarityPity &pity, 
 // data/rarity_golden.csv and of an in-game odds page.
 std::array<double, 8> mawLongRunRarityShares(int lootTier, int difficulty, bool boss);
 
-// Item power (MAW's MaxCharges, item level = 5 x power) for a level: min(floor(level / 5), 100).
+// Item power (MAW's MaxCharges, item level = 5 x power) for a level: min(floor(level / 5), 200).
 int mawItemPowerForLevel(double level);
 
 // The item power a drop rolls (rollTierCharges): Common to Epic draw 12-20, Legendary 16-20, Ancient 20-24 (at least
 // +2), Primordial and Celestial 1.2x (at least +4); capped at 255.
 MawStrengthRange mawItemPowerRange(MawRarity rarity);
 int mawItemPower(int dropLevel, MawRarity rarity, int draw);
+// A Celestial item's power at the level it scales to: a Primordial drop's there, but not held at MAW's cap of 200
+// (OpenYAMM, DEVIATIONS 221): 144 at level 600, 240 at 1000; capped at 255.
+int mawCelestialItemPower(double level);
 
 // A weapon's damage at an item level (getWeaponDamageForLevel, GetWeaponDamageMinMax): only the dice count comes from
 // the table; the ladder rung (1-6) is the base item's place in its family.
@@ -118,6 +120,8 @@ struct MawWeaponDamage
 };
 
 MawWeaponDamage mawWeaponDamage(double itemLevel, bool twoHanded, double rung, int diceCount, double quality = 1);
+// The same at an item power. mawWeaponDamage holds it at MAW's cap of 200; a Celestial's is not held (DEVIATIONS 221).
+MawWeaponDamage mawWeaponDamageAtPower(int power, bool twoHanded, double rung, int diceCount, double quality = 1);
 
 // Armour class at an item power: base AC + round(reference AC x power / 40) (collectArmorAC), the reference being the
 // top rung of the family.
@@ -134,7 +138,7 @@ struct MawLevelRequirementRules
 int mawLevelRequirement(int dropLevel, double rung, const MawLevelRequirementRules &rules);
 
 // MAW's item value (getItemValue) before the shop and selling multipliers. Enchant types are the standard enchant ids
-// 1-24. Enchant 2's HP and SP branch is priced like enchant 1's (devdocs/maw/DEVIATIONS.md).
+// 1-24. Enchant 2's HP and SP branch is priced like enchant 1's (docs/maw/DEVIATIONS.md).
 struct MawValueInputs
 {
     int baseValue = 0;

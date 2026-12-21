@@ -415,7 +415,7 @@ end)
 
 RegisterGlobalEvent(25, "Patriarch", function()
     evt.SetMessage("::Cauri looks over the Dark Elf(s) in your party::To rescue me, you must have researched my path, and investigated the places I had been.\nThis demonstrates the intelligence needed to succeed in dealing with the world and business.To get to where I was attacked, you must have the skills needed to fight the Basilisks and other threats, demonstrating your prowess as a warrior.\nSkill in battle is needed when proper negotiations break down.To ask me for promotion demonstrates desire, and without desire success will always escape your grasp.You have all of the traits necessary to hold the title of Patriarch.\nI will notify to Council upon my return.\nIt would be my pleasure to travel with you again.\nYou can find me in the Inn in Ravenshore.")
-    for _, player in ipairs({Players.Member0, Players.Member1, Players.Member2, Players.Member3, Players.Member4}) do
+    for _, player in ipairs(PartyMembers()) do
         evt.ForPlayer(player)
         if IsAtLeast(ClassId, 8) then
             SetValue(ClassId, 9)
@@ -570,7 +570,7 @@ end)
 
 RegisterGlobalEvent(36, "Ancient Home Found!", function()
     evt.SetMessage("You have found our Ancient Home?\nIts located in the western area of the Murmurwoods?\nThis is wonderful news.\nPerhaps there is still time to move my people.\nUnfortunately the Elemental threat must be dealt with first, or no people will be safe! All Trolls among you have been promoted to War Troll, and their names will be forever remembered in our songs.\nI will teach the rest of you what skills I can, perhaps it will be enough to help you save all of Jadame.")
-    for _, player in ipairs({Players.Member0, Players.Member1, Players.Member2, Players.Member3, Players.Member4}) do
+    for _, player in ipairs(PartyMembers()) do
         evt.ForPlayer(player)
         if IsAtLeast(ClassId, 38) then
             SetValue(ClassId, 39)
@@ -874,7 +874,7 @@ RegisterGlobalEvent(58, "Promotion to Champion", function()
     end
     if not IsQBitSet(QBit(22)) then -- Allied with Dragons. Return Dragon Egg to Dragons done.
         evt.SetMessage("You found Blazen Stormlance?\nWhat about MY spear Ebonest?\nYou have that as well?FANTASTIC!I thank you for this and find myself in your debt!\nI will promote all knights in your party to Champion and teach what skills I can to the rest of your party. ")
-        for _, player in ipairs({Players.Member0, Players.Member1, Players.Member2, Players.Member3, Players.Member4}) do
+        for _, player in ipairs(PartyMembers()) do
             evt.ForPlayer(player)
             if IsAtLeast(ClassId, 16) then
                 SetValue(ClassId, 19)
@@ -892,7 +892,7 @@ RegisterGlobalEvent(58, "Promotion to Champion", function()
         return
     end
     evt.SetMessage("What is this?\nYou ally with my mortal enemies and then seek to do me a favor?I wonder what the Dragons think of this. But so be it.\nI am in your debt for returning Ebonest to me.\nI will promote any Knights in your party to Champion, however they will never be accepted in my service.\nThe rest I will teach what I can. I do not wish to see you again!")
-    for _, player in ipairs({Players.Member0, Players.Member1, Players.Member2, Players.Member3, Players.Member4}) do
+    for _, player in ipairs(PartyMembers()) do
         evt.ForPlayer(player)
         if IsAtLeast(ClassId, 16) then
             SetValue(ClassId, 19)
@@ -996,7 +996,7 @@ RegisterGlobalEvent(62, "Sword of the Slayer", function()
     end
     if IsQBitSet(QBit(22)) then -- Allied with Dragons. Return Dragon Egg to Dragons done.
         evt.SetMessage("You return to me with the sword of the Slayer, Whistlebone!\nYou are indeed worthy of my notice!\nThe Dragons in your group are promoted to Great Wyrm!\nI will teach the others of your group what skills I can as a reward for their assistance!")
-        for _, player in ipairs({Players.Member0, Players.Member1, Players.Member2, Players.Member3, Players.Member4}) do
+        for _, player in ipairs(PartyMembers()) do
             evt.ForPlayer(player)
             if IsAtLeast(ClassId, 10) then
                 SetValue(ClassId, 11)
@@ -1018,7 +1018,7 @@ RegisterGlobalEvent(62, "Sword of the Slayer", function()
     else
         evt.SetMessage("You return to me with the sword of the Slayer, Whistlebone!\nYou are indeed worthy of my notice!\nThe Dragons in your group are promoted to Great Wyrm!\nI will teach the others of your group what skills I can as a reward for their assistance!")
     end
-for _, player in ipairs({Players.Member0, Players.Member1, Players.Member2, Players.Member3, Players.Member4}) do
+for _, player in ipairs(PartyMembers()) do
     evt.ForPlayer(player)
     if IsAtLeast(ClassId, 10) then
         SetValue(ClassId, 11)
@@ -1372,7 +1372,7 @@ RegisterGlobalEvent(81, "Quest", function()
         return
     end
     evt.SetMessage("You have found the lost Prophecies of the Sun?\nMay the Light forever shine upon you and may the Prophet guide your steps.\nWith these we may be able to find the answer to what has befallen Jadame! ")
-    for _, player in ipairs({Players.Member0, Players.Member1, Players.Member2, Players.Member3, Players.Member4}) do
+    for _, player in ipairs(PartyMembers()) do
         evt.ForPlayer(player)
         if IsAtLeast(ClassId, 4) then
             SetValue(ClassId, 6)
@@ -1474,7 +1474,7 @@ RegisterGlobalEvent(89, "Promotion to Lich", function()
         evt.SetMessage("You do not have the Lost Book of Khel!\nI cannot help you, if you do not help me!\nReturn here with the Book and a Lich Jar for each necromancer in your party that wishes to become a Lich!")
         return
     end
-    for _, player in ipairs({Players.Member0, Players.Member1, Players.Member2, Players.Member3, Players.Member4}) do
+    for _, player in ipairs(PartyMembers()) do
         evt.ForPlayer(player)
         if IsAtLeast(ClassId, 44) then
             if not HasItem(628) then -- Lich Jar
@@ -1484,7 +1484,7 @@ RegisterGlobalEvent(89, "Promotion to Lich", function()
         end
     end
     evt.SetMessage("You have brought everything needed to perform the transformation!\nSo be it!\nAll necromancer’s in your party will be transformed into Liches!\nMay the dark energies flow through them for all eternity!\nThe rest of you will gain what knowledge I can teach them as reward for their assistance!\nLets begin!After we have completed, good friend Lathean can handle any future promotions for your party.")
-    for _, player in ipairs({Players.Member0, Players.Member1, Players.Member2, Players.Member3, Players.Member4}) do
+    for _, player in ipairs(PartyMembers()) do
         evt.ForPlayer(player)
         if IsAtLeast(ClassId, 44) then
             SetValue(ClassId, 45)
@@ -1510,7 +1510,7 @@ RegisterGlobalEvent(90, "Return of Korbu", function()
             return
         end
         evt.SetMessage("You have brought us the Sarcophagus of Korbu and his sacred remains.\nWe will attempt to reanimate Korbu and seek his wisdom in these troubled times!\nThe vampires among you will be transformed into Nosferatu, and the others will be taught what skills we can teach them as reward for your service.")
-        for _, player in ipairs({Players.Member0, Players.Member1, Players.Member2, Players.Member3, Players.Member4}) do
+        for _, player in ipairs(PartyMembers()) do
             evt.ForPlayer(player)
             if IsAtLeast(ClassId, 40) then
                 SetValue(ClassId, 41)
@@ -6922,7 +6922,7 @@ RegisterGlobalEvent(733, "Promote Dark Elves", function()
     if IsQBitSet(QBit(1537)) then -- Promoted to Elf Patriarch.
         evt.SetMessage("Cauri told me of how you helped her with the curse of the Basilisk.\nShe has instructed me to promote any Dark Elves that travel with you to Patriarch.")
         ClearQBit(QBit(39)) -- Find Cauri Blackthorne then return to Dantillion in Murmurwoods with information of her location. - Dark Elf Promotion to Patriarch
-        for _, player in ipairs({Players.Member0, Players.Member1, Players.Member2, Players.Member3, Players.Member4}) do
+        for _, player in ipairs(PartyMembers()) do
             evt.ForPlayer(player)
             if IsAtLeast(ClassId, 8) then
                 SetValue(ClassId, 9)
@@ -6935,7 +6935,7 @@ RegisterGlobalEvent(733, "Promote Dark Elves", function()
     elseif HasAward(Award(20)) then -- Rescued Cauri Blackthorne.
         evt.SetMessage("Cauri told me of how you helped her with the curse of the Basilisk.\nShe has instructed me to promote any Dark Elves that travel with you to Patriarch.")
         ClearQBit(QBit(39)) -- Find Cauri Blackthorne then return to Dantillion in Murmurwoods with information of her location. - Dark Elf Promotion to Patriarch
-        for _, player in ipairs({Players.Member0, Players.Member1, Players.Member2, Players.Member3, Players.Member4}) do
+        for _, player in ipairs(PartyMembers()) do
             evt.ForPlayer(player)
             if IsAtLeast(ClassId, 8) then
                 SetValue(ClassId, 9)
@@ -6953,7 +6953,7 @@ RegisterGlobalEvent(734, "Promote Trolls", function()
     evt.ForPlayer(Players.Member0)
     if IsQBitSet(QBit(1538)) then -- Promoted to War Troll.
         evt.SetMessage("Before Volog left, he instructed me to promote any Trolls that travel with you to War Troll.\nThe village of Rust will be forever thankful to you!")
-        for _, player in ipairs({Players.Member0, Players.Member1, Players.Member2, Players.Member3, Players.Member4}) do
+        for _, player in ipairs(PartyMembers()) do
             evt.ForPlayer(player)
             if IsAtLeast(ClassId, 38) then
                 SetValue(ClassId, 39)
@@ -6965,7 +6965,7 @@ RegisterGlobalEvent(734, "Promote Trolls", function()
         return
     elseif IsQBitSet(QBit(1539)) then -- Found Troll Homeland.
         evt.SetMessage("Before Volog left, he instructed me to promote any Trolls that travel with you to War Troll.\nThe village of Rust will be forever thankful to you!")
-        for _, player in ipairs({Players.Member0, Players.Member1, Players.Member2, Players.Member3, Players.Member4}) do
+        for _, player in ipairs(PartyMembers()) do
             evt.ForPlayer(player)
             if IsAtLeast(ClassId, 38) then
                 SetValue(ClassId, 39)
@@ -6983,7 +6983,7 @@ RegisterGlobalEvent(735, "Promote Knights", function()
     evt.ForPlayer(Players.Member0)
     if IsQBitSet(QBit(1540)) then -- Promoted to Champion.
         evt.SetMessage("Thanks for you help recovering the spear Ebonest!\nI can promote any Knights that travel with you to Champion.")
-        for _, player in ipairs({Players.Member0, Players.Member1, Players.Member2, Players.Member3, Players.Member4}) do
+        for _, player in ipairs(PartyMembers()) do
             evt.ForPlayer(player)
             if IsAtLeast(ClassId, 16) then
                 SetValue(ClassId, 19)
@@ -6996,7 +6996,7 @@ RegisterGlobalEvent(735, "Promote Knights", function()
         return
     elseif IsQBitSet(QBit(1541)) then -- Returned Ebonest to Charles Quixote.
         evt.SetMessage("Thanks for you help recovering the spear Ebonest!\nI can promote any Knights that travel with you to Champion.")
-        for _, player in ipairs({Players.Member0, Players.Member1, Players.Member2, Players.Member3, Players.Member4}) do
+        for _, player in ipairs(PartyMembers()) do
             evt.ForPlayer(player)
             if IsAtLeast(ClassId, 16) then
                 SetValue(ClassId, 19)
@@ -7015,7 +7015,7 @@ RegisterGlobalEvent(736, "Promote Dragons", function()
     evt.ForPlayer(Players.Member0)
     if IsQBitSet(QBit(1543)) then -- Promoted to Great Wyrm.
         evt.SetMessage("You have proven yourself and I will promote any Dragons that travel with you to Great Wyrm.")
-        for _, player in ipairs({Players.Member0, Players.Member1, Players.Member2, Players.Member3, Players.Member4}) do
+        for _, player in ipairs(PartyMembers()) do
             evt.ForPlayer(player)
             if IsAtLeast(ClassId, 10) then
                 SetValue(ClassId, 11)
@@ -7027,7 +7027,7 @@ RegisterGlobalEvent(736, "Promote Dragons", function()
         return
     elseif IsQBitSet(QBit(1544)) then -- Gave the Sword of Whistlebone the Slayer to the Deftclaw Redreaver.
         evt.SetMessage("You have proven yourself and I will promote any Dragons that travel with you to Great Wyrm.")
-        for _, player in ipairs({Players.Member0, Players.Member1, Players.Member2, Players.Member3, Players.Member4}) do
+        for _, player in ipairs(PartyMembers()) do
             evt.ForPlayer(player)
             if IsAtLeast(ClassId, 10) then
                 SetValue(ClassId, 11)
@@ -7045,7 +7045,7 @@ RegisterGlobalEvent(737, "Promote Clerics", function()
     evt.ForPlayer(Players.Member0)
     if IsQBitSet(QBit(1546)) then -- Promoted to Cleric of the Sun.
         evt.SetMessage("You are always welcome here!\nOf course I will promote any Clerics that travel with you to Priest of the Sun!\n")
-        for _, player in ipairs({Players.Member0, Players.Member1, Players.Member2, Players.Member3, Players.Member4}) do
+        for _, player in ipairs(PartyMembers()) do
             evt.ForPlayer(player)
             if IsAtLeast(ClassId, 4) then
                 SetValue(ClassId, 6)
@@ -7057,7 +7057,7 @@ RegisterGlobalEvent(737, "Promote Clerics", function()
         return
     elseif HasAward(Award(31)) then -- Found the lost Prophecies of the Sun and returned them to the Temple of the Sun.
         evt.SetMessage("You are always welcome here!\nOf course I will promote any Clerics that travel with you to Priest of the Sun!\n")
-        for _, player in ipairs({Players.Member0, Players.Member1, Players.Member2, Players.Member3, Players.Member4}) do
+        for _, player in ipairs(PartyMembers()) do
             evt.ForPlayer(player)
             if IsAtLeast(ClassId, 4) then
                 SetValue(ClassId, 6)
@@ -7075,7 +7075,7 @@ RegisterGlobalEvent(738, "Promote Necromancers", function()
     evt.ForPlayer(Players.Member0)
     if IsQBitSet(QBit(1548)) then -- Promoted to Lich.
         evt.SetMessage("Ah, you return seeking promotion for others in your party?\nI have not forgotten your help in recovering the Lost Book of Kehl!\nAll Necromancers in your party will be promoted to Lich.\nBe sure each Necromancer has a Lich Jar in his possession.")
-        for _, player in ipairs({Players.Member0, Players.Member1, Players.Member2, Players.Member3, Players.Member4}) do
+        for _, player in ipairs(PartyMembers()) do
             evt.ForPlayer(player)
             if IsAtLeast(ClassId, 44) then
                 if not HasItem(628) then -- Lich Jar
@@ -7084,7 +7084,7 @@ RegisterGlobalEvent(738, "Promote Necromancers", function()
                 end
             end
         end
-        for _, player in ipairs({Players.Member0, Players.Member1, Players.Member2, Players.Member3, Players.Member4}) do
+        for _, player in ipairs(PartyMembers()) do
             evt.ForPlayer(player)
             if IsAtLeast(ClassId, 44) then
                 SetValue(ClassId, 45)
@@ -7097,7 +7097,7 @@ RegisterGlobalEvent(738, "Promote Necromancers", function()
         return
     elseif HasAward(Award(35)) then -- Found the Lost Book of Khel.
         evt.SetMessage("Ah, you return seeking promotion for others in your party?\nI have not forgotten your help in recovering the Lost Book of Kehl!\nAll Necromancers in your party will be promoted to Lich.\nBe sure each Necromancer has a Lich Jar in his possession.")
-        for _, player in ipairs({Players.Member0, Players.Member1, Players.Member2, Players.Member3, Players.Member4}) do
+        for _, player in ipairs(PartyMembers()) do
             evt.ForPlayer(player)
             if IsAtLeast(ClassId, 44) then
                 if not HasItem(628) then -- Lich Jar
@@ -7106,7 +7106,7 @@ RegisterGlobalEvent(738, "Promote Necromancers", function()
                 end
             end
         end
-        for _, player in ipairs({Players.Member0, Players.Member1, Players.Member2, Players.Member3, Players.Member4}) do
+        for _, player in ipairs(PartyMembers()) do
             evt.ForPlayer(player)
             if IsAtLeast(ClassId, 44) then
                 SetValue(ClassId, 45)
@@ -7125,7 +7125,7 @@ RegisterGlobalEvent(739, "Promote Vampires", function()
     evt.ForPlayer(Players.Member0)
     if IsQBitSet(QBit(1547)) then -- Promoted to Nosferatu.
         evt.SetMessage("Any Vampires among you will be promoted to Nosferatu!\nI remember those who helped in the recovery of the Remains of Korbu.")
-        for _, player in ipairs({Players.Member0, Players.Member1, Players.Member2, Players.Member3, Players.Member4}) do
+        for _, player in ipairs(PartyMembers()) do
             evt.ForPlayer(player)
             if IsAtLeast(ClassId, 40) then
                 SetValue(ClassId, 41)
@@ -7137,7 +7137,7 @@ RegisterGlobalEvent(739, "Promote Vampires", function()
         return
     elseif HasAward(Award(33)) then -- Found the Sarcophagus and Remains of Korbu.
         evt.SetMessage("Any Vampires among you will be promoted to Nosferatu!\nI remember those who helped in the recovery of the Remains of Korbu.")
-        for _, player in ipairs({Players.Member0, Players.Member1, Players.Member2, Players.Member3, Players.Member4}) do
+        for _, player in ipairs(PartyMembers()) do
             evt.ForPlayer(player)
             if IsAtLeast(ClassId, 40) then
                 SetValue(ClassId, 41)
@@ -7155,7 +7155,7 @@ RegisterGlobalEvent(740, "Promote Minotuars", function()
     evt.ForPlayer(Players.Member0)
     if IsQBitSet(QBit(1545)) then -- Promoted to Minotaur Lord.
         evt.SetMessage("The Herd of Masul is in debt to you.\nAny Minotaurs in your party are promoted to Minotaur Lord!")
-        for _, player in ipairs({Players.Member0, Players.Member1, Players.Member2, Players.Member3, Players.Member4}) do
+        for _, player in ipairs(PartyMembers()) do
             evt.ForPlayer(player)
             if IsAtLeast(ClassId, 20) then
                 SetValue(ClassId, 21)
@@ -7167,7 +7167,7 @@ RegisterGlobalEvent(740, "Promote Minotuars", function()
         return
     elseif HasAward(Award(29)) then -- Recovered Axe of Balthazar.
         evt.SetMessage("The Herd of Masul is in debt to you.\nAny Minotaurs in your party are promoted to Minotaur Lord!")
-        for _, player in ipairs({Players.Member0, Players.Member1, Players.Member2, Players.Member3, Players.Member4}) do
+        for _, player in ipairs(PartyMembers()) do
             evt.ForPlayer(player)
             if IsAtLeast(ClassId, 20) then
                 SetValue(ClassId, 21)
@@ -13199,7 +13199,7 @@ RegisterGlobalEvent(1317, nil, function()
     AddValue(Experience, 2000)
     evt.ForPlayer(Players.Current)
     AddValue(Gold, 2000)
-    AddValue(131307, 2)
+    SubtractValue(ReputationInCurrentLocation, 2)
     ClearQBit(QBit(1107)) -- Find the Combination to the vault door in Goblinwatch and return to the Town Hall in New Sorpigal. - Set by Town Hall
     evt.SetNPCTopic(1076, 0, 1318) -- Janice topic 0: Evil Cults
     evt.MoveNPC(1081, 0) -- Urok -> removed
@@ -13224,7 +13224,7 @@ RegisterGlobalEvent(1319, nil, function()
     SetAward(Award(96)) -- Returned with the Chime of Harmony
     evt.ForPlayer(Players.Current)
     AddValue(Gold, 5000)
-    AddValue(131307, 2)
+    SubtractValue(ReputationInCurrentLocation, 2)
     ClearQBit(QBit(1108)) -- Get the Chime of Harmony from the Temple of Baa and return to the New Sorpigal Town Hall. - Paul
     evt.SetNPCTopic(1076, 0, 1320) -- Janice topic 0: Evil Cults
 end)
@@ -13275,7 +13275,7 @@ RegisterGlobalEvent(1324, nil, function()
     SetAward(Award(57)) -- Retrieved Lord Kilburn's Shield
     evt.ForPlayer(Players.Current)
     AddValue(Gold, 5000)
-    AddValue(655595, 10)
+    SubtractValue(ReputationInCurrentLocation, 10)
     evt.SetNPCTopic(789, 0, 1325) -- Wilbur Humphrey topic 0: The High Council
     ClearQBit(QBit(1110)) -- Find Lord Kilburn's Shield and return to Wilbur Humphrey in Castle Ironfist to report. - Paul
     evt.ForPlayer(Players.All)
@@ -13324,7 +13324,7 @@ RegisterGlobalEvent(1327, nil, function()
     AddValue(Gold, 5000)
     ClearQBit(QBit(1699)) -- Replacement for NPCs ¹11 ver. 6
     ClearQBit(QBit(1112)) -- Rescue a Damsel in Distress and return with her to Wilbur Humphrey in Castle Ironfist. - Paul
-    AddValue(131307, 2)
+    SubtractValue(ReputationInCurrentLocation, 2)
     evt.ForPlayer(Players.All)
     AddValue(Experience, 15000)
     evt.SetNPCTopic(789, 1, 1328) -- Wilbur Humphrey topic 1: Heroes
@@ -13355,7 +13355,7 @@ RegisterGlobalEvent(1329, nil, function()
             SetQBit(QBit(1638)) -- Received Promotion to Honorary Hero
         end
     end
-    AddValue(327915, 5)
+    SubtractValue(ReputationInCurrentLocation, 5)
     ClearQBit(QBit(1113)) -- Slay Longfang Witherhide in his cave near Castle Darkmoor and return to Wilbur Humphrey in Castle Ironfist. - Paul
     evt.SetNPCTopic(789, 1, 1330) -- Wilbur Humphrey topic 1: Heroes
 end)
@@ -13443,7 +13443,7 @@ RegisterGlobalEvent(1343, nil, function()
     ClearQBit(QBit(1259)) -- Obtain Arcane Magic from Archibald in the Royal Library in Castle Ironfist - NPC
     SetQBit(QBit(1222)) -- Quest item bits for seer
     evt.ForPlayer(Players.All)
-    SubtractValue(3277035, 50)
+    AddValue(ReputationInCurrentLocation, 50)
     AddValue(Experience, 50000)
     evt.MoveNPC(797, 0) -- Archibald Ironfist -> removed
 end)
@@ -13469,7 +13469,7 @@ RegisterGlobalEvent(1346, nil, function()
     evt.SetMessage("Ah!\nMy friends, you have returned with the package!\nWell done!\nHere is your reward money.\nYou have my full support at the council. <looking at the Prince> Welcome to my humble home, mighty Prince.\nI have a room prepared just for you.\nGuards!\nTake him away.")
     evt.SetNPCTopic(801, 0, 1347) -- Anthony Stone topic 0: The High Council
     AddValue(Gold, 10000)
-    AddValue(655595, 10)
+    SubtractValue(ReputationInCurrentLocation, 10)
     evt.ForPlayer(Players.All)
     AddValue(Experience, 30000)
     SetAward(Award(60)) -- Captured the Prince of Thieves
@@ -13505,7 +13505,7 @@ RegisterGlobalEvent(1349, nil, function()
     evt.SetMessage("Excellent work!\nThe temple has been rebuilt and the affront to the gods eased.\nFor this service, I am happy to promote all clerics to priests, and I grant honorary priest status to all non-clerics.\nCongratulations! ")
     ClearQBit(QBit(1129)) -- Hire a Stonecutter and a Carpenter, bring them to Temple Stone in Free Haven to repair the Temple, and then return to Lord Anthony Stone at Castle Stone. - NPC
     evt.SetNPCTopic(801, 1, 1350) -- Anthony Stone topic 1: High Priests
-    AddValue(131307, 2)
+    SubtractValue(ReputationInCurrentLocation, 2)
     evt.ForPlayer(Players.All)
     AddValue(Experience, 15000)
     for _, player in ipairs(PartyMembers()) do
@@ -13538,7 +13538,7 @@ RegisterGlobalEvent(1351, nil, function()
                 SetQBit(QBit(1650)) -- Received Promotion to Honorary High Priest
             end
         end
-        AddValue(327915, 5)
+        SubtractValue(ReputationInCurrentLocation, 5)
         ClearQBit(QBit(1131)) -- Take the Sacred Chalice from the monks in their island temple east of Free Haven, return it to Temple Stone in Free Haven, and then return to Lord Stone at Castle Stone. - NPC
         evt.ForPlayer(Players.All)
         AddValue(Experience, 30000)
@@ -13675,7 +13675,7 @@ RegisterGlobalEvent(1365, nil, function()
         RemoveItem(2053) -- Hourglass of Time
         ClearQBit(QBit(1207)) -- Quest item bits for seer
         evt.ForPlayer(Players.Current)
-        AddValue(655595, 10)
+        SubtractValue(ReputationInCurrentLocation, 10)
         ClearQBit(QBit(1134)) -- Find and return the Hourglass of Time to Lord Albert Newton in Mist. - NPC
         evt.SetNPCTopic(790, 0, 1367) -- Albert Newton topic 0: Council Quest
         evt.ForPlayer(Players.All)
@@ -13733,7 +13733,7 @@ RegisterGlobalEvent(1371, nil, function()
             SetQBit(QBit(1640)) -- Received Promotion to Honorary Wizard
         end
     end
-    AddValue(131307, 2)
+    SubtractValue(ReputationInCurrentLocation, 2)
     ClearQBit(QBit(1135)) -- Drink from the Fountain of Magic and return to Lord Albert Newton in Mist. - NPC
     evt.SetNPCTopic(790, 1, 1372) -- Albert Newton topic 1: Master Wizards
 end)
@@ -13761,7 +13761,7 @@ RegisterGlobalEvent(1373, nil, function()
             SetQBit(QBit(1642)) -- Received Promotion to Honorary Archmage
         end
     end
-    AddValue(327915, 5)
+    SubtractValue(ReputationInCurrentLocation, 5)
     ClearQBit(QBit(1136)) -- Retrieve the Crystal of Terrax and return to Lord Albert Newton in Mist. - NPC
     evt.ForPlayer(Players.All)
     RemoveItem(2077) -- Crystal of Terrax
@@ -13788,7 +13788,7 @@ RegisterGlobalEvent(1375, nil, function()
     ClearQBit(QBit(1208)) -- Quest item bits for seer
     evt.ForPlayer(Players.Current)
     ClearQBit(QBit(1137)) -- Destroy the Devil's Outpost and return to Lord Osric Temper at Castle Temper. - NPC
-    AddValue(655595, 10)
+    SubtractValue(ReputationInCurrentLocation, 10)
     evt.SetNPCTopic(791, 0, 1377) -- Osric Temper topic 0: Council Quest
     evt.ForPlayer(Players.All)
     if not HasAward(Award(63)) then return end -- Exposed the Traitor on the High Council
@@ -13836,7 +13836,7 @@ end)
 RegisterGlobalEvent(1382, nil, function()
     evt.SetMessage("Congratulations!\nThe nomination may not seem important, but we have a tradition that must be followed for this promotion.\nAs a cavalier, you need to understand that the traditions and values of the people need to be defended.\nI gladly promote you to the rank of cavalier!")
     ClearQBit(QBit(1138)) -- Get Knight's nomination from Chadwick and return to Lord Osric Temper at Castle Temper. - NPC
-    AddValue(131307, 2)
+    SubtractValue(ReputationInCurrentLocation, 2)
     evt.ForPlayer(Players.All)
     AddValue(Experience, 15000)
     for _, player in ipairs(PartyMembers()) do
@@ -13874,7 +13874,7 @@ RegisterGlobalEvent(1384, nil, function()
             SetQBit(QBit(1646)) -- Received Promotion to Honorary Champion
         end
     end
-    AddValue(327915, 5)
+    SubtractValue(ReputationInCurrentLocation, 5)
     ClearQBit(QBit(1139)) -- Defeat the Warlord and bring proof to Osric Temper - NPC
     evt.ForPlayer(Players.All)
     AddValue(Experience, 40000)
@@ -13959,7 +13959,7 @@ RegisterGlobalEvent(1393, nil, function()
     if not IsQBitSet(QBit(1707)) then -- Replacement for NeedToTestIt ¹31 ver. 6
         AddValue(Gold, 25000)
         ClearQBit(QBit(1140)) -- Fix the prices of all 9 stables in the Kingdom and return to Lady Fleise in Silver Cove. - NPC
-        SubtractValue(655595, 10)
+        AddValue(ReputationInCurrentLocation, 10)
         evt.ForPlayer(Players.All)
         SetAward(Award(61)) -- Fixed the Stable Prices
         AddValue(Experience, 25000)
@@ -13978,7 +13978,7 @@ RegisterGlobalEvent(1393, nil, function()
     end
     AddValue(Gold, 5000)
     ClearQBit(QBit(1140)) -- Fix the prices of all 9 stables in the Kingdom and return to Lady Fleise in Silver Cove. - NPC
-    SubtractValue(655595, 10)
+    AddValue(ReputationInCurrentLocation, 10)
     evt.ForPlayer(Players.All)
     SetAward(Award(61)) -- Fixed the Stable Prices
     AddValue(Experience, 25000)
@@ -14038,7 +14038,7 @@ RegisterGlobalEvent(1402, nil, function()
     evt.SetMessage("I was looking out my window when the weather broke and the snow vanished!\nA miracle!\nA genuine miracle!\nYou have done my people and me a great service.\n<Slapping his chest> Count Erik Von Stromgard as your friend forever!\n")
     ClearQBit(QBit(1144)) -- End winter for Lord Stromgard at Castle Stromgard, and return to him with the good news. - NPC
     SetQBit(QBit(1199)) -- NPC
-    AddValue(655595, 10)
+    SubtractValue(ReputationInCurrentLocation, 10)
     evt.SetNPCTopic(800, 0, 1403) -- Erik Von Stromgard topic 0: Winter
     evt.ForPlayer(Players.All)
     SetAward(Award(62)) -- Ended Winter
@@ -14082,7 +14082,7 @@ RegisterGlobalEvent(1405, nil, function()
         end
     end
     ClearQBit(QBit(1145)) -- Retrieve the key to the Dragon Towers from Icewind Keep south of Whitecap, and bring it to Lord Stromgard at Castle Stromgard. - NPC
-    AddValue(131307, 2)
+    SubtractValue(ReputationInCurrentLocation, 2)
     evt.ForPlayer(Players.All)
     AddValue(Experience, 15000)
     evt.SetNPCTopic(800, 1, 1406) -- Erik Von Stromgard topic 1: Master Archers
@@ -14128,7 +14128,7 @@ RegisterGlobalEvent(1413, nil, function()
                             return
                         end
                         evt.SetMessage("I knew my faith in you was well placed!\nYou have fixed a major problem in our kingdom, not to mention doing yourself a favor—It’s now safe to fly above towns.\nIt is my pleasure to promote all warrior mages to master archers, and all honorary warrior mages to honorary master archers.\n")
-                        AddValue(327915, 5)
+                        SubtractValue(ReputationInCurrentLocation, 5)
                         ClearQBit(QBit(1146)) -- Reset all of the Dragon Towers at each town and return to Lord Stromgard in Castle Stromgard. - NPC
                         evt.ForPlayer(Players.All)
                         AddValue(Experience, 40000)
@@ -15327,7 +15327,7 @@ RegisterGlobalEvent(1427, nil, function()
         if HasItem(2085) then -- Bone
             RemoveItem(2085) -- Bone
             AddValue(Gold, 1000)
-            SubtractValue(131307, 2)
+            AddValue(ReputationInCurrentLocation, 2)
             evt.SetMessage("Hmm...\nA leg bone of a human?\nThis will do nicely.\nThis bone is certainly worth 1000 gold.\n")
             return
         end
@@ -15450,7 +15450,7 @@ RegisterGlobalEvent(1436, nil, function()
     AddValue(Experience, 50000)
     evt.ForPlayer(Players.Current)
     AddValue(Gold, 5000)
-    AddValue(327915, 5)
+    SubtractValue(ReputationInCurrentLocation, 5)
     ClearQBit(QBit(1228)) -- Find and destroy the Book of Liches in Castle Darkmoor and return to Terry Ros in Darkmoor village. - NPC
     evt.SetNPCTopic(1115, 0, 0) -- Terry Ros topic 0 cleared
     evt.MoveNPC(1115, 0) -- Terry Ros -> removed
@@ -15730,7 +15730,7 @@ RegisterGlobalEvent(1604, nil, function()
     evt.ForPlayer(Players.Current)
     SetQBit(QBit(1051)) -- 27 D05, Given when axe is returned (so door can't be opened)
     ClearQBit(QBit(1148)) -- Kill Snergle in Snergle's Caverns and return with his axe to Avinril Smythers at The Haunt tavern in the Mire of the Damned. - NPC
-    AddValue(327915, 5)
+    SubtractValue(ReputationInCurrentLocation, 5)
     evt.SetNPCTopic(817, 0, 1520) -- Avinril Smythers  topic 0: Master Axe Fighting
 end)
 
@@ -15752,7 +15752,7 @@ RegisterGlobalEvent(1606, nil, function()
     AddValue(Experience, 15000)
     evt.ForPlayer(Players.Current)
     AddValue(Gold, 3000)
-    AddValue(131307, 2)
+    SubtractValue(ReputationInCurrentLocation, 2)
     ClearQBit(QBit(1149)) -- Storm the Silver Helm Outpost near Mist and return with evidence of their corruption to the Constable of Mist. - NPC
     evt.SetNPCTopic(822, 0, 0) -- Charles D'Sorpigal topic 0 cleared
     evt.SetNPCTopic(831, 0, 1608) -- Bertrand Scrivner topic 0: Silver Helms
@@ -15784,7 +15784,7 @@ RegisterGlobalEvent(1610, nil, function()
     AddValue(Experience, 2000)
     evt.ForPlayer(Players.Current)
     AddValue(Gold, 1000)
-    SubtractValue(655595, 10)
+    AddValue(ReputationInCurrentLocation, 10)
     ClearQBit(QBit(1150)) -- Retrieve the candelabra from the Abandoned Temple for Andover Potbello in New Sorpigal. - NPC
     evt.SetNPCTopic(786, 1, 0) -- Andover Potbello topic 1 cleared
 end)
@@ -15845,7 +15845,7 @@ RegisterGlobalEvent(1617, nil, function()
         AddValue(Experience, 10000)
         evt.ForPlayer(Players.Current)
         AddValue(Gold, 5000)
-        AddValue(131307, 2)
+        SubtractValue(ReputationInCurrentLocation, 2)
         ClearQBit(QBit(1152)) -- Retrieve the harp from the Dragoon's Caverns south of Castle Ironfist and return it to Andrew Besper in Castle Ironfist. - NPC
         evt.SetNPCTopic(862, 0, 0) -- Andrew Besper topic 0 cleared
     elseif HasItem(2098) then -- Flute
@@ -15913,7 +15913,7 @@ RegisterGlobalEvent(1624, nil, function()
     end
     evt.SetMessage("Thank you for your help!\nPlease allow me to compensate you for your efforts.\nWe can rest more safely knowing that Cedric and his renegade druids are no longer polluting that sacred area. ")
     ClearQBit(QBit(1155)) -- Deface the altar in the Monolith west of Silver Cove and return to Eleanor Vanderbilt in Silver Cove. - NPC
-    AddValue(131307, 2)
+    SubtractValue(ReputationInCurrentLocation, 2)
     AddValue(Gold, 3000)
     evt.ForPlayer(Players.All)
     SetAward(Award(85)) -- Saved the Monolith
@@ -15956,7 +15956,7 @@ RegisterGlobalEvent(1629, nil, function()
     evt.SetMessage("Good work!\nI’m glad you made it in time.\nI don’t like to think about what Baa would have done with that crystal.\nYou have done all of Enroth a great service.")
     ClearQBit(QBit(1158)) -- Destroy the crystal in the Temple of the Fist and return to Winston Schezar in Bootleg Bay. - NPC
     AddValue(Gold, 3000)
-    AddValue(131307, 2)
+    SubtractValue(ReputationInCurrentLocation, 2)
     evt.ForPlayer(Players.All)
     SetAward(Award(87)) -- Destroyed the Wicked Crystal
     AddValue(Experience, 10000)
@@ -16017,7 +16017,7 @@ RegisterGlobalEvent(1636, nil, function()
     AddValue(Experience, 10000)
     evt.ForPlayer(Players.Current)
     AddValue(Gold, 30000)
-    AddValue(327915, 5)
+    SubtractValue(ReputationInCurrentLocation, 5)
     ClearQBit(QBit(1161)) -- Find the lost artifact in the Dragoons' Keep near Castle Temper and return it to Zoltan Phelps in Free Haven. - NPC
     evt.SetNPCTopic(861, 0, 0) -- Zoltan Phelps topic 0 cleared
     evt.MoveNPC(861, 0) -- Zoltan Phelps -> removed
@@ -16055,7 +16055,7 @@ RegisterGlobalEvent(1639, nil, function()
     AddValue(Experience, 5000)
     evt.ForPlayer(Players.Current)
     AddValue(Gold, 5000)
-    AddValue(131307, 2)
+    SubtractValue(ReputationInCurrentLocation, 2)
     evt.SetNPCTopic(788, 1, 0) -- Frank Fairchild topic 1 cleared
 end)
 
@@ -16135,7 +16135,7 @@ RegisterGlobalEvent(1648, nil, function()
     evt.SetMessage("Thank you!\nWe can now sleep at night without worrying about what kinds of foul acts we will commit as monsters!\nIt’s a tragedy that our lord was a werewolf himself; he’ll be sorely missed.\nPlease accept this for your help, and for believing in us.")
     ClearQBit(QBit(1165)) -- Destroy the Werewolf's altar in the Lair of the Wolf and return to Maria Trepan in Blackshire. - NPC
     AddValue(Gold, 4000)
-    AddValue(327915, 5)
+    SubtractValue(ReputationInCurrentLocation, 5)
     evt.ForPlayer(Players.All)
     AddValue(Experience, 20000)
     SetAward(Award(94)) -- Killed the Werewolf Leader
@@ -16244,7 +16244,7 @@ RegisterGlobalEvent(1669, nil, function()
     SetAward(Award(97)) -- Retrieved Emil's Egg
     AddValue(Experience, 50000)
     evt.ForPlayer(Players.Current)
-    AddValue(327915, 5)
+    SubtractValue(ReputationInCurrentLocation, 5)
     AddValue(Gold, 5000)
     ClearQBit(QBit(1168)) -- Retrieve the jewelled egg from Castle Kriegspire and return it to Emil Lime in Kriegspire village. - NPC
     evt.SetNPCTopic(986, 0, 0) -- Emil Lime topic 0 cleared
@@ -16326,7 +16326,7 @@ RegisterGlobalEvent(1678, nil, function()
             SetQBit(QBit(1652)) -- Received Promotion to Honorary Great Druid
         end
     end
-    AddValue(131307, 2)
+    SubtractValue(ReputationInCurrentLocation, 2)
     evt.ForPlayer(Players.All)
     ClearQBit(QBit(1142)) -- Visit the Altar of the Sun in the circle of stones north of Silver Cove on an equinox or solstice (HINT: March 20th is an equinox). - NPC
     SetQBit(QBit(1197)) -- NPC
@@ -16346,7 +16346,7 @@ RegisterGlobalEvent(1679, nil, function()
             SetQBit(QBit(1654)) -- Received Promotion to Honorary Arch Druid
         end
     end
-    AddValue(327915, 5)
+    SubtractValue(ReputationInCurrentLocation, 5)
     evt.ForPlayer(Players.All)
     ClearQBit(QBit(1143)) -- Visit the Altar of the Moon in the Temple of the Moon at midnight of a full moon. - NPC
     SetQBit(QBit(1198)) -- NPC
@@ -16406,7 +16406,7 @@ RegisterGlobalEvent(1693, nil, function()
         evt.MoveNPC(1089, 0) -- Slicker Silvertongue -> removed
         RemoveItem(2122) -- Letter from Zenofex
         evt.SetMessage("Do not believe you have won!\nSoon the Iron Fist will lose its grip, and I will be your king!\nAnd you can be sure I won't forget you…")
-        AddValue(655595, 10)
+        SubtractValue(ReputationInCurrentLocation, 10)
         SetQBit(QBit(1192)) -- NPC
         evt.ForPlayer(Players.All)
         SetAward(Award(63)) -- Exposed the Traitor on the High Council

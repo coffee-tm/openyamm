@@ -1,6 +1,6 @@
 #!/usr/bin/env python3
 """
-Thousand Terrors' MM9 cutscenes as in-engine cinematics (devdocs/mm9_rework/MM9_CUTSCENES.md, mm9r_common/cutscenes.py):
+Thousand Terrors' MM9 cutscenes as in-engine cinematics (docs/mm9_rework/MM9_CUTSCENES.md, mm9r_common/cutscenes.py):
 the one place that builds them, used by convert.py (map_script: the Lua block and the installed
 1000terrors.cinematics.yml) and by cinematics_pilot.py (the scratch-root test without a conversion).
 
@@ -459,7 +459,7 @@ def sound_files(scene_list: list[Scene]) -> list[tuple[str, Path]]:
 def install(scene_list: list[Scene]) -> None:
     """A conversion's install: the cinematics file and the cues' sounds the world lacks, into the review root."""
     import review_root
-    cutscenes.install(STEM, scene_list)
+    cutscenes.install(STEM, scene_list, gate=False)
     for relative, source in sound_files(scene_list):
         if not review_root.mirror_path(relative).is_file():
             review_root.install(relative, source.read_bytes())

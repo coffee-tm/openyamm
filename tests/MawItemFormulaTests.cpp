@@ -21,7 +21,7 @@
 
 using namespace OpenYAMM::Game;
 
-// The tables of devdocs/maw/data/loot.yml and data/rarity_golden.csv, computed by running MAW's own Lua.
+// The tables of docs/maw/data/loot.yml and data/rarity_golden.csv, computed by running MAW's own Lua.
 namespace
 {
 // The item's inspect line with this text, or an empty string: MAW lists an item's special among its inspect lines.
@@ -39,7 +39,7 @@ std::string inspectLine(const ItemRules &items, const InventoryItem &item, const
     return {};
 }
 
-const std::filesystem::path MawData = std::filesystem::path(OPENYAMM_SOURCE_DIR) / "devdocs/maw/data";
+const std::filesystem::path MawData = std::filesystem::path(OPENYAMM_SOURCE_DIR) / "docs/maw/data";
 
 YAML::Node lootTables()
 {
@@ -128,7 +128,7 @@ TEST_CASE("MAW enchant strength follows the tier table")
     {
         const int tier = row[0].as<int>();
         INFO("tier ", tier);
-        CHECK_EQ(mawEnchantStrengthCurve(tier, false), row[1].as<int>());
+        CHECK_EQ(mawEnchantStrengthCurve(tier, false), doctest::Approx(row[1].as<double>()));
         CHECK_EQ(mawEnchantStrengthCurve(tier, true), row[2].as<int>());
         CHECK_EQ(mawEnchantStrength(tier, MawRarity::Epic, 8, normal), row[3].as<int>());
         CHECK_EQ(mawEnchantStrength(tier, MawRarity::Common, 20, normal), row[4].as<int>());
@@ -248,7 +248,7 @@ TEST_CASE("MAW item power and loot tier")
     CHECK_EQ(mawItemPower(100, MawRarity::Ancient, 24), 24);
     CHECK_EQ(mawItemPower(100, MawRarity::Primordial, 24), 24);
     CHECK_EQ(mawItemPower(5, MawRarity::Primordial, 24), 5);
-    CHECK_EQ(mawItemPower(2000, MawRarity::Celestial, 24), 120);
+    CHECK_EQ(mawItemPower(2000, MawRarity::Celestial, 24), 240);
 
     // Grade 3 at drop level 50: 3 + 3, and +1 when the draw falls under 5/15.
     CHECK_EQ(mawLootTier(3, 50, false, false, 0, 0.5), 6);
@@ -256,6 +256,99 @@ TEST_CASE("MAW item power and loot tier")
     CHECK_EQ(mawLootTier(3, 50, true, true, 0, 0.5), 8);
     CHECK(mawPityChance(0.03, 0) == doctest::Approx(std::pow(0.03, 1.38)));
     CHECK(mawPityChance(0.03, 92) >= 1);
+}
+
+TEST_CASE("MAW Celestial power, enchantments and damage grow past MAW's tops (DEVIATIONS 221)")
+{
+    // A drop stays at MAW's cap (Primordial power 240, item level 1200); a Celestial's power grows on with its level.
+    CHECK_EQ(mawItemPower(2000, MawRarity::Celestial, 24), 240);
+    CHECK_EQ(mawCelestialItemPower(400), mawItemPower(400, MawRarity::Celestial, 24));
+    CHECK_EQ(mawCelestialItemPower(500), 120);
+    CHECK_EQ(mawCelestialItemPower(600), 144);
+    CHECK_EQ(mawCelestialItemPower(1000), 240);
+    CHECK_EQ(mawCelestialItemPower(5000), 255);
+
+    CHECK_EQ(mawEnchantStrengthCurve(1000.0 / 15 + 6, false), 200);
+    CHECK_EQ(mawEnchantStrengthCurve(100, false), 200);
+    CHECK_GT(mawEnchantStrengthCurve(100, true), 100);
+
+    const MawWeaponDamage held = mawWeaponDamage(1200, true, 6, 4);
+    CHECK_EQ(mawWeaponDamageAtPower(200, true, 6, 4).maximum, held.maximum);
+    CHECK(mawWeaponDamageAtPower(240, true, 6, 4).maximum > held.maximum);
+}
+
+TEST_CASE("MAW Celestial items grow with their wearer up to the level their line names (GitHub #143)")
+{
+    // The report's Celestial Dragonning Boots of the Troll (Unarmed, SP) in Beyond Madness. MAW stops them at wearer
+    // level 500 (item level 600, armour 56, SP 754, Unarmed 19, Endurance 75) while the line says 1000.
+    RulesetOptions options;
+    options.challengeMode = RulesetChallengeMode::BeyondMadness;
+    MawRules rules(options, MawMapLevels{}, installedItemData());
+    rules.state().continentLevels = {0, 2000, 0, 0};
+    const ItemRules &items = rules.gameRules().items;
+    const ItemDefinition boots = itemDefinition(136, "Boots", "Misc");
+    InventoryItem item;
+    item.objectDescriptionId = 136;
+    item.standardEnchantId = 24;
+    item.standardEnchantPower = 19;
+    item.specialEnchantId = 54;
+    item.rulesetFields.secondStandardEnchantId = 9;
+    item.rulesetFields.secondStandardEnchantPower = 188;
+    item.rulesetFields.lootRarity = uint8_t(MawRarity::Celestial);
+    item.rulesetFields.itemPower = 120;
+    EquippedItemRuntimeState state;
+    state.standardEnchantId = item.standardEnchantId;
+    state.standardEnchantPower = item.standardEnchantPower;
+    state.specialEnchantId = item.specialEnchantId;
+    state.rulesetFields = item.rulesetFields;
+
+    struct Reading
+    {
+        int armour = 0;
+        int spellPoints = 0;
+        int unarmed = 0;
+        int endurance = 0;
+    };
+    const auto read = [&](uint32_t level)
+    {
+        Character wearer;
+        wearer.level = level;
+        wearer.skills["Unarmed"] = CharacterSkill{"Unarmed", 100, SkillMastery::Grandmaster};
+        Character bonuses;
+        items.applyEquippedEnchantEffects(boots, state, nullptr, nullptr, wearer, bonuses);
+        return Reading{items.baseStats(boots, item.rulesetFields, int(level))->armorClass,
+            bonuses.magicalBonuses.maxSpellPoints, bonuses.itemSkillBonuses["Unarmed"],
+            bonuses.magicalBonuses.endurance};
+    };
+    const auto check = [&read](uint32_t level, const Reading &expected)
+    {
+        CAPTURE(level);
+        const Reading reading = read(level);
+        CHECK_EQ(reading.armour, expected.armour);
+        CHECK_EQ(reading.spellPoints, expected.spellPoints);
+        CHECK_EQ(reading.unarmed, expected.unarmed);
+        CHECK_EQ(reading.endurance, expected.endurance);
+    };
+
+    // The same enchant curve spans both halves of the run up to level 1000.
+    check(300, {39, 557, 16, 58});
+    check(352, {43, 719, 18, 65});
+    check(500, {56, 1305, 26, 87});
+    check(1000, {98, 2250, 38, 159});
+    check(1200, {98, 2250, 38, 159});
+
+    Character viewer;
+    viewer.level = 1000;
+    CHECK_FALSE(inspectLine(items, item, boots, &viewer, "Item level: 1200").empty());
+    CHECK_FALSE(inspectLine(items, item, boots, &viewer, "Grows with its wearer up to level 1000").empty());
+
+    // Other modes grow to 600.
+    rules.setOptions(RulesetOptions{});
+    check(600, {64, 1295, 26, 101});
+    check(700, {64, 1295, 26, 101});
+    viewer.level = 700;
+    CHECK_FALSE(inspectLine(items, item, boots, &viewer, "Item level: 720").empty());
+    CHECK_FALSE(inspectLine(items, item, boots, &viewer, "Grows with its wearer up to level 600").empty());
 }
 
 TEST_CASE("MAW rarity rolls reach the long-run shares of the loot guide")
@@ -377,11 +470,11 @@ TEST_CASE("MAW items read their damage, armour and level requirement from item p
     CHECK_EQ(data.baseItem(1)->diceCount, 2);
     CHECK(data.baseItem(84)->referenceArmorClass == 32);
     CHECK(data.artifact(500) != nullptr);
-    // 103 artifacts a drop can become, and 28 that never drop but scale all the same (GAPS.md A2.5).
+    // 104 artifacts a drop can become, and 27 that never drop but scale all the same (GAPS.md A2.5).
     CHECK_EQ(data.artifacts().size(), 131u);
     CHECK_EQ(std::count_if(data.artifacts().begin(), data.artifacts().end(),
                  [](const MawArtifact &artifact) { return artifact.dropWeight > 0; }),
-        103);
+        104);
     REQUIRE(data.artifact(540) != nullptr);
     CHECK_EQ(data.artifact(540)->dropWeight, 0);
     CHECK(data.artifact(532)->rung == doctest::Approx(3.5));
@@ -489,6 +582,15 @@ TEST_CASE("MAW base enchantments apply both slots through the read transforms")
     bonuses = {};
     items.applyEquippedEnchantEffects(ring, state, nullptr, nullptr, wearer, bonuses);
     CHECK_EQ(bonuses.itemSkillBonuses["Armsmaster"], 4);
+
+    // An Hourglass can roll skill 23 in the second slot, with the same cap as skill 22.
+    state.standardEnchantId = 1;
+    state.rulesetFields.secondStandardEnchantId = 23;
+    state.rulesetFields.secondStandardEnchantPower = 7;
+    bonuses = {};
+    items.applyEquippedEnchantEffects(ring, state, nullptr, nullptr, wearer, bonuses);
+    CHECK_EQ(bonuses.itemSkillBonuses["Armsmaster"], 4);
+    CHECK_EQ(bonuses.itemSkillBonuses["Dodging"], 0);
 }
 
 TEST_CASE("MAW loot filter facts and shop rerolls")

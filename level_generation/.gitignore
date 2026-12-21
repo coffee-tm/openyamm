@@ -17,6 +17,8 @@ node_modules/
 plot_packages/
 .pytest_cache/
 /creatures/mm6_lzd_codex/work/python/
+# A clone of the PartUV research code (its own git repository).
+/creatures/uv_research_20261111/partuv/src/PartUV/
 review/
 review_root/
 runtime_root/
@@ -455,9 +457,13 @@ gates.md
 /minimaps/esrgan_study_20260928/installed.json
 /minimaps/esrgan_study_20260928/previous_accepted_index.json
 /minimaps/installed.json
+/minimaps/mm6_arcane_20261209/checkpoint.before.json
+/minimaps/mm6_arcane_20261209/previous_accepted_index.json
 /minimaps/mm6_ships_20261004/accepted_index_before.json
 /minimaps/mm6_ships_20261004/checkpoint.before.json
 /minimaps/mm6_ships_20261004/previous_accepted_index.json
+/minimaps/mm78_arcane_20261209/checkpoint.before.json
+/minimaps/mm78_arcane_20261209/previous_accepted_index.json
 /minimaps/previous_accepted_index.json
 /projects/arcane_guilds/source/originals/mm6/outc2.scene.yml
 /projects/arcane_guilds/source/originals/mm6/oute3.scene.yml
@@ -519,7 +525,6 @@ gates.md
 /projects/mm6_sorpigal_ship_test/bake/report.json
 /projects/mm6_sorpigal_ship_test/build/oute3.scene.yml
 /projects/mm9r_common/rotating_inventory.json
-/projects/mm9r_sturmfordcity/source/sturmfordcity.geometry.yml
 /projects/mm9r_thjorgardcity/props.json
 /projects/mm9r_thjorgardcity/source/thjorgardcity.geometry.yml
 /projects/web_world2/kore/baseline/systems/cradle_ui.html
@@ -580,6 +585,7 @@ gates.md
 /terrain/mm8/transitions/grey_fringe_ai/validation.json
 /textures_x4/audit/mm9_doors.json
 /textures_x4/inventory.json
+/ui/command_talent_icons_20261211/viewer.html
 /ui/hud_inventory/finalization_20260926/previous_review.js
 /ui/hud_inventory/finalization_20260926/review.js
 /ui/hud_inventory/hud_context_review/data.js

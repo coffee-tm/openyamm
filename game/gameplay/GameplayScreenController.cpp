@@ -1,9 +1,11 @@
 #include "game/gameplay/GameplayScreenController.h"
 #include "engine/Localization.h"
+#include "game/ui/GameplayHiveMind.h"
 #include "game/ui/GameplayBuffHud.h"
 #include "game/ui/GameplayFormationBuilder.h"
 #include "game/ui/GameplayMenuRing.h"
 #include "game/ui/GameplayModalOverlays.h"
+#include "game/ui/GameplayPetHud.h"
 #include "game/ui/GameplayLootSummaryRenderer.h"
 
 #include "game/debug/GameplayDebugTrace.h"
@@ -1071,7 +1073,10 @@ GameplayUiOverlayInputResult GameplayScreenController::handleStandardUiInput(
     // A solo run's bar opens its slot selector on Ctrl and a key or a Ctrl click (not over an open potion popup).
     const bool soloBarClick = GameplaySoloBarSelector::handleBarInput(context, input, config.width, config.height,
         quickItemsAllowed && !GameplayQuickItems::needsCursor(context), config.allowGameplayPointerInput);
-    const bool quickItemClick = soloBarClick
+    // A long press on the touch Pet button opens the pets' orders ring (its tap is Attack, a HUD click).
+    const bool petRingOpened = quickItemsAllowed
+        && GameplayPetHud::handleLongPress(context, input, config.width, config.height);
+    const bool quickItemClick = soloBarClick || petRingOpened
         || GameplayQuickItems::handleHudInput(context, input, config.width, config.height,
             quickItemsAllowed && !GameplaySoloBarSelector::isOpen(context), config.allowGameplayPointerInput);
 
@@ -1168,7 +1173,7 @@ GameplayUiOverlayInputResult GameplayScreenController::handleStandardUiInput(
         }
 
         // A solo run's number keys drive its action bar (GameplayInputController), not the member selection.
-        for (size_t memberIndex = 0; memberIndex < 5 && !context.soloHud(); ++memberIndex)
+        for (size_t memberIndex = 0; memberIndex < Party::MaxMembers && !context.soloHud(); ++memberIndex)
         {
             if (isNumberHotkeyNewlyPressed(input, context.previousKeyboardState(), memberIndex) && !bagKeyTaken)
             {
@@ -1241,15 +1246,36 @@ GameplayUiOverlayInputResult GameplayScreenController::handleStandardUiInput(
         && !context.utilitySpellOverlayReadOnly().active
         && !context.pendingSpellTargetActive();
 
-    // A solo run's 6-9 are action bar keys; its followers stay on the follower panel.
-    if (canUseFollowerNumberHotkeys && !context.soloHud())
+    // Solo uses 6-9 for the action bar. A sixth member takes 6, shifting the first three followers to 7-9.
+    const Party *pParty = context.partyReadOnly();
+    if (canUseFollowerNumberHotkeys && !context.soloHud() && pParty != nullptr && pParty->npcFollowersActive())
     {
-        for (size_t followerIndex = 0; followerIndex < 4; ++followerIndex)
+        constexpr std::array<KeyboardAction, 4> FollowerActions = {KeyboardAction::Follower1,
+            KeyboardAction::Follower2, KeyboardAction::Follower3, KeyboardAction::Follower4};
+        const size_t shift = pParty->memberCount() > 5 ? 1 : 0;
+        for (size_t slot = 0; slot < FollowerActions.size(); ++slot)
         {
-            if (isNumberHotkeyNewlyPressed(input, context.previousKeyboardState(), followerIndex + 5))
+            const size_t numberIndex = slot + 5;
+            const KeyboardAction action = FollowerActions[slot];
+            const bool numberPressed = isNumberHotkeyNewlyPressed(input, context.previousKeyboardState(), numberIndex);
+            if (!numberPressed && !input.action(action).pressed)
             {
-                context.openFollowerNpcDialogueByIndex(followerIndex);
+                continue;
             }
+
+            // Only the number shortcuts shift. A custom binding still addresses its named follower.
+            const SDL_Scancode key = context.settingsSnapshot().keyboard.keyboardBinding(action);
+            const bool numbered = numberPressed || key == NumberHotkeyScancodes[numberIndex]
+                || key == KeypadNumberHotkeyScancodes[numberIndex];
+            if (numbered && slot >= shift)
+            {
+                context.openFollowerNpcDialogueByIndex(slot - shift);
+            }
+            else if (!numbered && (shift == 0 || (key != SDL_SCANCODE_6 && key != SDL_SCANCODE_KP_6)))
+            {
+                context.openFollowerNpcDialogueByIndex(slot);
+            }
+            break;
         }
     }
 
@@ -1280,7 +1306,8 @@ GameplayUiOverlayInputResult GameplayScreenController::handleStandardUiInput(
             && GameplayPartyOverlayInputController::skillSwitchForAction(context, KeyboardAction::SkillManaShield));
     const bool storyShortcutPressed = !journalTyping && input.action(KeyboardAction::History).held
         && !(input.action(KeyboardAction::HoldBackMasteries).held
-            && GameplayPartyOverlayInputController::masteryHoldBackActive(context));
+            && GameplayPartyOverlayInputController::masteryHoldBackActive(context))
+        && !(input.action(KeyboardAction::HiveMind).held && GameplayHiveMind::available(context));
     const bool questsShortcutPressed = !journalTyping && input.action(KeyboardAction::QuestBook).held;
     const bool progressShortcutPressed =
         !journalTyping && input.action(KeyboardAction::OpenProgress).held && journalHasProgressTab(context);

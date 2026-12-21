@@ -1,5 +1,6 @@
 #pragma once
 
+#include "game/party/SkillData.h"
 #include "game/tables/PotionEffectTable.h"
 
 #include <array>
@@ -9,10 +10,13 @@
 #include <string>
 #include <string_view>
 #include <unordered_map>
+#include <utility>
 #include <vector>
 
 namespace OpenYAMM::Game
 {
+struct CharacterResistanceSet;
+
 // These tables are imported from the MMerge data set into OpenYAMM's shared engine/base layer.
 struct MergedClassExtraEntry
 {
@@ -445,6 +449,8 @@ class MergedClassExtraTable
 public:
     bool loadFromRows(const std::vector<std::vector<std::string>> &rows);
     const std::vector<MergedClassExtraEntry> &entries() const;
+    // The rows as the class registry takes them (registerClasses): the note is the English name.
+    std::vector<ClassRecord> classRecords() const;
 
 private:
     std::vector<MergedClassExtraEntry> m_entries;
@@ -462,6 +468,23 @@ public:
         uint32_t firstId,
         uint32_t lastId,
         std::string &errorMessage);
+    // A layer's class (LayerDefinition::classes): offered to every race that may be a `racesLike`, on every continent.
+    void addClassLike(const std::string &className, uint32_t classId, const std::string &racesLike);
+    // A layer's race (LayerDefinition::races), without classes until a layer class names it, and its characters' base
+    // resistances by element (fire, air, water, earth, mind, body, spirit, light, dark). False when the id is taken.
+    bool addRace(uint32_t raceId, const std::string &name,
+        const std::vector<std::pair<std::string, int>> &resistances = {});
+    // A new character's base resistances from its race (a layer race's `resistances`; nothing for the others). For
+    // the characters creation and the inns make.
+    void applyRaceBaseResistances(uint32_t raceId, CharacterResistanceSet &baseResistances) const;
+    // Whether a race resistance names an element addRace knows.
+    static bool isResistanceElement(std::string_view element);
+    // A layer's class offered to the races of these names (LayerDefinition::OfferedClass::races), on every continent.
+    // False when a name is no race.
+    bool addClassForRaces(const std::string &className, uint32_t classId, const std::vector<std::string> &raceNames);
+    // A scenario's own party (LayerDefinition::exclusiveCreation): only these races may start a character or be
+    // recruited; the others keep their names.
+    void offerOnlyRaces(const std::vector<uint32_t> &raceIds);
     const std::vector<std::string> *allowedClassesForRaceId(uint32_t raceId) const;
     const std::vector<MergedCharacterSelectionContinent> &continents() const;
     std::optional<std::string> raceNameForId(uint32_t raceId) const;
@@ -474,6 +497,7 @@ private:
     bool m_freeSelection = false;
     std::unordered_map<uint32_t, std::vector<std::string>> m_characterSelectionAllowedClassesByRaceId;
     std::unordered_map<uint32_t, std::string> m_characterSelectionRaceNamesById;
+    std::unordered_map<uint32_t, std::vector<std::pair<std::string, int>>> m_raceBaseResistances;
     std::vector<MergedCharacterSelectionContinent> m_characterSelectionContinents;
 };
 

@@ -23,6 +23,7 @@
 #include <iostream>
 #include <mutex>
 #include <optional>
+#include <string>
 #include <utility>
 #include <vector>
 
@@ -105,38 +106,23 @@ public:
 #endif
     }
 
+    // bgfx traces only in diagnostic builds (OPENYAMM_BGFX_DEBUG): the GL driver's strings, shader link logs, warnings.
+    // They go through std::cerr, which openyamm.log copies: C stderr reaches no file on Windows.
     void traceVargs(const char *pFilePath, uint16_t line, const char *pFormat, va_list argList) override
     {
-        // One line, one write. This used to be two - the prefix, then the body - and bgfx traces the renderer from its
-        // own thread while the game logs from the main one: the two writes could have another thread's line between
-        // them, and the last log came back with a texture line whose prefix had been overwritten by the line that
-        // followed it, and one truncated to "src/renderer_gl.cpp:6161]". A single call into stdio on an unbuffered
-        // stream is a single write, so a line can no longer be split.
-        char text[768];
-        const int prefix = std::snprintf(text, sizeof(text), "bgfx trace [%s:%u] ",
-                                         pFilePath != nullptr ? pFilePath : "?", line);
+        char message[4096] = {};
+        std::vsnprintf(message, sizeof(message), pFormat, argList);
+        std::string text = "bgfx trace [" + std::string(pFilePath != nullptr ? pFilePath : "?") + ":"
+            + std::to_string(line) + "] " + message;
 
-        if (prefix <= 0)
+        if (text.back() != '\n')
         {
-            return;
-        }
-
-        size_t length = size_t(prefix) < sizeof(text) ? size_t(prefix) : sizeof(text) - 1;
-
-        if (length + 1 < sizeof(text))
-        {
-            const int body = std::vsnprintf(text + length, sizeof(text) - length, pFormat, argList);
-
-            if (body > 0)
-            {
-                const size_t room = sizeof(text) - length - 1;
-                length += size_t(body) < room ? size_t(body) : room;
-            }
+            text += '\n';
         }
 
         // The card as well as the colouring: the renderer's last GL call is the one worth having when a frame dies.
-        CrashLog::append(text, length);
-        std::fprintf(stderr, "%s", text);
+        CrashLog::append(text.data(), text.size());
+        std::fprintf(stderr, "%s", text.c_str());
     }
 
     void profilerBegin(const char *, uint32_t, const char *, uint16_t) override

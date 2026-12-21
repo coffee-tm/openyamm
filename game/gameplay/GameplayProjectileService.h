@@ -139,6 +139,10 @@ public:
         ShieldHitModifiers shieldModifiers;
         // Resisted by the lower of the monster's physical and fire resistance (MAW's fire arrows); not saved.
         bool weakerOfPhysicalAndFire = false;
+        // The shot's Elemental infusion (CharacterAttackResult::infusionDamage), joining its damage at a monster
+        // struck directly; not saved.
+        int infusionDamage = 0;
+        CombatDamageType infusionType = CombatDamageType::Physical;
         // The radius its damage reaches around the impact when it is not the spell's (Carnage arrows); saved.
         float explosionRadius = 0.0f;
         // A party shot's damage range, rolled again for each monster its blast reaches, as the original rolls the
@@ -167,6 +171,11 @@ public:
         // A party spell's missile: what the caster's rules noted for its blast on a party
         // (GameplayPartySpellProjectileRequest::partyBlast); not saved.
         std::optional<PartyBlastFacts> partyBlast;
+        // It shatters where it ends into one shard per damage here (Ice Blast's ball,
+        // GameplayPartySpellProjectileRequest::falloutDamages); saved. The shards whose damage was a critical hit
+        // (bit per shard); not saved.
+        std::vector<int> falloutDamages;
+        uint32_t falloutCriticalMask = 0;
         // An event's missile (evt.FireMissile): it passes the party, whose damage the event deals itself, and bursts
         // at its target when its flight time ends unless it strikes something first; saved.
         bool eventMissile = false;
@@ -256,6 +265,10 @@ public:
         ShieldHitModifiers shieldModifiers;
         // Resisted by the lower of the monster's physical and fire resistance (MAW's fire arrows); not saved.
         bool weakerOfPhysicalAndFire = false;
+        // The shot's Elemental infusion (CharacterAttackResult::infusionDamage), joining its damage at a monster
+        // struck directly; not saved.
+        int infusionDamage = 0;
+        CombatDamageType infusionType = CombatDamageType::Physical;
         // The radius its damage reaches around the impact when it is not the spell's (Carnage arrows); not saved.
         float explosionRadius = 0.0f;
         // ProjectileState::blastMinimumDamage and blastMaximumDamage.
@@ -269,8 +282,10 @@ public:
         float chainRadius = 0.0f;
         std::shared_ptr<bool> hitCredit;
         bool quietBlast = false;
-        // ProjectileState::partyBlast.
+        // ProjectileState::partyBlast, falloutDamages and falloutCriticalMask.
         std::optional<PartyBlastFacts> partyBlast;
+        std::vector<int> falloutDamages;
+        uint32_t falloutCriticalMask = 0;
         // An event's missile (ProjectileState::eventMissile), reaching its target in flightSeconds (0: at the
         // object's speed).
         bool eventMissile = false;
@@ -366,6 +381,25 @@ public:
         float y = 0.0f;
         float z = 0.0f;
         bool positional = true;
+        bool mergeNearby = false;
+
+        // A fan has one launch and often several impacts on the same actor in the same frame.
+        bool alreadyQueued(const auto &events) const
+        {
+            if (mergeNearby)
+            {
+                for (const auto &event : events)
+                {
+                    const float dx = x - event.x;
+                    const float dy = y - event.y;
+                    if (soundId == event.soundId && dx * dx + dy * dy <= 128.0f * 128.0f)
+                    {
+                        return true;
+                    }
+                }
+            }
+            return false;
+        }
     };
 
     struct ProjectileSpawnEffects
@@ -438,7 +472,7 @@ public:
         bool directImpactActor = false;
     };
 
-    // A standing destructible that takes damage (devdocs/INDOOR_DESTRUCTIBLES.md), by its box: the world's id for it
+    // A standing destructible that takes damage (docs/INDOOR_DESTRUCTIBLES.md), by its box: the world's id for it
     // (an indoor scene id, an outdoor source object index). The one the missile struck takes only the direct hit.
     struct ProjectileAreaImpactDestructibleFacts
     {
@@ -548,6 +582,23 @@ public:
         ProjectileBounceSurfaceFacts bounceSurface;
     };
 
+    // Where a missile bursts into shards (Death Blossom, Ice Blast's ball): the point and the unit direction the
+    // shards leave around (away from the surface struck, or on along its flight).
+    struct ProjectileFallout
+    {
+        GameplayWorldPoint point;
+        float normalX = 0.0f;
+        float normalY = 0.0f;
+        float normalZ = 1.0f;
+    };
+
+    // The objects a missile's shards fly as and burst into.
+    struct ProjectileFalloutObjects
+    {
+        int objectId = 0;
+        int impactObjectId = 0;
+    };
+
     struct ProjectileFrameBounceResult
     {
         GameplayWorldPoint point;
@@ -644,7 +695,7 @@ public:
         std::optional<ProjectileFrameAreaImpactResult> areaImpact;
         std::optional<ProjectileFrameFxRequest> fxRequest;
         std::optional<ProjectileAudioRequest> audioRequest;
-        std::optional<GameplayWorldPoint> deathBlossomFalloutPoint;
+        std::optional<ProjectileFallout> fallout;
         std::vector<ProjectileSpawnRequest> spawnedProjectiles;
         std::optional<ProjectileWardBlock> wardBlock;
         // Where a projectile that hit something ends: the hit point, not its last stepped position.
@@ -687,6 +738,8 @@ public:
         uint32_t actorId = 0;
         bool dead = false;
         bool unavailableForCombat = false;
+        // The missile passes it: a monster's shot its friend (isProjectileSourceFriendlyToActor), the party's a
+        // Summoner's pet the rules keep out of the party's fire (CombatRules::harmsPets).
         bool friendlyToProjectileSource = false;
     };
 
@@ -953,18 +1006,17 @@ public:
         float stopVelocity,
         float groundDamping) const;
     void settleProjectile(ProjectileState &projectile) const;
-    std::vector<ProjectileSpawnRequest> buildDeathBlossomFalloutSpawnRequests(
+    // The shards a missile bursts into where it ends (ProjectileFrameResult::fallout), for every world: Death
+    // Blossom's eight falling around the point, Ice Blast's ricocheting away from what the ball struck.
+    static std::optional<ProjectileFalloutObjects> falloutObjects(const ProjectileState &projectile);
+    std::vector<ProjectileSpawnRequest> buildFalloutSpawnRequests(
         const ProjectileState &projectile,
         const ProjectileDefinition &shardDefinition,
-        float x,
-        float y,
-        float z) const;
-    std::vector<ProjectileSpawnResult> spawnDeathBlossomFalloutProjectiles(
+        const ProjectileFallout &fallout) const;
+    std::vector<ProjectileSpawnResult> spawnFalloutProjectiles(
         const ProjectileState &projectile,
         const ProjectileDefinition &shardDefinition,
-        float x,
-        float y,
-        float z);
+        const ProjectileFallout &fallout);
     bool shouldSpawnProjectileImpactVisual(
         const ProjectileState &projectile,
         const ProjectileImpactVisualDefinition &definition) const;
@@ -1107,7 +1159,8 @@ public:
     static int impactMonsterCount(const ProjectileFrameResult &frameResult);
     // A party arrow's direct hit gains its bow's elemental enchantment and artifact damage, rolled for the hit and
     // after the slaying multiplier and shield halving, as MM8 adds it; each element resists its own part. Nothing for
-    // spells, blaster shots, an explosion's splash or rules that add it themselves.
+    // spells, blaster shots, an explosion's splash or rules that add it themselves. Any party arrow's or blaster shot's
+    // Elemental infusion (ProjectileState::infusionDamage) joins as such a part under every ruleset.
     static void addPartyArrowElements(
         PartyMissileSource &source,
         const ProjectileState &projectile,

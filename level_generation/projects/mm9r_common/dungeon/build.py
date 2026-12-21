@@ -27,17 +27,19 @@ import yaml
 
 import review_root
 
-from . import (ambient, density, destructibles, objects, people, perception, spr_surfaces, tables, treasure,
-               wall_splits, water)
+from . import (ambient, density, destructibles, facing, mapping_fixes, objects, outlines, people, perception,
+               spr_surfaces, tables, treasure, wall_splits, water)
 from .geometry import Polygon, drop_unshared_collinear, merge_coplanar, poly_ring, sample_polygon
 from .lights import MAX_LIGHTS_PER_POINT, build_lights, light_coverage, perception_lights, pulsing_lights
 from .movers import build_movers
-from .floors import cut_floors_under_overlays, cut_floors_under_ramps, floor_holes, invisible_bottoms, weld_floor_cracks
+from .floors import (cut_floors_under_overlays, cut_floors_under_ramps, floor_holes, invisible_bottoms,
+                     trim_overlay_skirts, walk_ramps, weld_floor_cracks)
 from .package import SourcePackage, face_rings, room_id
 from .rooms import (Glass, NearestRoom, archway_portals, assign_faces, build_voxels, door_portals, doorway_floors,
                     draw_plan, floor_mismatches, glass_backed, glass_portals, label_rooms, portal_corners,
                     portal_side_faces, portal_sides, restore_continuations, shared_rooms, split_straddling_portals,
                     uncovered_barriers)
+from .seen_dropped import restore_seen
 from .rotation import ladder_records, rectangle_portals
 from .source import ROOT, SCALE, FloorsBelow, Project, Source, classify_models, facing_degrees, floor_below
 
@@ -111,6 +113,7 @@ class Build:
         self.polygons = []
         self.portals = []
         self.package = None
+        self.detail_rings = []              # faces off the minimap's lines (outlines.py)
         self.rooms = None
         self.movers, self.lights, self.starts = [], [], []
         self.content = None
@@ -133,10 +136,15 @@ class Build:
         self.stats["collinear_vertices_removed"] = drop_unshared_collinear(polygons)
         self.stats["sky_flagged_retextured"] = self.source.sky_flagged_as_sky(polygons)
         self.stats["untextured_volume_faces_retextured"] = water.untextured_volume_faces(self.source, polygons)
+        mapping_fixes.apply(self.project, polygons, self.stats)
         polygons = self.hooks.edit_polygons(self, polygons)
+        # invisible walking surfaces MM9 left out: open-riser stairs, slatted bridges, steps (overrides.yml walk_ramps)
+        polygons += walk_ramps(self.project, self.source, self.project.overrides.get("walk_ramps"), self.stats)
         destructibles.tag_brushes(self, polygons)
         if water.swimming(self.project):
             polygons = self.swim_surfaces(polygons)
+        # liquid faces in one plane never overlap: they flicker (water.separate_coplanar_liquids; blv_checks gates it)
+        polygons = water.separate_coplanar_liquids(polygons, self.stats, self.liquid_surface)
         self.glass = Glass(self.project.overrides, self.source)
         self.portals = door_portals(self.source, self.plan)
         self.grid, self.solid, self.air, air_stats = build_voxels(polygons, self.source, self.hooks.extra_seeds(self))
@@ -195,12 +203,24 @@ class Build:
             self.polygons = invisible_bottoms(self.polygons, self.stats, self.log)
             (self.project.work / "invisible_bottoms.json").write_text(
                 json.dumps(self.log.get("invisible_bottoms", []), indent=0) + "\n")
+        # dropped faces that labelled air sees through a gap smaller than a voxel (seen_dropped.py)
+        self.polygons += restore_seen(self.polygons, self.dropped_polygons, self.grid, self.labels, self.stats,
+                                      self.log, self.project.work)
         if settings.get("shared_rooms", True):
             # faces in a wall's thickness that two rooms see draw in both (rooms.shared_rooms, 2026-11-07); map:
             # {shared_rooms: false} turns it off; dropped walls going on in a kept wall's plane come back first
             self.polygons += restore_continuations(self.polygons, self.dropped_polygons, self.stats, self.log)
             shared_rooms(self.polygons, self.stats, self.log)
         self.polygons += self.actor_barriers()
+        # again over the faces the steps since have restored or cut (Lindisfarne Monastery's fountain rims: a dropped
+        # rim restored over its kept twin)
+        self.polygons = water.separate_coplanar_liquids(self.polygons, self.stats, self.liquid_surface)
+        self.polygons = trim_overlay_skirts(self.polygons, self.stats)
+        if settings.get("visibility_pass", True):
+            # faces seen from another room without a portal (sub-voxel slits, rooms without portals) are shared or
+            # their rooms merged (visibility.py, pins of 2026-12-17); map: {visibility_pass: false} turns it off
+            from .visibility import visibility_pass
+            visibility_pass(self)
         self.stats["faces"] = len(self.polygons)
         self.floor_check = floor_mismatches(self.rooms, self.polygons)
         self.stats["floor_area_under_other_rooms_lt2"] = sum(self.floor_check.values())
@@ -211,6 +231,16 @@ class Build:
         for name, level in (self.project.overrides.get("plan_levels") or {}).items():
             draw_plan(work / f"rooms_{name}.png", self.polygons, self.portals, f"rooms, {name}", scale=0.4,
                       level=tuple(level))
+
+    def liquid_surface(self, texture: str) -> bool:
+        """A texture the game draws as a liquid: a liquid's name (water.liquid_texture) or an alias in the MM9 liquids
+        table, as the liquid gate (blv_checks.liquid_names) reads it (Wizard's Lab's energy bolts: slime shells)."""
+        if not hasattr(self, "_liquid_aliases"):
+            sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
+            import liquids
+            self._liquid_aliases = liquids.mm9_liquid_textures()
+        alias = (self.source.aliases.get(str(texture).lower()) or {}).get("alias", "")
+        return water.liquid_texture(texture) or str(alias).lower() in self._liquid_aliases
 
     def split_floors_between_rooms(self, polygons: list) -> list:
         """Floors under the air of two rooms, cut at the walls standing on them (wall_splits.split_at_walls). The face
@@ -289,7 +319,7 @@ class Build:
     def actor_barriers(self) -> list:
         """MM9's AIBarrier brushes (invisible volumes along ledges, bridges and pits that block only its AI) as faces
         of the room nearest each: invisible and untouchable, listed in the scene's `actor_barriers`, where only the
-        monsters' movement treats them as walls (devdocs/INDOOR_OPEN_SKY.md "Monster barriers"). They stay out of the
+        monsters' movement treats them as walls (docs/INDOOR_OPEN_SKY.md "Monster barriers"). They stay out of the
         air, room and floor passes."""
         barriers = []
         if not self.plan["barriers"]:
@@ -369,8 +399,12 @@ class Build:
                     node = f"STATIC_glass{self.glass.kind(polygon)}_{rid[5:]}"
                 elif polygon.role == "static" and polygon.notes.get("cog"):
                     # A structure a script removes (evt.SetFacetBit by cog: the Isle of Ashes' fort walls): solid
-                    # faces of their own carrying the cog number
-                    node = f"TRIGGER_cog{polygon.notes['cog']}_{rid[5:]}"
+                    # faces of their own carrying the cog number; one another room sees (the visibility pass) names
+                    # it as its back room (Training Hall's west hall saw a cog face of the hall across its doorway)
+                    back = polygon.notes.get("back_label")
+                    back = room_id(back) if back in plain and back != label else None
+                    node = f"TRIGGER_cog{polygon.notes['cog']}_{back[5:]}_{rid[5:]}" if back else \
+                        f"TRIGGER_cog{polygon.notes['cog']}_{rid[5:]}"
                 elif polygon.role == "invisible" and polygon.notes.get("cog"):
                     # A destructible's invisible hit box (MM9 RayHit: Sturmford's drawbridge chains): invisible faces
                     # carrying its cog (destructibles.py)
@@ -384,7 +418,7 @@ class Build:
                     back = room_id(polygon.notes["back_label"]) if shared else None
                     kind = "opaque" if self.glass.opaque(polygon) else "shared"
                     if kind == "opaque":
-                        self.opaque_variant(polygon)
+                        self.glass.take_opaque_variant(polygon)
                     node = f"TRIGGER_{kind}_{back[5:]}_{rid[5:]}" if back else f"TRIGGER_{kind}_{rid[5:]}"
                     if node not in package.room_nodes[rid]:
                         package.room_nodes[rid].append(node)
@@ -398,9 +432,12 @@ class Build:
                     package.room_nodes[rid].append(node)
                 if node.startswith("TRIGGER_cog") and node not in package.room_nodes[rid]:
                     package.room_nodes[rid].append(node)
-                    package.metadata["surfaces"].append({"id": node[8:], "source_node": node,
-                                                         "flags": ["invisible"] if polygon.role == "invisible" else [],
-                                                         "cog_number": int(polygon.notes["cog"])})
+                    back = polygon.notes.get("back_label")
+                    back = room_id(back) if polygon.role == "static" and back in plain and back != label else None
+                    package.metadata["surfaces"].append(dict(
+                        {"id": node[8:], "source_node": node,
+                         "flags": ["invisible"] if polygon.role == "invisible" else [],
+                         "cog_number": int(polygon.notes["cog"])}, **({"back_room": back} if back else {})))
                 elif node.startswith("TRIGGER_") and node not in package.room_nodes[rid]:
                     package.room_nodes[rid].append(node)
                     # a barrier (outdoor_blv.py: MM9's AIBarrier) is invisible and untouchable: only the scene's
@@ -447,6 +484,11 @@ class Build:
                                  str(self.runtime / self.project.map), str(self.runtime / f"{stem}.doors.yml"),
                                  str(self.runtime / f"{stem}.faces.yml")], capture_output=True, text=True)
         (self.project.work / "build.log").write_text(result.stdout + result.stderr)
+        refused = outlines.REFUSED.search(result.stdout + result.stderr)
+        if result.returncode != 0 and refused and not self.detail_rings:
+            outlines.reduce(self, int(refused.group(1)), int(refused.group(2)))
+            self.package.write(source_dir / f"{stem}.glb", source_dir / f"{stem}.geometry.yml")
+            return self.compile()
         if result.returncode != 0:
             raise SystemExit("compile failed:\n" + result.stdout[-3000:] + result.stderr[-3000:])
         print(result.stdout.strip().split("\n")[0])
@@ -503,7 +545,7 @@ class Build:
             scene["ladders"] = ladders
         scene["loot_containers"] = []
         # MM9 baked its lights with shadows: a light lights no face it stands behind (a house's lights not its outer
-        # walls, where their reach crosses its doorway; devdocs/INDOOR_OPEN_SKY.md "Static lights", 2026-11-04)
+        # walls, where their reach crosses its doorway; docs/INDOOR_OPEN_SKY.md "Static lights", 2026-11-04)
         scene["static_lights"] = {"sides": "front"}
         translucent = self.translucent_faces(doors)
         opaque = self.opaque_faces()
@@ -516,7 +558,7 @@ class Build:
                                for face in group["face_ids"])
         if barrier_faces:
             scene["actor_barriers"] = {"faces": barrier_faces}
-        # MM9's monsters walk off ledges of any height after their target (devdocs/mm9_rework/MM9_MONSTER_JUMP_RE.md);
+        # MM9's monsters walk off ledges of any height after their target (docs/mm9_rework/MM9_MONSTER_JUMP_RE.md);
         # its AIBarrier brushes, above, are what keeps them off the edges its designers meant
         scene["actor_movement"] = {"drops": "follow"}
         # Rooms are 16 LT (41 unit) voxels: a floor, jamb or wall near a doorway may be the room's across it, and the
@@ -536,7 +578,7 @@ class Build:
         model_lighting = self.source.model_lighting()
         if model_lighting:
             scene["model_lighting"] = model_lighting
-        # MM9's breakable walls and props (dungeon/destructibles.py, devdocs/INDOOR_DESTRUCTIBLES.md)
+        # MM9's breakable walls and props (dungeon/destructibles.py, docs/INDOOR_DESTRUCTIBLES.md)
         breakable = destructibles.scene_entries(self, scene)
         if breakable:
             scene["destructibles"] = breakable
@@ -551,13 +593,13 @@ class Build:
             scene["world_items"] = self.content.world_items
             self.stats["world_items"] = len(self.content.world_items)
         perception.scene_faces(self, scene)
-        # MM9's GlowingLights (dungeon/lights.py, devdocs/INDOOR_PULSING_LIGHTS.md)
+        # MM9's GlowingLights (dungeon/lights.py, docs/INDOOR_PULSING_LIGHTS.md)
         pulsing = pulsing_lights(self.source, self.project)
         # and its PerceptionLights, switched by the shared Lua (objects.shared_lines)
         pulsing += self.perception_light_entries
         if pulsing:
             scene["pulsing_lights"] = pulsing
-        # MM9's AmbientSounds (dungeon/ambient.py, devdocs/AMBIENT_SOUNDS.md)
+        # MM9's AmbientSounds (dungeon/ambient.py, docs/AMBIENT_SOUNDS.md)
         sounds = ambient.ambient_sounds(self.source, self.project, self.stats)
         # the fires', torches' and braziers' own sounds (after the map's hooks and objects.place_fires placed them)
         sounds += ambient.fire_sounds(self, self.stats)
@@ -570,18 +612,6 @@ class Build:
         # touch Triggers that switch a WeatherMan's fog (objects.weather_triggers: Frosgard's pass); no map scripts them
         self.shared["weather_triggers"] = objects.weather_triggers(self)
         return scene
-
-    def opaque_variant(self, polygon) -> None:
-        """An opaque face takes its texture's opaque variant (`<first seven>OPQ`, ../opaque_textures.py: alpha 255 in
-        every tier, so the x4 and x2 reductions keep the RGB the premultiplied filtering loses at low alpha) when the
-        review root has it."""
-        alias = self.source.aliases[polygon.texture.lower()]
-        name = alias["alias"][:7].upper() + "OPQ"
-        if not (review_root.ASSETS / "worlds/mm9/textures" / f"{name}.bmp").exists():
-            return
-        key = polygon.texture + "#opaque"
-        self.source.aliases.setdefault(key.lower(), dict(alias, alias=name, source_texture=key))
-        polygon.texture = key
 
     def merge_face_lists(self, scene: dict) -> None:
         """A map's own `translucent_faces` (its hooks' entries, appended after the shared glass: webs, chains, its
@@ -599,7 +629,7 @@ class Build:
             self.stats["opaque_faces"] = len(scene["opaque_faces"])
 
     def opaque_faces(self) -> list[int]:
-        """The scene's `opaque_faces` (devdocs/INDOOR_TRANSLUCENT_FACES.md "Opaque faces"): the compiled faces of the
+        """The scene's `opaque_faces` (docs/INDOOR_TRANSLUCENT_FACES.md "Opaque faces"): the compiled faces of the
         TRIGGER_opaque_ nodes, MM9 surfaces without the Translucent flag whose texture has a graded alpha (rooms.Glass)."""
         groups = yaml.safe_load((self.runtime / f"{self.project.stem}.faces.yml").read_text()) or []
         faces = sorted(face for group in groups if group["source_node"].startswith("TRIGGER_opaque_")
@@ -608,7 +638,7 @@ class Build:
         return faces
 
     def translucent_faces(self, doors: list) -> list[dict]:
-        """The scene's `translucent_faces` (devdocs/INDOOR_TRANSLUCENT_FACES.md): the compiled faces of the static
+        """The scene's `translucent_faces` (docs/INDOOR_TRANSLUCENT_FACES.md): the compiled faces of the static
         glass nodes (faces.yml) and of the movers' glass parts (their doors' faces), one entry per glass kind."""
         faces = defaultdict(list)
         groups = yaml.safe_load((self.runtime / f"{self.project.stem}.faces.yml").read_text()) or []
@@ -660,6 +690,9 @@ class Build:
         self.shared["bone_piles"] = {index: (piles[index], "Trash Pile" if "trash" in decoration else "Bone Pile",
                                              self.source.objects[index]["name"])
                                      for index, decoration in self.content.searchable.items() if index in piles}
+        # Long solid MM9 furniture: Invisible box sides in its room besides its cylinder (F5, dungeon/prop_colliders.py)
+        from . import prop_colliders
+        prop_colliders.add(self)
         self.sector_of_room = {rid: index + 1 for index, rid in enumerate(sorted(self.present))}
         for rid in sorted(self.present):
             self.package.metadata["rooms"].append({"id": rid, "source_nodes": [f"ROOM_{rid[5:]}"]
@@ -677,6 +710,8 @@ class Build:
         scene["initial_state"]["actors"] = self.hooks.actors(self, self.sector_of_room)
         # MM9's people by the names their dialogues give them, not a DAT object or row name (dungeon/people.py)
         self.content.report["people_named"] = people.name_people(scene["initial_state"]["actors"])
+        # standing townspeople MM9 placed with no facing of their own (dungeon/facing.py)
+        facing.turn_people(self, scene["initial_state"]["actors"])
         scene["loot_containers"] = self.content.loot_records
         # The balance session's chest rules (tools/mm9_import_discovery/mm9_chest_balance.py, BALANCE_PLAN.md, user
         # 2026-11-06): black chests a guaranteed artifact or relic, level-0 random chests the map's usual level, the
@@ -688,6 +723,10 @@ class Build:
         # the map's hooks and their liquids (dungeon/spr_surfaces.py)
         spr_surfaces.apply(self, scene)
         self.merge_face_lists(scene)
+        if self.detail_rings:
+            from util.map_export import parse_blv_file
+            outlines.restore(self, scene, parse_blv_file(self.runtime / project.map)["payload"])
+        self.two_sided_where_air_behind(scene)
         self.water_checks(scene)
         # Pack growth (density.py, BALANCE_PLAN.md 3.6): copies of the packs' own monsters after every placed actor,
         # once the map Lua (whose actor references it reads) is written
@@ -702,6 +741,11 @@ class Build:
         (self.runtime / f"{stem}.scene.yml").write_text(json.dumps(scene, indent=1) + "\n")
         (self.runtime / f"{stem}.lua").write_text(script)
         facings = {s["name"].lower(): s["direction_degrees"] for s in self.starts}
+        # Props clear of the drawn faces they back on (F4) and long furniture inside its box colliders (F5)
+        from . import prop_clearance
+        prop_clearance.gate(self)
+        prop_colliders.gate(self)
+        self.blv_gates(scene)
         _, transition_changes = tables.update_tables(project, self.polygons, write=project.install, facings=facings)
         if project.install:
             tables.install_map(project, self.runtime)
@@ -709,6 +753,60 @@ class Build:
         self.gate_cinematics(scene)
         self.reports(doors, transition_changes)
         return 0
+
+    def two_sided_where_air_behind(self, scene: dict) -> None:
+        """Translucent faces with reachable air behind them are drawn from both sides (blv_checks.one_sided_glass):
+        the shared glass already is (rooms.GLASS_DEFAULTS), and this takes the maps' own entries too (webs, chains,
+        .spr surfaces): each such face moves to a two-sided twin of its entry."""
+        from . import blv_checks
+        from util.map_export import parse_blv_file
+        entries = scene.get("translucent_faces") or []
+        if not entries:
+            return
+        blv = parse_blv_file(self.runtime / self.project.map)["payload"]
+        found = {f["face"] for f in blv_checks.one_sided_glass(blv, scene, self.project.work / "air_voxels.npz")}
+        if not found:
+            return
+        twins = []
+        for entry in entries:
+            moved = [face for face in entry["faces"] if face in found]
+            if not moved:
+                continue
+            entry["faces"] = [face for face in entry["faces"] if face not in found]
+            twins.append(dict(entry, faces=moved, two_sided=True))
+        scene["translucent_faces"] = [entry for entry in entries if entry["faces"]] + twins
+        self.stats["translucent_faces_made_two_sided"] = len(found)
+
+    def blv_gates(self, scene: dict) -> None:
+        """The compiled map's gates before anything is installed (blv_checks.py, visibility.py; the pins of
+        2026-12-17): no overlapping liquid faces in one plane, no needle faces, no face seen without a portal (the
+        portal visibility check on the BLV itself, doors shut), and no translucent face drawn one-sided with reachable
+        air behind it. Counts in build_report.json `stats`; work/blv_gates.json lists what each found. A failure stops
+        the build; overrides.yml `map: {gate_exceptions: {<check>: {count: N, reason: ...}}}` accepts up to N with a
+        reason."""
+        from . import blv_checks, visibility
+        blv_path = self.runtime / self.project.map
+        found = blv_checks.run_all(blv_path, scene, self.project.work / "air_voxels.npz")
+        report = visibility.check_blv(blv_path, scene, self.project.work / "visibility",
+                                      self.project.work / "air_voxels.npz")
+        found["seen_without_portal"] = report["pairs"]
+        counts = {"liquid_overlaps": len(found["liquid_overlaps"]), "needle_faces": len(found["needle_faces"]),
+                  "one_sided_glass_with_air_behind": len(found["one_sided_glass"]),
+                  "seen_without_portal_rays": visibility.gate_rays(report["pairs"])}
+        self.stats.update({f"gate_{key}": value for key, value in counts.items()})
+        self.stats["gate_orphan_rooms"] = len(found["orphan_rooms"])          # reported: a sealed room is no fault
+        found["stats"] = dict(self.stats)              # a failed gate stops the build before build_report.json
+        (self.project.work / "blv_gates.json").write_text(json.dumps(found, indent=1, default=str) + "\n")
+        exceptions = self.project.overrides["map"].get("gate_exceptions") or {}
+        failed = [f"{key} {value}" for key, value in counts.items()
+                  if value > int((exceptions.get(key) or {}).get("count", 0))]
+        print("gates: " + ", ".join(f"{key} {value}" for key, value in counts.items())
+              + f", orphan_rooms {len(found['orphan_rooms'])} (work/blv_gates.json)", flush=True)
+        if failed:
+            if counts["seen_without_portal_rays"] and visibility.remember_gate_eyes(self.project.work, report):
+                print("gates: the eyes of the holes are kept in work/" + visibility.GATE_EYES + " for the "
+                      "converter's visibility pass: build the map again", flush=True)
+            raise SystemExit("gate failed: " + ", ".join(failed) + " (work/blv_gates.json)")
 
     def water_checks(self, scene: dict) -> None:
         """The shared water rule's two gates (DUNGEON_PLAYBOOK.md "Water volumes and swimming") over every volume of the

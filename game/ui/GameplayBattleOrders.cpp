@@ -11,7 +11,10 @@
 #include "game/party/Party.h"
 #include "game/party/PartySpellSystem.h"
 #include "game/party/SpellIds.h"
+#include "game/party/SpellSchool.h"
 #include "game/party/WorldSpells.h"
+#include "game/rules/ClassAbilities.h"
+#include "game/rules/ClassResources.h"
 #include "game/rules/GameRules.h"
 #include "game/rules/ItemRules.h"
 #include "game/rules/SoloTalents.h"
@@ -280,12 +283,14 @@ void showOrder(WindowState &state, size_t index)
     }
 }
 
-// An upkeep spell that keeps a buff up, so it has a time left to renew at; not a heal, a cure or Awaken.
-bool isUpkeepBuff(uint32_t spellId)
+bool petHealthOrder(const SpellEntry *pSpell)
 {
-    const SpellId spell = spellIdFromValue(spellId);
-    return PartySpellSystem::isUpkeepSpell(spellId) && !PartySpellSystem::hasQuickCastCharacterTarget(spellId)
-        && spell != SpellId::PowerCure && spell != SpellId::Awaken;
+    if (!pSpell)
+    {
+        return false;
+    }
+    const SpellId spell = spellIdFromValue(uint32_t(pSpell->id));
+    return spell == SpellId::SummonMendAlly || spell == SpellId::SummonWardAlly || spell == SpellId::SummonEmpowerAlly;
 }
 
 // Whether the member's upkeep list can take the spell: an upkeep spell the rules do not hold as an aura.
@@ -360,7 +365,8 @@ const PotionDefinition *orderPotion(const GameplayScreenRuntime &context, const 
 std::string potionName(const GameplayScreenRuntime &context, uint32_t itemId)
 {
     const ItemDefinition *pDefinition = context.itemTable() != nullptr ? context.itemTable()->get(itemId) : nullptr;
-    return pDefinition != nullptr ? Engine::localize(pDefinition->name) : Engine::tr("potion");
+    return pDefinition != nullptr ? Engine::localizeRecord(pDefinition->name, "item", pDefinition->itemId, "name")
+                                  : Engine::tr("potion");
 }
 
 // The drinks of an upkeep potion the party carries, at least at the power its stock is brewed at.
@@ -513,10 +519,18 @@ std::string conditionSummary(const GameplayScreenRuntime &context, const Charact
 
     std::vector<std::string> parts;
 
-    if (upkeep)
+    const SpellEntry *pSpell = orderSpell(context, member, order);
+    if (petHealthOrder(pSpell))
     {
-        const SpellEntry *pSpell = orderSpell(context, member, order);
-
+        parts.push_back(isSpellId(uint32_t(pSpell->id), SpellId::SummonMendAlly)
+                ? Engine::tr("when a pet is hurt") : Engine::tr("when a pet lacks it"));
+    }
+    else if (pSpell && isSummonerPetSpell(uint32_t(pSpell->id)))
+    {
+        parts.push_back(Engine::tr("when missing"));
+    }
+    else if (upkeep)
+    {
         if (order.kind == BattleOrderKind::Potion)
         {
             parts.push_back(order.renewBelowMinutes
@@ -531,7 +545,7 @@ std::string conditionSummary(const GameplayScreenRuntime &context, const Charact
                         : Engine::tr("keeps {drinks} drinks", {{"drinks", int64_t(order.stockDrinks)}}));
             }
         }
-        else if (pSpell != nullptr && !isUpkeepBuff(uint32_t(pSpell->id)))
+        else if (pSpell != nullptr && !PartySpellSystem::isUpkeepBuffSpell(uint32_t(pSpell->id)))
         {
             parts.push_back(Engine::tr("when someone needs it"));
         }
@@ -570,12 +584,22 @@ std::string conditionSummary(const GameplayScreenRuntime &context, const Charact
     {
         const int64_t percent = int64_t(*order.allyHealthBelowPercent);
         parts.push_back(order.ownHealth ? Engine::tr("own HP below {percent} %", {{"percent", percent}})
-                                        : Engine::tr("an ally below {percent} % HP", {{"percent", percent}}));
+            : petHealthOrder(pSpell) ? Engine::tr("a pet below {percent} % HP", {{"percent", percent}})
+                                     : Engine::tr("an ally below {percent} % HP", {{"percent", percent}}));
     }
 
     if (order.keepSpellPointsPercent && order.kind == BattleOrderKind::Spell)
     {
         parts.push_back(Engine::tr("keeps {percent} % SP", {{"percent", int64_t(*order.keepSpellPointsPercent)}}));
+    }
+
+    if (const ClassResourceDefinition *pBar = classResourceOf(member);
+        pBar != nullptr && order.classBarAtLeastPercent > 0 && order.kind == BattleOrderKind::Spell)
+    {
+        const std::string bar = Engine::localize(pBar->name);
+        parts.push_back(order.classBarAtLeastPercent >= 100 ? Engine::tr("{bar} full", {{"bar", bar}})
+            : Engine::tr("{bar} at least {percent} %",
+                {{"bar", bar}, {"percent", int64_t(order.classBarAtLeastPercent)}}));
     }
 
     if (order.place != BattleOrderPlace::Anywhere)
@@ -585,7 +609,6 @@ std::string conditionSummary(const GameplayScreenRuntime &context, const Charact
 
     if (parts.empty())
     {
-        const SpellEntry *pSpell = orderSpell(context, member, order);
         const std::optional<PartySpellDescriptor> descriptor =
             pSpell != nullptr ? PartySpellSystem::describeSpell(uint32_t(pSpell->id)) : std::nullopt;
 
@@ -656,9 +679,11 @@ std::vector<PaletteEntry> paletteEntries(const GameplayScreenRuntime &context, c
 
     for (const SpellbookSchoolUiDefinition &school : spellbookSchoolUiDefinitions())
     {
-        for (uint32_t offset = 0; offset < school.spellCount; ++offset)
+        for (const uint32_t slot : school.spellIds)
         {
-            const uint32_t spellId = school.firstSpellId + offset;
+            // A solo page's class ability in the place it takes (Terrify for Cleave).
+            const uint32_t spellId = spellbookPlaceSpellId(
+                slot, [&member](uint32_t spell) { return member.knowsSpell(spell); });
 
             if (!member.knowsSpell(spellId))
             {
@@ -1182,7 +1207,7 @@ Hit hitTest(const GameplayScreenRuntime &context, const GameplayObsidianPainter 
         const bool melee = order.kind == BattleOrderKind::Melee || state.upkeep;
         const bool spell = order.kind == BattleOrderKind::Spell;
         const SpellEntry *pSpell = state.upkeep ? orderSpell(context, member, order) : nullptr;
-        const bool renews = potion || (pSpell != nullptr && isUpkeepBuff(uint32_t(pSpell->id)));
+        const bool renews = potion || (pSpell != nullptr && PartySpellSystem::isUpkeepBuffSpell(uint32_t(pSpell->id)));
         const auto nearPotionTrack = [x, y, &layout](const Rect &track)
         {
             const float pad = 4 * layout.page.scale;
@@ -1338,7 +1363,7 @@ BattleOrder upkeepOrderFor(const SpellEntry &spell)
     BattleOrder order;
     order.spellName = spell.name;
 
-    if (isUpkeepBuff(uint32_t(spell.id)))
+    if (PartySpellSystem::isUpkeepBuffSpell(uint32_t(spell.id)))
     {
         order.renewBelowMinutes = UpkeepRenewDefaultMinutes;
     }
@@ -1347,7 +1372,7 @@ BattleOrder upkeepOrderFor(const SpellEntry &spell)
 }
 
 void setSlider(const Layout &layout, BattleOrder &order, Slider slider, bool maximum, float pointerX, bool upkeep,
-    int powerLimit)
+    int powerLimit, bool classBar)
 {
     const EditorRects editor = editorRects(layout, upkeep, order.kind == BattleOrderKind::Potion);
     const Rect &track = slider == Slider::Distance ? editor.distanceTrack
@@ -1402,6 +1427,12 @@ void setSlider(const Layout &layout, BattleOrder &order, Slider slider, bool max
         const int value = AllyMinimum + int(std::round(position * (AllyMaximum - AllyMinimum) / 5.0f)) * 5;
         order.allyHealthBelowPercent = uint8_t(std::clamp(value, AllyMinimum, AllyMaximum));
     }
+    else if (classBar)
+    {
+        // A class bar member's row: the bar's share the order waits for (ClassResources.h), 5 to 100 %.
+        const int value = int(std::round(position * 100.0f / 5.0f)) * 5;
+        order.classBarAtLeastPercent = uint8_t(std::clamp(value, 5, 100));
+    }
     else
     {
         const int value = int(std::round(position * KeepMaximum / 5.0f)) * 5;
@@ -1419,6 +1450,24 @@ void centredText(const GameplayObsidianPainter &painter, const Layout &layout, c
     painter.text(font, height, colour, value, x, y, 1);
 }
 
+// The text height, from `height` down to three quarters of it, at which a label fits the width (page units); a
+// translation longer than the English then shrinks before fitted() cuts it.
+float fittingHeight(const GameplayObsidianPainter &painter, const std::string &font, float height,
+    const std::string &value, float available)
+{
+    const float measured = painter.width(font, height, value);
+    return measured <= available ? height : std::max(height * 0.75f, height * available / measured);
+}
+
+// Text shrunk, then cut, to fit the width (page units), its top left at (x, y).
+void fittedText(const GameplayObsidianPainter &painter, const std::string &font, float height, uint32_t colour,
+    const std::string &value, float x, float y, float available)
+{
+    const float fitHeight = fittingHeight(painter, font, height, value, available);
+    painter.text(font, fitHeight, colour, painter.fitted(font, fitHeight, value, available), x,
+        y + (height - fitHeight) / 2);
+}
+
 void drawChip(const GameplayObsidianPainter &painter, const Layout &layout, const Rect &box, const std::string &label,
     bool on, bool hovered, bool enabled = true)
 {
@@ -1430,7 +1479,10 @@ void drawChip(const GameplayObsidianPainter &painter, const Layout &layout, cons
     }
 
     painter.frame(box, on ? ChipOnBorder : ChipBorder);
-    centredText(painter, layout, TextFont, 8.5f, !enabled ? Disabled : on ? ChipOnText : Body, label, box);
+    const float available = box.width / layout.page.scale - 6;
+    const float height = fittingHeight(painter, TextFont, 8.5f, label, available);
+    centredText(painter, layout, TextFont, height, !enabled ? Disabled : on ? ChipOnText : Body,
+        painter.fitted(TextFont, height, label, available), box);
 }
 
 void drawTick(const GameplayObsidianPainter &painter, const Rect &box, bool on, bool enabled = true)
@@ -1583,13 +1635,22 @@ void renderTabs(GameplayScreenRuntime &context, const GameplayObsidianPainter &p
         const float textX = (tab.x - layout.page.x) / s + 33;
         const float textY = (tab.y - layout.page.y) / s;
         const float available = tab.width / s - 37;
-        painter.text(NameFont, 11.5f, Ivory, painter.fitted(NameFont, 11.5f, member.name, available), textX, textY + 5);
-        painter.text(TextFont, 8, Muted, painter.fitted(TextFont, 8, Engine::localizeKnown(member.className),
+        painter.text(NameFont, 11.5f, Ivory, painter.fitted(NameFont, 11.5f, member.displayName(), available), textX,
+            textY + 5);
+        painter.text(TextFont, 8, Muted, painter.fitted(TextFont, 8, Engine::localizeKnown(member.className, "class"),
             available), textX, textY + 19);
         const int maximum = party.reachableMaximumSpellPoints(index);
         const Rect bar = pageRect(layout, textX, textY + 32, available, 3.5f);
 
-        if (maximum > 0)
+        // A class whose bar replaces spell points (ClassResources.h): that bar, in its colour.
+        if (const ClassResourceDefinition *pClassBar = classResourceOf(member))
+        {
+            painter.fill(bar, abgr(0x0a0f0f));
+            painter.fill({bar.x, bar.y, bar.width * ClassResources::share(member), bar.height},
+                abgr(pClassBar->colors[1]));
+            painter.frame(bar, abgr(0x3c463f));
+        }
+        else if (maximum > 0)
         {
             painter.fill(bar, abgr(0x0a0f0f));
             painter.fill({bar.x, bar.y, bar.width * std::clamp(float(member.spellPoints) / maximum, 0.0f, 1.0f),
@@ -1626,8 +1687,7 @@ void renderOrders(GameplayScreenRuntime &context, const GameplayObsidianPainter 
             ? Engine::tr("the Upkeep key (not set) casts or drinks the first that is due")
             : Engine::tr("{key} casts or drinks the first that is due; hold it to go on",
                 {{"key", inputBindingDisplayName(upkeepKey)}});
-    painter.text(TextFont, 8.5f, Muted, painter.fitted(TextFont, 8.5f, hint, layout.leftRight - hintLeft), hintLeft,
-        77.5f);
+    fittedText(painter, TextFont, 8.5f, Muted, hint, hintLeft, 77.5f, layout.leftRight - hintLeft);
 
     for (size_t shown = 0; shown < visibleRows(state) && state.listScroll + shown < orders.size(); ++shown)
     {
@@ -1658,14 +1718,27 @@ void renderOrders(GameplayScreenRuntime &context, const GameplayObsidianPainter 
 
         if (const SpellEntry *pSpell = orderSpell(context, member, order))
         {
-            const std::optional<uint32_t> cost = context.partyReadOnly() != nullptr
-                ? PartySpellSystem::manaCost(*context.partyReadOnly(), member, *context.spellTable(),
-                    uint32_t(pSpell->id))
-                : std::nullopt;
+            const ClassResourceDefinition *pBar = classResourceOf(member);
+            std::string costText;
 
-            if (cost && textLeft + nameWidth + 30 < textRight)
+            // A class ability costs its bar (ClassAbilities.h), never SP.
+            if (pBar != nullptr && classAbility(uint32_t(pSpell->id)) != nullptr)
             {
-                painter.text(TextFont, 8, Muted, Engine::tr("{points} SP", {{"points", int64_t(*cost)}}),
+                costText = Engine::tr("{points} {bar}", {{"points",
+                    ClassAbilities::costText(member, uint32_t(pSpell->id))}, {"bar", Engine::localize(pBar->name)}});
+            }
+            else if (const std::optional<uint32_t> cost = context.partyReadOnly() != nullptr
+                    ? PartySpellSystem::manaCost(*context.partyReadOnly(), member, *context.spellTable(),
+                        uint32_t(pSpell->id))
+                    : std::nullopt)
+            {
+                costText = Engine::tr("{points} SP", {{"points", int64_t(*cost)}});
+            }
+
+            if (!costText.empty() && textLeft + nameWidth + 30 < textRight)
+            {
+                painter.text(TextFont, 8, Muted,
+                    painter.fitted(TextFont, 8, costText, textRight - textLeft - nameWidth - 5),
                     textLeft + nameWidth + 5, top + 5);
             }
         }
@@ -1764,9 +1837,11 @@ void renderOrders(GameplayScreenRuntime &context, const GameplayObsidianPainter 
 
     painter.text(NameFont, 11.5f, Ivory, hold ? Engine::tr("Otherwise: hold") : Engine::tr("Otherwise: the weapon"),
         Margin + 62, top + 3);
-    painter.text(TextFont, 8.5f, Muted, hold ? Engine::tr("the press goes to the next ready member")
-                                             : Engine::tr("a blow in reach, the ranged weapon beyond"),
-        Margin + 62, top + 18);
+    // Up to the Weapon and Hold choices.
+    const float choicesLeft = (fallbackChoiceRect(layout, member, false).x - layout.page.x) / s;
+    fittedText(painter, TextFont, 8.5f, Muted, hold ? Engine::tr("the press goes to the next ready member")
+                                                    : Engine::tr("a blow in reach, the ranged weapon beyond"),
+        Margin + 62, top + 18, choicesLeft - Margin - 62 - 6);
 
     for (const bool choice : {false, true})
     {
@@ -1819,7 +1894,7 @@ void renderPresets(const GameplayObsidianPainter &painter, const Layout &layout,
         const Rect item = copyMenuRowRect(presets, layout, row++);
         painter.fill(item, hover.control == Control::CopyMember && hover.index == index ? MenuHot : MenuFill);
         painter.frame(item, abgr(0x8c815f));
-        centredText(painter, layout, TextFont, 9, Body, party.members()[index].name, item);
+        centredText(painter, layout, TextFont, 9, Body, party.members()[index].displayName(), item);
     }
 }
 
@@ -1847,9 +1922,10 @@ void renderEditor(GameplayScreenRuntime &context, const GameplayObsidianPainter 
             : state.upkeep
                 ? Engine::tr("The buffs, heals, cures and potions {member} keeps up. The Upkeep key casts or "
                              "drinks the first that is due, at its usual cost. Add spells and potions on the right, "
-                             "or the member's buffs, healing or carried potions below.", {{"member", member.name}})
+                             "or the member's buffs, healing or carried potions below.",
+                    {{"member", member.displayName()}})
                 : Engine::tr("{member} attacks with the weapon: a blow in reach, the ranged weapon beyond. Add a spell "
-                             "to cast it first, or start from a plan below.", {{"member", member.name}});
+                             "to cast it first, or start from a plan below.", {{"member", member.displayName()}});
 
         for (const std::string &line : painter.wrapped(TextFont, 9, hint, right - left))
         {
@@ -1949,7 +2025,7 @@ void renderEditor(GameplayScreenRuntime &context, const GameplayObsidianPainter 
     if (state.upkeep)
     {
         const SpellEntry *pSpell = orderSpell(context, member, order);
-        const bool renews = pSpell != nullptr && isUpkeepBuff(uint32_t(pSpell->id));
+        const bool renews = pSpell != nullptr && PartySpellSystem::isUpkeepBuffSpell(uint32_t(pSpell->id));
         const int minutes = order.renewBelowMinutes.value_or(UpkeepRenewDefaultMinutes);
         rowText(rects.renewToggle, Engine::tr("Renew when less is left than"),
             !renews ? Engine::tr("buffs only")
@@ -2006,13 +2082,20 @@ void renderEditor(GameplayScreenRuntime &context, const GameplayObsidianPainter 
             painter.text(TextFont, 7.5f, abgr(0xd27a62), Engine::tr("melee"),
                 trackLeft + trackWidth * distancePosition(battleOrderDistanceBound(BattleOrderMeleeReach)), tickY, 1);
 
+            // The track's end word; a tick whose number would run into a longer translation of it is left out.
+            const float anyLeft = trackLeft + trackWidth
+                - painter.text(TextFont, 7.5f, Muted, Engine::tr("any"), trackLeft + trackWidth, tickY, 2);
+
             for (const int units : {1024, 2048, 3072, 4096})
             {
-                painter.text(TextFont, 7.5f, Muted, std::to_string(units),
-                    trackLeft + trackWidth * distancePosition(float(units)), tickY, 1);
-            }
+                const std::string label = std::to_string(units);
+                const float x = trackLeft + trackWidth * distancePosition(float(units));
 
-            painter.text(TextFont, 7.5f, Muted, Engine::tr("any"), trackLeft + trackWidth, tickY, 2);
+                if (x + painter.width(TextFont, 7.5f, label) / 2 + 3 <= anyLeft)
+                {
+                    painter.text(TextFont, 7.5f, Muted, label, x, tickY, 1);
+                }
+            }
         }
     }
 
@@ -2021,7 +2104,9 @@ void renderEditor(GameplayScreenRuntime &context, const GameplayObsidianPainter 
         const int percent = order.allyHealthBelowPercent.value_or(50);
         const bool on = order.allyHealthBelowPercent.has_value();
         rowText(rects.allyToggle, Engine::tr("HP is below"), std::to_string(percent) + " %", on, true);
-        const std::array<std::string, 2> whoLabels = {Engine::tr("any ally"), Engine::tr("own")};
+        const std::array<std::string, 2> whoLabels = {
+            petHealthOrder(orderSpell(context, member, order)) ? Engine::tr("any pet") : Engine::tr("any ally"),
+            Engine::tr("own")};
 
         for (size_t chip = 0; chip < whoLabels.size(); ++chip)
         {
@@ -2033,7 +2118,21 @@ void renderEditor(GameplayScreenRuntime &context, const GameplayObsidianPainter 
             std::nullopt, order.allyHealthBelowPercent.has_value(), std::nullopt);
     }
 
+    // A class bar member (no SP): the bar the order waits for.
+    if (const ClassResourceDefinition *pBar = classResourceOf(member))
+    {
+        const bool on = order.classBarAtLeastPercent > 0;
+        const int percent = on ? int(order.classBarAtLeastPercent) : 100;
+        rowText(rects.keepToggle, Engine::tr("Only when {bar} is at least", {{"bar", Engine::localize(pBar->name)}}),
+            spell ? std::to_string(percent) + " %" : Engine::tr("spells only"), spell && on, spell);
+
+        if (spell)
+        {
+            drawSlider(painter, rects.keepTrack, float(percent) / 100.0f, std::nullopt, on, std::nullopt);
+        }
+    }
     // SP kept.
+    else
     {
         const int percent = order.keepSpellPointsPercent.value_or(30);
         rowText(rects.keepToggle, Engine::tr("Keep SP after casting, at least"),
@@ -2060,13 +2159,13 @@ void renderPalette(GameplayScreenRuntime &context, const GameplayObsidianPainter
     painter.frame(box, state.armedQuickSlot ? RowSelectedBorder : RowBorder);
     const std::string label = state.armedQuickSlot
         ? Engine::tr("Choose the spell for {key}", {{"key", Engine::tr(QuickSlotNames[*state.armedQuickSlot])}})
-        : state.upkeep        ? Engine::tr("Add: {member}'s spells and potions", {{"member", member.name}})
+        : state.upkeep        ? Engine::tr("Add: {member}'s spells and potions", {{"member", member.displayName()}})
         : context.soloTalents() ? Engine::tr("Add: spells, weapons and talents")
-                                : Engine::tr("Add: {member}'s spells and weapons", {{"member", member.name}});
+                                : Engine::tr("Add: {member}'s spells and weapons", {{"member", member.displayName()}});
     const Rect search = searchRect(layout);
     const float searchLeft = (search.x - layout.page.x) / layout.page.scale;
-    painter.text(TextFont, 8.5f, Gold, painter.fitted(TextFont, 8.5f, label, searchLeft - layout.rightLeft - 14),
-        layout.rightLeft + 8, PaletteTop + 6);
+    fittedText(painter, TextFont, 8.5f, Gold, label, layout.rightLeft + 8, PaletteTop + 6,
+        searchLeft - layout.rightLeft - 14);
     painter.fill(search, abgr(0x070b0b));
 
     if (!state.paletteSearchActive && hover.control == Control::PaletteSearch)
@@ -2175,7 +2274,9 @@ void renderQuickKeys(GameplayScreenRuntime &context, const GameplayObsidianPaint
     const Character &member, const Hit &hover)
 {
     const WindowState &state = window(context);
-    painter.text(TextFont, 9, Gold, Engine::tr("QUICK KEYS"), Margin + 2, QuickTop + 9);
+    // Up to the first slot.
+    const float labelWidth = (quickSlotRect(layout, 0).x - layout.page.x) / layout.page.scale - Margin - 2 - 6;
+    fittedText(painter, TextFont, 9, Gold, Engine::tr("QUICK KEYS"), Margin + 2, QuickTop + 9, labelWidth);
 
     for (size_t slot = 0; slot < QuickSlotNames.size(); ++slot)
     {
@@ -2331,7 +2432,11 @@ void renderWindow(GameplayScreenRuntime &context, int width, int height)
     const Hit hover = pInput != nullptr
         ? hitTest(context, painter, layout, *pMember, pInput->pointerX, pInput->pointerY) : Hit{};
     painter.text(TitleFont, 20, Ivory, Engine::tr("Battle Orders"), Margin + 2, 20);
-    painter.text(TextFont, 8.5f, Muted, Engine::tr("Attack, upkeep and the quick keys, per member"), Margin + 3, 47);
+    // Up to the first member's tab.
+    const float subtitleWidth = (tabRect(layout, 0, pParty->members().size()).x - layout.page.x) / layout.page.scale
+        - Margin - 3 - 6;
+    fittedText(painter, TextFont, 8.5f, Muted, Engine::tr("Attack, upkeep and the quick keys, per member"),
+        Margin + 3, 47, subtitleWidth);
     renderTabs(context, painter, layout, *pParty, hover);
     const Rect close = closeRect(layout);
     painter.button(close, Engine::tr("Close"), false, true, hover.control == Control::Close, false);
@@ -2658,7 +2763,8 @@ void GameplayBattleOrders::handleInput(GameplayScreenRuntime &context, const Gam
         if (state.selectedOrder && *state.selectedOrder < shownOrders(member, state).size())
         {
             setSlider(layout, shownOrders(member, state)[*state.selectedOrder], Slider(state.draggedSlider),
-                state.draggingMaximum, input.pointerX, state.upkeep, brewPowerLimit(context));
+                state.draggingMaximum, input.pointerX, state.upkeep, brewPowerLimit(context),
+                classResourceOf(member) != nullptr);
         }
 
         if (!input.leftMouseButton.held)
@@ -2870,8 +2976,8 @@ void GameplayBattleOrders::handleInput(GameplayScreenRuntime &context, const Gam
                 state.selectedOrder = orders.empty() ? std::nullopt : std::optional<size_t>(0);
                 state.listScroll = 0;
                 context.setStatusBarEvent(
-                    state.upkeep ? Engine::tr("Copied {member}'s upkeep", {{"member", pSource->name}})
-                                 : Engine::tr("Copied {member}'s orders", {{"member", pSource->name}}));
+                    state.upkeep ? Engine::tr("Copied {member}'s upkeep", {{"member", pSource->displayName()}})
+                                 : Engine::tr("Copied {member}'s orders", {{"member", pSource->displayName()}}));
                 playSound(context, SoundId::ClickSkill);
             }
 
@@ -2990,6 +3096,10 @@ void GameplayBattleOrders::handleInput(GameplayScreenRuntime &context, const Gam
                     order.allyHealthBelowPercent =
                         order.allyHealthBelowPercent ? std::nullopt : std::optional<uint8_t>(50);
                 }
+                else if (classResourceOf(member) != nullptr)
+                {
+                    order.classBarAtLeastPercent = order.classBarAtLeastPercent > 0 ? 0 : 100;
+                }
                 else
                 {
                     order.keepSpellPointsPercent =
@@ -3041,7 +3151,7 @@ void GameplayBattleOrders::handleInput(GameplayScreenRuntime &context, const Gam
                 }
 
                 setSlider(layout, order, slider, state.draggingMaximum, input.pointerX, state.upkeep,
-                    brewPowerLimit(context));
+                    brewPowerLimit(context), classResourceOf(member) != nullptr);
             }
             break;
         case Control::Place:
@@ -3106,7 +3216,8 @@ void GameplayBattleOrders::renderSpellMenu(GameplayScreenRuntime &context, int w
     painter.spellIcon(uint32_t(pSpell->id), painter.rect(6, 5, 20, 20), false);
     painter.text(TitleFont, 11, Ivory, painter.fitted(TitleFont, 11, spellDisplayName(context, *pMember, *pSpell),
         MenuWidth - 36), 31, 2);
-    painter.text(TextFont, 7.5f, Muted, Engine::tr("assign for {member}", {{"member", pMember->name}}), 31, 16.5f);
+    painter.text(TextFont, 7.5f, Muted, Engine::tr("assign for {member}", {{"member", pMember->displayName()}}), 31,
+        16.5f);
     painter.fill(painter.rect(0, MenuHeader - 2, MenuWidth, 0.6f), Rule);
     const GameplayInputFrame *pInput = context.currentGameplayInputFrame();
     const std::optional<size_t> hot =
@@ -3140,11 +3251,11 @@ void GameplayBattleOrders::renderSpellMenu(GameplayScreenRuntime &context, int w
         }
         else if (row == 5)
         {
-            label = Engine::tr("Add to {member}'s attack orders", {{"member", pMember->name}});
+            label = Engine::tr("Add to {member}'s attack orders", {{"member", pMember->displayName()}});
         }
         else if (row == MenuUpkeepRow)
         {
-            label = Engine::tr("Add to {member}'s upkeep", {{"member", pMember->name}});
+            label = Engine::tr("Add to {member}'s upkeep", {{"member", pMember->displayName()}});
         }
         else if (row == MenuActionBarRow)
         {
@@ -3276,7 +3387,7 @@ void GameplayBattleOrders::renderQuickReferenceOrders(GameplayScreenRuntime &con
     std::optional<size_t> pointed;
     Rect pointedCell;
 
-    for (size_t index = 0; index < std::min<size_t>(pParty->members().size(), 5); ++index)
+    for (size_t index = 0; index < std::min(pParty->members().size(), Party::MaxMembers); ++index)
     {
         const Character &member = pParty->members()[index];
         const std::optional<GameplayResolvedHudLayoutElement> column = context.resolveHudLayoutElement(
@@ -3401,7 +3512,7 @@ void GameplayBattleOrders::renderQuickReferenceOrders(GameplayScreenRuntime &con
     const Rect box = painter.rect(left, top, BoxWidth, boxHeight);
     painter.fill(box, MenuFill);
     painter.frame(box, abgr(0x8c815f));
-    painter.text(TitleFont, 11, Ivory, Engine::tr("{member}: on Attack", {{"member", member.name}}), left + 8,
+    painter.text(TitleFont, 11, Ivory, Engine::tr("{member}: on Attack", {{"member", member.displayName()}}), left + 8,
         top + 4);
     float y = top + 23;
 
@@ -3491,6 +3602,11 @@ void GameplayBattleOrders::applyPreset(Character &member, const SpellTable &spel
         }
         case Preset::Caster:
         {
+            addSpell(uint32_t(SpellId::SummonMendAlly), uint8_t(65));
+            addSpell(uint32_t(SpellId::SummonBeast), std::nullopt);
+            addSpell(uint32_t(SpellId::SummonFiend), std::nullopt);
+            addSpell(uint32_t(SpellId::SummonWardAlly), std::nullopt);
+            addSpell(uint32_t(SpellId::SummonEmpowerAlly), std::nullopt);
             // The strongest known single-target missile: the highest in its school's book, the later school on a tie.
             std::optional<uint32_t> best;
             uint32_t bestOrdinal = 0;
@@ -3506,7 +3622,7 @@ void GameplayBattleOrders::applyPreset(Character &member, const SpellTable &spel
                     continue;
                 }
 
-                const uint32_t ordinal = spellId - pSchool->firstSpellId;
+                const uint32_t ordinal = spellTierSlot(spellId) - pSchool->firstSpellId;
 
                 if (!best || ordinal > bestOrdinal || (ordinal == bestOrdinal && spellId > *best))
                 {
@@ -3592,6 +3708,7 @@ size_t GameplayBattleOrders::addUpkeepPreset(
 
     if (preset == UpkeepPreset::Healing)
     {
+        add(SpellId::SummonMendAlly, uint8_t(AllyMaximum), BattleOrderPlace::Anywhere);
         add(SpellId::Heal, uint8_t(AllyMaximum), BattleOrderPlace::Anywhere);
 
         for (const SpellId cure : {SpellId::CurePoison, SpellId::CureDisease, SpellId::CureWeakness,
@@ -3604,6 +3721,8 @@ size_t GameplayBattleOrders::addUpkeepPreset(
     }
 
     // The strongest first. A wider spell the member knows stands for the ones it gives.
+    add(SpellId::SummonWardAlly, std::nullopt, BattleOrderPlace::Anywhere);
+    add(SpellId::SummonEmpowerAlly, std::nullopt, BattleOrderPlace::Anywhere);
     const bool power = knows(SpellId::HourOfPower);
     const bool protection = knows(SpellId::DayOfProtection);
     const bool boon = knows(SpellId::TravelersBoon);

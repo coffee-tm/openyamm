@@ -228,10 +228,11 @@ void MainMenuScreen::loadCatalog()
         throw std::runtime_error("Missing menu settings catalog");
     }
     const YAML::Node catalog = YAML::Load(*text);
+    const bool hasRulesTab = m_currentGame.has_value();
     for (const YAML::Node &item : catalog["sections"])
     {
         if ((item["updater_only"].as<bool>(false) && m_pUpdater == nullptr)
-            || (item["game_only"].as<bool>(false) && !m_currentGame))
+            || (item["game_only"].as<bool>(false) && !hasRulesTab))
         {
             continue;
         }
@@ -246,7 +247,7 @@ void MainMenuScreen::loadCatalog()
         // Names, descriptions and choices show in the interface language; ids, values and groups stay English.
         setting.name = Engine::localize(item["name"].as<std::string>());
         setting.description = Engine::localize(item["desc"].as<std::string>());
-        if (m_currentGame && item["ruleset_desc"])
+        if (hasRulesTab && !m_currentGame->selection.isStandard() && item["ruleset_desc"])
         {
             setting.description = Engine::localize(item["ruleset_desc"].as<std::string>());
         }
@@ -289,7 +290,8 @@ void MainMenuScreen::loadCatalog()
         }
         if (setting.section == GameSection)
         {
-            if (!m_currentGame)
+            if (!hasRulesTab || (m_currentGame->selection.isStandard()
+                    && setting.id != "ruleset_name" && setting.id != "ruleset_friendly_fire"))
             {
                 continue;
             }
@@ -325,7 +327,7 @@ void MainMenuScreen::loadCatalog()
                     && m_currentGame->selection.options.challengeMode != RulesetChallengeMode::RoadToInsanity
                     && m_currentGame->selection.options.challengeMode != RulesetChallengeMode::BeyondMadness)
                 || (setting.id.starts_with("ruleset_") && setting.group == "Preferences"
-                    && !definition.choices.preferences))
+                    && !definition.choices.preferences && !definition.isStandard()))
             {
                 continue;
             }
@@ -339,8 +341,7 @@ void MainMenuScreen::loadCatalog()
             continue;
         }
         // A setting only one ruleset uses is left out of the pause menu of another ruleset's game; the main menu lists
-        // it (audit STD4-2-5: the rarity glow does nothing in Standard).
-        // A Standard game's pause menu has no m_currentGame.
+        // it for all rulesets.
         const std::string gameRuleset = item["game_ruleset"].as<std::string>("");
         if (!gameRuleset.empty() && m_paused
             && (m_currentGame ? m_currentGame->selection.id : std::string(StandardRulesetId)) != gameRuleset)
@@ -394,26 +395,153 @@ void MainMenuScreen::drawScreen(float deltaSeconds)
     }
     else
     {
-        loadDesign("menu/credits");
-        beginDesign("Credits");
-        drawDesign();
-        if (button("github", designRect("CreditsProjectLink"), Engine::tr("OpenYAMM on GitHub"), "button_quiet"))
-        {
-            Engine::openExternalUrl("https://github.com/pjasicek/OpenYAMM");
-        }
-        if (action("CreditsBackButton") || (!modalOpen() && keyPressed(SDL_SCANCODE_ESCAPE)))
-        {
-            m_page = Page::Home;
-        }
+        drawCredits();
     }
     drawConfirmation();
     m_suppressEscape = false;
+}
+
+void MainMenuScreen::loadCredits()
+{
+    if (!m_credits.empty())
+    {
+        return;
+    }
+    const std::optional<std::string> text = assetFileSystem().readTextFile("ui/menu/credits_entries.yml");
+    if (!text)
+    {
+        throw std::runtime_error("Missing menu credits");
+    }
+    const YAML::Node credits = YAML::Load(*text);
+    for (const YAML::Node &item : credits["entries"])
+    {
+        CreditsEntry entry;
+        entry.heading = item["heading"].as<std::string>();
+        entry.text = item["text"].as<std::string>("");
+        entry.note = item["note"].as<std::string>("");
+        for (const YAML::Node &person : item["people"])
+        {
+            entry.people.emplace_back(person["name"].as<std::string>(), person["role"].as<std::string>());
+        }
+        if (const YAML::Node link = item["link"])
+        {
+            entry.linkLabel = link["label"].as<std::string>();
+            entry.linkUrl = link["url"].as<std::string>();
+        }
+        m_credits.push_back(std::move(entry));
+    }
+}
+
+void MainMenuScreen::drawCredits()
+{
+    // The wheel's and the arrow keys' step, and the space between two people's rows, in design units.
+    constexpr float LineStep = 33;
+    constexpr float RowGap = 4;
+    // The size button() sets a quiet button's label in, and the room each of the button's ends takes beside it.
+    constexpr float LinkLabelSize = 13.8667f;
+    constexpr float LinkEnd = 18;
+    loadDesign("menu/credits");
+    beginDesign("Credits");
+    drawDesign();
+    loadCredits();
+    const float unit = designScale();
+    const Rect viewport = designRect("CreditsScrollViewport");
+    // The screen is one scroll box: the wheel (a gamepad's left stick) scrolls it wherever the pointer is, and the
+    // arrow, page, Home and End keys move it.
+    if (!modalOpen())
+    {
+        if (!pointerInside(viewport))
+        {
+            m_scroll -= mouseWheelDelta() * LineStep;
+        }
+        const float page = viewport.height / unit - LineStep;
+        m_scroll += LineStep * float(int(keyPressed(SDL_SCANCODE_DOWN)) - int(keyPressed(SDL_SCANCODE_UP)));
+        m_scroll += page * float(int(keyPressed(SDL_SCANCODE_PAGEDOWN)) - int(keyPressed(SDL_SCANCODE_PAGEUP)));
+        if (keyPressed(SDL_SCANCODE_HOME))
+        {
+            m_scroll = 0;
+        }
+        if (keyPressed(SDL_SCANCODE_END))
+        {
+            m_scroll = m_creditsHeight;
+        }
+    }
+    scrollViewport(viewport, m_creditsHeight, m_scroll, LineStep);
+    setDesignClip(viewport);
+    // A template's offset_y is the space above it.
+    const auto gap = [this](const char *pId) { return m_designLayouts.findElement(pId)->gapY; };
+    float y = 0;
+    for (size_t index = 0; index < m_credits.size(); ++index)
+    {
+        const CreditsEntry &entry = m_credits[index];
+        y += index == 0 ? 0 : gap("CreditsEntryHeading");
+        y += drawCreditsText("CreditsEntryHeading", Engine::localize(entry.heading), y);
+        if (!entry.text.empty())
+        {
+            y += gap("CreditsEntryText");
+            y += drawCreditsText("CreditsEntryText", Engine::localize(entry.text), y);
+        }
+        for (size_t row = 0; row < entry.people.size(); ++row)
+        {
+            y += row == 0 ? gap("CreditsEntryName") : RowGap;
+            const float nameHeight = drawCreditsText("CreditsEntryName", entry.people[row].first, y);
+            const float roleHeight =
+                drawCreditsText("CreditsEntryRole", Engine::localize(entry.people[row].second), y);
+            y += std::max(nameHeight, roleHeight);
+        }
+        if (!entry.note.empty())
+        {
+            y += gap("CreditsEntryNote");
+            y += drawCreditsText("CreditsEntryNote", Engine::localize(entry.note), y);
+        }
+        if (!entry.linkUrl.empty())
+        {
+            y += gap("CreditsEntryLink");
+            const std::string label = Engine::localize(entry.linkLabel);
+            const float labelWidth =
+                measureTextWidth("fondamento", label, unit * LinkLabelSize / std::max(1, fontHeight("fondamento")));
+            Rect rect = designRect("CreditsEntryLink");
+            rect.y = viewport.y + (y - m_scroll) * unit;
+            rect.width = std::clamp(labelWidth + 2 * LinkEnd * unit, rect.width, designRect("CreditsEntryText").width);
+            if (button("credits-link-" + std::to_string(index), rect, label, "button_quiet"))
+            {
+                Engine::openExternalUrl(entry.linkUrl.c_str());
+            }
+            y += rect.height / unit;
+        }
+    }
+    // Room under the last entry for the frame of a link.
+    m_creditsHeight = y + 6;
+    setDesignClip(std::nullopt);
+    if (action("CreditsBackButton") || (!modalOpen() && keyPressed(SDL_SCANCODE_ESCAPE)))
+    {
+        m_page = Page::Home;
+    }
+}
+
+float MainMenuScreen::drawCreditsText(const std::string &id, const std::string &text, float top)
+{
+    const UiLayoutManager::LayoutElement *pElement = m_designLayouts.findElement(id);
+    const float size = fontHeight(pElement->fontName) * pElement->textScale;
+    Rect rect = designRect(id);
+    rect.y = designRect("CreditsScrollViewport").y + (top - m_scroll) * designScale();
+    rect.height = textBlockHeight(text, pElement->fontName, size, rect.width);
+    textInRect(rect, text, pElement->fontName, size, pElement->textColorAbgr);
+    return rect.height / designScale();
 }
 
 void MainMenuScreen::drawHome()
 {
     loadDesign(m_paused ? "gameplay/menu" : "menu/main_menu");
     beginDesign(m_paused ? "Menu" : "MainMenu");
+
+    if (!m_paused)
+    {
+        // The title panel is taller than its art (the Mods row): only the plain middle grows, so the corner
+        // ornaments (the art's top and bottom quarters) keep their shape.
+        stretchDesignElementBand("MainMenuActionPanel", 0.25f, 0.75f);
+    }
+
     drawDesign();
     const auto settings = [this]()
     {
@@ -421,24 +549,33 @@ void MainMenuScreen::drawHome()
         m_page = Page::Settings;
         m_scroll = 0;
     };
-    const auto newGame = [this]()
+    // A table that fails to load stops New Game: say so, where the button would only seem dead.
+    const auto startNewGame = [this]()
+    {
+        if (!m_actions.newGame())
+        {
+            confirm(Engine::tr("The game's tables could not be loaded"),
+                    Engine::tr("The game's log file, openyamm.log, says why."), {Engine::tr("OK")}, [](int) {});
+        }
+    };
+    const auto newGame = [this, startNewGame]()
     {
         if (m_paused)
         {
             confirm(Engine::tr("Start a New Adventure?"),
                     Engine::tr("Unsaved progress in this adventure will be lost."),
                     {Engine::tr("Cancel"), Engine::tr("New Game")},
-                    [this](int choice)
+                    [startNewGame](int choice)
                     {
                         if (choice == 1)
                         {
-                            m_actions.newGame();
+                            startNewGame();
                         }
                     });
         }
         else
         {
-            m_actions.newGame();
+            startNewGame();
         }
     };
     const auto quit = [this]()
@@ -510,36 +647,69 @@ void MainMenuScreen::drawHome()
         }
         label("MainMenuContinueInfo",
               m_latestSave ? m_latestSaveLocation : Engine::tr("Your adventure begins here"));
-        if (action("MainMenuContinueButton", m_latestSave.has_value()))
+        // Mods changed since this start take effect at the next: a game is not started with the old ones unasked.
+        const auto unlessModsChanged = [this](std::function<void()> start)
+        {
+            if (!m_actions.modsRestartPending)
+            {
+                start();
+                return;
+            }
+
+            confirm(Engine::tr("Mods changed. Restart now?"),
+                Engine::tr("The mods you turned on, off or moved take effect when the game starts again."),
+                {Engine::tr("Cancel"), Engine::tr("Restart")},
+                [this](int choice)
+                {
+                    if (choice == 1 && m_actions.restartForMods)
+                    {
+                        m_actions.restartForMods();
+                    }
+                });
+        };
+        const auto continueLatest = [this]()
         {
             if (!m_actions.continueGame(*m_latestSave))
             {
-                m_status = Engine::tr("The saved adventure could not be loaded.");
+                const std::string refusal = m_actions.lastLoadRefusal ? m_actions.lastLoadRefusal() : std::string();
+                m_status = refusal.empty() ? Engine::tr("The saved adventure could not be loaded.") : refusal;
             }
+        };
+        if (action("MainMenuContinueButton", m_latestSave.has_value()))
+        {
+            unlessModsChanged(continueLatest);
         }
         if (action("MainMenuNewGameButton"))
         {
-            newGame();
+            unlessModsChanged(newGame);
         }
         if (action("MainMenuLoadGameButton", m_latestSave.has_value()))
         {
-            m_actions.loadGame();
+            unlessModsChanged([this]() { m_actions.loadGame(); });
         }
         if (action("MainMenuMultiplayerButton") && m_actions.multiplayer)
         {
             // Hosting and joining are done with a game in progress: the latest adventure, or a new one, and the
             // Multiplayer screen opens when it runs.
-            m_actions.multiplayer();
+            unlessModsChanged([this, newGame, continueLatest]()
+                {
+                    m_actions.multiplayer();
 
-            if (!m_latestSave)
-            {
-                newGame();
-            }
-            else if (!m_actions.continueGame(*m_latestSave))
-            {
-                m_status = Engine::tr("The saved adventure could not be loaded.");
-            }
+                    if (!m_latestSave)
+                    {
+                        newGame();
+                    }
+                    else
+                    {
+                        continueLatest();
+                    }
+                });
         }
+        if (m_actions.openMods && action("MainMenuModsButton"))
+        {
+            m_actions.openMods();
+        }
+        drawModsMark();
         if (action("MainMenuSettingsButton"))
         {
             settings();
@@ -547,17 +717,52 @@ void MainMenuScreen::drawHome()
         if (action("MainMenuCreditsButton"))
         {
             m_page = Page::Credits;
+            m_scroll = 0;
         }
         if (action("MainMenuQuitButton"))
         {
             quit();
         }
+        if (m_committed.quickGodLich && m_actions.quickGodLich && action("MainMenuQuickGodLichButton")
+            && !m_actions.quickGodLich())
+        {
+            m_status = Engine::tr("The game's log file, openyamm.log, says why.");
+        }
         drawUpdates();
     }
     if (!m_status.empty())
     {
-        const Rect status = m_paused ? canvasRect(310, 416, 420, 35) : canvasRect(563.2f, 438, 231.4667f, 28);
+        const Rect status = m_paused ? canvasRect(310, 416, 420, 35) : canvasRect(563.2f, 450, 231.4667f, 28);
         textInRect(status, m_status, "menu_lucida", 11);
+    }
+}
+
+void MainMenuScreen::drawModsMark()
+{
+    if (!m_actions.openMods || (!m_actions.modsRestartPending && m_actions.refusedModCount == 0))
+    {
+        return;
+    }
+
+    const Rect button = designRect("MainMenuModsButton");
+    const float unit = designScale();
+    const float size = 13.0f * unit;
+    const Rect mark = {button.x + button.width - size - 9 * unit, button.y + (button.height - size) / 2, size, size};
+    drawSolidRect(mark, 0xd01a2a2cu);
+
+    if (m_actions.modsRestartPending)
+    {
+        // Gold: changes wait for a restart.
+        outline(mark, 0xff60a6c9u);
+        drawTextureColor("hud_x2/menus/omenu_glyph_spark.png",
+            {mark.x + 2 * unit, mark.y + 2 * unit, size - 4 * unit, size - 4 * unit}, 0xffa0e1ffu);
+    }
+    else
+    {
+        // Red: mods this start refused.
+        outline(mark, 0xff495a8du);
+        textInRect({mark.x, mark.y + 0.5f * unit, mark.width, mark.height},
+            std::to_string(std::min<size_t>(m_actions.refusedModCount, 99)), "menu_lucida", 8.5f, 0xff829ae3u, true);
     }
 }
 
@@ -849,7 +1054,7 @@ void MainMenuScreen::followUpdate()
 
 size_t MainMenuScreen::dirtyCount() const
 {
-    size_t count = 0;
+    size_t count = m_currentGame && m_rulesetDraft.doomfall != m_currentGame->selection.options.doomfall ? 1 : 0;
     for (const Setting &setting : m_settings)
     {
         // A HUD group that starts or stops following the HUD size may keep its number.
@@ -1205,6 +1410,8 @@ void MainMenuScreen::chooseSetting(const Setting &setting)
     {
         labels.push_back(label);
     }
+    // The single-column list needs a wheel or keyboard past eight rows. Keep every language tappable.
+    const bool language = setting.id == "language";
     confirm(setting.name, Engine::tr("Choose a value"), labels,
             [this, setting, choices](int index)
             {
@@ -1212,10 +1419,87 @@ void MainMenuScreen::chooseSetting(const Setting &setting)
                 {
                     editSetting(setting, choices[size_t(index)].first);
                 }
-            }, true);
-    if (setting.id == "language")
+            }, true, language);
+    if (language)
     {
         setModalChoiceFont(LanguageNamesFont);
+    }
+}
+
+void MainMenuScreen::drawMutators()
+{
+    const bool editable = !m_currentGame->mutatorsLocked;
+    DoomfallOptions &draft = *m_mutators;
+    const DoomfallOptions &current = m_currentGame->mapDoomfall;
+    constexpr uint32_t Gold = 0xff95c4d9u;
+    constexpr uint32_t Muted = 0xffb8c7c2u;
+    const auto at = [this](float x, float y, float w, float h) { return canvasRect(96 + x, 38 + y, w, h); };
+    drawTexture("hud_x2/menus/omenu_modal_veil.png", {0, 0, float(frameWidth()), float(frameHeight())});
+    drawTexture("hud_x2/menus/omenu_frame.png", at(0, 0, 661, 404));
+    textInRect(at(25, 16, 612, 26), Engine::tr("Doomfall mutators"), "fondamento", 21);
+    textInRect(at(25, 43, 612, 28), editable
+        ? Engine::tr("Changes apply when you first visit a map or it repopulates. Existing encounters keep "
+                     "their monsters and rewards.")
+        : Engine::tr("Doomfall is locked in co-op, Nightmare and challenge games."), "alegreya_semibold", 12, Muted);
+    const auto slider = [&](float y, const std::string &id, const std::string &title, uint8_t &value, int steps,
+                            std::string_view (*name)(uint8_t))
+    {
+        drawSolidRect(at(24, y, 613, 0.6f), 0xff3d5163u);
+        value = uint8_t(stepSlider(id, at(206, y + 6, 301, 24), value, steps, editable));
+        textInRect(at(25, y + 6, 174, 24), title, "fondamento", 14, Gold);
+        textInRect(at(516, y + 6, 122, 24), Engine::trc("doomfall", name(value)), "menu_arrus", 14, Gold, true);
+    };
+    const auto percent = [](double factor) { return int(std::round(100 * factor)); };
+    slider(75, "doomfall-difficulty", Engine::tr("Monster difficulty"), draft.difficulty, 7, doomfallDifficultyName);
+    const DoomfallDifficultyFactors factors = draft.factors();
+    textInRect(at(25, 105, 612, 29),
+        Engine::tr("Health {hp}% · Damage {damage}% · Speed {speed}% · Spell skill {spell}% · Loot upgrade {loot}%",
+            {{"hp", percent(factors.health)}, {"damage", percent(factors.damage)}, {"speed", percent(factors.speed)},
+             {"spell", percent(factors.spell)}, {"loot", factors.lootUpgradePercent}}), "alegreya_semibold", 12, Muted);
+    slider(135, "doomfall-density", Engine::tr("Monster density"), draft.density, 5, doomfallDensityName);
+    textInRect(at(25, 165, 612, 29),
+        Engine::tr("Encounters {encounters}% · Placed groups {placed}% where space permits",
+            {{"encounters", percent(draft.encounterFactor())}, {"placed", percent(draft.reserveFactor())}}),
+        "alegreya_semibold", 12, Muted);
+    slider(195, "doomfall-bosses", Engine::tr("Bosses"), draft.bosses, 5, doomfallBossesName);
+    textInRect(at(25, 225, 612, 29), m_currentGame->selection.isStandard()
+        ? Engine::tr("Give some enemies Doomfall boss powers. Elite bosses have several.")
+        : Engine::tr("Adjust the number of bosses. Off keeps MAW's own boss rules."), "alegreya_semibold", 12, Muted);
+    drawSolidRect(at(24, 255, 613, 0.6f), 0xff3d5163u);
+    textInRect(at(25, 261, 494, 25), Engine::tr("Scale XP and gold with density"), "fondamento", 14, Gold);
+    if (button("doomfall-rewards", at(542, 261, 68, 26), "",
+            draft.densityRewards ? "toggle_on" : "toggle_off", editable))
+    {
+        draft.densityRewards = !draft.densityRewards;
+    }
+    textInRect(at(571, 261, 31, 26), draft.densityRewards ? Engine::tr("On") : Engine::tr("Off"),
+        "menu_lucida", 12, Gold, true);
+    textInRect(at(25, 287, 612, 20), Engine::tr("With these settings, kills grant {xp}% XP and {gold}% gold.",
+        {{"xp", percent(draft.killExperienceFactor())}, {"gold", percent(draft.rewardFactor())}}),
+        "alegreya_semibold", 12, Muted);
+    drawSolidRect(at(24, 311, 613, 0.6f), 0xff3d5163u);
+    textInRect(at(25, 314, 612, 32),
+        Engine::tr("This map · {difficulty} · Density {density} · Bosses {bosses} · XP {xp}% · Gold {gold}%",
+            {{"difficulty", Engine::trc("doomfall", doomfallDifficultyName(current.difficulty))},
+             {"density", Engine::trc("doomfall", doomfallDensityName(current.density))},
+             {"bosses", Engine::trc("doomfall", doomfallBossesName(current.bosses))},
+             {"xp", percent(current.killExperienceFactor())}, {"gold", percent(current.rewardFactor())}}),
+        "alegreya_semibold", 13, Gold);
+
+    if (editable && button("doomfall-defaults", at(25, 352, 116, 28), Engine::tr("Defaults")))
+    {
+        draft = {};
+    }
+    if ((editable && button("doomfall-cancel", at(394, 352, 115, 28), Engine::tr("Cancel")))
+        || keyPressed(SDL_SCANCODE_ESCAPE))
+    {
+        m_mutators.reset();
+        return;
+    }
+    if (button("doomfall-done", at(522, 352, 115, 28), Engine::tr("Done")))
+    {
+        m_rulesetDraft.doomfall = draft;
+        m_mutators.reset();
     }
 }
 
@@ -1233,6 +1517,11 @@ void MainMenuScreen::drawSettings(float deltaSeconds)
         }
     }
     drawDesign();
+    if (m_mutators)
+    {
+        drawMutators();
+        return;
+    }
     if (m_lootFilterOpen)
     {
         drawLootFilter();
@@ -1265,6 +1554,13 @@ void MainMenuScreen::drawSettings(float deltaSeconds)
             setTextEditing(false);
             return;
         }
+    }
+    if (m_section == "gameplay" && m_currentGame && action("SettingsGameplayDoomfallButton"))
+    {
+        m_mutators = m_rulesetDraft.doomfall;
+        m_searchEditing = false;
+        setTextEditing(false);
+        return;
     }
     if (action(prefix + "DefaultsButton"))
     {
@@ -1310,6 +1606,17 @@ void MainMenuScreen::drawSettings(float deltaSeconds)
             listedGroups.insert(setting.group);
         }
     }
+    // The shared layout reserves space for MAW's difficulty and challenge rows. In Standard place
+    // Preferences just below the ruleset name, with Friendly fire in the first preference row.
+    float preferenceHeadingOffset = 0;
+    float friendlyFireOffset = 0;
+    if (m_section == GameSection && m_currentGame->selection.isStandard())
+    {
+        preferenceHeadingOffset = (designRect("SettingsGameRulesetDifficultyLabel").y
+            - designRect("SettingsGameGroup1").y) / designScale();
+        friendlyFireOffset = preferenceHeadingOffset + (designRect("SettingsGameRulesetHomingLabel").y
+            - designRect("SettingsGameRulesetFriendlyFireLabel").y) / designScale();
+    }
     float contentHeight = 0;
     for (const std::string &id : m_designLayouts.sortedLayoutIdsForScreenCached(prefix))
     {
@@ -1319,7 +1626,8 @@ void MainMenuScreen::drawSettings(float deltaSeconds)
             continue;
         }
         const Rect rect = designRect(id);
-        contentHeight = std::max(contentHeight, (rect.y + rect.height - viewport.y) / designScale() + 14);
+        const float offset = id == "SettingsGameRulesetFriendlyFireDescription" ? friendlyFireOffset : 0;
+        contentHeight = std::max(contentHeight, (rect.y + rect.height - viewport.y) / designScale() + offset + 14);
     }
     // Configure Keyboard goes below the last row listed (Android leaves out the desktop-only rows).
     const float keyboardButtonY = contentHeight + 7.5f;
@@ -1339,7 +1647,7 @@ void MainMenuScreen::drawSettings(float deltaSeconds)
         }
         if (listedGroups.contains(pItem->labelText))
         {
-            label(id, pItem->labelText, 0, -m_scroll);
+            label(id, pItem->labelText, 0, (pItem->labelText == "Preferences" ? preferenceHeadingOffset : 0) - m_scroll);
         }
     }
     for (const Setting &setting : m_settings)
@@ -1349,10 +1657,11 @@ void MainMenuScreen::drawSettings(float deltaSeconds)
             continue;
         }
         const std::string id = prefix + capitalized(setting.id);
-        label(id + "Label", setting.name, 0, -m_scroll);
-        label(id + "Description", setting.description, 0, -m_scroll);
+        const float offset = (setting.id == "ruleset_friendly_fire" ? friendlyFireOffset : 0) - m_scroll;
+        label(id + "Label", setting.name, 0, offset);
+        label(id + "Description", setting.description, 0, offset);
         Rect rect = designRect(id + "Control");
-        rect.y -= m_scroll * designScale();
+        rect.y += offset * designScale();
         const bool enabled = settingEnabled(setting);
         const std::string value = settingValue(setting);
         if (setting.type == "toggle")
@@ -1404,12 +1713,6 @@ void MainMenuScreen::drawSettings(float deltaSeconds)
         }
         else if (setting.type == "steps")
         {
-            // A slider snapping to its options; a value that is none of them (Custom) shows no thumb.
-            button(id, rect, "", "text_field", enabled);
-            if (enabled)
-            {
-                addGamepadTarget(rect, true);
-            }
             const int count = int(setting.options.size());
             int current = -1;
             std::string display = capitalized(value);
@@ -1421,35 +1724,7 @@ void MainMenuScreen::drawSettings(float deltaSeconds)
                     display = setting.options[size_t(index)].second;
                 }
             }
-            const auto stepX = [&](int index)
-            { return rect.x + rect.width * float(index) / float(std::max(1, count - 1)); };
-            const float y = rect.y + rect.height / 2;
-            drawSolidRect({rect.x, y - 2, rect.width, 4}, 0xff273629u);
-            if (current >= 0)
-            {
-                drawSolidRect({rect.x, y - 2, stepX(current) - rect.x, 4}, 0xff6a93acu);
-            }
-            for (int index = 0; index < count; ++index)
-            {
-                drawSolidRect({stepX(index) - 1, y - 5, 2, 10}, index <= current ? 0xff6a93acu : 0xff3d5163u);
-            }
-            if (current >= 0)
-            {
-                drawSolidRect({stepX(current) - 4, y - 7, 8, 14}, 0xff7bbad8u);
-            }
-            int chosen = -1;
-            if (const std::optional<float> position = sliderDragPosition(id, rect, enabled))
-            {
-                chosen = int(std::round(*position * float(count - 1)));
-            }
-            if (enabled && focused(id))
-            {
-                const int delta = int(keyPressed(SDL_SCANCODE_RIGHT)) - int(keyPressed(SDL_SCANCODE_LEFT));
-                if (delta != 0)
-                {
-                    chosen = current < 0 ? count / 2 : std::clamp(current + delta, 0, count - 1);
-                }
-            }
+            const int chosen = stepSlider(id, rect, current, count, enabled);
             if (chosen >= 0 && chosen != current)
             {
                 editSetting(setting, setting.options[size_t(chosen)].first);
@@ -1511,41 +1786,6 @@ void MainMenuScreen::drawSettings(float deltaSeconds)
         }
     }
     setDesignClip(std::nullopt);
-}
-
-std::optional<float> MainMenuScreen::sliderDragPosition(const std::string &id, const Rect &rect, bool enabled)
-{
-    if (!leftMouseDown())
-    {
-        if (m_draggedSlider == id)
-        {
-            m_draggedSlider.clear();
-        }
-
-        return std::nullopt;
-    }
-
-    if (leftMouseJustPressed())
-    {
-        if (enabled && !modalOpen() && pointerInside(rect))
-        {
-            m_draggedSlider = id;
-            cancelContentDrag();
-        }
-        else if (m_draggedSlider == id)
-        {
-            m_draggedSlider.clear();
-        }
-    }
-
-    if (m_draggedSlider != id || !enabled || modalOpen())
-    {
-        return std::nullopt;
-    }
-
-    // The ends saturate half a thumb inside the track, and the pointer may leave the track while dragging.
-    const float inset = std::min(4.0f, rect.width / 4);
-    return std::clamp((mouseX() - rect.x - inset) / std::max(1.0f, rect.width - 2 * inset), 0.0f, 1.0f);
 }
 
 void MainMenuScreen::drawKeyboard(const std::string &prefix, const Rect &viewport)

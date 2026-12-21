@@ -10,15 +10,16 @@ steps:
         id: maw
         difficulty: hell
         progression: horizontal
+  # MAW 3c6c990f raised expected weapon damage and the monster HP derived from it.
   - assert:
-      actor_visible: {actor_index: 0, max_hp: 68}
+      actor_visible: {actor_index: 0, max_hp: 78}
   - set_ruleset: {options: easy}
   - assert:
-      actor_visible: {actor_index: 0, max_hp: 22}
+      actor_visible: {actor_index: 0, max_hp: 27}
   - save_game: maw_easy
   - load_game: maw_easy
   - assert:
-      actor_visible: {actor_index: 0, max_hp: 22}
+      actor_visible: {actor_index: 0, max_hp: 27}
       ruleset:
         id: maw
         difficulty: easy

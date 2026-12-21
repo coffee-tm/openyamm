@@ -60,7 +60,7 @@ inline bool skirmishBackpedals(ActorSkirmishPhase phase, float secondsLeft, floa
             || (phase == ActorSkirmishPhase::Evade && secondsLeft > 0.5f * evadeSeconds));
 }
 
-// What the AI decided this step, for the decision trace (ActorAiTrace, devdocs/mm9_rework/MM9_MONSTER_AI_PLAN.md
+// What the AI decided this step, for the decision trace (ActorAiTrace, docs/mm9_rework/MM9_MONSTER_AI_PLAN.md
 // "The decision trace"). Set only where a decision is taken; the world ignores it unless tracing is on. New behaviours
 // add their kinds at the end and a name in actorAiDecisionName (ActorAiTrace.cpp).
 enum class ActorAiDecisionKind : uint8_t
@@ -466,6 +466,9 @@ struct ActorMm9State
     bool scanTurning = false;
     float scanYawRadians = 0.0f;
     bool podLaunchPending = false;
+    // The wait left before its next pod (Mm9AiProfile pod_cooldown, drawn at each launch): real time in its loop, the
+    // world time of completed turns in turn-based combat (advanceTurnBasedWorldTime).
+    float podCooldownSeconds = 0.0f;
 
     // The layers (MM9_MONSTER_AI_PLAN.md phase 4a). MM9's g_nRandom: the last random number its script drew, which
     // AlertTick waits (alertSeconds until the next alert; negative: none armed).
@@ -686,8 +689,10 @@ struct ActorMm9WorldFacts
     bool waterKnown = false;
     bool inWater = false;
     bool targetInWater = false;
-    // A turret's pods alive (MM9's CanLob allows five), and for a pod the actor that launched it.
+    // A turret's pods alive (MM9's CanLob allows five), the pods it launched in all (saved), and for a pod the actor
+    // that launched it (saved).
     int livePods = 0;
+    int launchedPods = 0;
     size_t podOwnerActorIndex = static_cast<size_t>(-1);
 
     // The layers (MM9_MONSTER_AI_PLAN.md phase 4a), set by the world. Bit i: its hiding place i is out of its target's
@@ -887,7 +892,7 @@ struct ActorAttackTiming
 
 // The timing of an attack from its sprite (the native action's length and its authored contact frame, 0 without one:
 // rendering/sprite_attack_timing.yml) and from the actor's 3D model clip (the clip's length, 0 unknown, and its impact
-// key, negative without one: actors.yml animation.events), in any world (devdocs/mm9_rework/MM9_ANIMATION_AUDIT.md P1):
+// key, negative without one: actors.yml animation.events), in any world (docs/mm9_rework/MM9_ANIMATION_AUDIT.md P1):
 // an authored contact frame wins; without one the clip's key applies the attack, within the sprite's action. A model
 // whose clips are its monster's native timing (clipsTimeAttacks: MM9's models, whose rows carry stand-in sprites)
 // lasts its clip and applies at its key, as MM9 plays an attack (MM9_AI_NATIVE_RE.md section 7.3).
@@ -999,6 +1004,9 @@ struct ActorTargetFacts
     float currentVelocityX = 0.0f;
     float currentVelocityY = 0.0f;
     bool partyCanSenseActor = false;
+    // The line between the actor and the party it deals with is clear (the party sees it), whatever it targets; known
+    // within its sense range of the party outdoors and its detect range indoors (the Summoner pets' threat rule).
+    bool partyLineOfSight = false;
     std::vector<ActorTargetCandidateFacts> candidates;
 };
 
@@ -1211,6 +1219,8 @@ struct ActorAiFacts
     ActorTacticsFacts tactics = {};
     // An MM9 monster's world facts (hits, kills, winces, reachability, water, pods); unused by every other actor.
     ActorMm9WorldFacts mm9World = {};
+    // A Summoner's pet's orders (SummonerPetRules.h: applySummonerPets); unset for every other actor.
+    std::optional<PetActorOrders> pet;
 };
 
 struct ActorStateUpdate
@@ -1279,6 +1289,8 @@ struct ActorMovementIntent
     // A map script's walk (AI_ScriptedMove) ends once the actor's centre is this close to targetPosition (level): its
     // route may end anywhere that close (0: it reaches the point).
     float targetArrivalDistance = 0.0f;
+    // PathPlanRequest::preferredWallClearance: an MM9 walk to a marker or wander point keeps off the walls.
+    float preferredWallClearance = 0.0f;
     // A post's leash (ActorTacticsFacts::postLeashRadius, 0: none) and its home: the world keeps the step it finally
     // takes, after its own path and crowd steering, from going further out once at the leash (keepStepOnLeash).
     float leashRadius = 0.0f;

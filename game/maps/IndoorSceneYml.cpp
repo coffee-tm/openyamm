@@ -1,4 +1,5 @@
 #include "game/maps/IndoorSceneYml.h"
+#include "engine/BoundedYaml.h"
 #include "game/maps/MistYml.h"
 
 #include "game/StringUtils.h"
@@ -954,7 +955,7 @@ bool parseFogStateNode(const YAML::Node &node, const std::string &prefix, std::a
 
 // `fog`: {color_rgb: [r, g, b], near_distance, far_distance} in native units, optional `sky` (0..1: the open sky drawn
 // in the fog colour), `model: lithtech`, `night` (another such state) and `follow_daylight` (the colour darkens with
-// the scene's daylight) (devdocs/INDOOR_FOG.md).
+// the scene's daylight) (docs/INDOOR_FOG.md).
 bool parseFogNode(const YAML::Node &node, IndoorFog &fog, std::string &errorMessage)
 {
     IndoorFog parsed = {};
@@ -1014,7 +1015,7 @@ bool parseFogNode(const YAML::Node &node, IndoorFog &fog, std::string &errorMess
 }
 
 // `daylight`: {ambient_rgb, sun_rgb, day_scale_rgb, night_scale_rgb}, each three numbers 0..255 (the scales optional,
-// 255 by default), optional sun_direction (toward the sun, any length) and sun_gain (devdocs/INDOOR_OPEN_SKY.md
+// 255 by default), optional sun_direction (toward the sun, any length) and sun_gain (docs/INDOOR_OPEN_SKY.md
 // "Daylight").
 bool parseDaylightNode(const YAML::Node &node, IndoorDaylight &daylight, std::string &errorMessage)
 {
@@ -1115,7 +1116,7 @@ bool parseDaylightNode(const YAML::Node &node, IndoorDaylight &daylight, std::st
     return true;
 }
 
-// `party_movement`: {steep_slopes: climb | block, touch_faces: ignore | run} (devdocs/INDOOR_OPEN_SKY.md "Party
+// `party_movement`: {steep_slopes: climb | block, touch_faces: ignore | run} (docs/INDOOR_OPEN_SKY.md "Party
 // movement"); a key left out keeps its default.
 bool parsePartyMovementNode(const YAML::Node &node, IndoorSceneData &sceneData, std::string &errorMessage)
 {
@@ -1159,7 +1160,7 @@ bool parsePartyMovementNode(const YAML::Node &node, IndoorSceneData &sceneData, 
     return true;
 }
 
-// `static_lights`: {sides: both | front} (devdocs/INDOOR_OPEN_SKY.md "Static lights").
+// `static_lights`: {sides: both | front} (docs/INDOOR_OPEN_SKY.md "Static lights").
 bool parseStaticLightsNode(const YAML::Node &node, bool &frontOnly, std::string &errorMessage)
 {
     if (!node.IsMap())
@@ -1188,7 +1189,7 @@ bool parseStaticLightsNode(const YAML::Node &node, bool &frontOnly, std::string 
     return true;
 }
 
-// `actor_detection`: {wakes: neighbours | none} (re_mm8/INDOOR_EXPLORATION_AND_ACTIVATION.md, "OpenYAMM detection by
+// `actor_detection`: {wakes: neighbours | none} (docs/reverse_engineering/INDOOR_EXPLORATION_AND_ACTIVATION.md, "OpenYAMM detection by
 // sight, hearing and neighbours").
 bool parseActorDetectionNode(
     const YAML::Node &node, bool &neighbourWakes, std::optional<float> &provokeRadius, std::string &errorMessage)
@@ -1230,7 +1231,7 @@ bool parseActorDetectionNode(
     return true;
 }
 
-// `actor_movement`: {drops: guard | follow} (devdocs/INDOOR_OPEN_SKY.md "Monster drops").
+// `actor_movement`: {drops: guard | follow} (docs/INDOOR_OPEN_SKY.md "Monster drops").
 bool parseActorMovementNode(const YAML::Node &node, bool &dropsFollow, std::string &errorMessage)
 {
     if (!node.IsMap())
@@ -1288,7 +1289,7 @@ bool parsePortalVisibilityNode(const YAML::Node &node, float &nearReach, std::st
     return true;
 }
 
-// `actor_barriers`: {faces: [face ids]}, monster-only walls (devdocs/INDOOR_OPEN_SKY.md "Monster barriers").
+// `actor_barriers`: {faces: [face ids]}, monster-only walls (docs/INDOOR_OPEN_SKY.md "Monster barriers").
 bool parseActorBarriersNode(const YAML::Node &node, std::vector<uint16_t> &faceIds, std::string &errorMessage)
 {
     if (!node.IsMap())
@@ -1320,7 +1321,7 @@ bool parseActorBarriersNode(const YAML::Node &node, std::vector<uint16_t> &faceI
 }
 
 // `water_volumes`: a sequence of {id, liquid (water | lava), pieces: [{polygon: [[x, y], ...], bottom, top}], tint,
-// fog, current, mover_door_id} (devdocs/mm9_rework/MM9_WATER_SWIMMING_DESIGN.md, "Data: water volumes").
+// fog, current, mover_door_id} (docs/mm9_rework/MM9_WATER_SWIMMING_DESIGN.md, "Data: water volumes").
 bool parseWaterVolumesNode(const YAML::Node &node, std::vector<IndoorWaterVolume> &volumes, std::string &errorMessage)
 {
     if (!node.IsSequence())
@@ -1485,7 +1486,7 @@ bool parseWaterVolumesNode(const YAML::Node &node, std::vector<IndoorWaterVolume
 
 // `destructibles`: a sequence of {id, name, cog, decoration_cog, hp, damage_enabled, trigger_destroy_only, unbreakable,
 // sound, effect, effect_scale, center, destroyed_event, damaged_event, title, description, ward_link: {group, beam}}
-// (devdocs/INDOOR_DESTRUCTIBLES.md), sorted by id.
+// (docs/INDOOR_DESTRUCTIBLES.md), sorted by id.
 bool parseDestructiblesNode(
     const YAML::Node &node,
     std::vector<IndoorDestructible> &destructibles,
@@ -1598,7 +1599,7 @@ bool parseDestructiblesNode(
 }
 
 // `ambient_sounds`: a sequence of {key, sound, position, inner_radius, outer_radius, volume, loop, wait [min, max],
-// day_only, night_only, start_on, sprite} (devdocs/AMBIENT_SOUNDS.md).
+// day_only, night_only, start_on, sprite} (docs/AMBIENT_SOUNDS.md).
 bool parseAmbientSoundsNode(
     const YAML::Node &node,
     std::vector<WorldAmbientSound> &sounds,
@@ -1787,7 +1788,7 @@ bool parsePulsingLightsNode(
 }
 
 // `footstep_sounds`: a sequence of {texture_names (a sequence of names), walk_sound_id, run_sound_id} (game SoundIds,
-// as an outdoor scene's terrain footstep_sound_overrides) (devdocs/INDOOR_OPEN_SKY.md "Footsteps").
+// as an outdoor scene's terrain footstep_sound_overrides) (docs/INDOOR_OPEN_SKY.md "Footsteps").
 bool parseFootstepSoundsNode(
     const YAML::Node &node,
     std::vector<IndoorFootstepSound> &footstepSounds,
@@ -1926,7 +1927,7 @@ bool parseIndoorSceneFog(const std::string &yamlText, IndoorFog &fog, std::strin
 {
     try
     {
-        return parseFogNode(YAML::Load(yamlText), fog, errorMessage);
+        return parseFogNode(Engine::loadBoundedYaml(yamlText), fog, errorMessage);
     }
     catch (const std::exception &exception)
     {
@@ -1966,7 +1967,7 @@ bool readModelLightingRgb(
     return true;
 }
 
-// `model_lighting`: {mode: mm9, ambient: [r, g, b], add: [r, g, b], light_scale} (devdocs/INDOOR_MODEL_LIGHTING.md).
+// `model_lighting`: {mode: mm9, ambient: [r, g, b], add: [r, g, b], light_scale} (docs/INDOOR_MODEL_LIGHTING.md).
 bool parseOpenSkyNode(const YAML::Node &node, IndoorOpenSky &sky, std::string &errorMessage)
 {
     if (!node.IsMap() || !node["mode"])
@@ -2122,7 +2123,7 @@ bool parseIndoorSceneFootstepSounds(
 {
     try
     {
-        return parseFootstepSoundsNode(YAML::Load(yamlText), footstepSounds, errorMessage);
+        return parseFootstepSoundsNode(Engine::loadBoundedYaml(yamlText), footstepSounds, errorMessage);
     }
     catch (const std::exception &exception)
     {
@@ -2138,7 +2139,7 @@ bool parseIndoorSceneWaterVolumes(
 {
     try
     {
-        return parseWaterVolumesNode(YAML::Load(yamlText), volumes, errorMessage);
+        return parseWaterVolumesNode(Engine::loadBoundedYaml(yamlText), volumes, errorMessage);
     }
     catch (const std::exception &exception)
     {
@@ -2154,7 +2155,7 @@ bool parseIndoorSceneAmbientSounds(
 {
     try
     {
-        return parseAmbientSoundsNode(YAML::Load(yamlText), sounds, errorMessage);
+        return parseAmbientSoundsNode(Engine::loadBoundedYaml(yamlText), sounds, errorMessage);
     }
     catch (const std::exception &exception)
     {
@@ -2178,7 +2179,7 @@ bool parseIndoorScenePulsingLights(
 {
     try
     {
-        return parsePulsingLightsNode(YAML::Load(yamlText), lights, errorMessage);
+        return parsePulsingLightsNode(Engine::loadBoundedYaml(yamlText), lights, errorMessage);
     }
     catch (const std::exception &exception)
     {
@@ -2194,7 +2195,7 @@ bool parseIndoorSceneDestructibles(
 {
     try
     {
-        return parseDestructiblesNode(YAML::Load(yamlText), destructibles, errorMessage);
+        return parseDestructiblesNode(Engine::loadBoundedYaml(yamlText), destructibles, errorMessage);
     }
     catch (const std::exception &exception)
     {
@@ -2207,7 +2208,7 @@ bool parseIndoorSceneDaylight(const std::string &yamlText, IndoorDaylight &dayli
 {
     try
     {
-        return parseDaylightNode(YAML::Load(yamlText), daylight, errorMessage);
+        return parseDaylightNode(Engine::loadBoundedYaml(yamlText), daylight, errorMessage);
     }
     catch (const std::exception &exception)
     {
@@ -2220,7 +2221,7 @@ bool parseIndoorSceneOpenSky(const std::string &yamlText, IndoorOpenSky &sky, st
 {
     try
     {
-        return parseOpenSkyNode(YAML::Load(yamlText), sky, errorMessage);
+        return parseOpenSkyNode(Engine::loadBoundedYaml(yamlText), sky, errorMessage);
     }
     catch (const std::exception &exception)
     {
@@ -2236,7 +2237,7 @@ bool parseIndoorSceneModelLighting(
 {
     try
     {
-        return parseModelLightingNode(YAML::Load(yamlText), lighting, errorMessage);
+        return parseModelLightingNode(Engine::loadBoundedYaml(yamlText), lighting, errorMessage);
     }
     catch (const std::exception &exception)
     {
@@ -2252,7 +2253,7 @@ bool parseIndoorSceneTranslucentFaces(
 {
     try
     {
-        return parseTranslucentFacesNode(YAML::Load(yamlText), entries, errorMessage);
+        return parseTranslucentFacesNode(Engine::loadBoundedYaml(yamlText), entries, errorMessage);
     }
     catch (const std::exception &exception)
     {
@@ -2459,7 +2460,7 @@ bool parseIndoorSceneActorNode(
         return false;
     }
 
-    // An MM9 placement's AI settings (devdocs/mm9_rework/monster_ai/PROFILE.md).
+    // An MM9 placement's AI settings (docs/mm9_rework/monster_ai/PROFILE.md).
     if (const YAML::Node mm9AiNode = actorNode["mm9_ai"])
     {
         Mm9AiPlacementRecord mm9Ai;
@@ -2703,7 +2704,7 @@ std::optional<IndoorSceneData> IndoorSceneYmlLoader::loadFromText(
 
     try
     {
-        rootNode = YAML::Load(yamlText);
+        rootNode = Engine::loadBoundedYaml(yamlText);
     }
     catch (const std::exception &exception)
     {
@@ -3409,13 +3410,14 @@ std::optional<IndoorSceneData> IndoorSceneYmlLoader::loadFromText(
 bool IndoorSceneYmlLoader::applyOverlayFromText(
     IndoorSceneData &sceneData,
     const std::string &yamlText,
-    std::string &errorMessage) const
+    std::string &errorMessage,
+    bool packReserveOnly) const
 {
     YAML::Node rootNode;
 
     try
     {
-        rootNode = YAML::Load(yamlText);
+        rootNode = Engine::loadBoundedYaml(yamlText);
     }
     catch (const std::exception &exception)
     {
@@ -3448,6 +3450,18 @@ bool IndoorSceneYmlLoader::applyOverlayFromText(
     {
         errorMessage = "kind must be \"indoor_scene_overlay\"";
         return false;
+    }
+
+    if (packReserveOnly)
+    {
+        const YAML::Node initial = rootNode["initial_state"];
+        if (initial && !initial.IsMap())
+        {
+            errorMessage = "initial_state must be a map";
+            return false;
+        }
+        return !initial || !initial["pack_reserve"]
+            || applyScenePackReserve(initial["pack_reserve"], sceneData.initialState, errorMessage);
     }
 
     if (!parseArenaDefinition(rootNode, sceneData.arena, errorMessage))

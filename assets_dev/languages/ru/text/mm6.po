@@ -7,21 +7,41 @@ msgstr ""
 "Language: ru\n"
 "Plural-Forms: nplurals=3; plural=(n%10==1 && n%100!=11 ? 0 : n%10>=2 && n%10<=4 && (n%100<10 || n%100>=20) ? 1 : 2);\n"
 
-# machine translation (Claude), review
 #: assets_dev/worlds/mm6/events/Global_mm6_mmmerge.lua:318
 msgid ""
-"Your party has already completed this quest. Eligible companions are promoted to "
+"Your party has already completed this quest. Eligible companions are promoted to {class}."
 msgstr ""
-"Ваш отряд уже выполнил это задание. Достойные спутники получают повышение до класса: "
+"Ваш отряд уже выполнил это задание. Достойные спутники получают повышение до класса: {class}."
 
 # imported from engine_localization_ru_strings.tsv, engine_localization_ru_game_text.tsv
-#: assets_dev/worlds/mm6/events/Global_mm6_mmmerge.lua:369
+#: assets_dev/worlds/mm6/events/Global_mm6_mmmerge.lua:370
 msgid ""
 "Though your rise to high priest status was almost unseemly quick, I have never seen finer high priests in all my years.\n"
 "I am grateful for all you've done for myself and for Enroth."
 msgstr ""
 "Пусть вы и стали Верховными жрецами почти неприлично быстро, но лучших Верховных жрецов мне не доводилось видеть за все мои годы.\n"
 "Примите мою благодарность за все, что вы сделали для меня и для Энрота."
+
+# machine translation (Claude), review
+#: assets_dev/worlds/mm6/events/Global_mm6_mmmerge.lua:391
+msgid "Hmm..."
+msgstr "Хм..."
+
+# machine translation (Claude), review
+#: assets_dev/worlds/mm6/events/Global_mm6_mmmerge.lua:432
+msgid ""
+"My favorite wine is the stuff they give you for winning at the circus."
+msgstr "Моё любимое вино — то, что дают в награду за победу в цирке."
+
+# machine translation (Claude), review
+#: assets_dev/worlds/mm6/events/Global_mm6_mmmerge.lua:451
+msgid "Hurray!"
+msgstr "Ура!"
+
+# machine translation (Claude), review
+#: assets_dev/worlds/mm6/events/Global_mm6_mmmerge.lua:471
+msgid "Excellent specimen!"
+msgstr "Превосходный экземпляр!"
 
 # imported from LocRU_Maslyonok_anims (MMMerge localization)
 #: assets_dev/worlds/mm6/events/common/mm6_common.lua:348 assets_dev/worlds/mm6/events/maps/outc2.lua:219
@@ -40,11 +60,6 @@ msgstr "Каменотёс и плотник начинают вновь воз�
 msgid "+{amount} {stat} permanent"
 msgstr "{stat}: +{amount} навсегда"
 
-# machine translation (Claude), review
-#: assets_dev/worlds/mm6/events/common/mm6_common.lua:464
-msgid "Shrine of {name}"
-msgstr "Рака: {name}"
-
 # imported from LocRU_Maslyonok_anims (MMMerge localization)
 #: assets_dev/worlds/mm6/events/maps/6d01.lua:156 assets_dev/worlds/mm6/events/maps/6d01.lua:164
 msgid "B"
@@ -60,10 +75,18 @@ msgstr "В"
 msgid "D"
 msgstr "Д"
 
+#: assets_dev/worlds/mm6/events/maps/6d01.lua:187 assets_dev/worlds/mm6/events/maps/6d01.lua:196
+msgid "E"
+msgstr "E"
+
 # imported from LocRU_Maslyonok_anims (MMMerge localization)
 #: assets_dev/worlds/mm6/events/maps/6d01.lua:198 assets_dev/worlds/mm6/events/maps/6d01.lua:207
 msgid "F"
 msgstr "Ж"
+
+#: assets_dev/worlds/mm6/events/maps/6d01.lua:209 assets_dev/worlds/mm6/events/maps/6d01.lua:215
+msgid "G"
+msgstr "G"
 
 # imported from LocRU_Maslyonok_anims (MMMerge localization)
 #: assets_dev/worlds/mm6/events/maps/6d01.lua:217 assets_dev/worlds/mm6/events/maps/6d01.lua:226
@@ -84,6 +107,14 @@ msgstr "К"
 #: assets_dev/worlds/mm6/events/maps/6d01.lua:261 assets_dev/worlds/mm6/events/maps/6d01.lua:269
 msgid "L"
 msgstr "Л"
+
+#: assets_dev/worlds/mm6/events/maps/6d01.lua:271 assets_dev/worlds/mm6/events/maps/6d01.lua:273
+msgid "M"
+msgstr "M"
+
+#: assets_dev/worlds/mm6/events/maps/6d01.lua:275 assets_dev/worlds/mm6/events/maps/6d01.lua:285
+msgid "N"
+msgstr "N"
 
 # imported from LocRU_Maslyonok_anims (MMMerge localization)
 #: assets_dev/worlds/mm6/events/maps/6d01.lua:287 assets_dev/worlds/mm6/events/maps/6d01.lua:295
@@ -457,11 +488,6 @@ msgstr ""
 #: assets_dev/worlds/mm6/events/maps/pyramid_mmmerge.lua:85
 msgid "Answer?  "
 msgstr "Ответ?"
-
-# imported from LocRU_Maslyonok_anims (MMMerge localization)
-#: assets_dev/worlds/mm6/events/maps/6d08.lua:422
-msgid "dark"
-msgstr "тьма"
 
 # imported from LocRU_Maslyonok_anims (MMMerge localization)
 # address made plural (Claude)
@@ -2306,7 +2332,7 @@ msgid "New Sorpigal guard hostility fixup"
 msgstr "Нью-Сорпигаль: исправление враждебности стражи"
 
 # imported from xeen-ru-0.10.po
-#: assets_dev/worlds/mm6/events/maps/oute3_mmmerge.lua:41 assets_dev/worlds/mm6/events/maps/oute3_mmmerge.lua:43
+#: assets_dev/worlds/mm6/events/maps/oute3_mmmerge.lua:35 assets_dev/worlds/mm6/events/maps/oute3_mmmerge.lua:37
 msgid "Dimensional Travel"
 msgstr "Путешествие по измерениям"
 
@@ -3119,7 +3145,7 @@ msgid "Desk"
 msgstr "Стол"
 
 # machine translation (Claude), review
-#: assets_dev/worlds/mm6/world.yml:25
+#: assets_dev/worlds/mm6/world.yml:41
 msgid ""
 "The Kreegan Hive lies in ruins and the demons who preyed on Enroth are broken. The kingdom of the Ironfists can heal at last, and its people will long remember the heroes who walked into the heart of the Hive and returned."
 msgstr ""
@@ -3139,6 +3165,16 @@ msgstr "Скала"
 msgctxt "world:mm7"
 msgid "Refreshing"
 msgstr "Освежающий"
+
+# machine translation (Claude), review
+#~ msgid "Shrine of {name}"
+#~ msgstr "Рака: {name}"
+
+# machine translation (Claude), review
+#~ msgid ""
+#~ "Your party has already completed this quest. Eligible companions are promoted to "
+#~ msgstr ""
+#~ "Ваш отряд уже выполнил это задание. Достойные спутники получают повышение до класса: "
 
 # machine translation (Claude), review
 #~ msgid "Nicolai Kidnap"

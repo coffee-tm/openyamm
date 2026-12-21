@@ -79,6 +79,9 @@ struct PartySpellCastRequest
 {
     size_t casterMemberIndex = 0;
     uint32_t spellId = 0;
+    // Set by castSpell alone: the spell the caster cast when spellId is the spell it casts as (castsAsSpellId). Its
+    // school gives the skill, its row the rank, cost, recovery, name and look. 0: spellId itself.
+    uint32_t ownSpellId = 0;
     bool quickCast = false;
     std::optional<size_t> targetActorIndex;
     std::optional<size_t> targetCharacterIndex;
@@ -95,6 +98,8 @@ struct PartySpellCastRequest
     std::optional<uint8_t> targetInventoryGridX;
     std::optional<uint8_t> targetInventoryGridY;
     std::optional<EquipmentSlot> targetEquipmentSlot;
+    // The host alone rolls Finger of Death.
+    bool guestPreview = false;
     bool hasTargetPoint = false;
     float targetX = 0.0f;
     float targetY = 0.0f;
@@ -248,9 +253,27 @@ public:
         const Character &caster,
         const SpellTable &spellTable,
         uint32_t spellId);
+    // Why the member cannot cast the spell now beyond its SP and a target, as castSpell would refuse it: its cooldown
+    // (SpellCooldowns.h), a class ability's running effect or class bar (ClassAbilities::castRefusal), the rules'
+    // castRefusal. Nothing when it can. The battle orders and the upkeep list pass over a spell with a reason.
+    static std::optional<std::string> readinessRefusal(
+        const Party &party,
+        size_t casterIndex,
+        const SpellEntry &spell);
+    // Whether a class ability's cast would be refused at a press now (readinessRefusal; Thunder Bolt with no living
+    // hostile monster within its reach, Thunderclap with none in its cone along the view): the arms play no gesture.
+    static bool classAbilityRefusedNow(
+        const Party &party,
+        size_t casterIndex,
+        const SpellEntry &spell,
+        const IGameplayWorldRuntime *pWorldRuntime);
     // Whether the place and the hour let the spell be cast: the outdoor-only spells indoors (Sunray where the rules
     // allow it), the indoor-only ones outdoors and Sunray outdoors at night fail with recovery (castSpell).
     static bool worldAllowsSpell(const Party &party, const IGameplayWorldRuntime &worldRuntime, uint32_t spellId);
+    static std::optional<FingerOfDeathOdds> fingerOfDeathPreview(
+        const Party &party, size_t casterMemberIndex, const IGameplayWorldRuntime &world, size_t actorIndex,
+        const PartySpellCastRequest &request = {});
+    static float ringOfFireRadius(SkillMastery mastery);
     // Why a Town Portal is refused here and now, or nothing when one would open: the map forbids it (world.yml
     // noTeleportMaps, the scene) or the ruleset refuses it with enemies near (MAW's Beyond Madness). The cast and
     // evt.TownPortalRefusal() (Kore's and Hesper's way home, K-22) ask the same, so they cannot drift. The cast's own
@@ -269,7 +292,7 @@ public:
         size_t casterIndex,
         uint32_t spellId,
         const SpellTable *pSpellTable);
-    // Upkeep (devdocs/BATTLE_ORDERS.md): the spells a member's upkeep list takes. The party buffs but Invisibility
+    // Upkeep (docs/BATTLE_ORDERS.md): the spells a member's upkeep list takes. The party buffs but Invisibility
     // (any other cast ends it), the buffs on members (Bless, Preservation, Regeneration, Hammerhands, Pain Reflection,
     // Glamour, Mistform), the heals, cures and revivals of hasQuickCastCharacterTarget, Power Cure and Awaken.
     static bool isUpkeepSpell(uint32_t spellId);

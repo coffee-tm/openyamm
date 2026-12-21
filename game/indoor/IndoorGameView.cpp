@@ -8,6 +8,7 @@
 #include "game/app/GameSession.h"
 #include "game/debug/GameplayDebugTrace.h"
 #include "game/gameplay/GameplayDialogContextBuilder.h"
+#include "game/rules/MonsterInspect.h"
 #include "game/gameplay/GameMechanics.h"
 #include "game/gameplay/GameplayInputFrame.h"
 #include "game/gameplay/GameplayHeldItemController.h"
@@ -202,6 +203,13 @@ constexpr const char *MagicSkillNames[] = {
     "LightMagic",
     "DarkMagic",
     "ArcaneMagic",
+    "Summoning",
+    "Fury",
+    "Runes",
+    "Hellfire",
+    "Void",
+    "Brood",
+    "Dominion",
 };
 
 constexpr const char *ArmorSkillNames[] = {
@@ -920,7 +928,7 @@ std::optional<GenericActorDialogResolution> resolveIndoorActorDialog(
 {
     // A world without MMerge street NPCs (world.yml streetNpcs: MM9) gives an actor without its own NPC no group news
     // and no generated NPC: MM9's groups are its scripts', and its dogs and townsfolk without DoRude say nothing.
-    if (actor.npcId > 0 || !gameSession.streetNpcs())
+    if (actor.npcId > 0 || actor.summonerMemberIndex >= 0 || !gameSession.streetNpcs())
     {
         return std::nullopt;
     }
@@ -988,6 +996,7 @@ bool IndoorGameView::initialize(
             GameplayScreenRuntime::SharedUiBootstrapConfig{
                 .pAssetFileSystem = &assetFileSystem,
                 .portraitMemberCount = sceneRuntime.partyRuntime().party().members().size(),
+                .loadingPump = indoorRenderer.loadingPump(),
             });
 
     if (!sharedUiBootstrap.layoutsLoaded)
@@ -1280,7 +1289,7 @@ void IndoorGameView::updateCombatFeedback(float deltaSeconds)
         m_pIndoorSceneRuntime->worldRuntime().drainCombatFeedbackEvents();
     m_gameSession.gameplayScreenRuntime().updateEnemyHealthBars(elapsedSeconds, events);
     m_combatFloatingText.update(
-        elapsedSeconds, events, m_pIndoorSceneRuntime->worldRuntime().mapActorCount(), m_settings.combatText);
+        elapsedSeconds, events, m_pIndoorSceneRuntime->worldRuntime().mapActorCount(), m_settings);
 }
 
 void IndoorGameView::renderCombatFeedbackOverlay(int width, int height)
@@ -2163,12 +2172,12 @@ void IndoorGameView::updateActorInspectOverlayState(int width, int height, const
         return;
     }
 
-    const std::optional<IndoorRenderer::GameplayActorPick> pick =
+    std::optional<IndoorRenderer::GameplayActorPick> pick =
         m_pIndoorRenderer->gameplayActorPickAtCursor(width, height, input.pointerX, input.pointerY);
 
     if (!pick.has_value())
     {
-        // No actor: a map object with an inspect title under the cursor (a Ward Heart, devdocs/INDOOR_DESTRUCTIBLES.md).
+        // No actor: a map object with an inspect title under the cursor (a Ward Heart, docs/INDOOR_DESTRUCTIBLES.md).
         IndoorWorldRuntime &worldRuntime = m_pIndoorSceneRuntime->worldRuntime();
         const GameplayWorldPickRequest pickRequest = worldRuntime.buildWorldPickRequest(
             GameplayWorldPickRequestInput{
@@ -2192,9 +2201,18 @@ void IndoorGameView::updateActorInspectOverlayState(int width, int height, const
             actorInspectOverlay.sourceY = input.pointerY;
             actorInspectOverlay.sourceWidth = 1.0f;
             actorInspectOverlay.sourceHeight = 1.0f;
+            return;
         }
 
-        return;
+        if (m_gameSession.nearActorInspect())
+        {
+            pick = m_pIndoorRenderer->gameplayActorPickNearCursor(width, height, input.pointerX, input.pointerY);
+        }
+
+        if (!pick.has_value())
+        {
+            return;
+        }
     }
 
     actorInspectOverlay.active = true;
@@ -2276,7 +2294,7 @@ void IndoorGameView::updateActorInspectOverlayState(int width, int height, const
                 ? actorState.rulesetFacts.level
                 : pStats->level;
             const SpeechId speechId = GameMechanics::resolveIdentifyMonsterSpeech(
-                pParty->rules().skills.identifyMonsterReveal(*pParty, monsterLevel),
+                actorInspectReveal(pParty, monsterLevel, actorState.petKind),
                 *pMember,
                 monsterLevel);
 

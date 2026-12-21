@@ -18,6 +18,7 @@
 #include "core/SceneOverlay.h"
 #include "core/Schema.h"
 #include "core/Sketch.h"
+#include "core/StagedMods.h"
 #include "core/Walk.h"
 
 #include "core/compile/IndoorSourceGeometryCompiler.h"
@@ -600,7 +601,7 @@ std::string writeSceneText(
     }
 
     // Ground mist and fog volumes as atmosphere.yml gives them, the scene's `mist` block as the game reads it
-    // (devdocs/MIST.md; the lowering has checked it with the game's parser).
+    // (docs/MIST.md; the lowering has checked it with the game's parser).
     if (project.has("atmosphere.yml"))
     {
         if (const YAML::Node mist = childOf(project.document("atmosphere.yml"), "mist"); mist.IsDefined()
@@ -621,7 +622,7 @@ std::string writeSceneText(
             }
         }
 
-        // The least room ambient (devdocs/INDOOR_BAKED_LIGHTING.md "Ambient floor"), as given.
+        // The least room ambient (docs/INDOOR_BAKED_LIGHTING.md "Ambient floor"), as given.
         if (const YAML::Node floor = childOf(project.document("atmosphere.yml"), "ambient_floor"); floor.IsDefined())
         {
             scene["ambient_floor"] = YAML::Clone(floor);
@@ -770,7 +771,7 @@ std::string writeSceneText(
             return closed;
         };
 
-        // A hinged leaf is the engine's rotating mover (devdocs/INDOOR_ROTATING_MOVERS_AND_LADDERS.md): no slide,
+        // A hinged leaf is the engine's rotating mover (docs/INDOOR_ROTATING_MOVERS_AND_LADDERS.md): no slide,
         // the travel in tenths of a degree, and the hinge line.
         for (const LoweredDoor &loweredDoor : lowered.doors)
         {
@@ -1970,6 +1971,40 @@ std::string dataTable(const BuildOptions &options, const char *pFileName)
     return text;
 }
 
+// The dungeon bindings (`bindingsText`, the engine's indoor_decorations.yml) with the content mods' staged in the
+// mount after them, as the game appends them (core/StagedMods.h).
+void appendStagedModBindings(const std::filesystem::path &mountRoot, std::string &bindingsText)
+{
+    std::vector<std::string> warnings;
+    const std::vector<YAML::Node> entries =
+        contentModDecorationBindings(stagedContentMods(mountRoot, warnings), true, warnings);
+
+    if (entries.empty())
+    {
+        return;
+    }
+
+    YAML::Node bindings;
+
+    try
+    {
+        bindings = bindingsText.empty() ? YAML::Node(YAML::NodeType::Map) : YAML::Load(bindingsText);
+    }
+    catch (const YAML::Exception &)
+    {
+        return;
+    }
+
+    for (const YAML::Node &entry : entries)
+    {
+        bindings["decorations"].push_back(entry);
+    }
+
+    YAML::Emitter emitter;
+    emitter << bindings;
+    bindingsText = emitter.c_str();
+}
+
 // The tables the lowering looks names up in: the options' kept ones, or read from the asset root (each empty without
 // one), with the rows and relations of the project's world (addWorldTableRows).
 LoweringOptions loweringOptionsOf(const BuildOptions &options, const std::string &world = {})
@@ -1999,6 +2034,7 @@ LoweringOptions loweringOptionsOf(const BuildOptions &options, const std::string
         // The 3D models dungeons draw decorations with (their heights, where a hanging one's top is).
         readTextFile(
             options.assetRoot / "engine" / "models" / "indoor_decorations.yml", lowering.indoorModelBindingsText);
+        appendStagedModBindings(options.mountRoot, lowering.indoorModelBindingsText);
         addWorldTableRows(options.assetRoot, world, lowering);
     }
 

@@ -11,6 +11,7 @@
 #include "game/party/SkillData.h"
 #include "game/party/SpellIds.h"
 #include "game/party/SpellSchool.h"
+#include "game/rules/ClassWeapons.h"
 #include "game/rules/maw/MawAuras.h"
 #include "game/rules/maw/MawCharacterSheet.h"
 #include "game/rules/maw/MawClassRules.h"
@@ -52,10 +53,11 @@ struct MawDraws
 
 namespace
 {
-// The Arcane school (133-143) counts as spells where MAW's ids up to 131 do.
-bool arcaneSchoolSpell(uint32_t spellId)
+// Include later school additions in MAW's spell damage and hit hooks.
+bool appendedSchoolSpell(uint32_t spellId)
 {
-    return spellIdInRange(spellId, SpellId::ArcaneMagicArrow, SpellId::ArcaneTimeStop);
+    return spellIdInRange(spellId, SpellId::ArcaneMagicArrow, SpellId::ArcaneTimeStop)
+        || isSummoningSpell(spellId) || spellIdInRange(spellId, SpellId::RingOfFire, SpellId::MoonRay);
 }
 
 MawDraws rolledDraws(std::mt19937 &rng)
@@ -243,18 +245,6 @@ bool mawMonsterHit(const CharacterDamageHit &hit)
     return hit.monsterAttack && hit.attackerFacts.level > 0;
 }
 
-bool hasAffix(const ActorRulesetFacts &facts, MawBossAffix affix)
-{
-    return mawHasBossAffix(facts, affix);
-}
-
-// A Skilled boss turns 40 % of the party's weapon hits that landed into misses (PlayerHitOrMiss,
-// zzMaw-Monsters.lua:3136-3140); no draw for other monsters.
-bool skilledTargetDodges(const ActorRulesetFacts &target, std::mt19937 &rng)
-{
-    return hasAffix(target, MawBossAffix::Skilled) && std::uniform_real_distribution<double>(0.0, 1.0)(rng) < 0.4;
-}
-
 // Whether the struck monster is hostile to the party; one the world cannot name counts as hostile.
 bool targetHostile(const PartyHitOnMonster &hit)
 {
@@ -309,15 +299,13 @@ constexpr int LegendaryManaThreshold = 30;
 constexpr int LegendaryManaLeech = 31;
 constexpr int LegendaryPhysicalEnchants = 36;
 constexpr int SparksSpell = 15;
-// A party's own blast falls off to nothing this far from the party it catches (Damage.lua:1607-1621).
-constexpr double PartyBlastReach = 512.0;
 
 // MAW's area spells (aoespells, SP:2147; Fire Spike left it in MAW 4d23c690). MAW's 201 is its Soul Drinker leech
 // id; ours is Soul Drinker's own, 99. The Arcane school adds Force Wave, Spell Reaver, Warding Rune and Mana Storm.
 bool isAreaSpell(uint32_t spellId)
 {
-    static constexpr std::array<uint32_t, 20> AreaSpells = {
-        6, 8, 9, 10, 15, 22, 24, 32, 41, 43, 84, 93, 97, 98, 99, 123, 134, 137, 139, 142,
+    static constexpr std::array<uint32_t, 23> AreaSpells = {
+        6, 8, 9, 10, 15, 22, 24, 32, 41, 43, 84, 93, 97, 98, 99, 123, 134, 137, 139, 142, 163, 164, 170,
     };
     return std::find(AreaSpells.begin(), AreaSpells.end(), spellId) != AreaSpells.end();
 }
@@ -331,7 +319,7 @@ constexpr double SpellstrikeAreaDivisor = 2.5;
 // Shrapmetal (shotgunSpells, Damage.lua:1170-1175).
 bool isShotgunSpell(uint32_t spellId)
 {
-    return spellId == 15 || spellId == 24 || spellId == 32 || spellId == 93;
+    return spellId == 15 || spellId == 24 || spellId == 32 || spellId == 93 || isSpellId(spellId, SpellId::FireBlast);
 }
 
 double unitDraw(std::mt19937 &rng)
@@ -382,6 +370,9 @@ MawMitigationInputs characterMitigation(
     inputs.physicalCutSkill = defense.physicalCutSkill;
     inputs.magicCutSkill = defense.magicCutSkill;
     inputs.flatReduction = defense.flatReduction;
+    const bool austerity = rules.options().challengeMode == RulesetChallengeMode::Austerity;
+    inputs.flatCutCap = austerity ? 0.8 : 0.5;
+    inputs.limitShamanCut = !austerity && mawClassLine(character.className) == "shaman";
     return inputs;
 }
 
@@ -547,7 +538,7 @@ std::pair<double, double> powerAndVitality(
     // A dragon's Dodging is Scales and never dodges (zzMaw-Stats.lua:1321-1323).
     if (!mawIsDragon(character) && skillMastery(character, "Dodging") >= SkillMastery::Grandmaster)
     {
-        fullHealth *= 1 + (skillLevel(character, "Dodging") + 10) / 200.0;
+        fullHealth *= 1 + skillLevel(character, "Dodging") / 128.0;
     }
 
     MawMitigationInputs inputs = characterMitigation(rules, character, sheet, context.pItemTable, context.partyCount);
@@ -637,7 +628,8 @@ double perPoint(const MasteryRow &row, const Character &character, const std::st
 }
 
 // A weapon's level in combat (ItemLevel.OfItem): item power x 5, an artifact the party's total level, a Celestial item
-// the level of a Primordial one at its wearer's level (ItemLevel.lua:61-66, IT:1660).
+// the level of a Primordial one at its wearer's level, past MAW's cap of 500 (ItemLevel.lua:61-66, IT:1660;
+// DEVIATIONS 221).
 int itemLevel(const MawRules &rules, const ItemDefinition &item, const EquippedItemRuntimeState &state,
     const Character &wearer)
 {
@@ -648,7 +640,7 @@ int itemLevel(const MawRules &rules, const ItemDefinition &item, const EquippedI
 
     if (MawRarity(state.rulesetFields.lootRarity) == MawRarity::Celestial)
     {
-        return 5 * mawItemPower(int(rules.itemRules().celestialLevel(int(wearer.level))), MawRarity::Celestial, 24);
+        return 5 * rules.itemRules().celestialPower(int(wearer.level));
     }
 
     return state.rulesetFields.itemPower * 5;
@@ -678,18 +670,29 @@ struct HeldWeapon
 
 // The weapon's level damage (GetWeaponLevelDamage): its level, item power x 5 or for an artifact the party's total
 // level, through the balance model.
-double weaponLevelDamage(const MawRules &rules, const HeldWeapon &weapon, int partyCount)
+double weaponLevelDamage(const MawRules &rules, const HeldWeapon &weapon, int partyCount, bool spell = false)
 {
     const double level = rules.itemData().artifact(weapon.pItem->itemId) != nullptr
         ? rules.state().totalLevel()
         : itemLevel(rules, *weapon.pItem, *weapon.pState, *weapon.pWearer);
-    return rules.model(partyCount).weaponLevelDamage(level, isTwoHanded(*weapon.pItem), 0);
+    if (spell && rules.options().challengeMode != RulesetChallengeMode::Austerity)
+    {
+        return rules.model(partyCount).spellHit(level) * MawBalanceModel::SpellEnchantShare
+            * (isTwoHanded(*weapon.pItem) ? 2 : 1);
+    }
+    return rules.model(partyCount).weaponLevelDamage(level, isTwoHanded(*weapon.pItem), 0,
+        MawRarity(weapon.pState->rulesetFields.lootRarity) == MawRarity::Celestial);
 }
 
 // A weapon's own pace (getItemRecovery) from the base recovery of the skill it is wielded with and its level.
 int weaponRecovery(const MawRules &rules, const HeldWeapon &weapon)
 {
-    const WeaponSkillNumbers *pNumbers = weaponSkillNumbers(mawWeaponSkill(*weapon.pWearer, *weapon.pItem));
+    // A class blaster shot as a bow paces as the bow it shoots as (ClassMawBlaster::paceSkill).
+    const ClassMawBlaster *pClassBlaster = weapon.missile ? ClassWeapons::mawBlaster(*weapon.pWearer) : nullptr;
+    const bool classBlaster =
+        pClassBlaster != nullptr && canonicalSkillName(weapon.pItem->skillGroup) == "Blaster";
+    const WeaponSkillNumbers *pNumbers = weaponSkillNumbers(
+        classBlaster ? pClassBlaster->paceSkill() : mawWeaponSkill(*weapon.pWearer, *weapon.pItem));
     return mawItemRecovery(pNumbers != nullptr ? pNumbers->baseRecovery : UnknownWeaponRecovery,
         itemLevel(rules, *weapon.pItem, *weapon.pState, *weapon.pWearer), isTwoHanded(*weapon.pItem));
 }
@@ -720,6 +723,20 @@ std::vector<HeldWeapon> heldWeapons(const Character &character, const ItemTable 
     }
 
     return weapons;
+}
+
+// The main hand's blaster of a class that shoots blasters as bows (the Marksman's maw_blaster, ClassWeapons.h), else
+// null.
+const ItemDefinition *classBlasterAsBow(const Character &character, const ItemTable &itemTable)
+{
+    if (ClassWeapons::mawBlaster(character) == nullptr || character.equipment.mainHand == 0
+        || character.equipmentRuntime.mainHand.broken)
+    {
+        return nullptr;
+    }
+
+    const ItemDefinition *pItem = itemTable.get(character.equipment.mainHand);
+    return pItem != nullptr && canonicalSkillName(pItem->skillGroup) == "Blaster" ? pItem : nullptr;
 }
 
 // The hands' base pace for enchantment damage (GetPlayerBaseRecovery): a bow's own, else the mean of the melee
@@ -761,7 +778,7 @@ std::optional<std::pair<CombatDamageType, double>> weaponEnchantDamage(
         return std::nullopt;
     }
 
-    const MawEnchantRange range = mawEnchantDamageRange(weaponLevelDamage(rules, weapon, partyCount),
+    const MawEnchantRange range = mawEnchantDamageRange(weaponLevelDamage(rules, weapon, partyCount, spell),
         pEnchant->minimum, pEnchant->maximum, pEnchant->coefficient, isTwoHanded(*weapon.pItem));
     double damage = (range.minimum + range.maximum) / 2;
 
@@ -777,7 +794,7 @@ std::optional<std::pair<CombatDamageType, double>> weaponEnchantDamage(
 // Fire Aura's fire on a weapon (calcFireAuraDamage), x 1.5 with Legendary 19, at the weapon's own pace for blows and
 // arrows (not for spells); nothing without the aura.
 double weaponFireAuraDamage(const MawRules &rules, const Character &character, const HeldWeapon &weapon, bool paced,
-    int partyCount)
+    int partyCount, bool spell = false)
 {
     const std::optional<MawAuraSource> aura = rules.memberAura(4, character);
 
@@ -786,7 +803,7 @@ double weaponFireAuraDamage(const MawRules &rules, const Character &character, c
         return 0;
     }
 
-    double damage = mawFireAuraDamage(aura->mastery, weaponLevelDamage(rules, weapon, partyCount),
+    double damage = mawFireAuraDamage(aura->mastery, weaponLevelDamage(rules, weapon, partyCount, spell),
                         isTwoHanded(*weapon.pItem))
         * (mawWearsLegendaryAffix(character, EnchantDamageLegendary) ? 1.5 : 1);
 
@@ -922,13 +939,49 @@ std::optional<MawEnchantRange> artifactHitRange(const MawRules &rules, const Cha
 }
 
 // The spells MAW rolls itself (spellPowers in zzMaw-Spells.lua, dice in the ruleset's spells.txt), and the Arcane
-// school's damaging spells (devdocs/plans/ARCANE_IMPLEMENTATION.md). Mass Distortion takes a share of the target's HP
+// school's damaging spells (docs/plans/ARCANE_IMPLEMENTATION.md). Mass Distortion takes a share of the target's HP
 // instead and keeps the engine's handling.
-constexpr std::array<uint32_t, 43> MawDamageSpells = {
+constexpr std::array<uint32_t, 48> MawDamageSpells = {
     2, 6, 7, 8, 9, 10, 11, 15, 18, 20, 22, 24, 26, 29, 32, 37, 39, 41,
     43, 52, 59, 65, 70, 76, 78, 79, 84, 87, 90, 93, 97, 98, 99, 103, 111, 123,
-    133, 134, 137, 138, 139, 140, 142,
+    133, 134, 137, 138, 139, 140, 142, 163, 164, 165, 169, 170,
 };
+
+struct SpellCoefficients
+{
+    int id;
+    std::array<double, 4> base;
+    std::array<double, 4> scaling;
+};
+
+const SpellCoefficients *spellCoefficients(int spellId)
+{
+    static constexpr SpellCoefficients Rows[] = {
+#include "game/rules/maw/MawSpellCoefficients.inc"
+    };
+    for (const SpellCoefficients &row : Rows)
+    {
+        if (row.id == spellId)
+        {
+            return &row;
+        }
+    }
+    return nullptr;
+}
+
+double spellEnchantScale(const MawRules &rules, const Character &caster, int spellId, SkillMastery mastery)
+{
+    if (rules.options().challengeMode != RulesetChallengeMode::Austerity)
+    {
+        if (const SpellCoefficients *pRow = spellCoefficients(spellId))
+        {
+            const size_t index = size_t(std::clamp(int(mastery), 1, 4) - 1);
+            return (pRow->base[index] + pRow->scaling[index]) / 2;
+        }
+    }
+    return mawAscensionRecoveryMultiplier(mawAscension(rules, caster, MawAscensionUse::Damage).skill)
+        / (isAreaSpell(spellId) ? 2.5 : 1);
+}
 
 size_t masteryIndex(SkillMastery mastery)
 {
@@ -1036,9 +1089,12 @@ MawCombatRules::MawCombatRules(MawRules &rules)
                 return;
             }
 
+            // The Trident of Rulership bypasses resistance on the physical part of a melee blow.
+            const bool pierce = hit.pMeleeAttacker != nullptr && hit.type == CombatDamageType::Physical
+                && mawWornItemCount(*hit.pMeleeAttacker, {528}) > 0;
             if (!hit.weaponElements)
             {
-                hit.amount = int(std::ceil(breached(hit.amount, hit.resistance)));
+                hit.amount = pierce ? hit.amount : int(std::ceil(breached(hit.amount, hit.resistance)));
                 return;
             }
 
@@ -1050,8 +1106,11 @@ MawCombatRules::MawCombatRules(MawRules &rules)
             if (hit.pMeleeAttacker != nullptr && mawWearsLegendaryAffix(*hit.pMeleeAttacker, LegendaryPhysicalEnchants))
             {
                 hit.resistedAdditions = resisted(elements.total(), hit.resistances.physical, bonus);
-                hit.amount =
-                    int(std::ceil(resisted(hit.amount, monsterResistanceFor(hit.resistances, hit.type), bonus)));
+                if (!pierce)
+                {
+                    hit.amount =
+                        int(std::ceil(resisted(hit.amount, monsterResistanceFor(hit.resistances, hit.type), bonus)));
+                }
                 return;
             }
 
@@ -1062,19 +1121,12 @@ MawCombatRules::MawCombatRules(MawRules &rules)
                 + resisted(elements.body, hit.resistances.body, bonus)
                 + resisted(elements.light, hit.resistances.light, bonus)
                 + resisted(elements.dark, hit.resistances.dark, bonus);
-            hit.amount = int(std::ceil(resisted(hit.amount, monsterResistanceFor(hit.resistances, hit.type), bonus)));
+            // A party missile's own part keeps the resistance its shot chose (a fire arrow's: physical or fire).
+            const bool partyMissile = hit.pMissileAttacker != nullptr && hit.missileSpellId == 0;
+            hit.amount = pierce ? hit.amount : int(std::ceil(resisted(hit.amount,
+                partyMissile ? hit.resistance : monsterResistanceFor(hit.resistances, hit.type), bonus)));
         });
-    m_damageToMonster.add(
-        "boss-affixes",
-        [](MonsterDamageHit &hit)
-        {
-            // Adamantite shrugs off 4 x level^1.15 of every hit, down to a quarter of it (level capped at 255).
-            if (hit.amount > 0 && hasAffix(hit.targetFacts, MawBossAffix::Adamantite))
-            {
-                const double level = std::min(hit.targetFacts.level, 255);
-                hit.amount = int(mawRound(std::max(hit.amount - 4 * std::pow(level, 1.15), hit.amount / 4.0)));
-            }
-        });
+    m_damageToMonster.add("boss-affixes", applyAdamantite);
 
     m_damageToMonster.add(
         "legendary-blows",
@@ -1097,7 +1149,7 @@ MawCombatRules::MawCombatRules(MawRules &rules)
             // Legendary 17: a physical blow, or any missile or spell, adds 2 % of the monster's current HP through
             // its physical resistance; half for arrows and area spells, and a Carnage arrow's share of that (MAW
             // 96daa328); at the weapon's speed multiplier, an arrow's at the bow's, a Death Knight's or Assassin's
-            // spell at the melee one, other spells x 1.015^Learning (DM:1045-1068). A blaster shot (energy) counts as a
+            // spell at the melee one, other spells x Ascension recovery. A blaster shot (energy) counts as a
             // spell.
             if (mawWearsLegendaryAffix(*pAttacker, LegendaryHealthDamage) && hit.pItemTable != nullptr
                 && (hit.pMissileAttacker != nullptr || hit.type == CombatDamageType::Physical))
@@ -1127,8 +1179,8 @@ MawCombatRules::MawCombatRules(MawRules &rules)
                 }
                 else
                 {
-                    extra *= std::pow(1.015, skillLevel(*pAttacker, "Learning"))
-                        * mawCasterAscensionShare(m_rules, *pAttacker, hit.missileSpellId);
+                    extra *= mawAscensionRecoveryMultiplier(
+                        mawAscension(m_rules, *pAttacker, MawAscensionUse::LegendaryEffect).skill);
                 }
 
                 hit.amount += int(mawRound(extra));
@@ -1186,8 +1238,9 @@ MawCombatRules::MawCombatRules(MawRules &rules)
             {
                 if (hit.lateDamage[typeIndex] > 0)
                 {
-                    late += resisted(hit.lateDamage[typeIndex],
-                        monsterResistanceFor(hit.resistances, CombatDamageType(typeIndex)), bonus);
+                    late += typeIndex == size_t(CombatDamageType::Irresistible) ? hit.lateDamage[typeIndex]
+                        : resisted(hit.lateDamage[typeIndex],
+                              monsterResistanceFor(hit.resistances, CombatDamageType(typeIndex)), bonus);
                 }
             }
 
@@ -1255,7 +1308,7 @@ MawCombatRules::MawCombatRules(MawRules &rules)
         "solo-talents",
         [this](MonsterDamageHit &hit)
         {
-            // A solo run's talents on the character's own hits (devdocs/solo_action/ARCHETYPES_BUILD.md): Battle
+            // A solo run's talents on the character's own hits (docs/solo_action/ARCHETYPES_BUILD.md): Battle
             // Frenzy on a melee blow, Long Shot on an arrow, and on a spell Spell Surge, Overload and Opening Volley,
             // which add to one another. Expose Weakness is on the monster, for every hit.
             if (!m_rules.options().soloRun || hit.amount <= 0 || hit.attackerFacts.level > 0)
@@ -1273,9 +1326,10 @@ MawCombatRules::MawCombatRules(MawRules &rules)
             {
                 scale *= MawSoloTalents::longShotScale(*hit.pMissileAttacker, hit.missileFlightDistance);
             }
-            else if (hit.pMissileAttacker != nullptr)
+            else if (hit.pMissileAttacker != nullptr && !isClassAbilitySpell(hit.missileSpellId))
             {
-                // A blast knows the monsters it damaged; a spell that named its target counted the crowd round it at
+                // A class ability's missile (Thunder Bolt's hammer) takes no spell talents, as it chains no Arc
+                // (PartySpellSystem). A blast knows the monsters it damaged; a spell that named its target counted the crowd round it at
                 // the cast.
                 const int blast = hit.blastMonsters > 0                  ? hit.blastMonsters
                     : m_soloCastSpellId == hit.missileSpellId ? m_soloCastMonsters
@@ -1350,42 +1404,17 @@ MawCombatRules::MawCombatRules(MawRules &rules)
                 return;
             }
 
-            if (!hit.partyBlast)
+            if (!hit.partyBlast && hit.type == CombatDamageType::Physical
+                && m_rules.options().challengeMode != RulesetChallengeMode::Austerity)
             {
-                // An arrow's blast, or a missile nothing was noted for (one in flight across a load): its own
-                // damage, as MAW keeps the engine's value for a party arrow.
-                hit.amount = GameMechanics::resolveCharacterIncomingDamage(
-                    *hit.pCharacter,
-                    hit.pItemTable,
-                    hit.pStandardItemEnchantTable,
-                    hit.pSpecialItemEnchantTable,
-                    hit.amount,
-                    hit.type,
-                    *hit.pRng);
+                hit.amount = GameMechanics::resolveCharacterIncomingDamage(*hit.pCharacter, hit.pItemTable,
+                    hit.pStandardItemEnchantTable, hit.pSpecialItemEnchantTable, hit.amount, hit.type, *hit.pRng);
                 return;
             }
 
-            // The caster's dice, one roll per skill point of the cast, without crit or Intellect, falling off with
-            // the distance from the blast.
-            const PartyBlastFacts &facts = *hit.partyBlast;
-            std::uniform_int_distribution<int> die(facts.diceMin, std::max(facts.diceMin, facts.diceMax));
-            double damage = facts.add;
-
-            for (uint32_t roll = 0; roll < facts.rolls; ++roll)
-            {
-                damage += die(*hit.pRng);
-            }
-
-            damage *= std::max(1.0 - hit.blastDistance / PartyBlastReach, 0.0);
-
-            // A personal shield took its share of the missile's own roll before the rules saw it.
-            if (hit.rolledAmount > 0 && hit.amount < hit.rolledAmount)
-            {
-                damage *= double(hit.amount) / hit.rolledAmount;
-            }
-
-            // Mitigated once, as a monster's hit is, at the caster's base level.
-            hit.amount = mitigatedDamage(hit, damage, facts.casterBaseLevel);
+            // The missile carries the actual attack roll, including critical hits and enchantments.
+            const int level = hit.partyBlast ? hit.partyBlast->casterBaseLevel : int(hit.pCharacter->level);
+            hit.amount = mitigatedDamage(hit, hit.amount, level);
         });
     m_damageToCharacter.add(
         "damage-recompute",
@@ -1405,13 +1434,13 @@ MawCombatRules::MawCombatRules(MawRules &rules)
                 // multiplier; the monster-only spells keep what they rolled.
                 damage = uint32_t(hit.spellId) < FirstPlayerStyleMonsterSpell
                     ? mawMonsterBaseDamage(m_rules, facts, hit.partyCount, hit.type)
-                        * mawMonsterSpellMultiplier(uint32_t(hit.spellId))
+                        * mawMonsterSpellMultiplier(uint32_t(hit.spellId)) * m_rules.options().doomfall.factors().spell
                     : hit.rolledAmount;
             }
 
             // A Berserker boss hits harder as its health runs out: x (2 - HP / max HP) at the blow (getMonsterDamage,
             // Estimates.lua:491-493).
-            if (hasAffix(facts, MawBossAffix::Berserker) && hit.attackerMaxHp > 0)
+            if (mawHasBossAffix(facts, MawBossAffix::Berserker) && hit.attackerMaxHp > 0)
             {
                 damage *= mawBerserkerDamageMultiplier(hit.attackerCurrentHp, hit.attackerMaxHp);
             }
@@ -1515,6 +1544,17 @@ MawCombatRules::MawCombatRules(MawRules &rules)
 
             hit.amount = mitigatedDamage(hit, hit.amount, hit.attackerFacts.level);
         });
+    // The items' share of a monster's physical hit (physical_damage_taken_pct, PhysicalDamageReduction3Percent), as
+    // Standard's physical-taken stage; after mitigation, which recomputes a trap's damage from scratch.
+    m_damageToCharacter.add(
+        "physical-taken",
+        [](CharacterDamageHit &hit)
+        {
+            if (hit.monsterAttack && hit.type == CombatDamageType::Physical)
+            {
+                hit.amount = std::max(0, int(mawRound(hit.amount * hit.pCharacter->physicalDamageTakenMultiplier)));
+            }
+        });
     m_damageToCharacter.add(
         "mist-form",
         [](CharacterDamageHit &hit)
@@ -1557,7 +1597,7 @@ MawCombatRules::MawCombatRules(MawRules &rules)
         [](CharacterDamageHit &hit)
         {
             // An Exploding boss's hit is halved; applyMonsterHitEffects spreads the other half over the party.
-            if (mawMonsterHit(hit) && hasAffix(hit.attackerFacts, MawBossAffix::Exploding))
+            if (mawMonsterHit(hit) && mawHasBossAffix(hit.attackerFacts, MawBossAffix::Exploding))
             {
                 hit.amount /= 2;
             }
@@ -1674,11 +1714,19 @@ MawAttackDelay mawCharacterAttackDelay(
         mode = CharacterAttackMode::Melee;
     }
 
-    if (mode == CharacterAttackMode::Blaster
-        || (pMainHand != nullptr && pMainHand->skillGroup == "Blaster")
-        || (pOffHand != nullptr && pOffHand->skillGroup == "Blaster"))
+    // A class whose blasters shoot as bows (the Marksman's maw_blaster): the main hand's blaster paces as such a bow.
+    const ClassMawBlaster *pClassBlaster = ClassWeapons::mawBlaster(character);
+    const bool blasterAsBow =
+        pClassBlaster != nullptr && pMainHand != nullptr && canonicalSkillName(pMainHand->skillGroup) == "Blaster";
+
+    if (!blasterAsBow
+        && (mode == CharacterAttackMode::Blaster
+            || (pMainHand != nullptr && pMainHand->skillGroup == "Blaster")
+            || (pOffHand != nullptr && pOffHand->skillGroup == "Blaster")))
     {
-        return {mawMapAffixAttackDelay(rules, 40), 0.4};
+        // The regular one-hero challenge keeps MAW's fixed blaster delay.
+        const int ticks = mawMapAffixAttackDelay(rules, 40);
+        return {rules.options().soloRun ? int(mawRound(ticks * rules.recoveryMultiplier(character))) : ticks, 0.4};
     }
 
     if (mode == CharacterAttackMode::DragonBreath)
@@ -1686,18 +1734,22 @@ MawAttackDelay mawCharacterAttackDelay(
         // A ranged attack without a bow starts from 100 (S:451-466).
         inputs.baseRecovery = 100;
     }
-    else if (mode == CharacterAttackMode::Bow && pBow != nullptr)
+    else if ((mode == CharacterAttackMode::Bow && pBow != nullptr) || blasterAsBow)
     {
-        const WeaponSkillNumbers *pNumbers = weaponSkillNumbers(canonicalSkillName(pBow->skillGroup));
+        const ItemDefinition &ranged = blasterAsBow ? *pMainHand : *pBow;
+        const EquippedItemRuntimeState &rangedState =
+            blasterAsBow ? character.equipmentRuntime.mainHand : character.equipmentRuntime.bow;
+        const std::string skill = blasterAsBow ? pClassBlaster->skill : canonicalSkillName(ranged.skillGroup);
+        // The pace and speed row of the bow it shoots as (shoots_as; the Marksman's skill itself), paid with the
+        // level of the skill it trains on.
+        const WeaponSkillNumbers *pNumbers = weaponSkillNumbers(blasterAsBow ? pClassBlaster->paceSkill() : skill);
         inputs.baseRecovery = mawItemRecovery(
             pNumbers != nullptr ? pNumbers->baseRecovery : UnknownWeaponRecovery,
-            itemLevel(rules, *pBow, character.equipmentRuntime.bow, character),
+            itemLevel(rules, ranged, rangedState, character),
             false);
-        inputs.bonusPercent = pNumbers != nullptr
-            ? perPoint(pNumbers->recoveryPerPoint, character, canonicalSkillName(pBow->skillGroup))
-            : 0;
+        inputs.bonusPercent = pNumbers != nullptr ? perPoint(pNumbers->recoveryPerPoint, character, skill) : 0;
 
-        if (isSwift(character.equipmentRuntime.bow))
+        if (isSwift(rangedState))
         {
             inputs.swiftness += 0.3;
         }
@@ -1739,7 +1791,12 @@ MawAttackDelay mawCharacterAttackDelay(
             if (pNumbers != nullptr && !offHandTwoHandedAxe
                 && std::find(paidSkills.begin(), paidSkills.end(), skill) == paidSkills.end())
             {
-                inputs.bonusPercent += perPoint(pNumbers->recoveryPerPoint, character, skill);
+                // A class's own speed row for the skill (the Jarl's maces; ClassWeapons::mawSkillSpeed) in MAW's
+                // place.
+                const ClassMawSkillSpeed *pClassSpeed = ClassWeapons::mawSkillSpeed(character, skill);
+                inputs.bonusPercent +=
+                    perPoint(pClassSpeed != nullptr ? pClassSpeed->perPoint : pNumbers->recoveryPerPoint, character,
+                        skill);
                 paidSkills.push_back(skill);
             }
 
@@ -1763,8 +1820,16 @@ MawAttackDelay mawCharacterAttackDelay(
             recoverySum += recovery;
         }
 
-        // Two weapons average their recoveries; only the delay is rounded (S:514-524, 595).
+        // Two weapons average their recoveries; only the delay is rounded (S:514-524, 595). A class's pair of
+        // two-handers (the Barbarian's) takes the slower one's and a little more (ClassWeapons::pairRecoveryScale).
         inputs.baseRecovery = handRecoveries.empty() ? 100 : double(recoverySum) / handRecoveries.size();
+
+        if (const float pairScale = ClassWeapons::pairRecoveryScale(character, pMainHand, pOffHand);
+            pairScale != 1.0f && !handRecoveries.empty())
+        {
+            inputs.baseRecovery =
+                double(*std::max_element(handRecoveries.begin(), handRecoveries.end())) * double(pairScale);
+        }
 
         // Armsmaster speeds every weapon but a staff, and never bare hands.
         if (pMainHand != nullptr && isWeapon(*pMainHand) && canonicalSkillName(pMainHand->skillGroup) != "Staff")
@@ -1786,10 +1851,20 @@ MawAttackDelay mawCharacterAttackDelay(
     MawAttackDelay delay = mawAttackDelay(inputs);
     delay.delay = int(mawRound(delay.delay * mawArtifactAttackDelayMultiplier(rules, character)));
 
+    // The class's blaster shoots one bolt where a Master bow looses two arrows: quicker by the divisor instead.
+    if (blasterAsBow && skillMastery(character, pClassBlaster->skill) >= SkillMastery::Master)
+    {
+        delay.delay = std::max(1, int(mawRound(delay.delay / double(pClassBlaster->masterDelayDivisor))));
+    }
+
     // MAW slows a dragon's bite with Fangs and its breath with Dragon Ability, x (1 + 0.015 s) (CL:805-818); here they
-    // keep their pace and hit for mawDragonSkillDamage instead (user, 2026-12-08).
+    // keep their pace and hit for their share instead (user, 2026-12-08).
 
     delay.delay = mawMapAffixAttackDelay(rules, delay.delay);
+    if (const double multiplier = rules.recoveryMultiplier(character); multiplier != 1.0)
+    {
+        delay.delay = std::max(1, int(mawRound(delay.delay * multiplier)));
+    }
     return delay;
 }
 
@@ -1903,7 +1978,7 @@ double mawLegendaryDamageTakenStack(const MawRules &rules, const Character &atta
     }
     else
     {
-        speed = std::pow(1.015, skillLevel(attacker, "Learning")) * mawCasterAscensionShare(rules, attacker, spellId);
+        speed = mawAscensionRecoveryMultiplier(mawAscension(rules, attacker, MawAscensionUse::LegendaryEffect).skill);
     }
 
     return speed * (carnageArrow ? 0.25 : arrow ? 0.5 : 1);
@@ -1971,11 +2046,9 @@ std::optional<int> MawCombatRules::characterAttackRecoveryTicks(
     const SpecialItemEnchantTable *pSpecialTable) const
 {
     const CharacterSheetSummary sheet = characterSheet(character, &itemTable, pStandardTable, pSpecialTable);
-    const int delay = mawCharacterAttackDelay(
+    return mawCharacterAttackDelay(
         m_rules, character, itemTable, mode, sheet.speed.actual, m_rules.auraSkill(5, &character))
         .delay;
-    // A solo run's Frenzy talent shortens weapon attacks' recovery while it lasts.
-    return m_rules.options().soloRun ? int(std::lround(delay * MawSoloTalents::attackRecoveryScale(character))) : delay;
 }
 
 void MawCombatRules::resolveCharacterAttack(
@@ -2097,10 +2170,9 @@ void MawCombatRules::resolveCharacterAttack(
 
         if (line == "shaman" && mawShamanAusterity(m_rules, character))
         {
-            // Austerity: 15 % of the weapon hit before resistances (t.WeaponRoll, after crit and Weak) at the
-            // reference rank, growing with (Fire/R)^2 (DM:1171-1173; MAW 40fd209a, ade59c61).
+            const double fire = trainedSkillLevel(character, "FireMagic");
             attack.rulesElementalDamage.fire += int(mawRound(
-                damage * MawShamanAusterity.fire * mawShamanSchoolFactor(m_rules, character, "FireMagic")));
+                std::pow(fire, 1.25) * std::pow(std::max(0, context.targetCurrentHp), 0.75) / 150));
         }
         else if (line == "shaman")
         {
@@ -2127,14 +2199,39 @@ void MawCombatRules::resolveCharacterAttack(
             attack.rulesElementalDamage.fire +=
                 int(weaponFireAuraDamage(m_rules, character, weapon, true, context.partyCount) * enchantCrit());
 
+            // World artifacts can give fixed elemental rolls in item_effects alongside MAW's scaled on-hit effects.
+            for (const ItemElementalDamage &element : weapon.pItem->contentEffect.elementalDamage)
+            {
+                attack.rulesLateDamage[size_t(artifactHitType(element.element))] +=
+                    std::uniform_int_distribution<int>(element.minimum, element.maximum)(*context.pRng);
+            }
+
             if (const std::optional<MawEnchantRange> range = artifactHitRange(
                     m_rules, character, *context.pItemTable, weapon, context.targetKindFlags, context.partyCount))
             {
                 // Resisted by its own kind after the boss affixes and the legendaries ("artifact-on-hit").
                 const MawArtifact &artifact = *m_rules.itemData().artifact(weapon.pItem->itemId);
-                const int roll = std::uniform_int_distribution<int>(int(mawRound(range->minimum)),
-                    std::max(int(mawRound(range->minimum)), int(mawRound(range->maximum))))(*context.pRng);
-                attack.rulesLateDamage[size_t(artifactHitType(artifact.onHitType))] += roll;
+                const auto add = [&](CombatDamageType type, double share)
+                {
+                    const int low = int(mawRound(range->minimum * share));
+                    const int high = int(mawRound(range->maximum * share));
+                    const int roll = std::uniform_int_distribution<int>(low, high)(*context.pRng);
+                    attack.rulesLateDamage[size_t(type)] += roll;
+                };
+                if (artifact.onHitType == "Elements")
+                {
+                    for (CombatDamageType type : {CombatDamageType::Fire, CombatDamageType::Air,
+                             CombatDamageType::Water, CombatDamageType::Earth})
+                    {
+                        add(type, 0.25);
+                    }
+                }
+                else
+                {
+                    // MAW's Poison has no monster resistance index.
+                    add(artifact.onHitType == "Poison" ? CombatDamageType::Irresistible
+                                                       : artifactHitType(artifact.onHitType), 1);
+                }
             }
         }
 
@@ -2178,9 +2275,27 @@ void MawCombatRules::resolveCharacterAttack(
         attack.minimumDamage = int(mawRound(minimum * delay.damageMultiplier * weakness));
         attack.maximumDamage = int(mawRound(maximum * delay.damageMultiplier * weakness));
 
+        // The class's shot passives (the Marksman's Precision and Elemental infusion) on the shot's own roll, before
+        // the weapon's add-ons (CLASSES.md "Under MAW"; the crit above multiplies alike).
+        ClassWeapons::applyShotPassives(character, attack, *context.pRng);
+
+        // A class whose blasters shoot as bows (the Marksman's maw_blaster): the shot stays energy, as every blaster's
+        // (user, 2026-12-11), and carries the blaster's own enchantment and aura (the bow slot is empty).
+        const ItemDefinition *pMainHand = classBlasterAsBow(character, *context.pItemTable);
+        std::vector<HeldWeapon> addOnWeapons;
+
+        if (attack.mode == CharacterAttackMode::Blaster && pMainHand != nullptr)
+        {
+            addOnWeapons.push_back({pMainHand, &character.equipmentRuntime.mainHand, true, &character});
+        }
+        else
+        {
+            addOnWeapons = heldWeapons(character, *context.pItemTable, false, true);
+        }
+
         // The bow slot's damage enchantment and Fire Aura ride on every arrow or shot; a missile carries one damage
         // type, so they count as physical (DEVIATIONS 46).
-        for (const HeldWeapon &weapon : heldWeapons(character, *context.pItemTable, false, true))
+        for (const HeldWeapon &weapon : addOnWeapons)
         {
             const MawDamageEnchant *pEnchant = mawDamageEnchant(weapon.pState->specialEnchantId);
             // Legendary 26 crits the aura and the enchantment of the shot together.
@@ -2257,6 +2372,34 @@ std::vector<double> mawDamageTakenPercents(
     return percents;
 }
 
+std::optional<MawClassBlasterShot> mawClassBlasterShot(
+    const MawRules &rules,
+    const Character &character,
+    const ItemTable &itemTable,
+    const StandardItemEnchantTable *pStandardItemEnchantTable,
+    const SpecialItemEnchantTable *pSpecialItemEnchantTable)
+{
+    if (classBlasterAsBow(character, itemTable) == nullptr)
+    {
+        return std::nullopt;
+    }
+
+    const CharacterSheetSummary sheet =
+        characterSheet(character, &itemTable, pStandardItemEnchantTable, pSpecialItemEnchantTable);
+    const CharacterCombatRows rows =
+        mawCombatRows(rules, character, itemTable, {sheet.might.actual, sheet.accuracy.actual, sheet.luck.actual});
+    const MawAttackDelay delay = mawCharacterAttackDelay(rules, character, itemTable, CharacterAttackMode::Blaster,
+        sheet.speed.actual, rules.auraSkill(5, &character));
+    const ClassShotPassives *pPassives = ClassWeapons::shotPassives(character);
+    const double precision = 1 + (pPassives != nullptr ? pPassives->precisionPercent / 100.0 : 0.0);
+    const std::pair<int, int> range = rows.blasterDamage.value_or(std::pair(0, 0));
+    MawClassBlasterShot shot;
+    shot.minimum = int(mawRound(range.first * delay.damageMultiplier * precision));
+    shot.maximum = int(mawRound(range.second * delay.damageMultiplier * precision));
+    shot.delay = delay.delay;
+    return shot;
+}
+
 MawPowerReport mawPowerReport(
     MawRules &rules,
     const Character &character,
@@ -2310,6 +2453,11 @@ MawPowerReport mawPowerReport(
         {
             damage += weaponFireAuraDamage(rules, character, weapon, true, partyCount);
 
+            for (const ItemElementalDamage &element : weapon.pItem->contentEffect.elementalDamage)
+            {
+                damage += (element.minimum + element.maximum) / 2.0;
+            }
+
             if (const std::optional<std::pair<CombatDamageType, double>> enchant =
                     weaponEnchantDamage(rules, character, itemTable, weapon, false, partyCount, nullptr))
             {
@@ -2331,12 +2479,18 @@ MawPowerReport mawPowerReport(
             rules.auraSkill(5, &character)),
         weaponExtra(heldWeapons(character, itemTable, true, false)), 1);
 
-    // A Master bowman looses two arrows.
-    const double arrows = skillMastery(character, "Bow") >= SkillMastery::Master ? 2 : 1;
+    // A Master bowman looses two arrows; a class whose blaster shoots as a bow (the Marksman's) one bolt, quicker, with
+    // the blaster's own enchantment and aura.
+    const ItemDefinition *pMainHand = classBlasterAsBow(character, itemTable);
+    const bool blasterAsBow = pMainHand != nullptr;
+    const double arrows = !blasterAsBow && skillMastery(character, "Bow") >= SkillMastery::Master ? 2 : 1;
     report.ranged = blowPower(rows.rangedMinimumDamage, rows.rangedMaximumDamage, mawFullRangedAttack(character, rows),
         mawCharacterAttackDelay(rules, character, itemTable, CharacterAttackMode::Bow, sheet.speed.actual,
             rules.auraSkill(5, &character)),
-        weaponExtra(heldWeapons(character, itemTable, false, true)), arrows);
+        weaponExtra(blasterAsBow
+                ? std::vector<HeldWeapon>{{pMainHand, &character.equipmentRuntime.mainHand, true, &character}}
+                : heldWeapons(character, itemTable, false, true)),
+        arrows);
 
     // The first spell of the battle orders, else the quick spell: its average with Intellect or Personality, the
     // Shaman's schools and the spell crit, plus the weapons' enchantments and Fire Aura as a spell carries them, per its
@@ -2359,7 +2513,7 @@ MawPowerReport mawPowerReport(
 
         if (pSpell->id != 44 && pSpell->id < 99)
         {
-            damage *= 1 + mawShamanSchoolSum(character) / 200;
+            damage *= 1 + mawShamanSchoolSum(character) / (mawShamanAusterity(rules, character) ? 130 : 200);
         }
 
         MawCritInputs spellCritInputs = critInputs;
@@ -2371,7 +2525,7 @@ MawPowerReport mawPowerReport(
 
         for (const HeldWeapon &weapon : heldWeapons(character, itemTable, true, true))
         {
-            extra += weaponFireAuraDamage(rules, character, weapon, false, partyCount);
+            extra += weaponFireAuraDamage(rules, character, weapon, false, partyCount, true);
 
             if (const std::optional<std::pair<CombatDamageType, double>> enchant =
                     weaponEnchantDamage(rules, character, itemTable, weapon, true, partyCount, nullptr))
@@ -2380,10 +2534,7 @@ MawPowerReport mawPowerReport(
             }
         }
 
-        // x 1.015^Ascension as the hit itself (calcPowerVitality, MAW 2ef24120; 1.02 before), and the cast's share.
-        extra *= std::pow(1.015, mawAscension(rules, character, MawAscensionUse::Damage).skill)
-            * mawCasterAscensionShare(rules, character, uint32_t(pSpell->id))
-            / (isAreaSpell(uint32_t(pSpell->id)) ? 2.5 : 1);
+        extra *= spellEnchantScale(rules, character, pSpell->id, mastery);
         CharacterSpellCast cast;
         cast.pCaster = &character;
         cast.pItemTable = &itemTable;
@@ -2399,32 +2550,10 @@ MawPowerReport mawPowerReport(
             (damage * (1 + std::min(spellCrit.chance, 1.0) * (spellCrit.multiplier - 1)) + extra)
             / (std::max(1, recovery) / 100.0) * std::max(spellCrit.chance, 1.0));
     }
-    else if (const std::optional<MawHealSpell> heal = pSpell != nullptr && school
-                 ? mawHealSpell(uint32_t(pSpell->id),
-                       std::max(skillMastery(character, *school), SkillMastery::Normal),
-                       mawModelConfig(rules.options(), partyCount).insanityMode)
-                 : std::nullopt)
+    else if (pSpell != nullptr && school && mawSpellCategory(pSpell->id) == MawSpellCategory::Heal)
     {
-        // A heal shows its healing per second: base + skill x per point, raised by Personality, plus the weapons'
-        // enchantments as a spell carries them; heals do not crit here (calcPowerVitality's healingSpells branch).
+        // Heals have no spellPowers entry, so GetSpellEnchantMult gives them no weapon damage.
         const SkillMastery mastery = std::max(skillMastery(character, *school), SkillMastery::Normal);
-        const double healing = (heal->base + skillLevel(character, *school) * heal->perPoint)
-            * (1 + sheet.personality.actual / std::min(1000.0 + 3 * character.level, 4000.0));
-        double extra = 0;
-
-        for (const HeldWeapon &weapon : heldWeapons(character, itemTable, true, true))
-        {
-            extra += weaponFireAuraDamage(rules, character, weapon, false, partyCount);
-
-            if (const std::optional<std::pair<CombatDamageType, double>> enchant =
-                    weaponEnchantDamage(rules, character, itemTable, weapon, true, partyCount, nullptr))
-            {
-                extra += enchant->second;
-            }
-        }
-
-        const double share = mawCasterAscensionShare(rules, character, uint32_t(pSpell->id));
-        extra *= std::pow(1.015, mawAscension(rules, character, MawAscensionUse::Damage).skill) * share;
         CharacterSpellCast cast;
         cast.pCaster = &character;
         cast.pItemTable = &itemTable;
@@ -2436,7 +2565,8 @@ MawPowerReport mawPowerReport(
         cast.partyCount = partyCount;
         const int recovery =
             rules.gameRules().spells.recoveryTicks(cast, spellNumbersAtMastery(*pSpell, mastery).recoveryTicks);
-        report.spell = mawRound((healing * share + extra) / (std::max(1, recovery) / 100.0));
+        const int healing = rules.gameRules().spells.healAmount(cast).value_or(0);
+        report.spell = mawRound(healing / (std::max(1, recovery) / 100.0));
     }
 
     return report;
@@ -2480,7 +2610,8 @@ std::optional<std::string> mawStrongestSchoolSpell(
     return pBest != nullptr ? std::optional<std::string>(pBest->name) : std::nullopt;
 }
 
-std::optional<MawSpellDice> mawCasterSpellDice(const MawRules &rules, const Character &caster, const SpellEntry &spell)
+std::optional<MawSpellDice> mawCasterSpellDice(const MawRules &rules, const Character &caster, const SpellEntry &spell,
+    SkillMastery mastery)
 {
     if (std::find(MawDamageSpells.begin(), MawDamageSpells.end(), uint32_t(spell.id)) == MawDamageSpells.end())
     {
@@ -2491,23 +2622,22 @@ std::optional<MawSpellDice> mawCasterSpellDice(const MawRules &rules, const Char
     // it, CLASSES_SPELLS_SPEC.md §3.3).
     const std::optional<double> empowerSkill = rules.auraSkill(28);
     const double empowerMultiplier = empowerSkill ? 1 + mawBuffMultiplier(5, *empowerSkill) : 1;
-    const MawSpellDice tableDice = {spell.damageDiceMin, spell.damageDiceSides, spell.damageBase};
+    const SpellCoefficients *pRow = spellCoefficients(spell.id);
+    MawSpellBase tableDice = {double(spell.damageDiceMin), double(spell.damageDiceSides), double(spell.damageBase)};
     const double ascension = mawAscension(rules, caster, MawAscensionUse::Damage).skill;
 
-    // Each cast rolls its share of MAW's damage, as it no longer slows with Ascension (mawCasterAscensionShare).
-    const double share = mawCasterAscensionShare(rules, caster, uint32_t(spell.id));
-    const auto shared = [share](MawSpellDice dice)
+    // Austerity starts from the Grandmaster table, with fractional dice until the final rounding.
+    if (pRow != nullptr && spell.grandmasterManaCost > 0)
     {
-        dice.diceMax = int(mawRound(dice.diceMax * share));
-        dice.add = int(mawRound(dice.add * share));
-        return dice;
-    };
+        const double scale = std::pow(spell.grandmasterManaCost / 2.0, 0.6);
+        tableDice = {1, 2 * scale * pRow->scaling.back() - 1, 2 * scale * pRow->base.back()};
+    }
 
     // Austerity's Focused Ascension takes its own curves and returns before the normal formula (SP:2321-2331). The
     // casters who may focus have no Elementalist stacks.
     if (mawFocusedCast(rules, caster, uint32_t(spell.id)))
     {
-        return shared(mawFocusedSpellDice(tableDice, ascension, empowerMultiplier));
+        return mawFocusedSpellDice(tableDice, ascension, empowerMultiplier);
     }
 
     // Austerity's Ascension spell formula adds the trained level of the spell's own school, items not counted (an
@@ -2521,12 +2651,35 @@ std::optional<MawSpellDice> mawCasterSpellDice(const MawRules &rules, const Char
         const double schoolSkill = school ? double(trainedSkillLevel(caster, *school)) : ascension;
         dice = MawAusteritySpell.dice(tableDice, ascension, schoolSkill, spell.grandmasterManaCost, empowerMultiplier);
     }
+    else if (pRow != nullptr)
+    {
+        if (mastery == SkillMastery::None)
+        {
+            const std::optional<std::string> school = resolveMagicSkillName(uint32_t(spell.id));
+            mastery = school ? skillMastery(caster, *school) : SkillMastery::None;
+            if (mastery == SkillMastery::None)
+            {
+                mastery = SkillMastery::Grandmaster;
+            }
+        }
+        const size_t index = std::min(masteryIndex(mastery), size_t(3));
+        MawBalanceModel &model = rules.model(1);
+        const double cost = model.damageBaseCost(spellNumbersAtMastery(spell, mastery).manaCost, ascension);
+        const auto [base, die] = model.spellParts(cost, ascension);
+        const double scale = empowerMultiplier * spell.normalRecoveryTicks / 100;
+        dice.diceMin = int(mawRound(empowerMultiplier));
+        const double maximum = 2 * die * scale * pRow->scaling[index] - empowerMultiplier;
+        dice.diceMax = std::max(dice.diceMin, int(mawRound(maximum)));
+        dice.add = int(mawRound(base * scale * pRow->base[index]));
+    }
     else
     {
-        dice = mawAscendedSpellDice(tableDice, ascension, empowerMultiplier);
+        // Arcane and restored spells have no mastery rows. Apply MAW's reference growth to their own dice.
+        const auto [base, die] = rules.model(1).spellGrowth(ascension);
+        dice.diceMin = int(mawRound(tableDice.diceMin * empowerMultiplier));
+        dice.diceMax = std::max(dice.diceMin, int(mawRound(tableDice.diceMax * empowerMultiplier * die)));
+        dice.add = int(mawRound(tableDice.add * empowerMultiplier * base));
     }
-
-    dice = shared(dice);
 
     // An Elementalist's stacks grow the dice and the flat damage by a tenth each (SP:1970-1973).
     if (mawClassLine(caster.className) == "elementalist")
@@ -2537,24 +2690,6 @@ std::optional<MawSpellDice> mawCasterSpellDice(const MawRules &rules, const Char
     }
 
     return dice;
-}
-
-double mawCasterAscensionShare(const MawRules &rules, const Character &caster, uint32_t spellId)
-{
-    constexpr uint32_t MassDistortion = 44;
-    constexpr uint32_t FlameBlast = 123;
-    const MawSpellCategory category = mawSpellCategory(spellId);
-    const std::string line = mawClassLine(caster.className);
-    const bool austerity = rules.options().challengeMode == RulesetChallengeMode::Austerity;
-
-    if ((category != MawSpellCategory::Damage && category != MawSpellCategory::Heal) || line == "death_knight"
-        || line == "assassin" || spellId == FlameBlast || mawAura(spellId) != nullptr
-        || (spellId == MassDistortion && austerity))
-    {
-        return 1;
-    }
-
-    return mawAscensionCastShare(mawAscension(rules, caster, MawAscensionUse::CastTime).skill);
 }
 
 int MawCombatRules::reflectedDamage(const Party &party, size_t memberIndex, int damage, CombatDamageType type) const
@@ -2648,7 +2783,7 @@ std::optional<PartyBlastFacts> MawCombatRules::partyBlastFacts(const CharacterSp
 
     // A damage spell MAW does not roll itself keeps the table's dice, without Ascension.
     const SpellEntry &spell = *cast.pSpell;
-    const MawSpellDice dice = mawCasterSpellDice(m_rules, *cast.pCaster, spell)
+    const MawSpellDice dice = mawCasterSpellDice(m_rules, *cast.pCaster, spell, cast.mastery)
         .value_or(MawSpellDice{spell.damageDiceMin, spell.damageDiceSides, spell.damageBase});
 
     if (dice.diceMax <= 0 && dice.add <= 0)
@@ -2699,8 +2834,7 @@ std::optional<int> MawCombatRules::spellDamageOnTarget(const CharacterSpellCast 
     const bool austerity = m_rules.options().challengeMode == RulesetChallengeMode::Austerity;
     const double currentHp = std::max(0, target.currentHp);
     double damage = currentHp * mawMassDistortionShare(austerity, cast.skillLevel)
-        * massDistortionScale(m_rules.options(), target.pFacts)
-        * mawCasterAscensionShare(m_rules, *cast.pCaster, uint32_t(MassDistortion));
+        * massDistortionScale(m_rules.options(), target.pFacts);
 
     // Austerity never takes more than 90 % of what the monster has left (DM:418-425).
     if (austerity)
@@ -2721,6 +2855,15 @@ std::optional<SkillMastery> MawCombatRules::spellChainMastery(int spellId, Skill
     }
 
     return SkillMastery(int(mastery) - 1);
+}
+
+FingerOfDeathOdds MawCombatRules::fingerOfDeathOdds(uint32_t rank, SkillMastery mastery, int,
+    int darkResistance, const ActorRulesetFacts &target) const
+{
+    // MAW caps resistance instead of treating 200 as immune. Ascension only affects the wound.
+    const double perRank = mastery == SkillMastery::Grandmaster ? 0.025 : 0.02;
+    return {std::min(1.0, rank * perRank), resisted(1.0, darkResistance, mawMonsterResistanceBonus(m_rules, target)),
+        true};
 }
 
 int MawCombatRules::rollSpellDamage(const CharacterSpellCast &cast, bool *pCritical) const
@@ -2810,7 +2953,7 @@ std::optional<double> MawCombatRules::drawSpellDamage(
             draws, critical, pCrit);
     }
 
-    const std::optional<MawSpellDice> casterDice = mawCasterSpellDice(m_rules, *cast.pCaster, spell);
+    const std::optional<MawSpellDice> casterDice = mawCasterSpellDice(m_rules, *cast.pCaster, spell, cast.mastery);
 
     if (!casterDice)
     {
@@ -2844,7 +2987,7 @@ std::optional<double> MawCombatRules::drawSpellDamage(
     // A Shaman's every school strengthens the spells but Mass Distortion (DM:1118-1128).
     if (spell.id != 44 && spell.id < 99)
     {
-        damage *= 1 + mawShamanSchoolSum(caster) / 200;
+        damage *= 1 + mawShamanSchoolSum(caster) / (mawShamanAusterity(m_rules, caster) ? 130 : 200);
     }
 
     // Spell crits measure against the party's banked level, not the target.
@@ -2875,17 +3018,15 @@ std::optional<double> MawCombatRules::drawSpellDamage(
         return enchantsCrit ? crit.multiplier : 1.0;
     };
 
-    // Every weapon slot's damage enchantment and Fire Aura join the spell, grown by Ascension and at 40 % on area
-    // spells; the spell's element resists them (SP:2021-2036). An Arcane Missiles volley adds them once.
+    // An Arcane Missiles volley adds the weapon enchantments once.
     if (cast.pItemTable != nullptr && !cast.withoutWeaponEnchantments)
     {
-        const bool area = isAreaSpell(uint32_t(spell.id));
-        const double ascension = std::pow(1.015, mawAscension(m_rules, caster, MawAscensionUse::Damage).skill)
-            * mawCasterAscensionShare(m_rules, caster, uint32_t(spell.id));
+        const double scale = spellEnchantScale(m_rules, caster, spell.id, cast.mastery);
 
         for (const HeldWeapon &weapon : heldWeapons(caster, *cast.pItemTable, true, true))
         {
-            double weaponDamage = weaponFireAuraDamage(m_rules, caster, weapon, false, cast.partyCount) * enchantCrit();
+            double weaponDamage =
+                weaponFireAuraDamage(m_rules, caster, weapon, false, cast.partyCount, true) * enchantCrit();
 
             if (const std::optional<std::pair<CombatDamageType, double>> enchant = weaponEnchantDamage(
                     m_rules, caster, *cast.pItemTable, weapon, true, cast.partyCount, &draws))
@@ -2893,7 +3034,7 @@ std::optional<double> MawCombatRules::drawSpellDamage(
                 weaponDamage += enchant->second * enchantCrit();
             }
 
-            damage += weaponDamage * ascension / (area ? 2.5 : 1);
+            damage += weaponDamage * scale;
         }
     }
 
@@ -2978,7 +3119,8 @@ int MawCombatRules::environmentDamage(
     size_t memberIndex,
     int damage,
     CombatDamageType type,
-    bool indoor) const
+    bool indoor,
+    bool eventTargetsAll) const
 {
     const Character *pMember = party.member(memberIndex);
 
@@ -2994,7 +3136,7 @@ int MawCombatRules::environmentDamage(
     if (indoor || (type != CombatDamageType::Physical && type != CombatDamageType::Water))
     {
         amount = trapDamage(*pMember, party.itemTable(), party.standardItemEnchantTable(),
-            party.specialItemEnchantTable(), type, int(std::max<size_t>(1, party.members().size())));
+            party.specialItemEnchantTable(), type, int(std::max<size_t>(1, party.members().size())), eventTargetsAll);
     }
 
     // Dimension affix 2 doubles any hit now and then, the environment's too (DM:1934-1951, CMB-14).
@@ -3043,46 +3185,25 @@ int MawCombatRules::trapDamage(
     const StandardItemEnchantTable *pStandardTable,
     const SpecialItemEnchantTable *pSpecialTable,
     CombatDamageType type,
-    int partyCount) const
+    int partyCount,
+    bool eventTargetsAll) const
 {
     MawBalanceModel &model = m_rules.model(std::max(1, partyCount));
     const int perception = int(skillMastery(member, "Perception"));
     const CharacterSheetSummary sheet = characterSheet(member, pItemTable, pStandardTable, pSpecialTable);
     MawMitigationInputs inputs = characterMitigation(m_rules, member, sheet, pItemTable, partyCount);
-    // MAW measures it at the party's total level; ours at the map's monsters' mean level where that is higher, so a
-    // party that goes ahead of its level meets the map's traps (deviation 193).
-    const double level = std::max({1.0, m_rules.state().totalLevel(), m_rules.mapMeanMonsterLevel().value_or(0.0)});
-    inputs.damage = model.monsterDamage(level) * std::min((11 - 2 * perception) / 10.0, 1.0);
+    // Keep the map floor for a party adventuring above its level (deviation 193).
+    const double partyLevel = std::max(1.0, m_rules.state().totalLevel());
+    const double mean = m_rules.mapMeanMonsterLevel().value_or(0);
+    const double level = mean > partyLevel ? mean : std::max(1.0, std::min(partyLevel, m_rules.mapDropLevel()));
+    inputs.damage = model.monsterDamage(level) * std::min((11 - 2 * perception) / 10.0, 1.0)
+        * (eventTargetsAll ? 0.5 : 1);
     inputs.type = type;
     // A trap is measured against the victim's own level; legendaries 18 and 22 cut it before the class's flat
     // reduction, as a monster's hit (ST:761-776).
     inputs.attackerLevel = member.level;
     inputs.legendaryMultiplier = legendaryDefense(member);
     return std::max(0, int(mawMitigatedDamage(inputs)));
-}
-
-void MawCombatRules::summonBossFamilyMember(
-    IGameplayWorldRuntime &world, const GameplayRuntimeActorState &summonerState,
-    const GameplayWorldPoint &partyFeet, std::mt19937 &rng) const
-{
-    if (summonerState.monsterId <= 0)
-    {
-        return;
-    }
-
-    const MawMonsterFamily family = mawMonsterFamily(world.monsterTable(), summonerState.monsterId);
-    const int16_t monsterId =
-        int16_t(std::uniform_real_distribution<double>(0, 1)(rng) < 0.75 ? family.row(1) : family.row(2));
-    // Halfway to the party, at MAW's summon speed 350.
-    GameplayMonsterSpawnRequest request;
-    request.monsterId = monsterId;
-    request.x = (summonerState.preciseX + partyFeet.x) / 2;
-    request.y = (summonerState.preciseY + partyFeet.y) / 2;
-    request.z = (summonerState.preciseZ + partyFeet.z) / 2;
-    request.radius = 1.0f;
-    request.moveSpeed = 350;
-    request.seed = rng();
-    world.spawnMonsters(request);
 }
 
 float MawCombatRules::partyMissileHomingTurnRate() const
@@ -3241,11 +3362,17 @@ int MawCombatRules::absorbCharacterDamage(Party &party, size_t memberIndex, int 
         damage = left;
     }
 
-    // A solo run's rage: the share of the member's bar the hit took.
+    // A solo Summoner's Last Stand, when nothing else saved the member: one of its pets dies instead.
     if (m_rules.options().soloRun && damage > 0)
     {
-        const int fullHealth = std::max(1, Party::effectiveMaximumHealth(*pMember));
-        MawSoloTalents::gainRageFromHit(*pMember, double(damage) / fullHealth);
+        const int left = MawSoloTalents::lastStand(party, memberIndex, damage, pMember->health);
+
+        if (left < damage)
+        {
+            m_statusMessages.push_back(Engine::tr("Last Stand: your pet dies in your place"));
+        }
+
+        damage = left;
     }
 
     return damage;
@@ -3334,9 +3461,7 @@ void MawCombatRules::updateArtifacts(Party &party, IGameplayWorldRuntime &world)
         }
     }
 
-    // Every 2 seconds (a game minute): the Horn of Ros, carried by anyone, keeps Detect Life on the party and the Ghost
-    // Ring Preservation on its wearer (zzzMaw_Artifacts.lua:728-794). The table's other buffs are Standard's powers of
-    // those artifacts (half missile damage for Shield, armour class for Stoneskin, water walking).
+    // Refresh artifact buffs every game minute (zzzMaw_Artifacts.lua, artifactPartyBuffs and refreshBuff).
     if (m_artifactBuffMinutes < 0 || now - m_artifactBuffMinutes >= 1 || now < m_artifactBuffMinutes)
     {
         m_artifactBuffMinutes = now;
@@ -3349,21 +3474,31 @@ void MawCombatRules::updateArtifacts(Party &party, IGameplayWorldRuntime &world)
 
         // Each tick the buff lasts at least three game minutes more, at Master power 3 unless it is stronger, so it
         // never lapses while the item is held (refreshBuff, zzzMaw_Artifacts.lua:755-762, ITM-A9).
-        constexpr float BuffSeconds = 6.0f;
+        constexpr float BuffSeconds = 3 * 60.0f;
         constexpr int BuffPower = 3;
-        const PartyBuffState *pDetectLife = party.partyBuff(PartyBuffId::DetectLife);
+        const auto refreshPartyBuff = [&party](PartyBuffId id, SpellId spell)
+        {
+            if (const PartyBuffState *pBuff = party.partyBuff(id); pBuff != nullptr && pBuff->power >= BuffPower)
+            {
+                party.applyPartyBuff(id, BuffSeconds, pBuff->power, pBuff->spellId, pBuff->skillLevel,
+                    pBuff->skillMastery, pBuff->casterMemberIndex);
+            }
+            else
+            {
+                party.applyPartyBuff(
+                    id, BuffSeconds, BuffPower, spellIdValue(spell), BuffPower, SkillMastery::Master, 0);
+            }
+        };
 
-        if (horn && pDetectLife != nullptr && pDetectLife->active() && pDetectLife->power >= BuffPower)
+        if (horn)
         {
-            const PartyBuffState held = *pDetectLife;
-            party.applyPartyBuff(PartyBuffId::DetectLife, std::max(held.remainingSeconds, BuffSeconds), held.power,
-                held.spellId, held.skillLevel, held.skillMastery, held.casterMemberIndex);
+            refreshPartyBuff(PartyBuffId::DetectLife, SpellId::DetectLife);
         }
-        else if (horn)
+
+        if (std::any_of(party.members().begin(), party.members().end(),
+                [](const Character &member) { return mawWornItemCount(member, {522, 1331, 1338}) > 0; }))
         {
-            const float remaining = pDetectLife != nullptr ? pDetectLife->remainingSeconds : 0.0f;
-            party.applyPartyBuff(PartyBuffId::DetectLife, std::max(remaining, BuffSeconds), BuffPower,
-                spellIdValue(SpellId::DetectLife), BuffPower, SkillMastery::Master, 0);
+            refreshPartyBuff(PartyBuffId::FeatherFall, SpellId::FeatherFall);
         }
 
         for (size_t index = 0; index < party.members().size(); ++index)
@@ -3643,7 +3778,7 @@ void MawCombatRules::updateCombat(Party &party, IGameplayWorldRuntime &world, fl
                 if (pRuntimeState != nullptr)
                 {
                     pRuntimeState->statusMessages.push_back(
-                        Engine::tr("{name}'s poison effect expired", {{"name", member.name}}));
+                        Engine::tr("{name}'s poison effect expired", {{"name", member.displayName()}}));
                 }
 
                 continue;
@@ -3722,31 +3857,6 @@ void MawCombatRules::characterConditionApplied(Party &party, size_t memberIndex,
     seconds = seconds <= 0 ? 25 : std::min(seconds + 5, 50.0f);
 }
 
-std::optional<size_t> MawCombatRules::monsterAttackTarget(const Party &party, const ActorRulesetFacts &attacker) const
-{
-    if (!hasAffix(attacker, MawBossAffix::Fixator))
-    {
-        return std::nullopt;
-    }
-
-    // A Fixator always goes for the conscious member with the lowest maximum HP.
-    std::optional<size_t> target;
-    int lowestMaxHp = 0;
-
-    for (size_t memberIndex = 0; memberIndex < party.members().size(); ++memberIndex)
-    {
-        const Character &member = party.members()[memberIndex];
-
-        if (conscious(member) && (!target || member.maxHealth < lowestMaxHp))
-        {
-            target = memberIndex;
-            lowestMaxHp = member.maxHealth;
-        }
-    }
-
-    return target;
-}
-
 bool MawCombatRules::piercesConditionSave(const Party &) const
 {
     static thread_local std::mt19937 rng(std::random_device{}());
@@ -3755,6 +3865,11 @@ bool MawCombatRules::piercesConditionSave(const Party &) const
 }
 
 bool MawCombatRules::harmsFriendlyActors() const
+{
+    return m_rules.options().preferences.friendlyFire;
+}
+
+bool MawCombatRules::harmsPets() const
 {
     return m_rules.options().preferences.friendlyFire;
 }
@@ -3813,7 +3928,7 @@ void MawCombatRules::applyPartyHitEffects(Party &party, const PartyHitOnMonster 
         return;
     }
 
-    // A solo run's talents (devdocs/solo_action/ARCHETYPES_BUILD.md).
+    // A solo run's talents (docs/solo_action/ARCHETYPES_BUILD.md).
     if (m_rules.options().soloRun)
     {
         Character &member = *party.member(hit.memberIndex);
@@ -3824,8 +3939,9 @@ void MawCombatRules::applyPartyHitEffects(Party &party, const PartyHitOnMonster 
             MawSoloTalents::noteKill(member);
         }
 
-        // Rage: a melee blow gives for its recovery and for the share of the monster's bar it took.
-        if (hit.melee)
+        // Rage: a melee blow gives for its recovery and for the share of the monster's bar it took (a Whirlwind
+        // spin's gives none).
+        if (hit.melee && !hit.noRage)
         {
             const int monsterHealth = std::max(1, hit.pTarget->maxHp);
             MawSoloTalents::gainRageFromBlow(member, double(hit.damage) / monsterHealth, hit.recoverySeconds,
@@ -3836,6 +3952,17 @@ void MawCombatRules::applyPartyHitEffects(Party &party, const PartyHitOnMonster 
         if (hit.spellId != 0)
         {
             MawSoloTalents::noteSpellHit(member);
+        }
+
+        // Mark Prey: the Summoner's hit on a living monster marks it, and its pets turn on it.
+        GameplayRuntimeActorState marked = {};
+
+        if (!hit.killed && !hit.extraBlow && hit.pWorld != nullptr && hit.targetActorIndex
+            && MawSoloTalents::markPreySeconds(member) > 0.0f
+            && hit.pWorld->actorRuntimeState(*hit.targetActorIndex, marked) && !marked.isDead
+            && marked.petKind == SummonedPetKind::None)
+        {
+            MawSoloTalents::markPrey(party, hit.memberIndex, marked.actorId);
         }
 
         // A critical bow hit exposes the monster (Expose Weakness) and slows its movement (Hamstring).
@@ -3871,21 +3998,6 @@ void MawCombatRules::applyPartyHitEffects(Party &party, const PartyHitOnMonster 
         }
     }
 
-    // A Regenerating boss counts the party's damage as a share of its health: it regenerates once hit, slower the
-    // more it took. MAW counts hits (Damage.lua:944-954, FCOR-2-6); here a blow of 1 % weakens it as one hit did there
-    // (DEVIATIONS 201). Any blow counts at least a hundredth of a percent, so the first one starts the regeneration.
-    if (hasAffix(*hit.pTarget, MawBossAffix::Regenerating) && hit.pWorld != nullptr && hit.targetActorIndex)
-    {
-        // Its health on the map (with the co-op players' share), as its regeneration reads it.
-        GameplayRuntimeActorState target = {};
-        const int maxHp =
-            hit.pWorld->actorRuntimeState(*hit.targetActorIndex, target) ? target.maxHp : hit.pTarget->maxHp;
-        const double share = double(hit.damage) / double(std::max(1, maxHp));
-        ActorHitMarks marks;
-        marks.regeneratingDamage = uint16_t(std::clamp(std::lround(share * 10000.0), 1L, 10000L));
-        hit.pWorld->addActorHitMarks(*hit.targetActorIndex, marks);
-    }
-
     // A dragon's bite throws its target along the blow once Dragon Ability reaches Fangs: 800 × fang / level^0.75
     // falling to nothing over 60 × its root frames, about 400 × mult^1.5 units at 60 frames a second (DM:599-610, zzClasses:471-484).
     // A solo talent's extra blow: none of the special on-hit effects below (the push, Snake's Slow, the artifacts'
@@ -3908,7 +4020,7 @@ void MawCombatRules::applyPartyHitEffects(Party &party, const PartyHitOnMonster 
             if (length > 0.01f)
             {
                 hit.pWorld->pushActor(*hit.targetActorIndex, deltaX / length, deltaY / length,
-                    float(mawDragonPushDistance(fang, hit.pTarget->level)));
+                    float(mawDragonPushDistance(fang, hit.pTarget->level)), ActorPushStagger::Force);
             }
         }
     }
@@ -4006,7 +4118,8 @@ void MawCombatRules::applyPartyHitEffects(Party &party, const PartyHitOnMonster 
                 if (length > 0.01f)
                 {
                     hit.pWorld->pushActor(*hit.targetActorIndex, deltaX / length, deltaY / length,
-                        float(mawDragonPushDistance(skillLevel(*pMember, skill), hit.pTarget->level)));
+                        float(mawDragonPushDistance(skillLevel(*pMember, skill), hit.pTarget->level)),
+                        ActorPushStagger::Force);
                 }
             }
         }
@@ -4051,28 +4164,19 @@ void MawCombatRules::applyPartyHitEffects(Party &party, const PartyHitOnMonster 
     }
 
     const bool physical = hit.type == CombatDamageType::Physical;
-    const bool reflected = (physical && hasAffix(*hit.pTarget, MawBossAffix::Thorn))
-        || (!physical && hasAffix(*hit.pTarget, MawBossAffix::Reflecting));
-    const auto reflect = [&](int amount)
+    CombatRules::applyPartyHitEffects(party, hit);
+
+    // A dimension map reflects its share of the hit (MAW returns 100 - X %; DEVIATIONS.md).
+    if (const std::optional<double> share =
+            m_rules.mapAffix(physical ? MawMapAffix::ReflectPhysical : MawMapAffix::ReflectMagic))
     {
+        const int amount = int(mawRound(hit.damage * *share / 100));
         const int returned = reflectedDamage(party, hit.memberIndex, amount, hit.type);
 
         if (returned > 0)
         {
             party.applyDamageToMember(hit.memberIndex, returned, "");
         }
-    };
-
-    if (reflected)
-    {
-        reflect(hit.damage);
-    }
-
-    // A dimension map reflects its share of the hit (MAW returns 100 - X %; DEVIATIONS.md).
-    if (const std::optional<double> share =
-            m_rules.mapAffix(physical ? MawMapAffix::ReflectPhysical : MawMapAffix::ReflectMagic))
-    {
-        reflect(int(mawRound(hit.damage * *share / 100)));
     }
 
     if (!conscious(*party.member(hit.memberIndex)))
@@ -4147,7 +4251,7 @@ double MawCombatRules::spellstrikeWeaponDamage(const MonsterDamageHit &hit) cons
     constexpr uint32_t MassDistortion = 44;
     const uint32_t spellId = hit.missileSpellId;
 
-    if (spellId <= 1 || (spellId >= 132 && !arcaneSchoolSpell(spellId))
+    if (spellId <= 1 || (spellId >= 132 && !appendedSchoolSpell(spellId))
         || (spellId != MassDistortion
             && std::find(MawDamageSpells.begin(), MawDamageSpells.end(), spellId) == MawDamageSpells.end()))
     {
@@ -4344,7 +4448,9 @@ void MawCombatRules::applyLeech(Party &party, const PartyHitOnMonster &hit) cons
 {
     Character &member = *party.member(hit.memberIndex);
     const MawLeech leech = mawLeech(m_rules, member, party.itemTable());
-    const bool spell = hit.spellId > 0 && (hit.spellId < 132 || arcaneSchoolSpell(hit.spellId));
+    // The class abilities' hits (Thunderclap, Thunder Rune's lightning) leech as spells do, never as missiles.
+    const bool spell = hit.spellId > 0
+        && (hit.spellId < 132 || appendedSchoolSpell(hit.spellId) || isClassAbilitySpell(hit.spellId));
     double share = hit.melee ? leech.melee : spell ? leech.spell : leech.ranged;
     // The vampires' Lifedrain and Souldrinker (objects 200 and 201) heal a tenth of the bar share on top; a Dark mage's
     // Souldrinker has only the spell leech (DM:1262-1270, CMB-22).
@@ -4517,11 +4623,11 @@ void MawCombatRules::applyClassHitEffects(Party &party, const PartyHitOnMonster 
         }
         // Any spell of the four elements that lands on a hostile monster teaches, not only the offensive ones; a
         // friendly one teaches nothing (Damage.lua:156-196, FCOR-2-5).
-        else if (hit.spellId >= 1 && hit.spellId <= 44 && targetHostile(hit))
+        else if (hit.spellId >= 1 && spellTierSlot(hit.spellId) <= 44 && targetHostile(hit))
         {
             const bool insanity = m_rules.options().challengeMode == RulesetChallengeMode::RoadToInsanity
                 || m_rules.options().challengeMode == RulesetChallengeMode::BeyondMadness;
-            member.rulesetState.elementalProgress[size_t((hit.spellId - 1) / 11)] += mawElementalistProgress(
+            member.rulesetState.elementalProgress[(spellTierSlot(hit.spellId) - 1) / 11] += mawElementalistProgress(
                 hit.spellId, hit.pTarget->level, int(party.members().size()), insanity);
         }
 
@@ -4590,12 +4696,12 @@ void MawCombatRules::applyClassHitEffects(Party &party, const PartyHitOnMonster 
     else if (line == "shaman")
     {
         // Mind returns spell points, Body hit points (DM:673-693).
-        if (const double spellPoints = mawShamanMindSpellPoints(member); spellPoints > 0)
+        if (const double spellPoints = mawShamanMindSpellPoints(m_rules, member); spellPoints > 0)
         {
             addSpellPoints(spellPoints * gain);
         }
 
-        if (const int heal = mawShamanBodyHeal(member); heal > 0)
+        if (const int heal = mawShamanBodyHeal(m_rules, member); heal > 0)
         {
             party.healMember(hit.memberIndex, int(mawRound(heal * gain)));
         }
@@ -4689,121 +4795,6 @@ void MawCombatRules::rewardAssassinKill(Character &member) const
     runtime.comboPoints = std::min(5.0, runtime.comboPoints + 1);
 }
 
-void MawCombatRules::applyMonsterHitEffects(
-    Party &party,
-    IGameplayWorldRuntime *pWorld,
-    size_t memberIndex,
-    const ActorRulesetFacts &attacker,
-    uint32_t attackerActorId,
-    int appliedDamage,
-    CombatDamageType type) const
-{
-    static thread_local std::mt19937 rng(std::random_device{}());
-    const bool special = !immuneToMonsterSpecialAttacks(*party.combatant(memberIndex));
-    std::optional<size_t> attackerIndex;
-    GameplayRuntimeActorState attackerState = {};
-
-    for (size_t actorIndex = 0; pWorld != nullptr && actorIndex < pWorld->mapActorCount(); ++actorIndex)
-    {
-        if (pWorld->actorRuntimeState(actorIndex, attackerState) && attackerState.actorId == attackerActorId)
-        {
-            attackerIndex = actorIndex;
-            break;
-        }
-    }
-
-    // An Omnipotent boss's hit does all of these (Damage.lua:1787-1825).
-    // Every physical hit of a Summoner, and 40 % of the others, calls a weaker one of the family (75 % A, 25 % B).
-    if (hasAffix(attacker, MawBossAffix::Summoner) && attackerIndex
-        && (type == CombatDamageType::Physical || std::uniform_real_distribution<double>(0, 1)(rng) < 0.4))
-    {
-        // The party the boss fights, which with several players need not be the local one.
-        summonBossFamilyMember(*pWorld, attackerState,
-            attackerIndex ? pWorld->actorPartyFeet(*attackerIndex)
-                          : GameplayWorldPoint{pWorld->partyX(), pWorld->partyY(), pWorld->partyFootZ()},
-            rng);
-    }
-
-    // A Venomous, Plagueborn or Fixator boss's condition goes past Protection from Magic, as in MAW, which writes it
-    // directly; a member immune to it is spared (DEVIATIONS 10).
-    if (hasAffix(attacker, MawBossAffix::Venomous) && special)
-    {
-        party.applyMemberCondition(memberIndex, CharacterCondition::PoisonSevere);
-    }
-
-    if (hasAffix(attacker, MawBossAffix::Plagueborn) && special)
-    {
-        party.applyMemberCondition(memberIndex, CharacterCondition::DiseaseSevere);
-    }
-
-    if (hasAffix(attacker, MawBossAffix::Fixator) && special)
-    {
-        party.applyMemberCondition(memberIndex, CharacterCondition::Weak);
-    }
-
-    if (hasAffix(attacker, MawBossAffix::Exploding))
-    {
-        // The halved-off share, split over every member, the target included.
-        const int share = appliedDamage / int(std::max<size_t>(1, party.members().size()));
-
-        for (size_t member = 0; member < party.members().size() && share > 0; ++member)
-        {
-            party.applyDamageToMember(member, share, "", true);
-        }
-    }
-
-    // A Swapper trades places with the party; a Puller jumps the party at itself (evt.Jump: ZAngle 128 of a 2048-step
-    // turn, speed 1000).
-    // Both move the body of the party that was struck. In a co-op host's game that is the host's own body only:
-    // another player's is its own game's to move, and struck there the host's party is not moved in its place.
-    const bool ownBodyStruck = pWorld->party() == &party;
-
-    if (hasAffix(attacker, MawBossAffix::Swapper) && attackerIndex && ownBodyStruck)
-    {
-        pWorld->swapActorPlaces(*attackerIndex, std::nullopt);
-        pWorld->actorRuntimeState(*attackerIndex, attackerState);
-    }
-
-    if (hasAffix(attacker, MawBossAffix::Puller) && attackerIndex && ownBodyStruck)
-    {
-        constexpr float PullSpeed = 1000.0f;
-        constexpr float PullElevation = 128.0f / 2048.0f * 2.0f * 3.14159265f;
-        const float heading =
-            std::atan2(attackerState.preciseY - pWorld->partyY(), attackerState.preciseX - pWorld->partyX());
-        pWorld->launchParty(heading, PullSpeed * std::cos(PullElevation), PullSpeed * std::sin(PullElevation));
-    }
-}
-
-bool MawCombatRules::deflectsPartyHit(IGameplayWorldRuntime &world, size_t actorIndex) const
-{
-    GameplayRuntimeActorState boss = {};
-
-    if (!world.actorRuntimeState(actorIndex, boss) || !hasAffix(boss.rulesetFacts, MawBossAffix::Swapper))
-    {
-        return false;
-    }
-
-    // MAW swaps with every active monster on the map; ours are those in the party's engagement range.
-    bool swapped = false;
-
-    for (size_t otherIndex = 0; otherIndex < world.mapActorCount(); ++otherIndex)
-    {
-        GameplayRuntimeActorState other = {};
-
-        if (otherIndex == actorIndex || !world.actorRuntimeState(otherIndex, other) || other.isDead
-            || other.currentHp <= 0 || other.isInvisible || !other.hostileToParty || other.rulesetFacts.bossAffix != 0
-            || std::hypot(other.preciseX - world.partyX(), other.preciseY - world.partyY())
-                > world.partyEngagementRange())
-        {
-            continue;
-        }
-
-        swapped = world.swapActorPlaces(actorIndex, otherIndex) || swapped;
-    }
-
-    return swapped;
-}
-
 int MawCombatRules::deathThreshold(const Character &member) const
 {
     // Legendary 30: the higher of full HP and full SP, times the Mana Shield efficiency, sets the threshold (MAW's
@@ -4838,14 +4829,28 @@ void MawCombatRules::characterDamaged(Party &party, size_t memberIndex) const
 
     if (pMember->health < -fullHealth)
     {
-        party.applyMemberCondition(memberIndex, CharacterCondition::Dead);
+        party.applyUnblockableMemberCondition(memberIndex, CharacterCondition::Dead, party.gameMinutes());
         pMember->spellPoints = 0;
     }
 
     if (pMember->health < -2 * fullHealth)
     {
-        party.applyMemberCondition(memberIndex, CharacterCondition::Eradicated);
+        party.applyUnblockableMemberCondition(memberIndex, CharacterCondition::Eradicated, party.gameMinutes());
     }
+}
+
+void MawCombatRules::monsterHitTaken(Party &party, size_t memberIndex, int damage) const
+{
+    Character *pMember = party.member(memberIndex);
+
+    if (pMember == nullptr || damage <= 0 || !m_rules.options().soloRun)
+    {
+        return;
+    }
+
+    // A solo run's rage: the share of the member's bar the hit took. A fall, a trap or burning gives none.
+    const int fullHealth = std::max(1, Party::effectiveMaximumHealth(*pMember));
+    MawSoloTalents::gainRageFromHit(*pMember, double(damage) / fullHealth);
 }
 
 bool MawCombatRules::characterMissileHits(const CharacterMissileOnMonster &missile) const
@@ -4879,7 +4884,7 @@ bool MawCombatRules::characterEvades(const MonsterAttackOnCharacter &attack) con
     // A Skilled boss's attacks are never dodged: no Speed roll, no Dodging (MawRollDodge, zzMaw_MonsterHit.lua:16-18;
     // pstage_damageRecompute, DM:1673).
     const bool undodgeable =
-        attack.pAttackerFacts != nullptr && hasAffix(*attack.pAttackerFacts, MawBossAffix::Skilled);
+        attack.pAttackerFacts != nullptr && mawHasBossAffix(*attack.pAttackerFacts, MawBossAffix::Skilled);
     const double chanceToBeHit = undodgeable
         ? 1
         : mawChanceToBeHit(sheet.speed.actual, std::max(1, attack.monsterLevel), m_rules.model(attack.partyCount));
@@ -4934,16 +4939,16 @@ int mawSeraphBodyHeal(const MawRules &rules, const Character &seraph, const Part
     const MawAttackDelay delay = mawCharacterAttackDelay(rules, seraph, *party.itemTable(), CharacterAttackMode::Melee,
         sheet.speed.actual, rules.auraSkill(5, &seraph));
     return int(mawRound(
-        std::pow(body, 1.3) * mastery * 2 * delay.damageMultiplier * (1 + sheet.personality.actual / 1000)));
+        std::pow(body, 1.3) * mastery * 2 * delay.damageMultiplier * (1 + sheet.personality.actual / 1000.0)));
 }
 
-double mawShamanMindSpellPoints(const Character &shaman)
+double mawShamanMindSpellPoints(const MawRules &rules, const Character &shaman)
 {
     const double mind = trainedSchool(shaman, "MindMagic").first;
-    return mind > 0 ? std::pow(mind, 1.25) : 0;
+    return mawShamanAusterity(rules, shaman) ? std::pow(mind, 1.5) / 0.75 : std::pow(mind, 1.25);
 }
 
-int mawShamanBodyHeal(const Character &shaman)
+int mawShamanBodyHeal(const MawRules &rules, const Character &shaman)
 {
     const auto [body, mastery] = trainedSchool(shaman, "BodyMagic");
 
@@ -4953,7 +4958,8 @@ int mawShamanBodyHeal(const Character &shaman)
     }
 
     const double full = shaman.maxHealth + shaman.permanentBonuses.maxHealth + shaman.magicalBonuses.maxHealth;
-    return int(std::max(mawRound(std::sqrt(full) * std::pow(body, 1.5) / 70 * (0.5 + mastery / 2.0)), body));
+    const double factor = mawShamanAusterity(rules, shaman) ? std::pow(body, 1.75) / 100 : std::pow(body, 1.5) / 70;
+    return int(std::max(mawRound(std::sqrt(full) * factor * (0.5 + mastery / 2.0)), body));
 }
 
 double mawWeaponStunChance(
@@ -5000,7 +5006,9 @@ std::pair<double, double> mawRetaliationCoefficients(
 
 std::optional<std::string> MawCombatRules::partyHitStatusText(const PartyHitStatus &status) const
 {
-    const bool fromSpell = status.spellId > 1 && (status.spellId < 133 || arcaneSchoolSpell(status.spellId));
+    // A class ability's hit names the ability, as a spell's does, not its caster.
+    const bool fromSpell = status.spellId > 1
+        && (status.spellId < 133 || appendedSchoolSpell(status.spellId) || isClassAbilitySpell(status.spellId));
     const SpellEntry *pSpell = fromSpell && m_rules.spellTable() != nullptr
         ? m_rules.spellTable()->findById(int(status.spellId))
         : nullptr;

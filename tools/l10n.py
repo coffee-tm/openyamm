@@ -1,12 +1,16 @@
 #!/usr/bin/env python3
-"""Localization tool (devdocs/LOCALIZATION.md): extract the game's English texts, update the languages' .po files,
+"""Localization tool (docs/LOCALIZATION.md): extract the game's English texts, update the languages' .po files,
 report and check them, and import existing translations. Run by hand before a release.
 
   extract                 write assets_dev/languages/templates/<domain>.pot from every text source
   update [lang ...]       merge the templates into languages/<lang>/text/<domain>.po (new, changed, removed texts)
-  report [lang ...]       translated, fuzzy and missing counts per area; --list prints the missing entries
+  report [lang ...]       coverage of current sources; --list shows gaps, --strict fails on gaps or stale templates
   check [lang ...]        placeholders and codes, characters the fonts lack, joined Lua sentences, C++ literals
                           without tr(); --charset FILE writes the characters a language uses (for font subsetting)
+  extract|update|report|check --mod DIR [--mods DIR] [--workspace DIR] [lang ...]
+                          a content mod: its template from `oymap mod pot` (into output/l10n_mods/<mod>/ unless
+                          --workspace), merged into DIR/languages/<lang>/text/mod.po; the game's catalogues untouched.
+                          A translation add-on's template is the texts of the mod it translates (in --mods)
   import tsv FILE --lang ID [--context CTX]     English<TAB>translation pairs (PR #25's catalogue)
   import pack DIR --lang ID [--base REV]        translated copies of the game's files (the Chinese pack)
   import mmmerge DIR --lang ID [--audio] [--videos]
@@ -49,6 +53,7 @@ GLOSSARY_SOURCES = ("english/Global.txt", "english/class.txt", "english/skill_de
 # column indexes. Identifier columns (skill groups, equip stats, internal names) and developer notes stay out.
 TABLE_TEXT_COLUMNS = {
     "arcomage_cards.txt": (1, [1]),
+    "class_extra.txt": (1, [3]),   # the classes' English names (displayClassName)
     "continent_settings.txt": (1, [1]),
     "decoration_data.txt": (2, [2]),
     "house_animations.txt": (1, [2]),
@@ -106,8 +111,10 @@ PATCH_TEXT_COLUMNS = {
 }
 # Lua calls whose string arguments are shown. A literal joined with .. is a fragment: `check` lists those. The
 # question calls and NPCText (a topic's text, else the literal after its id) are also called without `evt.`.
+# MM6.SellCollectorItem passes its sold and missing messages on to evt.SimpleMessage.
 LUA_TEXT_CALLS = r"(?:evt\.(?:StatusText|SimpleMessage|SetMessage|Question|AskQuestion)|" \
-                 r"\b(?:evt\.)?(?:AskQuestionWithAnswerSteps|AskChoiceWithAnswerSteps|NPCText)|\btr|\bsay)"
+                 r"\b(?:evt\.)?(?:AskQuestionWithAnswerSteps|AskChoiceWithAnswerSteps|NPCText)|\btr|\bsay|" \
+                 r"\bMM6\.SellCollectorItem)"
 LUA_REGISTER_CALLS = r"\b(?:Register|register)(?:Global)?(?:NoOp)?Event"
 # YAML keys whose string values are player text (world.yml, ruleset.yml, cinematics, certificates, data YAML).
 YAML_TEXT_KEYS = {"name", "desc", "description", "title", "text", "label", "summary", "headline", "body", "subtitle",
@@ -643,7 +650,9 @@ def extract_lua_file(template, path, domain):
         shown.update(index for index, (start, _, _) in enumerate(literals) if start == match.end())
     # Xeen's helper tables: a riddle's or a toll's question, its pay and fight answers, a closed mirror's text.
     # Hesper's data (hesper_data.lua): the Lantern's lines, `lantern = "..."`.
-    named_text = r"\b(?:targetName|title|hint|destinationName|completionText|effect|question|pay|fight|closedText|lantern)" \
+    # Rise of Baa map orders also carry the warnings, alarms and victory messages shown by the shared script.
+    named_text = r"\b(?:targetName|title|hint|destinationName|completionText|effect|question|pay|fight|closedText|" \
+                 r"lantern|warning|alarm|victory)" \
                  r"\s*=\s*(?=[\"'])"
     for match in re.finditer(named_text, text):
         shown.update(index for index, (start, _, _) in enumerate(literals) if start == match.end())
@@ -683,6 +692,7 @@ def extract_lua_file(template, path, domain):
 def extract_lua(template):
     sources = [(path, "engine") for folder in (ENGINE / "events", ENGINE / "scripts", ENGINE / "behaviors")
                for path in folder.rglob("*.lua")]
+    sources += [(path, "engine") for path in (ENGINE / "layers").rglob("*.lua")]
     sources += [(path, "engine") for path in (ENGINE / "rulesets").rglob("*.lua")]
     for world in sorted(WORLDS.iterdir()):
         if world.is_dir() and (world / "events").is_dir():
@@ -748,10 +758,11 @@ def extract_patch(template, path, table, domain="engine", positions=()):
             template.add(domain, row[2].strip(), f"{relative(path)}:{line}")
 
 
-def ruleset_table_files(ruleset):
-    """The table each file of a ruleset patches or appends rows to, as its ruleset.yml declares: {path: (table,
-    appended)}. A file's name does not tell (`quests_maw.txt` holds rows of `english/quests.txt`)."""
-    manifest = ruleset / "ruleset.yml"
+def ruleset_table_files(ruleset, manifest_name="ruleset.yml"):
+    """The table each file of a ruleset (or a layer: layer.yml, same format) patches or appends rows to, as its
+    manifest declares: {path: (table, appended)}. A file's name does not tell (`quests_maw.txt` holds rows of
+    `english/quests.txt`)."""
+    manifest = ruleset / manifest_name
     declared = {}
     if manifest.is_file():
         for entry in (yaml.safe_load(read_text(manifest)) or {}).get("tables") or []:
@@ -771,6 +782,7 @@ WORLD_TABLE_TEXT_COLUMNS = {
     "hirelings.txt": {"name", "attack1_missile", "attack2_missile"},
     "transport_routes.txt": {"DestinationName", "DockName"},
     "service_venues.txt": {"name", "location"},
+    "vendors.txt": {"name"},   # MM9 shops: each vendor becomes a house, its name the house's name
     "npc.txt": {"Name", "Title"},
     "transport_locations.txt": {"Name"},
     "english/trans.txt": {"Transition Description"},
@@ -846,6 +858,20 @@ def extract_voice_names(template):
                 template.add("engine", name, f"{relative(path)}:{line}", context="voice")
 
 
+def extract_pc_names(template):
+    """The new game screen's default names (english/pc_names.txt, one column per race and sex) in the context
+    "player name": a name can also be a word ("Justice", "Rare", "Jade"), so it is translated apart from that word
+    (NewGameScreen::ensurePcNamesLoaded)."""
+    path = ENGINE / "data_tables" / "english" / "pc_names.txt"
+    if not path.is_file():
+        return
+    for line, row in parse_table(read_text(path))[1:]:
+        for cell in row[:8]:
+            name = cell.strip()
+            if name and name != "*end":
+                template.add("engine", name, f"{relative(path)}:{line}", context="player name")
+
+
 def extract_tables(template):
     extract_world_tables(template)
     for name, (skip, columns) in TABLE_TEXT_COLUMNS.items():
@@ -854,10 +880,15 @@ def extract_tables(template):
             extract_table(template, path, skip, columns)
     extract_news_topics(template)
     extract_voice_names(template)
-    for ruleset in sorted((ENGINE / "rulesets").iterdir()):
+    extract_pc_names(template)
+    # Rulesets, and the layers (engine/layers/<id>: the Summoner class), whose layer.yml uses ruleset.yml's format.
+    packages = [(ruleset, "ruleset.yml") for ruleset in sorted((ENGINE / "rulesets").iterdir())]
+    if (ENGINE / "layers").is_dir():
+        packages += [(layer, "layer.yml") for layer in sorted((ENGINE / "layers").iterdir())]
+    for ruleset, manifest_name in packages:
         if not ruleset.is_dir():
             continue
-        declared = ruleset_table_files(ruleset)
+        declared = ruleset_table_files(ruleset, manifest_name)
         for path in sorted(ruleset.rglob("*.txt")):
             stem = path.name
             base = re.sub(r"(_patch|_new|\.append|\.columns)?\.txt$", "", stem)
@@ -996,6 +1027,23 @@ def extract_yaml(template):
                               every_string=name == "teacher_ledger.yml")
     if (ENGINE / "ui/certificates.yml").is_file():
         extract_text_yaml(template, ENGINE / "ui/certificates.yml", "engine")
+    # The Credits screen's entries (game/ui/screens/MainMenuScreen.cpp); names stay as written.
+    if (ENGINE / "ui/menu/credits_entries.yml").is_file():
+        extract_yaml_values(template, ENGINE / "ui/menu/credits_entries.yml", "engine",
+                            lambda keys, key: key in ("heading", "text", "role", "note")
+                            or (key == "label" and keys[-2:-1] == ["link"]))
+    # The layers' class bars (game/rules/ClassResources.cpp): each bar's name and description.
+    if (ENGINE / "layers").is_dir():
+        for layer in sorted((ENGINE / "layers").iterdir()):
+            if (layer / "class_resources.yml").is_file():
+                extract_text_yaml(template, layer / "class_resources.yml", "engine")
+            # The classes' traits (game/rules/ClassTraits.cpp: Choose Class and the character screen's class view).
+            if (layer / "layer.yml").is_file():
+                extract_yaml_values(template, layer / "layer.yml", "engine",
+                                    lambda keys, key: "traits" in keys and key in ("traits", "text", "bonus", "malus"))
+                # A scenario's own start lines on the new-game continent cards (NewGameScreen::continentCardCaption).
+                extract_yaml_values(template, layer / "layer.yml", "engine",
+                                    lambda keys, key: "cards" in keys and key == "caption")
     # Dimension Door's door names, printed under the portals.
     if (ENGINE / "data_tables" / "dimension_doors.yml").is_file():
         extract_yaml_values(template, ENGINE / "data_tables" / "dimension_doors.yml", "engine",
@@ -1063,11 +1111,11 @@ def build_template():
     extract_layouts(template)
     extract_settings(template)
     extract_yaml(template)
-    # A text the shared file has is translated once: world files keep only their own texts.
-    shared = {entry.msgid for entry in template.domains["engine"].values()}
+    # Only a context-free engine entry can replace a world's plain text (e.g. Maul the weapon vs. the name).
+    shared = template.domains["engine"]
     for domain, entries in template.domains.items():
         if domain != "engine":
-            for key in [key for key, entry in entries.items() if entry.msgid in shared and not entry.context]:
+            for key in [key for key, entry in entries.items() if key in shared and not entry.context]:
                 del entries[key]
     return template
 
@@ -1135,11 +1183,10 @@ def cmd_update(arguments):
                             if entry.obsolete and entry.msgid not in template_texts]
         # A file keeps its own translation of a text (Hesper's "Cabinet" is not Xeen's); only a text new to the
         # file takes another file's.
-        by_domain_key, by_key, by_text = {}, {}, {}
+        by_domain_key, by_key = {}, {}
         for domain, entry in old_entries:
             by_domain_key.setdefault((domain, entry.key), entry)
             by_key.setdefault(entry.key, entry)
-            by_text.setdefault(entry.msgid, entry)
         used = set()
         totals = collections.Counter()
         result = {}
@@ -1149,8 +1196,8 @@ def cmd_update(arguments):
                 entry = Entry(template_entry.msgid, template_entry.context, template_entry.plural)
                 entry.references = list(template_entry.references)
                 entry.comments = list(template_entry.comments)
-                old = (by_domain_key.get((domain, entry.key)) or by_key.get(entry.key)
-                       or by_text.get(entry.msgid))
+                # Another context can mean something else entirely (Light magic vs. monster density).
+                old = by_domain_key.get((domain, entry.key)) or by_key.get(entry.key)
                 if old is not None and (old.plural is None) == (entry.plural is None):
                     entry.msgstr = list(old.msgstr)
                     entry.flags = set(old.flags)
@@ -1222,6 +1269,8 @@ def area_of(reference):
         return "menus and HUD"
     if "data_tables" in parts:
         return "table " + Path(path).name
+    if "layers" in parts:
+        return "layer " + parts[parts.index("layers") + 1]
     if "rulesets" in parts:
         return "ruleset " + parts[parts.index("rulesets") + 1]
     if "worlds" in parts:
@@ -1232,20 +1281,35 @@ def area_of(reference):
     return "other"
 
 
+def _catalogue_entries(files):
+    """Keep world-specific translations separate. The game loads engine-pending alongside engine."""
+    entries = {}
+    for domain, (_, texts) in files.items():
+        if domain == PENDING_DOMAIN:
+            domain = "engine"
+        for entry in texts:
+            if not entry.obsolete:
+                entries.setdefault((domain, entry.key), entry)
+    return entries
+
+
 def cmd_report(arguments):
-    templates = load_templates()
+    templates = build_template().domains
+    # Moving a source line or changing extraction order does not change what needs translating.
+    current = {(domain, entry.key, entry.plural) for domain, entries in templates.items() for entry in entries.values()}
+    stored = {(domain, entry.key, entry.plural) for domain, entries in load_templates().items() for entry in entries}
+    stale = current != stored
+    if stale:
+        print(f"Stale translation templates ({len(current - stored)} new, {len(stored - current)} removed). "
+              "Run tools/l10n.py extract and tools/l10n.py update.")
+    incomplete = False
     for language in language_ids(arguments.languages):
-        files = load_language(language)
-        translated = {}
-        for _, entries in files.values():
-            for entry in entries:
-                if not entry.obsolete:
-                    translated.setdefault(entry.key, entry)
+        translated = _catalogue_entries(load_language(language))
         areas = collections.defaultdict(collections.Counter)
         missing = []
-        for entries in templates.values():
-            for template_entry in entries:
-                entry = translated.get(template_entry.key)
+        for domain, entries in templates.items():
+            for template_entry in entries.values():
+                entry = translated.get((domain, template_entry.key))
                 area = area_of(template_entry.references[0]) if template_entry.references else "other"
                 if entry is not None and entry.translated():
                     state = "translated"
@@ -1258,6 +1322,7 @@ def cmd_report(arguments):
                 areas[area][state] += 1
                 if state != "translated":
                     missing.append((area, state, template_entry))
+                    incomplete = True
         total = collections.Counter()
         for counts in areas.values():
             total.update(counts)
@@ -1273,6 +1338,7 @@ def cmd_report(arguments):
             for area, state, entry in sorted(missing, key=lambda item: (item[0], item[2].references)):
                 first = entry.msgid.replace("\n", "\\n")
                 print(f"  [{state}] {entry.references[0] if entry.references else '?'}: {first[:100]}")
+    return 1 if arguments.strict and (stale or incomplete) else 0
 
 
 def _ttf_characters(path):
@@ -1346,6 +1412,12 @@ NOT_SHOWN = re.compile(r"std::cout|std::cerr|TRACE|Trace|trace|throw |error\s*=|
 
 def cmd_check(arguments):
     problems = 0
+    # The language list shows every pack's native name in every interface language.
+    names = set("0123456789")
+    for path in LANGUAGES.glob("*/language.yml"):
+        descriptor = yaml.safe_load(read_text(path))
+        names.update(descriptor["name"])
+        names.update(descriptor.get("english_name", ""))
     for language in language_ids(arguments.languages):
         files = load_language(language)
         characters = collections.Counter()
@@ -1376,17 +1448,24 @@ def cmd_check(arguments):
             write_text_file(arguments.charset, "".join(sorted(listed)))
             print(f"{language}: {len(listed)} characters written to {arguments.charset}")
         coverage = font_coverage(language)
-        if coverage and characters:
-            lacking = collections.Counter()
-            for character, count in characters.items():
-                if ord(character) < 32:
-                    continue
-                for face, drawable in coverage.items():
-                    if ord(character) not in drawable:
-                        lacking[face] += 1
-            for face, count in sorted(lacking.items()):
+        # These two faces only render specific labels (MainMenuScreen and CombatFloatingText).
+        labels = ("English", "{language} (download {size} MB)")
+        text = {label: label for label in (*labels, "Miss")}
+        for _, entries in files.values():
+            for entry in entries:
+                if entry.msgid in text and not entry.context and not entry.obsolete and entry.translated():
+                    text[entry.msgid] = entry.msgstr[0]
+        required = {
+            "menu_language_names": names | set("".join(text[label] for label in labels)),
+            "combat_numbers": set("0123456789Miss" + text["Miss"]),
+        }
+        for face in sorted(coverage.keys() | required.keys()):
+            drawable = coverage.get(face, set())
+            used = required.get(face, characters)
+            missing = sorted(c for c in used if ord(c) >= 32 and ord(c) not in drawable)
+            if missing:
                 problems += 1
-                print(f"{language}: font {face} lacks {count} of the {len(characters)} characters the translations use")
+                print(f"{language}: font {face} lacks {len(missing)} of {len(used)} characters: {''.join(missing[:20])}")
     # Lua sentences joined from pieces, and C++ sentences shown without tr().
     template = Template()
     extract_lua(template)
@@ -1539,20 +1618,20 @@ class Imported:
               f"{relative(review)}")
 
 
-def _translated_keys(language):
-    files = load_language(language)
-    return files, {entry.key for _, entries in files.values() for entry in entries
-                   if not entry.obsolete and entry.translated()}
+def _translated_keys(files):
+    return {key for key, entry in _catalogue_entries(files).items() if entry.translated()}
 
 
 def cmd_todo(arguments):
     """The untranslated texts of a language as JSON for a translator (person or model)."""
-    _, translated = _translated_keys(arguments.language)
+    translated = _translated_keys(load_language(arguments.language))
     pattern = re.compile(arguments.refs) if arguments.refs else None
     rows = []
     for domain, entries in load_templates().items():
         for entry in entries:
-            if entry.key in translated or (pattern and not any(pattern.search(ref) for ref in entry.references)):
+            if (domain, entry.key) in translated:
+                continue
+            if pattern and not any(pattern.search(ref) for ref in entry.references):
                 continue
             rows.append({"domain": domain, "context": entry.context, "msgid": entry.msgid, "plural": entry.plural,
                          "references": entry.references[:4], "notes": entry.comments})
@@ -1568,7 +1647,7 @@ def cmd_todo(arguments):
 def cmd_glossary(arguments):
     """{English: translation} of a language's established short terms (GLOSSARY_SOURCES and the C++ texts with a
     class, skill, mastery or spell context)."""
-    files, _ = _translated_keys(arguments.language)
+    files = load_language(arguments.language)
     terms = {}
     for _, entries in files.values():
         for entry in entries:
@@ -1591,7 +1670,8 @@ def cmd_todo_po(arguments):
     """The untranslated texts of a language as a .po file for its translator, with the language's header; they fill
     it and it comes back through `import po`."""
     language = arguments.language
-    files, translated = _translated_keys(language)
+    files = load_language(language)
+    translated = _translated_keys(files)
     header = next((h for h, _ in files.values() if h), "") or default_header(language, "")
     nplurals = _plural_count(header)
     pattern = re.compile(arguments.refs) if arguments.refs else None
@@ -1600,7 +1680,7 @@ def cmd_todo_po(arguments):
         if (domain in arguments.skip_domain) or (arguments.domain and domain not in arguments.domain):
             continue
         for template_entry in template_entries:
-            if template_entry.key in translated:
+            if (domain, template_entry.key) in translated:
                 continue
             if pattern and not any(pattern.search(ref) for ref in template_entry.references):
                 continue
@@ -1637,7 +1717,7 @@ def cmd_conflicts(arguments):
     import ast
     language = arguments.language
     review = ROOT / "output" / "l10n" / f"{language}-import-review.txt"
-    files, _ = _translated_keys(language)
+    files = load_language(language)
     current = {entry.key: entry for _, entries in files.values() for entry in entries
                if not entry.obsolete and entry.translated() and entry.plural is None}
     header = next((h for h, _ in files.values() if h), "") or default_header(language, "")
@@ -1677,16 +1757,18 @@ def import_machine(arguments):
     rows = json.loads(Path(arguments.file).read_text(encoding="utf-8"))
     templates = load_templates()
     files = load_language(language)
-    template_entries = {entry.key: (domain, entry) for domain, entries in templates.items() for entry in entries}
-    existing = {entry.key: entry for _, entries in files.values() for entry in entries if not entry.obsolete}
+    template_entries = {(domain, entry.key): entry for domain, entries in templates.items() for entry in entries}
+    default_domains = {key: domain for domain, key in template_entries}
+    existing = _catalogue_entries(files)
     nplurals = _plural_count(next((header for header, _ in files.values() if header), ""))
     written, refused = 0, []
     for row in rows:
         key = (row.get("context") or "", row["msgid"])
-        if key not in template_entries:
+        domain = row.get("domain") or default_domains.get(key)
+        template_entry = template_entries.get((domain, key))
+        if template_entry is None:
             refused.append(f"not in the templates: {key[1][:80]!r}")
             continue
-        domain, template_entry = template_entries[key]
         forms = row["msgstr"] if isinstance(row["msgstr"], list) else [row["msgstr"]]
         expected = 1 if template_entry.plural is None else nplurals
         if len(forms) != expected or not all(isinstance(form, str) and form.strip() for form in forms):
@@ -1697,7 +1779,7 @@ def import_machine(arguments):
         if problem:
             refused.append(f"{problem}: {key[1][:80]!r} -> {forms[0][:80]!r}")
             continue
-        entry = existing.get(key)
+        entry = existing.get((domain, key))
         # A human translation stays; an earlier machine translation is replaced by the newer one.
         if entry is not None and entry.translated() and \
                 not any(line.startswith(MACHINE_MARK) for line in entry.translator):
@@ -1708,7 +1790,7 @@ def import_machine(arguments):
             entry.comments = list(template_entry.comments)
             header, current = files.get(domain, ("", []))
             files[domain] = (header, current + [entry])
-            existing[key] = entry
+            existing[domain, key] = entry
         entry.msgstr = forms
         entry.flags.discard("fuzzy")
         entry.translator = [line for line in entry.translator if not line.startswith(MACHINE_MARK)] + \
@@ -2206,15 +2288,202 @@ def _import_mmmerge_videos(source, language):
                     print(f"{language}: {target}")
 
 
+# ----------------------------------------------------------------------------------------------------------------------
+# A content mod's translations (--mod <folder>): its template comes from `oymap mod pot`, which knows the game's
+# contexts (the table descriptors' `<kind>:<name>.<field>`, map addition hints, the literal _ModText and tr texts of its
+# Lua); its catalogues are <mod>/languages/<lang>/text/mod.po. The game's own language tree is never touched. A
+# translation add-on (`translation_for`) has no texts of its own: `oymap mod pot` gives it the template of the mod it
+# translates, found in --mods (default: the folder that holds the add-on), and refuses when that mod is not there, so
+# the add-on's catalogues are written from the target's texts and never made obsolete by the add-on's own emptiness.
+
+MOD_CATALOGUE = Path("text") / "mod.po"
+
+
+def mod_workspace(arguments, mod):
+    """The folder that holds the mod's template: outside the mod, which ships catalogues only."""
+    return Path(arguments.workspace) if arguments.workspace else ROOT / "output" / "l10n_mods" / mod.name
+
+
+def mod_template(arguments):
+    """Runs `oymap mod pot` (OYMAP names another binary) into the workspace; returns (mod folder, pot path,
+    entries)."""
+    mod = Path(arguments.mod).resolve()
+    if not (mod / "mod.yml").is_file():
+        sys.exit(f"{arguments.mod} holds no mod.yml")
+    oymap = Path(os.environ.get("OYMAP", ROOT / "openyamm-studio" / "build" / "oymap"))
+    if not oymap.is_file():
+        sys.exit(f"{oymap} is missing: build Map Studio first (openyamm-studio/build.sh)")
+    pot = mod_workspace(arguments, mod) / f"{mod.name}.pot"
+    pot.parent.mkdir(parents=True, exist_ok=True)
+    mods = ["--mods", str(Path(arguments.mods).resolve())] if arguments.mods else []
+    run = subprocess.run([str(oymap), "mod", "pot", str(mod), "--assets", str(ASSETS), "--out", str(pot), *mods],
+                         capture_output=True, text=True)
+    sys.stderr.write(run.stderr)
+    if run.returncode != 0:
+        sys.exit(f"oymap mod pot failed ({run.returncode})")
+    return mod, pot, parse_po(read_text(pot))[1]
+
+
+def mod_languages(mod, requested):
+    if requested:
+        return requested
+    folder = mod / "languages"
+    return sorted(path.name for path in folder.iterdir() if (path / MOD_CATALOGUE).is_file()) if folder.is_dir() else []
+
+
+def cmd_mod_extract(arguments):
+    _, pot, entries = mod_template(arguments)
+    print(f"{relative(pot)}: {len(entries)} texts")
+
+
+def is_translation_add_on(mod):
+    try:
+        manifest = yaml.safe_load(read_text(mod / "mod.yml"))
+    except yaml.YAMLError:
+        return False
+    return isinstance(manifest, dict) and bool(manifest.get("translation_for"))
+
+
+def cmd_mod_update(arguments):
+    # A translation add-on reads as a mod only with a catalogue (the game's rule), so its first language starts as an
+    # empty one: taken out again when the template cannot be made (its mod missing from --mods).
+    started = []
+    folder = Path(arguments.mod).resolve()
+    if (folder / "mod.yml").is_file() and is_translation_add_on(folder):
+        for language in arguments.languages:
+            path = folder / "languages" / language / MOD_CATALOGUE
+            if not path.is_file():
+                path.parent.mkdir(parents=True, exist_ok=True)
+                write_po(path, default_header(language, ""), [])
+                started.append(path)
+    try:
+        mod, _, template = mod_template(arguments)
+    except SystemExit:
+        for path in started:
+            path.unlink()
+            for parent in (path.parent, path.parent.parent, path.parent.parent.parent):
+                if parent.is_dir() and not any(parent.iterdir()):
+                    parent.rmdir()
+        raise
+    languages = mod_languages(mod, arguments.languages)
+    if not languages:
+        sys.exit("the mod has no translation yet: name the languages to start (tools/l10n.py update --mod <folder> de)")
+    template_keys = {entry.key for entry in template}
+    for language in languages:
+        path = mod / "languages" / language / MOD_CATALOGUE
+        header, old_entries = parse_po(read_text(path)) if path.is_file() else ("", [])
+        by_key = {entry.key: entry for entry in old_entries if not entry.obsolete}
+        totals = collections.Counter()
+        entries = []
+        for template_entry in template:
+            entry = Entry(template_entry.msgid, template_entry.context, template_entry.plural)
+            entry.references = list(template_entry.references)
+            old = by_key.get(entry.key)
+            if old is not None and (old.plural is None) == (entry.plural is None):
+                entry.msgstr = list(old.msgstr)
+                entry.flags = set(old.flags)
+                entry.translator = list(old.translator)
+                totals["kept"] += 1
+            else:
+                totals["new"] += 1
+            entries.append(entry)
+        # A text whose English changed keeps the closest removed translation, marked fuzzy for review; the rest of
+        # the removed translations stay as obsolete entries.
+        removed = [entry for entry in old_entries if entry.key not in template_keys and any(entry.msgstr)]
+        for entry in entries:
+            texts = [old.msgid for old in removed if old.context == entry.context]
+            close = difflib.get_close_matches(entry.msgid, texts, n=1, cutoff=0.8) if not any(entry.msgstr) else []
+            if close:
+                source = next(old for old in removed if old.context == entry.context and old.msgid == close[0])
+                entry.msgstr = list(source.msgstr)
+                entry.flags.add("fuzzy")
+                entry.previous = source.msgid
+                removed.remove(source)
+                totals["fuzzy"] += 1
+        for entry in removed:
+            totals["obsolete"] += 0 if entry.obsolete else 1
+            entry.obsolete = True
+            entries.append(entry)
+        if header:
+            header = header if "Language:" in header else header + f"Language: {language}\n"
+        else:
+            header = default_header(language, "").replace("Project-Id-Version: OpenYAMM",
+                                                          f"Project-Id-Version: {mod.name}")
+        write_po(path, header, entries)
+        print(f"{relative(path)}: {totals['kept']} kept, {totals['new']} new, {totals['fuzzy']} fuzzy from changed "
+              f"English, {totals['obsolete']} newly obsolete")
+
+
+def cmd_mod_report(arguments):
+    mod, _, template = mod_template(arguments)
+    incomplete = False
+    for language in mod_languages(mod, arguments.languages):
+        path = mod / "languages" / language / MOD_CATALOGUE
+        translated = {entry.key: entry for entry in parse_po(read_text(path))[1] if not entry.obsolete} \
+            if path.is_file() else {}
+        counts = collections.Counter()
+        missing = []
+        for template_entry in template:
+            entry = translated.get(template_entry.key)
+            state = "translated" if entry is not None and entry.translated() else \
+                "fuzzy" if entry is not None and any(entry.msgstr) else "missing"
+            counts[state] += 1
+            if state != "translated":
+                missing.append((state, template_entry))
+                incomplete = True
+        print(f"{language}: {counts['translated']} of {len(template)} translated, {counts['fuzzy']} fuzzy, "
+              f"{counts['missing']} missing")
+        if arguments.list:
+            for state, entry in missing:
+                print(f"  [{state}] {entry.references[0] if entry.references else '?'}: "
+                      f"{entry.msgid.replace(chr(10), '|')[:100]}")
+    return 1 if arguments.strict and incomplete else 0
+
+
+def cmd_mod_check(arguments):
+    mod, _, template = mod_template(arguments)
+    keys = {entry.key for entry in template}
+    problems = 0
+    for language in mod_languages(mod, arguments.languages):
+        path = mod / "languages" / language / MOD_CATALOGUE
+        for entry in parse_po(read_text(path))[1] if path.is_file() else []:
+            if entry.obsolete:
+                continue
+            if entry.key not in keys:
+                print(f"{language}: {entry.context or '-'}: translates a text the mod does not have (stale; run "
+                      f"update --mod): {entry.msgid[:60]!r}")
+            if not entry.translated():
+                continue
+            for form, value in enumerate(entry.msgstr):
+                english = entry.plural if entry.plural is not None and form > 0 else entry.msgid
+                problem = mismatch(english, value) if value else None
+                if problem:
+                    problems += 1
+                    print(f"{language}: {entry.context or '-'}: {problem}: {entry.msgid[:60]!r}")
+    print(f"{problems} problems" if problems else "No problems in the translations")
+    return 1 if problems else 0
+
+
 def main():
     parser = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
     commands = parser.add_subparsers(dest="command", required=True)
-    commands.add_parser("extract")
+    extract = commands.add_parser("extract")
+    extract.add_argument("--mod", help="a content mod's folder: its template instead of the game's")
+    extract.add_argument("--workspace", help="with --mod: the folder for its template (default output/l10n_mods/<mod>)")
+    mods_help = ("with --mod: the folder that holds the mods it requires (a translation add-on: the mod it "
+                 "translates); default: the folder that holds the mod")
+    extract.add_argument("--mods", help=mods_help)
     for name in ("update", "report", "check"):
         command = commands.add_parser(name)
         command.add_argument("languages", nargs="*")
+        command.add_argument("--mod", help="a content mod's folder: its languages/<lang>/text/mod.po instead of the "
+                                           "game's catalogues")
+        command.add_argument("--workspace", help="with --mod: the folder for its template")
+        command.add_argument("--mods", help=mods_help)
         if name in ("report", "check"):
             command.add_argument("--list", action="store_true")
+        if name == "report":
+            command.add_argument("--strict", action="store_true", help="fail on stale templates or incomplete coverage")
         if name == "check":
             command.add_argument("--charset")
             command.add_argument("--cpp", action="store_true", help="also count C++ sentence literals outside tr()")
@@ -2266,6 +2535,9 @@ def main():
     machine.add_argument("--lang", required=True)
     machine.add_argument("--label", default="Claude")
     arguments = parser.parse_args()
+    if getattr(arguments, "mod", None):
+        return {"extract": cmd_mod_extract, "update": cmd_mod_update, "report": cmd_mod_report,
+                "check": cmd_mod_check}[arguments.command](arguments)
     if arguments.command == "extract":
         return cmd_extract(arguments)
     if arguments.command == "update":

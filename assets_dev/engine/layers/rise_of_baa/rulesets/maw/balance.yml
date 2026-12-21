@@ -1,0 +1,18 @@
+# MAW sizes these bosses from the B row, discarding the authored absolute HP. Leave room for the phases.
+bosses:
+  14257: 2.25  # Shepherd, A tier with a low health ratio
+  14261: 1.25  # Inquisitor, protected by two healers
+  14265: 1.5   # Herald, two seals and a ward
+
+# The Oracle is ordinarily a peaceful room with a [1, 1, 1] band. The two waves now guard the Council's
+# destination. Target Gharik's Forge, before the Memory Crystal castles, on the MM6 progression route.
+band_overrides:
+  oracle.blv: {band: [39, 39, 50], madness_level: 307}
+
+# Keep delayed zombies and the 30 infected civilian families below the garrison on fixed Beyond Madness maps.
+madness_map_level_exclusions: [
+  14117,
+  14165, 14168, 14171, 14174, 14177, 14180, 14183, 14186, 14189, 14192,
+  14195, 14198, 14201, 14204, 14207, 14210, 14213, 14216, 14219, 14222,
+  14225, 14228, 14231, 14234, 14237, 14240, 14243, 14246, 14249, 14252
+]

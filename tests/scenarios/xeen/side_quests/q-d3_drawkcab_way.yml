@@ -8,7 +8,7 @@
 # then opens his cell (house 4500). Reger: The word before the Queen's castle rises: refused ("Masters, though, ready
 # not yet are you"; no promotion). The story precondition: M20 started (Dimitri, segment 59), set by console. Reger:
 # The word (done: 9,000 XP each; the Initiate a Master, the others kept), again ("Pleased to see you").
-# Outdoors and in towns the party is placed (PLAYBOOK §2). Routes: devdocs/xeen/briefs/d1/L4/playtest.yml (the sign,
+# Outdoors and in towns the party is placed (PLAYBOOK §2). Routes: docs/xeen/briefs/d1/L4/playtest.yml (the sign,
 # the four cells, Reger's door). Quest logic: source/quests/q-d3.yml. Prep: prep/q-d3.md.
 #   python3 tests/scenarios/xeen/side_quests/run.py q-d3_
 id: xeen.side_quests.q-d3
@@ -189,6 +189,8 @@ steps:
           if gain ~= 9000 then error("member " .. i .. ": Reger paid " .. gain) end
         end
         if classes() ~= "Master Knight Cleric Sorcerer" then error("the Drawkcab promotion: " .. classes()) end
+        for _ = 1, 3 do if held() ~= 0 then stow() end end
+        if item_count(12556) ~= 1 then error("Silent Lotus Garb (12556) from Reger: " .. item_count(12556)) end
         log("Q-D3 done: " .. classes())
   # started stays set; its journal line ends with done (the quest file's until).
   - assert: {qbit_set: [113060, 113061, 113062, 113063, 113064, 113065, 113066]}

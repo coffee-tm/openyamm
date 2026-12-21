@@ -95,9 +95,9 @@ TEST_CASE("solo talents: the shipped table loads (tree v2 and the archetypes)")
     std::string error;
     REQUIRE_MESSAGE(table.loadFromYaml(text.str(), error), error);
     // The archetypes of 2026-11-18: nine talents a path, the 19 old places kept (the action bar keeps talents by
-    // place).
-    CHECK(table.talents().size() == 32);
-    for (const TalentTree path : {TalentTree::Arms, TalentTree::Archery, TalentTree::Arcana})
+    // place); the Command path's nine appended after them (2026-12-10).
+    CHECK(table.talents().size() == 41);
+    for (const TalentTree path : {TalentTree::Arms, TalentTree::Archery, TalentTree::Arcana, TalentTree::Command})
     {
         CHECK(std::count_if(table.talents().begin(), table.talents().end(),
                   [path](const TalentDefinition &talent) { return talent.tree == path; })
@@ -212,7 +212,8 @@ TEST_CASE("solo talents: the shipped table loads (tree v2 and the archetypes)")
     CHECK(table.talents()[18].id == "manathirst");
     CHECK(table.talents()[18].maxRank == 5);
     CHECK(talentValue(table.talents()[18], 5) == doctest::Approx(10.0f));
-    CHECK(table.talents().back().id == "phase");
+    CHECK(table.talents()[31].id == "phase");
+    CHECK(table.talents().back().id == "last_stand");
 }
 
 TEST_CASE("solo talents: an unlimited talent takes every point the character has")
@@ -934,6 +935,10 @@ TEST_CASE("solo archetypes: rage fills from blows and hits taken, to its limit, 
     }
     CHECK(member.talentState.rage == doctest::Approx(100.0f));
 
+    // The second (in turn-based combat the completed turn) that gained rage was a fight, also when no monster has
+    // noticed the party at its end: a struck one notices again only when its AI runs.
+    MawSoloTalents::update(party, 0, 0, true, 2.0f);
+    CHECK(member.talentState.rage == doctest::Approx(100.0f));
     // Out of combat it drains 5 a second.
     MawSoloTalents::update(party, 0, 0, true, 2.0f);
     CHECK(member.talentState.rage == doctest::Approx(90.0f));

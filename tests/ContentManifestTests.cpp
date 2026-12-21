@@ -79,6 +79,10 @@ TEST_CASE("content manifests parse mounted world definition")
         "sourceGame: custom\n"
         "loadingScreens: [world_page]\n"
         "mapLoadingScreens: {Custom01.ODM: arrival_page}\n"
+        "loadingAnimations:\n"
+        "  world_page:\n"
+        "    - {texture: hand, at: [122, 151], steps: [0, 1]}\n"
+        "    - {texture: bolt, at: [219.5, 173.5], to: [450, 183], steps: [2, 18]}\n"
         "qbits:\n"
         "  begin: 90000\n"
         "  end: 99999\n"
@@ -127,6 +131,17 @@ TEST_CASE("content manifests parse mounted world definition")
             == std::vector<std::string>{"arrival_page"});
         CHECK(OpenYAMM::Game::worldLoadingPages(world, continents, std::nullopt, "other.blv")
             == std::vector<std::string>{"world_page"});
+        REQUIRE(world.loadingAnimations.contains("world_page"));
+        const std::vector<OpenYAMM::Game::WorldLoadingLayer> &layers = world.loadingAnimations.at("world_page");
+        REQUIRE_EQ(layers.size(), 2u);
+        CHECK_EQ(layers[0].texture, "hand");
+        CHECK_FALSE(layers[0].travels);
+        CHECK_EQ(layers[0].lastStep, 1);
+        CHECK(layers[1].travels);
+        CHECK_EQ(layers[1].x, doctest::Approx(219.5f));
+        CHECK_EQ(layers[1].toY, doctest::Approx(183.0f));
+        CHECK_EQ(layers[1].firstStep, 2);
+        CHECK_EQ(layers[1].lastStep, 18);
         CHECK_EQ(world.start.introMovie, "custom_intro");
         REQUIRE(world.qbits.declared);
         CHECK_EQ(world.qbits.begin, 90000u);
@@ -212,9 +227,11 @@ TEST_CASE("only MM9's friendly actors block the party: MM6-MM8 parties walk thro
         CAPTURE(pWorldId);
         CHECK(error.empty());
         CHECK_EQ(world.friendlyActorsBlockParty, std::string(pWorldId) == "mm9");
+        CHECK_EQ(world.nearActorInspect, std::string(pWorldId) == "mm9");
     }
 
     CHECK_FALSE(OpenYAMM::Game::WorldManifest{}.friendlyActorsBlockParty);
+    CHECK_FALSE(OpenYAMM::Game::WorldManifest{}.nearActorInspect);
 
     using OpenYAMM::Game::GameplayActorControlMode;
     OpenYAMM::Game::GameplayActorService actorService;
@@ -234,7 +251,7 @@ TEST_CASE("only MM9's friendly actors block the party: MM6-MM8 parties walk thro
 
 TEST_CASE("MM6-MM8 play a map's music once on entering the map; MM9 and Xeen repeat theirs")
 {
-    // The originals played a map's CD track once per map entry (re_mm8/MUSIC.md, GitHub issue 110).
+    // The originals played a map's CD track once per map entry (docs/reverse_engineering/MUSIC.md, GitHub issue 110).
     const std::filesystem::path sourceRoot = OPENYAMM_SOURCE_DIR;
 
     for (const char *pWorldId : {"mm6", "mm7", "mm8", "mm9", "xeen"})

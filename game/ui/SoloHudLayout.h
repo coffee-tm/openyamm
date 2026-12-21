@@ -9,7 +9,7 @@
 
 namespace OpenYAMM::Game
 {
-// The solo run's HUD geometry (devdocs/solo_action/HUD.md), in layout units of the 480-high reference (1.875 screen
+// The solo run's HUD geometry (docs/solo_action/HUD.md), in layout units of the 480-high reference (1.875 screen
 // pixels at 1600 x 900). Pure: the renderer places it on resolved layout elements, the tests check it alone.
 struct SoloHudRect
 {
@@ -72,10 +72,11 @@ inline SoloUnitFrameLayout soloUnitFrameLayout()
     layout.counterY = layout.box.y;
     layout.buffX = 71.5f;
     layout.buffY = layout.box.y + layout.box.height + 5.3f;
-    // Bigger tiles, closer together (the user, 2026-11-14): seven to a row under the box, the timer under each.
-    layout.debuffY = layout.buffY + 25.0f;
+    // Bigger tiles, closer together (the user, 2026-11-14): seven to a row under the box. No timer under them since
+    // 2026-12-12 (unreadable at this size): the rim tells the time left, hovering the tile the exact time.
     layout.tile = 17.0f;
     layout.tileGap = 2.4f;
+    layout.debuffY = layout.buffY + layout.tile + layout.tileGap;
     return layout;
 }
 
@@ -164,5 +165,22 @@ inline float soloBuffSpent(float remainingSeconds, float longestSeenSeconds)
     }
 
     return std::clamp(1 - remainingSeconds / longestSeenSeconds, 0.0f, 1.0f);
+}
+
+// How near a buff tile is to running out (game seconds left), shown by its rim in place of a timer: the plain brass
+// rim above an hour, amber from an hour, red with the icon pulsing in the last ten minutes. Game time runs 30 times
+// real time, so that is two real minutes of amber and twenty seconds of red (Party::PotionExpiryWarningSeconds, the
+// potions' own warning, is the same ten minutes).
+enum class SoloBuffExpiry
+{
+    Lasting,
+    Soon,
+    Ending
+};
+
+inline SoloBuffExpiry soloBuffExpiry(float remainingSeconds)
+{
+    return remainingSeconds <= 600 ? SoloBuffExpiry::Ending
+        : remainingSeconds <= 3600 ? SoloBuffExpiry::Soon : SoloBuffExpiry::Lasting;
 }
 }

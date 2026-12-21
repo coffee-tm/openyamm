@@ -13,7 +13,7 @@ class Node;
 
 namespace OpenYAMM::Game
 {
-// One artifact a MAW drop can turn into (rulesets/maw/data/items.yml, devdocs/maw/data/artifacts.yml).
+// One artifact a MAW drop can turn into (rulesets/maw/data/items.yml, docs/maw/data/artifacts.yml).
 struct MawArtifact
 {
     enum class Base : uint8_t
@@ -83,21 +83,30 @@ public:
     // `artifacts` as there, never dropped by MAW's list (`drop: 0`), with an optional `strength` and `own_effects`.
     // An id items.yml or another world already gives is an error.
     bool loadWorldBases(const std::string &text, std::string &errorMessage);
+    // A content mod's derived entries (ContentModMaw.h) for an item no file gives: the base of the shipped item it
+    // borrows, or an artifact (drop 0). False when the item has an entry already.
+    bool addDerivedBase(uint32_t itemId, const MawBaseItem &base);
+    bool addDerivedArtifact(const MawArtifact &artifact);
     const std::vector<MawArtifact> &artifacts() const;
     const MawArtifact *artifact(uint32_t itemId) const;
     // Null for anything but a base item MAW rolls.
     const MawBaseItem *baseItem(uint32_t itemId) const;
+    // Where the Emerald of Power takes the item when it is not the next item id (`emerald_steps` in items.yml: a found
+    // blaster, an artifact, becomes the top of its ladder); 0 for none.
+    uint32_t emeraldStep(uint32_t itemId) const;
     // The tooltip text of a legendary affix (MAW id 11-35); empty for an unknown id.
     const std::string &legendaryAffixText(int affixId) const;
 
 private:
     bool loadBases(const YAML::Node &bases, bool worldBases, std::string &errorMessage);
     bool loadArtifacts(const YAML::Node &artifacts, bool worldArtifacts, std::string &errorMessage);
+    bool loadEmeraldSteps(const YAML::Node &steps, std::string &errorMessage);
 
     std::vector<MawArtifact> m_artifacts;
     std::unordered_map<uint32_t, size_t> m_artifactIndex;
     std::unordered_map<int, std::string> m_legendaryAffixTexts;
     std::unordered_map<uint32_t, MawBaseItem> m_baseItems;
+    std::unordered_map<uint32_t, uint32_t> m_emeraldSteps;
 };
 
 inline constexpr int MawFirstLegendaryAffix = 11;

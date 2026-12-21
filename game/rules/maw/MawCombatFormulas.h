@@ -11,7 +11,7 @@ namespace OpenYAMM::Game
 {
 class MawBalanceModel;
 
-// MAW's per-hit formulas (devdocs/maw/COMBAT_SPEC.md §2, §4, §6.7, §7.4). Pure: every input is passed in, every
+// MAW's per-hit formulas (docs/maw/COMBAT_SPEC.md §2, §4, §6.7, §7.4). Pure: every input is passed in, every
 // random draw is done by the caller, so the worked examples of §11 can be checked exactly.
 
 // MAW's `round`: halves go up.
@@ -110,6 +110,8 @@ struct MawMitigationInputs
     double legendaryMultiplier = 1;
     // The Seraphim's and Shaman's flat reduction after the floor; it leaves at least a quarter of the hit.
     double flatReduction = 0;
+    double flatCutCap = 0.5;
+    bool limitShamanCut = false;
 };
 
 // The hit after armour or resistance; a float the caller truncates. 0 for an immune character.
@@ -150,29 +152,21 @@ struct MawSpellDelayInputs
     // The spell table's recovery at the caster's mastery.
     int tableDelay = 0;
     double speed = 0;
-    // A slowdown counted as Ascension points: Austerity's Mass Distortion slows by the caster's level this way. A
-    // cast no longer slows with Ascension itself (mawAscensionCastShare).
+    // Austerity substitutes a level-based rank for Mass Distortion.
     double ascensionSkill = 0;
     double armorImpairmentPercent = 0;
     std::optional<double> hasteSkill;
     double buffScale = 1;
     // Special 40 in any weapon slot.
     bool spellSpeedEnchantment = false;
+    double recoveryMultiplier = 1;
 };
 
-// getSpellDelay (§4.3) for an ordinary spell.
-int mawSpellDelay(const MawSpellDelayInputs &inputs);
+// getSpellDelay (§4.3) before class and map multipliers and the final rounding.
+double mawSpellDelay(const MawSpellDelayInputs &inputs);
 
-// MAW slows every damage and heal cast by 1.015^Ascension and makes it that much stronger. OpenYAMM keeps the cast's
-// time and gives each cast this share of what MAW's would do and cost instead: 1 / 1.016^Ascension, so damage and
-// healing per second stay about 1 % per 10 points under MAW's and the mana per damage stays MAW's (user, 2026-12-08;
-// DEVIATIONS.md).
-double mawAscensionCastShare(double castAscension);
-
-// The same for a dragon's bite and breath: MAW slows them and makes them stronger by 1.5 % per point of Fangs or
-// Dragon Ability (CL:805-818); here they keep their pace and grow by (1 + 0.015 s) / (1 + 0.016 s) of what MAW's
-// unslowed bite or breath would do, a little under MAW's damage per second.
-double mawDragonSkillDamage(double skillLevel);
+// MAW Formulas.ascensionRecoveryMult, also used by healing and Austerity damage.
+double mawAscensionRecoveryMultiplier(double ascensionSkill);
 
 struct MawSpellDice
 {
@@ -181,20 +175,19 @@ struct MawSpellDice
     int add = 0;
 };
 
-// Ascension's growth of a damage spell's dice and of its flat damage (Formulas.spellDiceScale, spellAddScale).
-double mawSpellDiceScale(double ascensionSkill);
-double mawSpellAddScale(double ascensionSkill);
-
-// Every damage spell's dice and flat damage are cut to this share (Formulas.spellDamageMult, MAW fa1ff481).
+// MAW's spellDamageMult applies in Austerity. The normal formula uses mastery coefficients instead.
 constexpr double MawSpellDamageMultiplier = 0.7;
 
-// ascendSpellDamage (§6.7): the spell's dice and flat damage at an Ascension skill, with MawSpellDamageMultiplier.
-// `empowerMultiplier` is 1 + the Empower Magic aura's multiplier when it is active.
-MawSpellDice mawAscendedSpellDice(const MawSpellDice &base, double ascensionSkill, double empowerMultiplier = 1);
+struct MawSpellBase
+{
+    double diceMin;
+    double diceMax;
+    double add;
+};
 
 // Austerity's Ascension spell formula (Formulas.ascensionSpell, Formulas.lua:180-238; MAW fce1fcbf, d2e985b2,
-// c63f2610): the flat part grows by addNorm x (1 + addPerSkillSq a^2) x skillBase^a, the dice top by diceNorm x
-// (1 + dicePerSkill a) x (1 + dicePerSchool s) x skillBase^a, a the Ascension with items and s the trained level of
+// c63f2610): the flat part grows by addNorm x (1 + addPerSkillSq a^2) x recovery, the dice top by diceNorm x
+// (1 + dicePerSkill a) x (1 + dicePerSchool s) x recovery, a the Ascension with items and s the trained level of
 // the spell's own school. A spell cheaper than the reference cost gets a boost that Ascension closes towards
 // R = (boostReferenceCost / its Grandmaster cost)^boostCostExponent: R / ((R - 1) / (1 + boostRate a) + 1).
 struct MawAusteritySpellFormula
@@ -202,7 +195,6 @@ struct MawAusteritySpellFormula
     double dicePerSkill = 0.02;
     double dicePerSchool = 0.02;
     double addPerSkillSq = 0.015;
-    double skillBase = 1.015;
     double addNorm = 0.85;
     double diceNorm = 0.665;
     double boostReferenceCost = 30;
@@ -220,7 +212,7 @@ struct MawAusteritySpellFormula
     // ascendSpellDamage's Austerity branch (zzMaw-Spells.lua:2333-2347): the boost multiplies the flat part, and the
     // dice top becomes diceMax x boost + (boost - 1) x diceMin, so the average roll takes the whole boost. With
     // MawSpellDamageMultiplier; the low end of the dice stays.
-    MawSpellDice dice(const MawSpellDice &base, double ascensionSkill, double schoolSkill, double grandmasterCost,
+    MawSpellDice dice(const MawSpellBase &base, double ascensionSkill, double schoolSkill, double grandmasterCost,
         double empowerMultiplier = 1) const;
 };
 
@@ -233,7 +225,7 @@ double mawFocusDiceScale(double ascensionSkill);
 // A focused caster's dice (ascendSpellDamage's focused branch, zzMaw-Spells.lua:2321-2331): the low end stays and
 // the top takes all the scaling, diceMax = round((diceMin + diceMax) x focusDice x 0.7 - diceMin), so the average
 // roll gets the whole multiplier; flat = round(add x focusBase x 0.7). No school term and no cheap-spell boost.
-MawSpellDice mawFocusedSpellDice(const MawSpellDice &base, double ascensionSkill, double empowerMultiplier = 1);
+MawSpellDice mawFocusedSpellDice(const MawSpellBase &base, double ascensionSkill, double empowerMultiplier = 1);
 
 // Monster spell damage relative to the monster's attack (monsterSpellMultiplierList, §7.4); 1 for unlisted spells.
 double mawMonsterSpellMultiplier(uint32_t spellId);

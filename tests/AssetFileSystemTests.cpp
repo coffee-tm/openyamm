@@ -2,9 +2,12 @@
 #include "tests/ContentPackTestSupport.h"
 #include "engine/AssetScaleTier.h"
 #include "engine/Localization.h"
+#include "game/content/RulesetOptions.h"
 #include "game/gameplay/ActorNameText.h"
 #include "game/gameplay/BountyHuntRuntime.h"
 #include "game/party/CampaignState.h"
+#include "game/party/Party.h"
+#include "game/tables/MergedBaseTables.h"
 #include "game/ui/GameplayMapEntrances.h"
 
 #include <doctest/doctest.h>
@@ -524,6 +527,133 @@ TEST_CASE("AssetFileSystem mounts named mods over the packs in their order, behi
     std::filesystem::remove_all(temporaryRoot);
 }
 
+TEST_CASE("AssetFileSystem keeps a content mod's folder private: declared files only, and no game file shadowed")
+{
+    using namespace OpenYAMM::Engine;
+    const std::filesystem::path temporaryRoot = makeTemporaryRoot();
+    const AssetScaleProfile profile = createUniformAssetScaleProfile(AssetScaleTier::X1);
+    const std::filesystem::path modsRoot = temporaryRoot / "mods";
+
+    // The same content mod over a release's packs and over a development root.
+    writeZipFile(temporaryRoot / "assets" / "packs/engine.core.zip", {{"data_tables/spells.txt", "game-spells"}});
+    writeZipFile(temporaryRoot / "assets" / "packs/mm6.core.zip", {{"maps/d01.blv", "game-map"}});
+    writeZipFile(temporaryRoot / "assets" / "packs/mm8.core.zip", {{"maps/d05.blv", "game-mm8-map"}});
+    writeCorePackIndex(temporaryRoot / "assets", {"engine", "mm6", "mm8"});
+    writeTextFile(temporaryRoot / "assets_dev" / "engine" / "data_tables" / "spells.txt", "game-spells");
+    writeTextFile(temporaryRoot / "assets_dev" / "worlds" / "mm6" / "world.yml", "id: mm6\nname: MM6\n");
+    writeTextFile(temporaryRoot / "assets_dev" / "worlds" / "mm6" / "maps" / "d01.blv", "game-map");
+
+    writeTextFile(modsRoot / "cellar" / "mod.yml", "format: 2\nid: cellar\nname: Cellar\nversion: \"1.0.0\"\n");
+    writeTextFile(modsRoot / "cellar" / "tables" / "maps.yml", "cellar-maps");
+    writeTextFile(modsRoot / "cellar" / "tables" / "notes.yml", "not declared");
+    writeTextFile(modsRoot / "cellar" / "data_tables" / "spells.txt", "cellar-spells");
+    writeTextFile(modsRoot / "cellar" / "maps" / "d01.blv", "cellar-map");
+    writeTextFile(modsRoot / "cellar" / "assets" / "icons" / "Ring.png", "cellar-icon");
+    writeTextFile(modsRoot / "lantern" / "mod.yml", "format: 2\nid: lantern\nname: Lantern\nversion: \"1.0.0\"\n");
+    writeTextFile(modsRoot / "lantern" / "tables" / "maps.yml", "lantern-maps");
+
+    const PrivateModRoot cellar{"cellar", {"tables/maps.yml"}, {"assets"}};
+    const PrivateModRoot lantern{"lantern", {"tables/maps.yml"}, {"assets"}};
+
+    for (const char *pAssetFolder : {"assets", "assets_dev"})
+    {
+        CAPTURE(pAssetFolder);
+        InstalledContentOptions options;
+        options.modsRoot = modsRoot;
+        AssetFileSystem fs;
+        REQUIRE(fs.initialize(temporaryRoot, temporaryRoot / pAssetFolder, AssetScaleTier::X1, profile, "mm6",
+            options));
+        const std::vector<std::string> gameMounts = fs.getSearchPaths();
+        const std::string declared = AssetFileSystem::privateModPath("cellar", "tables/maps.yml");
+        CHECK_FALSE(fs.exists(declared));
+
+        REQUIRE(fs.setPrivateMods({cellar, lantern}));
+        // Each mod's declared file and own assets, at its own folder; two mods' equal names do not meet.
+        CHECK(fs.readTextFile(declared) == std::optional<std::string>("cellar-maps"));
+        CHECK(fs.readTextFile(AssetFileSystem::privateModPath("lantern", "tables/maps.yml"))
+            == std::optional<std::string>("lantern-maps"));
+        CHECK(fs.readTextFile(AssetFileSystem::privateModPath("cellar", "assets/icons/Ring.png"))
+            == std::optional<std::string>("cellar-icon"));
+        CHECK(fs.readTextFile(AssetFileSystem::privateModPath("cellar", "ASSETS/icons/ring.png"))
+            == std::optional<std::string>("cellar-icon"));
+        CHECK(fs.privateModFiles("cellar") == std::vector<std::string>{"assets/icons/Ring.png", "tables/maps.yml"});
+        CHECK(fs.privateModFiles("nobody").empty());
+
+        // What the manifest did not declare does not exist there: not the manifest, not a stray table, not a file
+        // laid out like the game's.
+        CHECK_FALSE(fs.exists(AssetFileSystem::privateModPath("cellar", "mod.yml")));
+        CHECK_FALSE(fs.exists(AssetFileSystem::privateModPath("cellar", "tables/notes.yml")));
+        CHECK_FALSE(fs.readTextFile(AssetFileSystem::privateModPath("cellar", "data_tables/spells.txt")));
+        CHECK_FALSE(fs.exists(AssetFileSystem::privateModPath("cellar", "tables")));
+        CHECK(fs.enumerate(AssetFileSystem::privateModPath("cellar", "tables")).empty());
+        CHECK(fs.enumerate("@mods").empty());
+        CHECK_FALSE(fs.resolvePhysicalPath(AssetFileSystem::privateModPath("cellar", "tables/notes.yml")));
+
+        // No game path reaches into the folder, and no file of the game is replaced.
+        CHECK(fs.readTextFile("engine/data_tables/spells.txt") == std::optional<std::string>("game-spells"));
+        CHECK(fs.readTextFile("Data/games/d01.blv") == std::optional<std::string>("game-map"));
+        CHECK_FALSE(fs.exists("tables/maps.yml"));
+        CHECK_FALSE(fs.exists("engine/tables/maps.yml"));
+        CHECK_FALSE(fs.exists("assets/icons/Ring.png"));
+        CHECK_FALSE(fs.exists("cellar/tables/maps.yml"));
+
+        // A world switch keeps them; the unrestricted mount never takes a format 2 folder, and refusing it leaves
+        // the mounts alone.
+        REQUIRE(fs.switchActiveWorld("mm8"));
+        CHECK(fs.readTextFile(declared) == std::optional<std::string>("cellar-maps"));
+        REQUIRE(fs.switchActiveWorld("mm6"));
+        CHECK_FALSE(fs.setNamedMods({"cellar"}));
+        CHECK(fs.installedContentOptions().namedMods.empty());
+        CHECK(fs.readTextFile(declared) == std::optional<std::string>("cellar-maps"));
+        CHECK(fs.readTextFile("engine/data_tables/spells.txt") == std::optional<std::string>("game-spells"));
+
+        // A refused list leaves the mounted one as it was.
+        CHECK_FALSE(fs.setPrivateMods({{"cellar", {"../lantern/tables/maps.yml"}, {}}}));
+        CHECK_FALSE(fs.setPrivateMods({{"cellar", {"tables/missing.yml"}, {}}}));
+        CHECK_FALSE(fs.setPrivateMods({{"cellar", {"tables/maps.yml", "Tables/Maps.yml"}, {}}}));
+        CHECK_FALSE(fs.setPrivateMods({{"cellar", {"engine/data_tables/spells.txt"}, {}}}));
+        CHECK_FALSE(fs.setPrivateMods({{"cellar", {"tables/maps.yml"}, {}}, {"cellar", {"tables/maps.yml"}, {}}}));
+        CHECK_FALSE(fs.setPrivateMods({{"../mods/cellar", {"tables/maps.yml"}, {}}}));
+        CHECK_FALSE(fs.setPrivateMods({{"absent", {}, {}}}));
+        CHECK(fs.readTextFile(declared) == std::optional<std::string>("cellar-maps"));
+        CHECK(fs.installedContentOptions().privateMods == std::vector<PrivateModRoot>{cellar, lantern});
+
+        // None on: the game's mounts alone, exactly.
+        REQUIRE(fs.setPrivateMods({}));
+        CHECK(fs.getSearchPaths() == gameMounts);
+        CHECK_FALSE(fs.exists(declared));
+    }
+
+    // A folder that also holds the layout format 1 mounts over the game is refused whole; so is a link.
+    writeTextFile(modsRoot / "replacer" / "mod.yml", "format: 2\nid: replacer\nname: R\nversion: \"1.0.0\"\n");
+    writeTextFile(modsRoot / "replacer" / "tables" / "maps.yml", "rows");
+    writeTextFile(modsRoot / "replacer" / "engine" / "data_tables" / "spells.txt", "replaced-spells");
+    writeTextFile(modsRoot / "linked" / "mod.yml", "format: 2\nid: linked\nname: L\nversion: \"1.0.0\"\n");
+    std::error_code linkError;
+    std::filesystem::create_directories(modsRoot / "linked" / "tables");
+    std::filesystem::create_symlink(modsRoot / "cellar" / "tables" / "notes.yml",
+        modsRoot / "linked" / "tables" / "maps.yml", linkError);
+    std::filesystem::create_directory_symlink(modsRoot / "cellar" / "assets", modsRoot / "linked" / "assets",
+        linkError);
+    {
+        InstalledContentOptions options;
+        options.modsRoot = modsRoot;
+        AssetFileSystem fs;
+        REQUIRE(fs.initialize(temporaryRoot, temporaryRoot / "assets_dev", AssetScaleTier::X1, profile, "mm6",
+            options));
+        CHECK_FALSE(fs.setPrivateMods({{"replacer", {"tables/maps.yml"}, {}}}));
+        CHECK(fs.readTextFile("engine/data_tables/spells.txt") == std::optional<std::string>("game-spells"));
+
+        if (!linkError)
+        {
+            CHECK_FALSE(fs.setPrivateMods({{"linked", {"tables/maps.yml"}, {}}}));
+            CHECK_FALSE(fs.setPrivateMods({{"linked", {}, {"assets"}}}));
+        }
+    }
+
+    std::filesystem::remove_all(temporaryRoot);
+}
+
 TEST_CASE("AssetFileSystem reads an extra development mount in front of a development root")
 {
     using namespace OpenYAMM::Engine;
@@ -679,6 +809,26 @@ TEST_CASE("A language's translation is found for a table cell with spaces or lin
     std::filesystem::remove_all(temporaryRoot);
 }
 
+TEST_CASE("Chinese Doomfall options and class titles keep their own meaning")
+{
+    using namespace OpenYAMM::Engine;
+    const std::filesystem::path root = OPENYAMM_SOURCE_DIR;
+    AssetFileSystem fs;
+    InstalledContentOptions options;
+    options.languageId = "zh-cn";
+    REQUIRE(fs.initialize(root, root / "assets_dev", AssetScaleTier::X1,
+        createUniformAssetScaleProfile(AssetScaleTier::X1), "mm8", options));
+    REQUIRE(activateLanguage(fs, options.languageId));
+    OpenYAMM::Game::RulesetSelection selection;
+    selection.options.doomfall = {4, 1, 4};
+    CHECK(describeRulesetSelection(selection, "") == "末日降临 残酷 / 略增 / 成群");
+    CHECK(localize("Light") == "光");
+    CHECK(localize("Swarm") == "致命毒蜂");
+    CHECK(localize("Thane", "class") == "雷锤领主");
+    CHECK(localize("Thane") == "萨内");
+    REQUIRE(activateLanguage(fs, EnglishLanguageId));
+}
+
 TEST_CASE("A composed boss name takes the affix's own translation and the language's word order")
 {
     using namespace OpenYAMM::Engine;
@@ -708,6 +858,69 @@ TEST_CASE("A composed boss name takes the affix's own translation and the langua
     CHECK(OpenYAMM::Game::bountyHuntTargetText(bountyTarget, nullptr).find("Gobline (speed)") != std::string::npos);
     REQUIRE(activateLanguage(fs, EnglishLanguageId));
     CHECK(OpenYAMM::Game::localizedActorName("Swift Goblin") == "Swift Goblin");
+
+    std::filesystem::remove_all(temporaryRoot);
+}
+
+TEST_CASE("A pre-made member's name shows in the interface language, a typed one as typed (issue #84)")
+{
+    using namespace OpenYAMM::Engine;
+    const std::filesystem::path temporaryRoot = makeTemporaryRoot();
+    const AssetScaleProfile profile = createUniformAssetScaleProfile(AssetScaleTier::X1);
+    const std::filesystem::path developmentRoot = temporaryRoot / "assets_dev";
+    writeTextFile(developmentRoot / "engine" / "data_tables" / "items.txt", "game-items");
+    writeTextFile(developmentRoot / "languages" / "ts" / "language.yml", "name: Test\n");
+    writeTextFile(developmentRoot / "languages" / "ts" / "text" / "engine.po",
+                  "msgid \"Devlin Arcanus\"\nmsgstr \"Devlin Arkanus\"\n");
+
+    InstalledContentOptions options;
+    options.languageId = "ts";
+    AssetFileSystem fs;
+    REQUIRE(fs.initialize(temporaryRoot, developmentRoot, AssetScaleTier::X1, profile, "mm8", options));
+    REQUIRE(activateLanguage(fs, "ts"));
+    OpenYAMM::Game::Character roster;
+    roster.name = "Devlin Arcanus";
+    OpenYAMM::Game::Character typed;
+    typed.name = "Bob the Bold";
+    CHECK(roster.displayName() == "Devlin Arkanus");
+    CHECK(roster.name == "Devlin Arcanus");
+    CHECK(typed.displayName() == "Bob the Bold");
+    REQUIRE(activateLanguage(fs, EnglishLanguageId));
+    CHECK(roster.displayName() == "Devlin Arcanus");
+
+    std::filesystem::remove_all(temporaryRoot);
+}
+
+TEST_CASE("A hireling's profession takes its profession translation, not the skill that shares its English")
+{
+    using namespace OpenYAMM::Engine;
+    const std::filesystem::path temporaryRoot = makeTemporaryRoot();
+    const AssetScaleProfile profile = createUniformAssetScaleProfile(AssetScaleTier::X1);
+    const std::filesystem::path developmentRoot = temporaryRoot / "assets_dev";
+    writeTextFile(developmentRoot / "engine" / "data_tables" / "items.txt", "game-items");
+    writeTextFile(developmentRoot / "languages" / "ts" / "language.yml", "name: Test\n");
+    // Issue #145: Czech showed Marisa the Merchant with the Merchant skill's name.
+    writeTextFile(developmentRoot / "languages" / "ts" / "text" / "engine.po",
+                  "msgid \"Merchant\"\nmsgstr \"Merchanting\"\n\n"
+                  "msgctxt \"profession\"\nmsgid \"Merchant\"\nmsgstr \"Trader\"\n\n"
+                  "msgid \"{name} the {profession}\"\nmsgstr \"{name}, {profession}\"\n");
+
+    OpenYAMM::Game::MergedNpcProfessionTable professions;
+    REQUIRE(professions.loadFromRows({{"#", "Profession"},
+                                      {"23", "Merchant", "0", "1", "100", "", "0", "", "", "0", "0"},
+                                      {"8", "Sailor", "0", "1", "100", "", "0", "", "", "0", "0"}}));
+
+    InstalledContentOptions options;
+    options.languageId = "ts";
+    AssetFileSystem fs;
+    REQUIRE(fs.initialize(temporaryRoot, developmentRoot, AssetScaleTier::X1, profile, "mm6", options));
+    REQUIRE(activateLanguage(fs, "ts"));
+    CHECK(professions.nameAndTitle("Marisa", 23) == "Marisa, Trader");
+    CHECK(localize("Merchant") == "Merchanting");
+    // A profession without its own entry falls back to the plain one (here none: English).
+    CHECK(professions.nameAndTitle("Tor", 8) == "Tor, Sailor");
+    REQUIRE(activateLanguage(fs, EnglishLanguageId));
+    CHECK(professions.nameAndTitle("Marisa", 23) == "Marisa the Merchant");
 
     std::filesystem::remove_all(temporaryRoot);
 }

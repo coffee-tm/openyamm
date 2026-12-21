@@ -15,12 +15,18 @@
 #include "game/gameplay/InteractiveDecorationRules.h"
 #include "game/gameplay/HouseInteraction.h"
 #include "game/gameplay/MercenaryRecruitmentRuntime.h"
+#include "game/gameplay/SummonerPetLooks.h"
+#include "game/gameplay/SummonerPetRuntime.h"
 #include "game/items/ItemRuntime.h"
 #include "game/maps/MapIdentity.h"
 #include "game/maps/SaveGame.h"
+#include "game/mm9/Mm9QuestMarkers.h"
 #include "game/party/Party.h"
+#include "game/party/SpellCooldowns.h"
+#include "game/party/SummonerPets.h"
 #include "game/gameplay/CombatLog.h"
 #include "game/rules/maw/MawRules.h"
+#include "game/render/SkyPresets.h"
 #include "game/gameplay/TurnBasedCombatRuntime.h"
 #include "game/scenario/ScenarioRuntimeDriver.h"
 #include "game/tables/ItemTable.h"
@@ -2156,6 +2162,8 @@ bool scenarioWorldItemNeedsStrictIdentity(
     return pItemDefinition != nullptr && pItemDefinition->rarity != ItemRarity::Common;
 }
 
+size_t scenarioActorIndex(const ScenarioExecutionContext &context, const YAML::Node &node);
+
 bool assertScalarInteractionField(
     const ScenarioExecutionContext &context,
     const ScenarioStep &step,
@@ -2170,7 +2178,11 @@ bool assertScalarInteractionField(
     }
 
     const std::string fieldName = pFieldName;
-    const std::string expected = expectNode[pFieldName].as<std::string>();
+    std::string expected = expectNode[pFieldName].as<std::string>();
+    if (fieldName == "actor_index" && expected.starts_with("last"))
+    {
+        expected = std::to_string(scenarioActorIndex(context, expectNode[pFieldName]));
+    }
     std::string actual;
 
     if (fieldName == "has_hit")
@@ -2420,6 +2432,8 @@ bool ensureGameDataLoaded(
         &context.gameDataLoader.getStandardItemEnchantTable(),
         &context.gameDataLoader.getSpecialItemEnchantTable());
     context.party.setTrainerDirectory(&context.gameDataLoader.getTrainerDirectory());
+    context.party.setSummonerPetTable(context.gameDataLoader.getSummonerPetTable());
+    context.party.setHiveMindTable(context.gameDataLoader.getHiveMindTable());
     context.gameDataLoaded = true;
     return true;
 }
@@ -2505,7 +2519,7 @@ bool executeRecordedEvent(
     return true;
 }
 
-// A party member's `battle_orders: {fallback: weapon|hold, orders: [...]}` (devdocs/BATTLE_ORDERS.md). Each order is
+// A party member's `battle_orders: {fallback: weapon|hold, orders: [...]}` (docs/BATTLE_ORDERS.md). Each order is
 // `{spell: <table name>}`, `{melee: true}` or `{shoot: true}`, with optional `distance: [min, max]`, `ally_hp_below`
 // and `keep_sp` (percent) and `enabled`.
 bool readScenarioBattleOrders(
@@ -2644,6 +2658,11 @@ bool readScenarioBattleOrders(
             order.keepSpellPointsPercent = uint8_t(std::clamp(orderNode["keep_sp"].as<int>(), 0, 100));
         }
 
+        if (orderNode["bar_at_least"])
+        {
+            order.classBarAtLeastPercent = uint8_t(std::clamp(orderNode["bar_at_least"].as<int>(), 1, 100));
+        }
+
         const std::string place = orderNode["place"].as<std::string>("anywhere");
 
         if (place != "anywhere" && place != "indoors" && place != "outdoors")
@@ -2678,9 +2697,9 @@ bool readScenarioPartySeed(
     std::string &failure)
 {
     if (!node.IsMap() || !node["members"].IsSequence()
-        || node["members"].size() == 0 || node["members"].size() > 5)
+        || node["members"].size() == 0 || node["members"].size() > Party::MaxMembers)
     {
-        failure = "party fixture requires one to five explicit members";
+        failure = "party fixture requires one to six explicit members";
         return false;
     }
     seed = {};
@@ -2806,7 +2825,7 @@ bool readScenarioPartySeed(
     return true;
 }
 
-// `ruleset: {id, difficulty, progression, challenge_mode}`: the package's defaults with the named options changed.
+// A ruleset mapping starts from package defaults and changes only the named options.
 bool readScenarioRuleset(
     ScenarioExecutionContext &context,
     const ScenarioStep &step,
@@ -2815,7 +2834,7 @@ bool readScenarioRuleset(
     RulesetDefinition &definition,
     std::vector<std::string> &failures)
 {
-    // Either "maw:hell:horizontal" (the --ruleset form) or a map of id, difficulty, progression and challenge_mode.
+    // Either "maw:hell:horizontal" (the --ruleset form) or a mapping of the id and option names.
     const std::string text = node.IsScalar() ? node.as<std::string>() : std::string();
     const size_t separator = text.find(':');
 
@@ -2874,7 +2893,7 @@ bool readScenarioRuleset(
         return true;
     };
 
-    // friendly_fire: the player preference (MAW: hits on monsters not hostile to the party do nothing while off).
+    // Friendly fire defaults to on in Standard and off in MAW.
     // disintegration: Road to Insanity's and Beyond Madness's preference (on by default).
     if (node["disintegration"])
     {
@@ -2915,7 +2934,8 @@ bool readScenarioRuleset(
             *preset, node["loot_filter_ground"] && node["loot_filter_ground"].as<bool>());
     }
 
-    if (!readOption("difficulty", parseRulesetDifficulty, ruleset.options.difficulty)
+    if (!readOption("scenario", parseAdventureScenario, ruleset.options.scenario)
+        || !readOption("difficulty", parseRulesetDifficulty, ruleset.options.difficulty)
         || !readOption("progression", parseRulesetProgression, ruleset.options.progression)
         || !readOption("challenge_mode", parseRulesetChallengeMode, ruleset.options.challengeMode))
     {
@@ -2960,9 +2980,12 @@ bool assertRuleset(
     const bool matches = node.IsScalar()
         ? actual == expected
         : actual.id == expected.id
+            && (!node["scenario"] || actual.options.scenario == expected.options.scenario)
             && (!node["difficulty"] || actual.options.difficulty == expected.options.difficulty)
             && (!node["progression"] || actual.options.progression == expected.options.progression)
             && (!node["challenge_mode"] || actual.options.challengeMode == expected.options.challengeMode)
+            && (!node["friendly_fire"]
+                || actual.options.preferences.friendlyFire == expected.options.preferences.friendlyFire)
             && (!node["bow_disabled"]
                 || actual.options.preferences.bowDisabled == expected.options.preferences.bowDisabled);
 
@@ -3273,9 +3296,22 @@ bool runNewGameFlow(
         return false;
     }
 
-    if (context.gameDataLoader.activeRuleset().id != ruleset.id)
+    if (context.gameDataLoader.activeRuleset().id != ruleset.id
+        || context.gameDataLoader.activeScenario() != ruleset.options.scenario)
     {
-        context.gameDataLoader.setActiveRuleset(rulesetDefinition);
+        // As GameApplication::activateRuleset: the content mods that are on must compose under the new ruleset
+        // before anything of the game in progress changes.
+        std::vector<std::string> contentModProblems;
+
+        if (!context.gameDataLoader.preflightContentMods(
+                context.assetFileSystem, rulesetDefinition, ruleset.options.scenario, contentModProblems))
+        {
+            failures.push_back(stepLocation(step) + ": the mods that are on cannot be played with " + ruleset.id + ": "
+                + (contentModProblems.empty() ? std::string("the tables failed to load") : contentModProblems.front()));
+            return false;
+        }
+
+        context.gameDataLoader.setActiveRuleset(rulesetDefinition, ruleset.options.scenario);
         context.gameDataLoaded = false;
     }
 
@@ -3388,6 +3424,13 @@ bool runNewGameFlow(
 
             context.runtimeDriver->setSmartClickLeftAction(
                 actionName == "attack" ? KeyboardAction::Attack : KeyboardAction::Use);
+        }
+
+        // `quick_item_rings: true` plays with the Gameplay setting Quick item rings on: the Potions key opens the
+        // active member's ring instead of the potion popup.
+        if (const YAML::Node rings = step.payload["quick_item_rings"])
+        {
+            context.runtimeDriver->setQuickItemRings(rings.as<bool>());
         }
     }
 
@@ -3543,7 +3586,7 @@ bool runNoOpObservation(
 
 // An actor_index field: a map actor index, or "last" for the map's last actor (one spawn_actor just summoned) and
 // "last-N" for the one N before it.
-size_t scenarioActorIndex(ScenarioExecutionContext &context, const YAML::Node &node)
+size_t scenarioActorIndex(const ScenarioExecutionContext &context, const YAML::Node &node)
 {
     const std::string text = node.as<std::string>("");
 
@@ -3598,7 +3641,8 @@ bool runSetRuleset(
 // actor, again until none lives (monsters summoned meanwhile count), for clearing a whole map; `spare: N` leaves the
 // first N actors it would hit alone, for a map left almost cleared; with `monster_ids: [...]` or `name` it hits only
 // those actors (a map's placed pods or a boss found by row or name, whatever their index). expect: refused passes when
-// the hit does nothing.
+// the hit does nothing. `by: monster`: a physical blow from no one instead of the party's (no friendly-fire rule, no
+// hostility, no reward), for hurting a Summoner's pets, which the party's own hits never touch outside friendly fire.
 bool runDamageActor(
     ScenarioExecutionContext &context,
     const ScenarioStep &step,
@@ -3610,6 +3654,15 @@ bool runDamageActor(
     }
 
     const bool all = step.payload["all"].as<bool>(false);
+    const std::string by = step.payload["by"].as<std::string>("party");
+
+    if (by != "party" && by != "monster")
+    {
+        failures.push_back(stepLocation(step) + ": damage_actor by must be party or monster");
+        return false;
+    }
+
+    const bool byMonster = by == "monster";
 
     if (!all && (!step.payload["actor_index"] || !step.payload["actor_index"].IsScalar()))
     {
@@ -3651,6 +3704,10 @@ bool runDamageActor(
             }
         }
         const std::string name = step.payload["name"].as<std::string>("");
+        // limit: at most this many actors, the first by index (one of a spawn, so a kill credit that waits for the
+        // last one can be checked).
+        const size_t limit = step.payload["limit"].as<size_t>(std::numeric_limits<size_t>::max());
+        std::vector<size_t> struck;
         const auto selected = [&context, &monsterIds, &name](size_t actorIndex)
         {
             if (monsterIds.empty() && name.empty())
@@ -3682,10 +3739,21 @@ bool runDamageActor(
                 {
                     continue;
                 }
+                const bool known = std::find(struck.begin(), struck.end(), actorIndex) != struck.end();
+
+                if (!known && struck.size() >= limit)
+                {
+                    continue;
+                }
                 std::string ignored;
-                anyHit = context.runtimeDriver->damageActor(
-                             actorIndex, step.payload["amount"].as<int>(1), *shieldTier, ignored)
-                    || anyHit;
+                const bool hit = context.runtimeDriver->damageActor(
+                    actorIndex, step.payload["amount"].as<int>(1), *shieldTier, ignored, byMonster);
+
+                if (hit && !known)
+                {
+                    struck.push_back(actorIndex);
+                }
+                anyHit = hit || anyHit;
             }
         }
 
@@ -3694,7 +3762,7 @@ bool runDamageActor(
     }
 
     const bool applied = context.runtimeDriver->damageActor(scenarioActorIndex(context, step.payload["actor_index"]),
-        step.payload["amount"].as<int>(1), *shieldTier, failure);
+        step.payload["amount"].as<int>(1), *shieldTier, failure, byMonster);
 
     // expect: refused checks that the hit did nothing (MAW's friendly-fire preference).
     if (step.payload["expect"].as<std::string>("applied") == "refused")
@@ -3895,7 +3963,7 @@ bool checkExpectedOutcome(
 }
 
 // grant_item: {item_id, count, member_index, power, state, enchant: [id, power], second_enchant: [id, power],
-// special, rarity, drop_level, item_power, charges, identified (default true), equip: slot, roll_level, boss, seed}: a
+// special, rarity, drop_level, item_power, charges, identified (default true), stolen, equip: slot, roll_level, boss, seed}: a
 // made-up item put into a member's pack, or worn with `equip` (crafting materials, potions of a power, enchanted
 // equipment). `roll_level` rolls its enchantments as the party's rules roll loot of that level (`boss` for a boss's);
 // `legendary` sets its legendary affix.
@@ -3922,6 +3990,7 @@ bool runGrantItem(
     item.standardEnchantPower = step.payload["power"].as<uint16_t>(item.standardEnchantPower);
     item.rulesetFields.craftState = step.payload["state"].as<uint16_t>(0);
     item.identified = step.payload["identified"].as<bool>(true);
+    item.stolen = step.payload["stolen"].as<bool>(false);
     item.currentCharges = step.payload["charges"].as<uint16_t>(item.currentCharges);
     item.specialEnchantId = step.payload["special"].as<uint16_t>(item.specialEnchantId);
     item.rulesetFields.lootRarity = step.payload["rarity"].as<uint8_t>(item.rulesetFields.lootRarity);
@@ -4059,7 +4128,18 @@ bool runConsoleCommand(
         return false;
     }
 
-    const std::string line = step.payload["line"].as<std::string>("");
+    // `{scenario_dir}` in the line is the scenario file's folder: a fixture the line names is found wherever the run's
+    // user data folder (its working folder) is.
+    std::string line = step.payload["line"].as<std::string>("");
+    const std::string scenarioDirectoryKey = "{scenario_dir}";
+    const std::string scenarioDirectory = step.sourcePath.parent_path().lexically_normal().generic_string();
+
+    for (size_t at = line.find(scenarioDirectoryKey); at != std::string::npos;
+         at = line.find(scenarioDirectoryKey, at + scenarioDirectory.size()))
+    {
+        line.replace(at, scenarioDirectoryKey.size(), scenarioDirectory);
+    }
+
     std::string output;
     std::string failure;
     seedRuntimeDriverFromContext(context);
@@ -4106,7 +4186,7 @@ bool runConsoleCommand(
     return true;
 }
 
-// coop_guest: makes the scenario's second game (devdocs/plans/MULTIPLAYER_LISTEN_SERVER_ARCHITECTURE.md, "The replica
+// coop_guest: makes the scenario's second game (docs/plans/MULTIPLAYER_LISTEN_SERVER_ARCHITECTURE.md, "The replica
 // as built"): another game in this process, which the steps marked `game: guest` run on. It has no map until such a
 // step gives it one (new_game_flow, load_map); both games take a frame for every frame either advances.
 bool runCoopGuest(
@@ -4291,7 +4371,15 @@ bool runDebugLaunch(
 
     if (const YAML::Node fileNode = step.payload["startup_console_file"])
     {
-        if (!context.runtimeDriver->runStartupConsoleFile(fileNode.as<std::string>(""), output, failure))
+        // A relative file is the scenario's neighbour, wherever the run's working directory is.
+        std::filesystem::path consoleFile = fileNode.as<std::string>("");
+
+        if (consoleFile.is_relative() && std::filesystem::exists(step.sourcePath.parent_path() / consoleFile))
+        {
+            consoleFile = step.sourcePath.parent_path() / consoleFile;
+        }
+
+        if (!context.runtimeDriver->runStartupConsoleFile(consoleFile.string(), output, failure))
         {
             failures.push_back(stepLocation(step) + ": " + failure);
             return false;
@@ -4544,6 +4632,24 @@ int scenarioPlayStatus(lua_State *pLuaState)
     return 1;
 }
 
+// shop_slot(slot): the item id on that slot of the open stock screen (0 when empty) and the price a click charges.
+int scenarioPlayShopSlot(lua_State *pLuaState)
+{
+    ScenarioPlayContext &play = scenarioPlayContext(pLuaState);
+    uint32_t itemId = 0;
+    int price = 0;
+    std::string failure;
+
+    if (!play.pContext->runtimeDriver->shopSlot(size_t(luaL_checkinteger(pLuaState, 1)), itemId, price, failure))
+    {
+        return luaL_error(pLuaState, "shop_slot: %s", failure.c_str());
+    }
+
+    lua_pushinteger(pLuaState, lua_Integer(itemId));
+    lua_pushinteger(pLuaState, lua_Integer(price));
+    return 2;
+}
+
 int scenarioPlayQBit(lua_State *pLuaState)
 {
     ScenarioPlayContext &play = scenarioPlayContext(pLuaState);
@@ -4570,6 +4676,37 @@ int scenarioPlayJournalQuest(lua_State *pLuaState)
                 lua_pushstring(pLuaState, entry.text.c_str());
                 return 1;
             }
+        }
+    }
+
+    lua_pushnil(pLuaState);
+    return 1;
+}
+
+// initiative("member", index) or initiative("actor"[, index]): the initiative of that turn-based queue entry (the
+// first actor's without an index), the ticks until it acts; nil when it is not queued.
+int scenarioPlayInitiative(lua_State *pLuaState)
+{
+    ScenarioPlayContext &play = scenarioPlayContext(pLuaState);
+    const std::string kindName = luaL_checkstring(pLuaState, 1);
+    const bool member = kindName == "member";
+
+    if (!member && kindName != "actor")
+    {
+        return luaL_error(pLuaState, "initiative: the kind is member or actor, not %s", kindName.c_str());
+    }
+
+    const TurnBasedCombatRuntime::QueueEntry::Kind kind = member
+        ? TurnBasedCombatRuntime::QueueEntry::Kind::Character : TurnBasedCombatRuntime::QueueEntry::Kind::Actor;
+    const bool anyActor = !member && lua_isnoneornil(pLuaState, 2);
+    const size_t id = anyActor ? 0 : size_t(luaL_checkinteger(pLuaState, 2));
+
+    for (const TurnBasedCombatRuntime::QueueEntry &entry : play.pContext->runtimeDriver->turnBasedCombat().queue())
+    {
+        if (entry.kind == kind && (anyActor || entry.id == id))
+        {
+            lua_pushinteger(pLuaState, entry.initiative);
+            return 1;
         }
     }
 
@@ -4676,6 +4813,8 @@ int scenarioPlayParty(lua_State *pLuaState)
                 pParty->specialItemEnchantTable());
             text += " " + member.name + " (might " + std::to_string(might) + ", recovery "
                 + scenarioFloat(member.recoverySecondsRemaining) + " s, conditions " + member.conditions.to_string()
+                + ", hp " + std::to_string(member.health) + "/"
+                + std::to_string(Party::effectiveMaximumHealth(member))
                 + ")";
         }
     }
@@ -4942,6 +5081,26 @@ int scenarioPlayClearHostiles(lua_State *pLuaState)
     return 1;
 }
 
+// hostiles([radius[, height]]): how many of the party's enemies live within clear_hostiles' reach (none harmed).
+int scenarioPlayHostiles(lua_State *pLuaState)
+{
+    ScenarioPlayContext &play = scenarioPlayContext(pLuaState);
+    size_t count = 0;
+    std::string failure;
+    std::optional<float> height;
+    if (!lua_isnoneornil(pLuaState, 2))
+    {
+        height = float(luaL_checknumber(pLuaState, 2));
+    }
+    if (!play.pContext->runtimeDriver->countHostilesNear(
+            float(luaL_optnumber(pLuaState, 1, 2048.0)), height, count, failure))
+    {
+        return luaL_error(pLuaState, "hostiles: %s", failure.c_str());
+    }
+    lua_pushinteger(pLuaState, lua_Integer(count));
+    return 1;
+}
+
 int scenarioPlayLog(lua_State *pLuaState)
 {
     std::cout << "PLAY " << luaL_checkstring(pLuaState, 1) << '\n';
@@ -5033,8 +5192,10 @@ bool runPlayLua(
     luaL_requiref(pLuaState, LUA_TABLIBNAME, luaopen_table, 1);
     luaL_requiref(pLuaState, LUA_MATHLIBNAME, luaopen_math, 1);
     lua_settop(pLuaState, 0);
-    const std::array<std::pair<const char *, lua_CFunction>, 32> functions = {{
-        {"clear_hostiles", scenarioPlayClearHostiles}, {"party", scenarioPlayParty}, {"held", scenarioPlayHeld},
+    const std::array<std::pair<const char *, lua_CFunction>, 35> functions = {{
+        {"shop_slot", scenarioPlayShopSlot},
+        {"clear_hostiles", scenarioPlayClearHostiles}, {"hostiles", scenarioPlayHostiles}, {"party", scenarioPlayParty},
+        {"held", scenarioPlayHeld},
         {"hover", scenarioPlayHover},
         {"stow", scenarioPlayStow}, {"take", scenarioPlayTake}, {"conditions", scenarioPlayConditions},
         {"item_count", scenarioPlayItemCount}, {"item_identified", scenarioPlayItemIdentified},
@@ -5045,6 +5206,7 @@ bool runPlayLua(
         {"click", scenarioPlayClick}, {"hud_click", scenarioPlayHudClick}, {"wait", scenarioPlayWait},
         {"status", scenarioPlayStatus},
         {"qbit", scenarioPlayQBit}, {"journal_quest", scenarioPlayJournalQuest}, {"has_item", scenarioPlayHasItem},
+        {"initiative", scenarioPlayInitiative},
         {"mapvar", scenarioPlayMapVar},
         {"ground_items", scenarioPlayGroundItems},
         {"take_chest", scenarioPlayTakeChest}, {"close", scenarioPlayClose}, {"log", scenarioPlayLog},
@@ -5434,8 +5596,10 @@ bool runUseItem(
     return checkExpectedOutcome(step, "use_item", used, failures);
 }
 
-// equip_item: {item_id, member_index, slot}: the first pack item of the id any member carries, worn by the member in
-// the slot under the game's wearing rules (as dropped on the paperdoll); what it displaces goes to the packs.
+// equip_item: {item_id, member_index, slot, paperdoll, expect, status}: the first pack item of the id any member
+// carries, worn by the member in the slot under the game's wearing rules; what it displaces goes to the packs. With
+// `paperdoll: true` it goes through the paperdoll's equip plan (the slot it picks, what it displaces, its refusal):
+// `expect` is applied (the default) or refused, and `status` a text the refusal's status line must contain.
 bool runEquipItem(
     ScenarioExecutionContext &context,
     const ScenarioStep &step,
@@ -5456,6 +5620,31 @@ bool runEquipItem(
 
     seedRuntimeDriverFromContext(context);
     std::string failure;
+
+    if (step.payload["paperdoll"].as<bool>(false))
+    {
+        bool applied = false;
+        std::string status;
+
+        if (!context.runtimeDriver->equipCarriedItemByPaperdoll(step.payload["member_index"].as<size_t>(0),
+                step.payload["item_id"].as<uint32_t>(0), *slot, applied, status, failure))
+        {
+            failures.push_back(stepLocation(step) + ": " + failure);
+            return false;
+        }
+
+        syncContextFromRuntime(context);
+        const std::string expectedStatus = step.payload["status"].as<std::string>("");
+
+        if (!expectedStatus.empty() && status.find(expectedStatus) == std::string::npos)
+        {
+            failures.push_back(stepLocation(step) + ": equip_item status was '" + status + "', expected it to contain '"
+                + expectedStatus + "'");
+            return false;
+        }
+
+        return checkExpectedOutcome(step, "equip_item", applied, failures);
+    }
 
     if (!context.runtimeDriver->equipCarriedItem(
             step.payload["member_index"].as<size_t>(0), step.payload["item_id"].as<uint32_t>(0), *slot, failure))
@@ -5678,7 +5867,9 @@ bool runPartyCharge(
 // instead). Projectiles fly on with advance_runtime. The member is left without recovery unless `keep_recovery` keeps
 // the cast's, and casts with no spell cooldown unless `keep_cooldown` keeps the earlier casts' ones. `ui: true` casts
 // as the player does (the view's aim, a target selection, the cast's sound: assert sound_played); `quick_cast:
-// true` as a quick spell (a missile spell with no monster flies at target_point).
+// true` as a quick spell (a missile spell with no monster flies at target_point). town_portal: "<label>" picks that
+// destination on Town Portal's window (refused when the window does not offer it); beacon: {action: set|recall, slot}
+// uses Lloyd's Beacon's window. Both also serve the spells cast as them (spells.txt Casts As).
 // expect_status names the outcome when "refused" is not precise enough: succeeded, failed (the spell failed) or
 // needs_window (Town Portal and Lloyd's Beacon before their window is used); expect_status_text a text the cast's
 // status line holds (a no-spell map's "Spells do not work here").
@@ -5703,6 +5894,25 @@ bool runCastSpell(
     request.keepCooldown = step.payload["keep_cooldown"].as<bool>(false);
     request.ui = step.payload["ui"].as<bool>(false);
     request.quickCast = step.payload["quick_cast"].as<bool>(false);
+
+    if (step.payload["town_portal"])
+    {
+        request.townPortalLabel = step.payload["town_portal"].as<std::string>();
+    }
+
+    if (const YAML::Node beaconNode = step.payload["beacon"])
+    {
+        const std::string action = beaconNode.IsMap() ? beaconNode["action"].as<std::string>("") : std::string();
+
+        if (action != "set" && action != "recall")
+        {
+            failures.push_back(stepLocation(step) + ": cast_spell beacon must be {action: set|recall, slot}");
+            return false;
+        }
+
+        request.beaconSet = action == "set";
+        request.beaconSlot = uint8_t(beaconNode["slot"].as<int>(0));
+    }
 
     if (step.payload["actor_index"])
     {
@@ -6439,6 +6649,7 @@ bool assertCharges(
 // the live projectiles fired by actors (of that monster when given), or by the party with `source: party`. homing:
 // every one of them homes (true) or none does (false); toward_party_within_degrees: each one flies within that angle of
 // the party; max_source_rise with source_actor_index: each one was launched at most that high above that actor's feet.
+// object_name: only those of that object (object_list.txt; a Kreegan missile's own, Casts As).
 bool assertProjectiles(
     ScenarioExecutionContext &context,
     const ScenarioStep &step,
@@ -6469,6 +6680,8 @@ bool assertProjectiles(
     const std::optional<int> monsterId = node["source_monster_id"]
         ? std::optional<int>(node["source_monster_id"].as<int>()) : std::nullopt;
     const std::string source = node["source"].as<std::string>("actor");
+    const std::optional<std::string> objectName =
+        node["object_name"] ? std::optional<std::string>(node["object_name"].as<std::string>()) : std::nullopt;
 
     if (source != "actor" && source != "party")
     {
@@ -6506,7 +6719,8 @@ bool assertProjectiles(
     for (const ProjectileState &projectile : pProjectiles->projectiles())
     {
         if (!projectile.isExpired && projectile.sourceKind == sourceKind
-            && (!monsterId || projectile.sourceMonsterId == *monsterId))
+            && (!monsterId || projectile.sourceMonsterId == *monsterId)
+            && (!objectName || projectile.objectName == *objectName))
         {
             matching.push_back(&projectile);
         }
@@ -6538,6 +6752,7 @@ bool assertProjectiles(
         {
             std::ostringstream message;
             message << "PROJECTILE id=" << pProjectile->projectileId << " monster=" << pProjectile->sourceMonsterId
+                    << " object=" << pProjectile->objectName << " spell=" << pProjectile->spellId
                     << " position=" << pProjectile->x << ',' << pProjectile->y << ',' << pProjectile->z
                     << " source_z=" << pProjectile->sourceZ
                     << " speed=" << speed << " homing=" << (homing ? "true" : "false")
@@ -6655,7 +6870,8 @@ bool assertHomingEnds(
     return success;
 }
 
-// assert dimension_door: {pending, without_quest}: an event asked for the Dimension Door destinations, and whether
+// assert dimension_door: {pending, without_quest, town_portal_pending}: an event asked for the Dimension Door
+// destinations (town_portal_pending: evt.OpenTownPortal asked for the Town Portal window), and whether
 // before the Cross Continents quest (evt.OpenDimensionDoor(true)).
 bool assertDimensionDoor(
     ScenarioExecutionContext &context,
@@ -6680,7 +6896,8 @@ bool assertDimensionDoor(
 
     bool success = true;
 
-    for (const auto &[pKey, actual] : {std::pair("pending", pState->pendingDimensionDoorOverlay)})
+    for (const auto &[pKey, actual] : {std::pair("pending", pState->pendingDimensionDoorOverlay),
+             std::pair("town_portal_pending", pState->pendingTownPortalOverlay)})
     {
         if (node[pKey] && node[pKey].as<bool>() != actual)
         {
@@ -7039,6 +7256,128 @@ bool assertMusicTrack(
     {
         failures.push_back(stepLocation(step) + ": music track " + std::to_string(actual) + ", expected "
             + std::to_string(expected));
+        return false;
+    }
+
+    return true;
+}
+
+// assert music_file: PATH: the track the map plays for the party where it stands (as music_track) plays from PATH, a
+// content mod's own (@mods/<id>/assets/music/<name>.mp3, its music table) or Music/<number>.mp3.
+bool assertMusicFile(
+    ScenarioExecutionContext &context,
+    const ScenarioStep &step,
+    std::vector<std::string> &failures)
+{
+    const YAML::Node node = step.payload["music_file"];
+
+    if (!node)
+    {
+        return true;
+    }
+
+    if (!node.IsScalar() || !context.runtimeDriver)
+    {
+        failures.push_back(stepLocation(step) + ": music_file assertion requires a path and a running map");
+        return false;
+    }
+
+    const std::string expected = node.as<std::string>();
+    const std::string actual = std::as_const(*context.runtimeDriver).musicFile();
+    scenarioLogAssert(context, step, "music_file", expected, actual, actual == expected);
+
+    if (actual != expected)
+    {
+        failures.push_back(stepLocation(step) + ": music file " + actual + ", expected " + expected);
+        return false;
+    }
+
+    return true;
+}
+
+// assert music_playing: {track, file}: the music the audio system plays once its fades have run (the last map's
+// track faded out, this one's started): the track number and the file it streams from. Unlike music_track and
+// music_file (the map's choice), it shows the music resumed after a content mod's map (mods/bloodmoon_isle.yml).
+bool assertMusicPlaying(
+    ScenarioExecutionContext &context,
+    const ScenarioStep &step,
+    std::vector<std::string> &failures)
+{
+    const YAML::Node node = step.payload["music_playing"];
+
+    if (!node)
+    {
+        return true;
+    }
+
+    if (!node.IsMap() || (!node["track"] && !node["file"]) || !context.runtimeDriver)
+    {
+        failures.push_back(stepLocation(step) + ": music_playing assertion requires track or file and a running map");
+        return false;
+    }
+
+    std::string file;
+    const int track = context.runtimeDriver->playingMusicTrack(file);
+    const std::string actual = std::to_string(track) + " " + (file.empty() ? "<none>" : file);
+    const std::string expected = (node["track"] ? node["track"].as<std::string>() : std::to_string(track)) + " "
+        + (node["file"] ? node["file"].as<std::string>() : (file.empty() ? "<none>" : file));
+    const bool success = actual == expected;
+    scenarioLogAssert(context, step, "music_playing", expected, actual, success);
+
+    if (!success)
+    {
+        failures.push_back(stepLocation(step) + ": music playing " + actual + ", expected " + expected);
+    }
+
+    return success;
+}
+
+// assert loading_pictures: [NAME, ...]: entering the current map shows these loading pictures, in this order (a
+// content mod's own map: its loading_pictures rows; else its world's and continent's pages).
+bool assertLoadingPictures(
+    ScenarioExecutionContext &context,
+    const ScenarioStep &step,
+    std::vector<std::string> &failures)
+{
+    const YAML::Node node = step.payload["loading_pictures"];
+
+    if (!node)
+    {
+        return true;
+    }
+
+    if (!node.IsSequence() || !context.runtimeDriver)
+    {
+        failures.push_back(
+            stepLocation(step) + ": loading_pictures assertion requires a list of names and a running map");
+        return false;
+    }
+
+    const auto joined = [](const std::vector<std::string> &names)
+    {
+        std::string text;
+
+        for (const std::string &name : names)
+        {
+            text += (text.empty() ? "" : ", ") + name;
+        }
+
+        return "[" + text + "]";
+    };
+    std::vector<std::string> expected;
+
+    for (const YAML::Node &name : node)
+    {
+        expected.push_back(name.as<std::string>());
+    }
+
+    const std::vector<std::string> actual = context.runtimeDriver->loadingPictures();
+    scenarioLogAssert(context, step, "loading_pictures", joined(expected), joined(actual), actual == expected);
+
+    if (actual != expected)
+    {
+        failures.push_back(stepLocation(step) + ": loading pictures " + joined(actual) + ", expected "
+            + joined(expected));
         return false;
     }
 
@@ -7406,6 +7745,81 @@ bool assertAutonote(
     return true;
 }
 
+// assert creation_offers: {race_id, classes: [...]} and/or {continent, continent_offered: bool}: what the loaded
+// tables let character creation offer: the classes the race may start as, in order (an empty list: the race is not
+// offered), and whether the active adventure scenario plays on the new-game continent of that key (true by default).
+bool assertCreationOffers(
+    ScenarioExecutionContext &context,
+    const ScenarioStep &step,
+    std::vector<std::string> &failures)
+{
+    const YAML::Node node = step.payload["creation_offers"];
+
+    if (!node)
+    {
+        return true;
+    }
+
+    if (!node.IsMap() || (!node["race_id"] && !node["continent"]))
+    {
+        failures.push_back(stepLocation(step) + ": creation_offers assertion requires race_id or continent");
+        return false;
+    }
+
+    const MergedCharacterSelectionTable &selection = context.gameDataLoader.getMergedCharacterSelectionTable();
+    bool success = true;
+
+    if (node["race_id"])
+    {
+        const uint32_t raceId = node["race_id"].as<uint32_t>();
+        const std::vector<std::string> expected = node["classes"].as<std::vector<std::string>>(
+            std::vector<std::string>());
+        const std::vector<std::string> *pClasses = selection.allowedClassesForRaceId(raceId);
+        const std::vector<std::string> actual = pClasses != nullptr ? *pClasses : std::vector<std::string>();
+        const auto join = [](const std::vector<std::string> &names)
+        {
+            std::string text;
+
+            for (const std::string &name : names)
+            {
+                text += (text.empty() ? "" : ", ") + name;
+            }
+
+            return text.empty() ? std::string("none") : text;
+        };
+        scenarioLogAssert(context, step, "creation_offers", "race " + std::to_string(raceId) + ": " + join(expected),
+            join(actual), actual == expected);
+
+        if (actual != expected)
+        {
+            failures.push_back(stepLocation(step) + ": race " + std::to_string(raceId) + " offers " + join(actual)
+                + ", expected " + join(expected));
+            success = false;
+        }
+    }
+
+    if (node["continent"])
+    {
+        const std::string continent = node["continent"].as<std::string>();
+        const bool expected = node["continent_offered"].as<bool>(true);
+        const std::string_view only = adventureScenarioContinent(context.gameDataLoader.activeScenario());
+        const bool known = std::any_of(selection.continents().begin(), selection.continents().end(),
+            [&continent](const MergedCharacterSelectionContinent &entry) { return entry.key == continent; });
+        const bool actual = known && (only.empty() || only == continent);
+        scenarioLogAssert(context, step, "creation_offers", continent + (expected ? " offered" : " not offered"),
+            actual ? "offered" : "not offered", actual == expected);
+
+        if (actual != expected)
+        {
+            failures.push_back(stepLocation(step) + ": continent " + continent
+                + (actual ? " is offered" : " is not offered"));
+            success = false;
+        }
+    }
+
+    return success;
+}
+
 // assert teacher_ledger: {continent, bought: bool}: the party has the continent's Ledger of Teachers (bought by
 // default).
 bool assertTeacherLedger(
@@ -7441,6 +7855,95 @@ bool assertTeacherLedger(
     }
 
     return true;
+}
+
+std::string questMarkerStateName(Mm9QuestMarkerState marker)
+{
+    return marker == Mm9QuestMarkerState::Ready ? "ready"
+        : marker == Mm9QuestMarkerState::InProgress ? "in_progress"
+        : marker == Mm9QuestMarkerState::None ? "none"
+                                              : "other";
+}
+
+// assert quest_marker: {npc | house, state: none|in_progress|ready, map_door: bool, hand_ins: [{npc, qbit, state}]}:
+// the quest hand-in `?` (docs/QUEST_MARKERS.md) the game shows now, read from the session's marker cache the
+// drawing reads (a stale marker fails; review S5#10): a house's door marker, or an NPC's over its placed actors and
+// in the records of the doors it hands in behind. map_door: whether the current map's door markers hold the house (the
+// journal map draws only those). hand_ins: exactly these records (the journal map's hover), in order.
+bool assertQuestMarker(
+    ScenarioExecutionContext &context,
+    const ScenarioStep &step,
+    std::vector<std::string> &failures)
+{
+    const YAML::Node node = step.payload["quest_marker"];
+
+    if (!node)
+    {
+        return true;
+    }
+
+    if (!node.IsMap() || (!node["npc"] && !node["house"]) || !node["state"])
+    {
+        failures.push_back(stepLocation(step) + ": quest_marker assertion requires npc or house, and state");
+        return false;
+    }
+
+    if (!ensureRuntimeDriver(context, failures))
+    {
+        return false;
+    }
+
+    const uint32_t npc = node["npc"].as<uint32_t>(0);
+    const uint32_t house = node["house"].as<uint32_t>(0);
+    bool onMapDoor = false;
+    std::vector<QuestMarkerHandIn> handIns;
+    const Mm9QuestMarkerState marker = context.runtimeDriver->questMarker(npc, house, onMapDoor, handIns);
+    const std::string actual = questMarkerStateName(marker);
+    std::string expected = node["state"].as<std::string>();
+    bool success = actual == expected;
+    std::string reported = actual;
+
+    if (node["map_door"])
+    {
+        success = success && onMapDoor == node["map_door"].as<bool>();
+        reported += onMapDoor ? " on a map door" : " on no map door";
+    }
+
+    if (const YAML::Node expectedHandIns = node["hand_ins"])
+    {
+        const auto describe = [](uint32_t handInNpc, uint32_t qbit, const std::string &state)
+        {
+            return " {npc " + std::to_string(handInNpc) + ", qbit " + std::to_string(qbit) + ", " + state + "}";
+        };
+        std::string expectedRecords;
+        std::string actualRecords;
+
+        for (const YAML::Node &record : expectedHandIns)
+        {
+            expectedRecords += describe(record["npc"].as<uint32_t>(0), record["qbit"].as<uint32_t>(0),
+                record["state"].as<std::string>(""));
+        }
+
+        for (const QuestMarkerHandIn &handIn : handIns)
+        {
+            actualRecords += describe(handIn.npcId, handIn.qbitId, questMarkerStateName(handIn.state));
+        }
+
+        success = success && expectedHandIns.IsSequence() && expectedRecords == actualRecords;
+        expected += ", hand-ins" + (expectedRecords.empty() ? std::string(" none") : expectedRecords);
+        reported += ", hand-ins" + (actualRecords.empty() ? std::string(" none") : actualRecords);
+    }
+
+    const std::string subject = house != 0 ? "house " + std::to_string(house) : "npc " + std::to_string(npc);
+    scenarioLogAssert(context, step, "quest_marker", subject + " " + expected, reported, success);
+
+    if (!success)
+    {
+        failures.push_back(stepLocation(step) + ": quest marker of " + subject + " is " + reported + ", expected "
+            + expected);
+    }
+
+    return success;
 }
 
 // assert journal_map_note: {map, id, text, present: bool}: a pin on the journal map (present by default).
@@ -7644,7 +8147,8 @@ bool assertTurnBased(
 
     if (node["actor_queued"])
     {
-        const size_t actorIndex = node["actor_index"].as<size_t>(0);
+        // An index or `last` (the actor spawned last), as actor_effect reads it.
+        const size_t actorIndex = node["actor_index"] ? scenarioActorIndex(context, node["actor_index"]) : 0;
         const std::vector<TurnBasedCombatRuntime::QueueEntry> &queue = turnBased.queue();
         const bool queued = std::any_of(queue.begin(), queue.end(),
             [actorIndex](const TurnBasedCombatRuntime::QueueEntry &entry)
@@ -7653,6 +8157,41 @@ bool assertTurnBased(
             });
         check("actor " + std::to_string(actorIndex) + " queued", node["actor_queued"].as<bool>() ? "true" : "false",
             queued ? "true" : "false");
+    }
+
+    // pets_queued: how many of the local party's pets are in the queue, each after its summoner's entry (it acts right
+    // after its summoner).
+    if (node["pets_queued"])
+    {
+        const std::vector<TurnBasedCombatRuntime::QueueEntry> &queue = turnBased.queue();
+        size_t queuedPets = 0;
+
+        for (size_t queueIndex = 0; queueIndex < queue.size(); ++queueIndex)
+        {
+            const TurnBasedCombatRuntime::QueueEntry &entry = queue[queueIndex];
+            GameplayRuntimeActorState actor = {};
+
+            if (entry.kind != TurnBasedCombatRuntime::QueueEntry::Kind::Actor
+                || !std::as_const(*context.runtimeDriver).worldRuntime()->actorRuntimeState(entry.id, actor)
+                || actor.petKind == SummonedPetKind::None || actor.petOwnerPlayer != LocalPlayer)
+            {
+                continue;
+            }
+
+            const auto owner = std::find_if(queue.begin(), queue.end(),
+                [&actor](const TurnBasedCombatRuntime::QueueEntry &other)
+                {
+                    return other.kind == TurnBasedCombatRuntime::QueueEntry::Kind::Character
+                        && int32_t(other.id) == actor.summonerMemberIndex;
+                });
+
+            if (owner == queue.end() || size_t(owner - queue.begin()) < queueIndex)
+            {
+                ++queuedPets;
+            }
+        }
+
+        check("pets_queued", node["pets_queued"].as<std::string>(), std::to_string(queuedPets));
     }
 
     // A monster's spell effect (slow, stun, paralyze, fear, or control: charm, berserk and enslavement): its remaining
@@ -7691,6 +8230,8 @@ bool assertTurnBased(
                 : effect == "power_drawn"         ? std::optional<float>(inspectState.arcane.powerDrawn ? 1.0f : 0.0f)
                 : effect == "arcane_root"         ? std::optional<float>(inspectState.arcane.rootRemainingSeconds)
                 : effect == "time_stop"           ? std::optional<float>(inspectState.arcane.timeStopRemainingSeconds)
+                // A Summoner's Bulwark: the seconds the monster must attack the Beast.
+                : effect == "taunt"               ? std::optional<float>(inspectState.arcane.tauntRemainingSeconds)
                                                   : std::nullopt;
         }
 
@@ -7698,7 +8239,7 @@ bool assertTurnBased(
         {
             failures.push_back(stepLocation(step) + ": turn_based actor_effect needs an actor and slow, stun, "
                 "paralyze, fear, control, silence, move_slow, demoralize, exposed, arcane_silence, arcane_mark, "
-                "arcane_mark_percent, spell_reaver, arcane_cage, power_drawn, arcane_root or time_stop");
+                "arcane_mark_percent, spell_reaver, arcane_cage, power_drawn, arcane_root, time_stop or taunt");
             return false;
         }
 
@@ -7781,6 +8322,703 @@ bool assertMemberPoints(
 
     check("spell_points", pMember->spellPoints);
     check("health", pMember->health);
+    return success;
+}
+
+// assert summoned_pets: {player, member_index, kind, count, mode, attacking, recall_cooling, monster_id, bodies,
+// near_party, far_from_party, fighting, hp_full, hurt, report}: a party's Summoner pets (Party::summonedPets; the
+// player's party, the local one by default), of the member and the kind (beast, fiend) when given. count: how many
+// records; mode (defend, stay, follow, aggressive), attacking (an Attack command runs) and recall_cooling (pet_recall
+// waits) hold for the party; monster_id, hp_full and hurt for each pet; bodies: how many living pet bodies the map has;
+// near_party / far_from_party: every body within / beyond that distance of the party; fighting: every body has a
+// target (true) or none has (false) (summoner/*.yml). The Summoning spells (summoner/spells_*.yml): kind also swarm or
+// champion; role (beast, fiend) each pet fights as; warded (a Ward Ally shield), ward_min (its HP at least),
+// empowered (Empower Ally runs) and timed (a Swarm's or a champion's time runs) for each pet; spirit_linked and
+// greater_summoning_spent for the member (member_index, else 0). The Command path (summoner/command_*.yml): max_hp_min
+// / max_hp_max for each pet; view_clear: no body ahead of the party stands within that many degrees of its facing.
+// Flying and water (summoner/flying_*.yml): below_party (every body's feet at least that far below the party's),
+// level_with_party (within that height of the party's feet), on_floor (within that height of the floor under it).
+// minimap_dots: how many orange pet dots the minimap shows.
+// What of a co-op guest's pet records differs from its host's (summoned_pets matches_host): the order, the Attack
+// command, Recall's cooldown, each pet with its HP and ward (within a fiftieth of its HP) and its timers, each member's
+// Spirit Link, Greater Summoning and summons' cooldowns (timers within `tolerance` seconds); empty when nothing does.
+std::string petRecordDifference(const Party &guest, const Party &host, float tolerance)
+{
+    const auto near = [tolerance](float mine, float theirs) { return std::abs(mine - theirs) <= tolerance; };
+    const auto number = [](float value) { return std::to_string(int(std::lround(value * 10.0f))) + "/10"; };
+
+    if (guest.petMode() != host.petMode())
+    {
+        return std::string("mode ") + petModeName(host.petMode());
+    }
+
+    if ((guest.petAttackActorId() != 0) != (host.petAttackActorId() != 0))
+    {
+        return "attacking " + std::to_string(host.petAttackActorId());
+    }
+
+    if (!near(guest.petRecallCooldownSeconds(), host.petRecallCooldownSeconds()))
+    {
+        return "recall cooldown " + number(host.petRecallCooldownSeconds()) + " here "
+            + number(guest.petRecallCooldownSeconds());
+    }
+
+    const std::vector<SummonedPet> &mine = guest.summonedPets();
+    const std::vector<SummonedPet> &theirs = host.summonedPets();
+
+    if (mine.size() != theirs.size())
+    {
+        return "count " + std::to_string(theirs.size()) + " here " + std::to_string(mine.size());
+    }
+
+    for (size_t index = 0; index < mine.size(); ++index)
+    {
+        const SummonedPet &a = mine[index];
+        const SummonedPet &b = theirs[index];
+        const int slack = std::max(1, int(b.maxHp) / 50);
+        const std::string name = "pet " + std::to_string(index) + " ";
+
+        if (a.kind != b.kind || a.monsterId != b.monsterId || a.ownerMemberIndex != b.ownerMemberIndex
+            || a.maxHp != b.maxHp)
+        {
+            return name + "is another (monster " + std::to_string(b.monsterId) + " max hp " + std::to_string(b.maxHp)
+                + ")";
+        }
+
+        if (std::abs(int(a.currentHp) - int(b.currentHp)) > slack || std::abs(int(a.wardHp) - int(b.wardHp)) > slack)
+        {
+            return name + "hp " + std::to_string(b.currentHp) + " ward " + std::to_string(b.wardHp) + " here "
+                + std::to_string(a.currentHp) + " ward " + std::to_string(a.wardHp);
+        }
+
+        if (!near(a.remainingSeconds, b.remainingSeconds) || !near(a.wardSeconds, b.wardSeconds)
+            || !near(a.empowerSeconds, b.empowerSeconds))
+        {
+            return name + "timers " + number(b.remainingSeconds) + " " + number(b.wardSeconds) + " "
+                + number(b.empowerSeconds) + " here " + number(a.remainingSeconds) + " " + number(a.wardSeconds) + " "
+                + number(a.empowerSeconds);
+        }
+    }
+
+    for (size_t memberIndex = 0; memberIndex < guest.members().size(); ++memberIndex)
+    {
+        const Character *pMine = guest.member(memberIndex);
+        const Character *pTheirs = host.member(memberIndex);
+
+        if (pMine == nullptr || pTheirs == nullptr)
+        {
+            return "members";
+        }
+
+        if (!near(pMine->spiritLinkSeconds, pTheirs->spiritLinkSeconds)
+            || pMine->greaterSummoningSpent != pTheirs->greaterSummoningSpent)
+        {
+            return "member " + std::to_string(memberIndex) + " spirit link " + number(pTheirs->spiritLinkSeconds)
+                + " here " + number(pMine->spiritLinkSeconds) + " or greater summoning";
+        }
+
+        for (const SummonedPetKind kind : {SummonedPetKind::Beast, SummonedPetKind::Fiend})
+        {
+            const uint32_t spellId = summonSpellForPetKind(kind);
+
+            if (!near(spellCooldownRemaining(*pMine, spellId), spellCooldownRemaining(*pTheirs, spellId)))
+            {
+                return "member " + std::to_string(memberIndex) + " summon " + std::to_string(spellId) + " cooldown "
+                    + number(spellCooldownRemaining(*pTheirs, spellId)) + " here "
+                    + number(spellCooldownRemaining(*pMine, spellId));
+            }
+        }
+    }
+
+    return {};
+}
+
+bool assertSummonedPets(
+    ScenarioExecutionContext &context,
+    const ScenarioStep &step,
+    std::vector<std::string> &failures)
+{
+    const YAML::Node node = step.payload["summoned_pets"];
+
+    if (!node)
+    {
+        return true;
+    }
+
+    if (!node.IsMap() || !ensureRuntimeDriver(context, failures))
+    {
+        failures.push_back(stepLocation(step) + ": summoned_pets must be a map");
+        return false;
+    }
+
+    const PlayerId player = PlayerId(node["player"].as<uint32_t>(LocalPlayer));
+    const Party *pParty = context.runtimeDriver->partyOfPlayer(player);
+    const IGameplayWorldRuntime *pWorld = std::as_const(*context.runtimeDriver).worldRuntime();
+
+    if (pParty == nullptr || pWorld == nullptr)
+    {
+        failures.push_back(stepLocation(step) + ": summoned_pets needs the player's party on a map");
+        return false;
+    }
+
+    const std::optional<uint32_t> memberIndex =
+        node["member_index"] ? std::optional<uint32_t>(node["member_index"].as<uint32_t>()) : std::nullopt;
+    const auto kindByName = [](const std::string &name)
+    {
+        return name == "fiend" ? SummonedPetKind::Fiend
+            : name == "swarm"  ? SummonedPetKind::Swarm
+            : name == "champion" ? SummonedPetKind::Champion
+                                 : SummonedPetKind::Beast;
+    };
+    const std::optional<SummonedPetKind> kind = node["kind"]
+        ? std::optional<SummonedPetKind>(kindByName(node["kind"].as<std::string>())) : std::nullopt;
+    std::vector<const SummonedPet *> pets;
+
+    for (const SummonedPet &pet : pParty->summonedPets())
+    {
+        if ((!memberIndex || pet.ownerMemberIndex == *memberIndex) && (!kind || pet.kind == *kind))
+        {
+            pets.push_back(&pet);
+        }
+    }
+
+    std::vector<GameplayPetBodyState> allBodies;
+    pWorld->collectPetBodies(allBodies);
+    std::vector<GameplayPetBodyState> bodies;
+    // A co-op guest's own pets' bodies carry its player's number in the host's world.
+    CoopSession &coopSession = context.runtimeDriver->coopSession();
+    const PlayerId bodyPlayer = !node["player"] && coopSession.joined() ? coopSession.ownPlayer() : player;
+
+    for (const GameplayPetBodyState &body : allBodies)
+    {
+        if (!body.dead && body.ownerPlayer == bodyPlayer
+            && (!memberIndex || body.ownerMemberIndex == int32_t(*memberIndex)) && (!kind || body.kind == *kind))
+        {
+            bodies.push_back(body);
+        }
+    }
+
+    std::string report = std::string(" mode ") + petModeName(pParty->petMode())
+        + (pParty->petAttackActorId() != 0 ? " attacking " + std::to_string(pParty->petAttackActorId()) : "");
+
+    for (const SummonedPet *pPet : pets)
+    {
+        report += " [member " + std::to_string(pPet->ownerMemberIndex) + " monster "
+            + std::to_string(pPet->monsterId) + " hp " + std::to_string(pPet->currentHp) + "/"
+            + std::to_string(pPet->maxHp) + " damage " + std::to_string(pPet->damage) + " ac "
+            + std::to_string(pPet->armorClass) + " ward " + std::to_string(pPet->wardHp) + " empower "
+            + std::to_string(int(pPet->empowerSeconds)) + " s time " + std::to_string(int(pPet->remainingSeconds))
+            + " s]";
+    }
+
+    for (const GameplayPetBodyState &body : bodies)
+    {
+        const float off = std::remainder(std::atan2(body.y - pWorld->partyY(), body.x - pWorld->partyX())
+            - context.runtimeDriver->currentPose().yawRadians, 2.0f * 3.14159265f);
+        report += " body " + std::to_string(body.actorId) + " at "
+            + std::to_string(int(std::hypot(body.x - pWorld->partyX(), body.y - pWorld->partyY()))) + " ("
+            + std::to_string(int(std::lround(off * 180.0f / 3.14159265f))) + " deg) hp "
+            + std::to_string(body.currentHp) + " target " + std::to_string(body.targetActorId) + " z "
+            + std::to_string(int(std::lround(body.z - pWorld->partyFootZ()))) + " from the party's feet";
+    }
+
+    if (node["report"].as<bool>(false))
+    {
+        scenarioLog(context, ScenarioLogColor::Cyan, "PETS step=" + std::to_string(step.stepIndex) + report);
+    }
+
+    bool success = true;
+    const auto fail = [&](const std::string &text)
+    {
+        failures.push_back(stepLocation(step) + ": summoned_pets " + text + ";" + report);
+        success = false;
+    };
+
+    if (node["count"] && pets.size() != node["count"].as<size_t>())
+    {
+        fail("count " + std::to_string(pets.size()) + ", expected " + node["count"].as<std::string>());
+    }
+
+    if (node["bodies"] && bodies.size() != node["bodies"].as<size_t>())
+    {
+        fail("bodies " + std::to_string(bodies.size()) + ", expected " + node["bodies"].as<std::string>());
+    }
+
+    if (node["mode"] && petModeName(pParty->petMode()) != node["mode"].as<std::string>())
+    {
+        fail("mode " + std::string(petModeName(pParty->petMode())));
+    }
+
+    if (node["attacking"] && (pParty->petAttackActorId() != 0) != node["attacking"].as<bool>())
+    {
+        fail("attacking differs");
+    }
+
+    if (node["recall_cooling"] && (pParty->petRecallCooldownSeconds() > 0.0f) != node["recall_cooling"].as<bool>())
+    {
+        fail("recall_cooling differs");
+    }
+
+    for (const SummonedPet *pPet : pets)
+    {
+        if (node["monster_id"] && pPet->monsterId != node["monster_id"].as<int>())
+        {
+            fail("monster " + std::to_string(pPet->monsterId));
+        }
+
+        if (node["hp_full"] && (pPet->currentHp >= pPet->maxHp) != node["hp_full"].as<bool>())
+        {
+            fail("hp_full differs");
+        }
+
+        if (node["hurt"] && (pPet->currentHp < pPet->maxHp) != node["hurt"].as<bool>())
+        {
+            fail("hurt differs");
+        }
+
+        if (node["role"] && petRole(*pPet) != kindByName(node["role"].as<std::string>()))
+        {
+            fail("role differs");
+        }
+
+        if (node["warded"] && (pPet->wardHp > 0) != node["warded"].as<bool>())
+        {
+            fail("warded differs (" + std::to_string(pPet->wardHp) + ")");
+        }
+
+        if (node["ward_min"] && pPet->wardHp < node["ward_min"].as<int>())
+        {
+            fail("ward " + std::to_string(pPet->wardHp));
+        }
+
+        if (node["empowered"] && (pPet->empowerSeconds > 0.0f) != node["empowered"].as<bool>())
+        {
+            fail("empowered differs");
+        }
+
+        if (node["timed"] && (pPet->remainingSeconds > 0.0f) != node["timed"].as<bool>())
+        {
+            fail("timed differs");
+        }
+
+        if (node["max_hp_min"] && pPet->maxHp < node["max_hp_min"].as<int>())
+        {
+            fail("max hp " + std::to_string(pPet->maxHp));
+        }
+
+        if (node["max_hp_max"] && pPet->maxHp > node["max_hp_max"].as<int>())
+        {
+            fail("max hp " + std::to_string(pPet->maxHp));
+        }
+    }
+
+    if (node["spirit_linked"] || node["greater_summoning_spent"])
+    {
+        const Character *pMember = pParty->member(memberIndex.value_or(0));
+
+        if (pMember == nullptr)
+        {
+            fail("no member");
+        }
+        else if (node["spirit_linked"] && (pMember->spiritLinkSeconds > 0.0f) != node["spirit_linked"].as<bool>())
+        {
+            fail("spirit_linked differs (" + std::to_string(pMember->spiritLinkSeconds) + " s)");
+        }
+        else if (node["greater_summoning_spent"]
+            && pMember->greaterSummoningSpent != node["greater_summoning_spent"].as<bool>())
+        {
+            fail("greater_summoning_spent differs");
+        }
+    }
+
+    // Co-op (coop/net_summoner_*.yml), for the member (member_index, else 0): summon_cooling (its summon of the kind,
+    // a Beast without one, waits for its cooldown), reserved_min (the spell points its pets hold, MAW), frenzied (its
+    // Feeding Frenzy runs in this game's records).
+    if (node["summon_cooling"] || node["reserved_min"] || node["frenzied"])
+    {
+        const size_t member = memberIndex.value_or(0);
+        const Character *pMember = pParty->member(member);
+        const float cooldown = pMember != nullptr
+            ? spellCooldownRemaining(*pMember, summonSpellForPetKind(kind.value_or(SummonedPetKind::Beast))) : 0.0f;
+        const int reserved = pParty->rules().spells.reservedSpellPoints(*pParty, member);
+
+        if (pMember == nullptr)
+        {
+            fail("no member");
+        }
+        else if (node["summon_cooling"] && (cooldown > 0.0f) != node["summon_cooling"].as<bool>())
+        {
+            fail("summon_cooling differs (" + std::to_string(cooldown) + " s)");
+        }
+        else if (node["reserved_min"] && reserved < node["reserved_min"].as<int>())
+        {
+            fail("reserved " + std::to_string(reserved));
+        }
+        else if (node["frenzied"] && (pMember->talentState.frenzySeconds > 0.0f) != node["frenzied"].as<bool>())
+        {
+            fail("frenzied differs (" + std::to_string(pMember->talentState.frenzySeconds) + " s)");
+        }
+    }
+
+    // all_bodies: how many living pet bodies of any player the map has (none left of a guest that went).
+    if (node["all_bodies"])
+    {
+        const size_t living = size_t(std::count_if(allBodies.begin(), allBodies.end(),
+            [](const GameplayPetBodyState &body) { return !body.dead; }));
+
+        if (living != node["all_bodies"].as<size_t>())
+        {
+            fail("all_bodies " + std::to_string(living));
+        }
+    }
+
+    // minimap_dots: how many orange pet dots (any player's pets) this game's minimap shows, Wizard Eye or not.
+    if (node["minimap_dots"])
+    {
+        std::vector<GameplayMinimapMarkerState> markers;
+        pWorld->collectGameplayMinimapMarkers(markers);
+        const size_t dots = size_t(std::count_if(markers.begin(), markers.end(),
+            [](const GameplayMinimapMarkerState &marker)
+            {
+                return marker.type == GameplayMinimapMarkerType::PetActor;
+            }));
+
+        if (dots != node["minimap_dots"].as<size_t>())
+        {
+            fail("minimap_dots " + std::to_string(dots) + " of " + std::to_string(markers.size()) + " markers");
+        }
+    }
+
+    // bodies_linked: each record knows its living body on this map (a guest's game finds them in its host's world).
+    if (node["bodies_linked"].as<bool>(false))
+    {
+        for (const SummonedPet *pPet : pets)
+        {
+            const bool linked = std::any_of(allBodies.begin(), allBodies.end(), [pPet](const GameplayPetBodyState &body)
+                { return pPet->bodyActorId != 0 && body.actorId == pPet->bodyActorId && !body.dead; });
+
+            if (!linked)
+            {
+                fail("a record knows no body (" + std::to_string(pPet->bodyActorId) + ")");
+            }
+        }
+    }
+
+    // numbers_as_own: each pet's numbers are those this game works out from its summoner (a co-op guest's Command
+    // talents in its host's records).
+    if (node["numbers_as_own"].as<bool>(false))
+    {
+        for (const SummonedPet *pPet : pets)
+        {
+            SummonedPet own = *pPet;
+            const bool pair = memberPetCount(*pParty, pPet->ownerMemberIndex) > 1;
+
+            if (pWorld->monsterTable() == nullptr
+                || !computeSummonedPetNumbers(*pParty, pPet->ownerMemberIndex, *pWorld->monsterTable(), pair, own))
+            {
+                fail("no numbers for a pet");
+            }
+            else if (own.maxHp != pPet->maxHp || own.damage != pPet->damage || own.armorClass != pPet->armorClass)
+            {
+                fail("numbers here: max hp " + std::to_string(own.maxHp) + " damage " + std::to_string(own.damage)
+                    + " ac " + std::to_string(own.armorClass));
+            }
+        }
+    }
+
+    // matches_host: a co-op guest's records as its host has them (tolerance_seconds for the timers, 1 by default).
+    if (node["matches_host"].as<bool>(false))
+    {
+        const Party *pHostParty = context.otherGame && coopSession.joined()
+            ? context.otherGame->runtimeDriver->partyOfPlayer(coopSession.ownPlayer()) : nullptr;
+        const std::string difference = pHostParty != nullptr
+            ? petRecordDifference(*pParty, *pHostParty, node["tolerance_seconds"].as<float>(1.0f))
+            : std::string("no host's party");
+
+        if (!difference.empty())
+        {
+            fail("matches_host: " + difference);
+        }
+    }
+
+    for (const GameplayPetBodyState &body : bodies)
+    {
+        const float distance = std::hypot(body.x - pWorld->partyX(), body.y - pWorld->partyY());
+
+        if (node["near_party"] && distance > node["near_party"].as<float>())
+        {
+            fail("a body stands " + std::to_string(int(distance)) + " from the party");
+        }
+
+        if (node["far_from_party"] && distance < node["far_from_party"].as<float>())
+        {
+            fail("a body stands only " + std::to_string(int(distance)) + " from the party");
+        }
+
+        if (node["fighting"] && (body.targetActorId != 0) != node["fighting"].as<bool>())
+        {
+            fail(std::string("a body ") + (body.targetActorId != 0 ? "fights" : "fights no one"));
+        }
+
+        if (node["view_clear"])
+        {
+            const float yaw = context.runtimeDriver->currentPose().yawRadians;
+            const float off = std::abs(std::remainder(
+                std::atan2(body.y - pWorld->partyY(), body.x - pWorld->partyX()) - yaw, 2.0f * 3.14159265f));
+
+            if (off * 180.0f / 3.14159265f < node["view_clear"].as<float>())
+            {
+                fail("a body stands " + std::to_string(int(off * 180.0f / 3.14159265f)) + " degrees off the view");
+            }
+        }
+
+        // Flying and water (summoner/flying_*.yml): the body's feet against the party's and the floor under it.
+        const float belowParty = pWorld->partyFootZ() - body.z;
+
+        if (node["below_party"] && belowParty < node["below_party"].as<float>())
+        {
+            fail("a body's feet are only " + std::to_string(int(belowParty)) + " below the party's");
+        }
+
+        if (node["level_with_party"] && std::abs(belowParty) > node["level_with_party"].as<float>())
+        {
+            fail("a body's feet are " + std::to_string(int(-belowParty)) + " from the party's");
+        }
+
+        if (node["on_floor"])
+        {
+            const std::optional<float> floor = pWorld->eventFloorHeight(body.x, body.y, body.z);
+
+            if (!floor || std::abs(body.z - *floor) > node["on_floor"].as<float>())
+            {
+                fail("a body stands " + (floor ? std::to_string(int(body.z - *floor)) : std::string("?"))
+                    + " above the floor");
+            }
+        }
+    }
+
+    scenarioLogAssert(context, step, "summoned_pets", "as given", std::to_string(pets.size()) + " pets", success);
+    return success;
+}
+
+// damage_dealt_min and damage_taken_min consume the combat events the graphical view would have drawn.
+// assert pet_looks: {appear_min, appear_max, fade_min, fade_max, death_min, ward_min, areas: {spell: min}, areas_max:
+// {spell: max}, buffs: {spell: min}, report}: how many of the Summoners' looks this game's world played
+// (SummonerPetLooks::Counts): summoning circles, fades (no death's), deaths, wards begun on a body, Summoning spells'
+// bursts at a point (and the class abilities': Thunderclap's cone) and their looks on an actor, by spell
+// (coop/net_summoner_looks.yml: a co-op host's looks play in its guests' games too; coop/net_summoner_slow_line.yml: a
+// guest's cast lands once; coop/net_class_ability_looks.yml: a guest's Thunderclap shows once in each game).
+bool assertPetLooks(
+    ScenarioExecutionContext &context,
+    const ScenarioStep &step,
+    std::vector<std::string> &failures)
+{
+    const YAML::Node node = step.payload["pet_looks"];
+
+    if (!node)
+    {
+        return true;
+    }
+
+    IGameplayWorldRuntime *pWorld =
+        node.IsMap() && ensureRuntimeDriver(context, failures) ? context.runtimeDriver->worldRuntime() : nullptr;
+    const SummonerPetLooks::Counts *pCounts = pWorld != nullptr ? pWorld->petLookCounts() : nullptr;
+
+    if (pCounts == nullptr)
+    {
+        failures.push_back(stepLocation(step) + ": pet_looks needs a map");
+        return false;
+    }
+
+    std::string report = " appear " + std::to_string(pCounts->appear) + " fade " + std::to_string(pCounts->fade)
+        + " death " + std::to_string(pCounts->death) + " ward " + std::to_string(pCounts->wardHolds) + " areas";
+
+    for (const auto &[spellId, count] : pCounts->areas)
+    {
+        report += " " + std::to_string(spellId) + "x" + std::to_string(count);
+    }
+
+    report += " buffs";
+
+    for (const auto &[spellId, count] : pCounts->buffs)
+    {
+        report += " " + std::to_string(spellId) + "x" + std::to_string(count);
+    }
+
+    if (node["report"].as<bool>(false))
+    {
+        scenarioLog(context, ScenarioLogColor::Cyan, "LOOKS step=" + std::to_string(step.stepIndex) + report);
+    }
+
+    bool success = true;
+    const auto atLeast = [&](const char *key, uint32_t count)
+    {
+        if (node[key] && count < node[key].as<uint32_t>())
+        {
+            failures.push_back(stepLocation(step) + ": pet_looks " + key + " " + std::to_string(count) + ";" + report);
+            success = false;
+        }
+    };
+    atLeast("appear_min", pCounts->appear);
+    atLeast("fade_min", pCounts->fade);
+    atLeast("death_min", pCounts->death);
+    atLeast("ward_min", pCounts->wardHolds);
+    if (node["damage_dealt_min"] || node["damage_taken_min"])
+    {
+        uint32_t dealt = 0;
+        uint32_t taken = 0;
+        for (const GameplayCombatFeedbackEvent &event : pWorld->drainCombatFeedbackEvents())
+        {
+            if (event.petDamage == GameplayCombatFeedbackEvent::PetDamage::Dealt)
+            {
+                dealt += event.damage;
+            }
+            else if (event.petDamage == GameplayCombatFeedbackEvent::PetDamage::Taken)
+            {
+                taken += event.damage;
+            }
+        }
+        atLeast("damage_dealt_min", dealt);
+        atLeast("damage_taken_min", taken);
+    }
+
+    for (const auto &[key, count] : {std::pair<const char *, uint32_t>{"appear_max", pCounts->appear},
+             std::pair<const char *, uint32_t>{"fade_max", pCounts->fade}})
+    {
+        if (node[key] && count > node[key].as<uint32_t>())
+        {
+            failures.push_back(stepLocation(step) + ": pet_looks " + key + " " + std::to_string(count) + ";" + report);
+            success = false;
+        }
+    }
+
+    for (const char *key : {"areas", "buffs"})
+    {
+        const std::map<uint32_t, uint32_t> &counts = std::string_view(key) == "areas" ? pCounts->areas : pCounts->buffs;
+
+        for (const auto &entry : node[key])
+        {
+            const uint32_t spellId = entry.first.as<uint32_t>();
+            const auto found = counts.find(spellId);
+            const uint32_t count = found != counts.end() ? found->second : 0;
+
+            if (count < entry.second.as<uint32_t>())
+            {
+                failures.push_back(stepLocation(step) + ": pet_looks " + key + " " + std::to_string(spellId) + " "
+                    + std::to_string(count) + ";" + report);
+                success = false;
+            }
+        }
+    }
+
+    // areas_max: at most this many of a spell's bursts (a guest's own try of a cast shows none: only its host's).
+    for (const auto &entry : node["areas_max"])
+    {
+        const uint32_t spellId = entry.first.as<uint32_t>();
+        const auto found = pCounts->areas.find(spellId);
+        const uint32_t count = found != pCounts->areas.end() ? found->second : 0;
+
+        if (count > entry.second.as<uint32_t>())
+        {
+            failures.push_back(stepLocation(step) + ": pet_looks areas_max " + std::to_string(spellId) + " "
+                + std::to_string(count) + ";" + report);
+            success = false;
+        }
+    }
+
+    scenarioLogAssert(context, step, "pet_looks", "as given", report, success);
+    return success;
+}
+
+// assert member_state: {member_index, class, skill, skill_mastery, skill_level_min, skill_level_max, knows_spells,
+// unknown_spells}: a member's class (canonical name), a skill at a mastery (1-4) or better, the skill's level as its
+// spells read it (trained plus item and follower bonuses, Character::skillBonus) within the bounds, and the spells the
+// spellbook shows it as knowing or not (Character::knowsSpell: a Summoner knows its school's spells by mastery,
+// summoner/standard_party.yml).
+bool assertMemberState(
+    ScenarioExecutionContext &context,
+    const ScenarioStep &step,
+    std::vector<std::string> &failures)
+{
+    const YAML::Node node = step.payload["member_state"];
+
+    if (!node)
+    {
+        return true;
+    }
+
+    const Party *pParty = node.IsMap() && ensureRuntimeDriver(context, failures)
+        ? context.runtimeDriver->party()
+        : nullptr;
+    const Character *pMember = pParty != nullptr ? pParty->member(node["member_index"].as<size_t>(0)) : nullptr;
+
+    if (pMember == nullptr)
+    {
+        failures.push_back(stepLocation(step) + ": member_state assertion requires an existing member");
+        return false;
+    }
+
+    bool success = true;
+    const auto fail = [&](const std::string &text)
+    {
+        failures.push_back(stepLocation(step) + ": member " + pMember->name + " " + text);
+        success = false;
+    };
+
+    if (const YAML::Node classNode = node["class"])
+    {
+        const std::string expected = canonicalClassName(classNode.as<std::string>());
+        const std::string actual = canonicalClassName(pMember->className);
+        scenarioLogAssert(context, step, "member_state.class", expected, actual, expected == actual);
+
+        if (expected != actual)
+        {
+            fail("is a " + actual + ", not a " + expected);
+        }
+    }
+
+    if (const YAML::Node skillNode = node["skill"])
+    {
+        const CharacterSkill *pSkill = pMember->findSkill(skillNode.as<std::string>());
+        const uint32_t mastery = node["skill_mastery"].as<uint32_t>(1);
+
+        if (pSkill == nullptr || pSkill->level == 0 || uint32_t(pSkill->mastery) < mastery)
+        {
+            fail("lacks " + skillNode.as<std::string>() + " at mastery " + std::to_string(mastery));
+        }
+
+        if (node["skill_level_min"] || node["skill_level_max"])
+        {
+            const int level =
+                (pSkill != nullptr ? int(pSkill->level) : 0) + pMember->skillBonus(skillNode.as<std::string>());
+            const int minimum = node["skill_level_min"].as<int>(std::numeric_limits<int>::min());
+            const int maximum = node["skill_level_max"].as<int>(std::numeric_limits<int>::max());
+            const bool matched = level >= minimum && level <= maximum;
+            scenarioLogAssert(context, step, "member_state.skill_level", "[" + std::to_string(minimum) + ", "
+                + std::to_string(maximum) + "]", std::to_string(level), matched);
+
+            if (!matched)
+            {
+                fail("has " + skillNode.as<std::string>() + " at level " + std::to_string(level) + " with bonuses");
+            }
+        }
+    }
+
+    for (const char *pKey : {"knows_spells", "unknown_spells"})
+    {
+        const bool known = std::string_view(pKey) == "knows_spells";
+
+        for (const YAML::Node &spellNode : node[pKey])
+        {
+            const uint32_t spellId = spellNode.as<uint32_t>();
+
+            if (pMember->knowsSpell(spellId) != known)
+            {
+                fail(std::string(known ? "does not know" : "knows") + " spell " + std::to_string(spellId));
+            }
+        }
+    }
+
     return success;
 }
 
@@ -8075,8 +9313,8 @@ bool runInteractActor(
     }
 
     std::string failure;
-    const ScenarioInteractionResult interaction =
-        context.runtimeDriver->activateActor(step.payload["actor_index"].as<size_t>(), failure);
+    const size_t actorIndex = scenarioActorIndex(context, step.payload["actor_index"]);
+    const ScenarioInteractionResult interaction = context.runtimeDriver->activateActor(actorIndex, failure);
 
     // activated: false expects the actor to refuse the use (no dialogue, no event): an MM9 dog.
     if (step.payload["activated"] && step.payload["activated"].IsScalar() && !step.payload["activated"].as<bool>())
@@ -8084,7 +9322,7 @@ bool runInteractActor(
         if (interaction.activated)
         {
             failures.push_back(stepLocation(step) + ": interact_actor expected actor "
-                + std::to_string(step.payload["actor_index"].as<size_t>()) + " to refuse the use, but it activated");
+                + std::to_string(actorIndex) + " to refuse the use, but it activated");
             return false;
         }
 
@@ -8252,6 +9490,41 @@ bool runSetPose(
 }
 
 // Holds a gamepad state: buttons by their settings names, sticks as [x, y] with y down positive, triggers 0..1.
+// A click on a pet order's button in the HUD (the basebar's compartment, or a solo run's row): the button must give its
+// order (GameplayPetHud), which then runs as its key does.
+bool runPetHudClick(
+    ScenarioExecutionContext &context,
+    const ScenarioStep &step,
+    std::vector<std::string> &failures)
+{
+    const std::string name = step.payload.IsScalar() ? step.payload.as<std::string>()
+        : step.payload.IsMap() ? step.payload["order"].as<std::string>("") : std::string();
+    constexpr std::array<const char *, 5> Orders = {"attack", "defend", "stay", "follow", "recall"};
+    const auto found = std::find(Orders.begin(), Orders.end(), name);
+
+    if (found == Orders.end())
+    {
+        failures.push_back(stepLocation(step) + ": pet_hud_click order must be attack, defend, stay, follow or recall");
+        return false;
+    }
+
+    if (!ensureRuntimeDriver(context, failures))
+    {
+        return false;
+    }
+
+    std::string failure;
+
+    if (!context.runtimeDriver->clickPetOrder(size_t(found - Orders.begin()), failure))
+    {
+        failures.push_back(stepLocation(step) + ": " + failure);
+        return false;
+    }
+
+    syncContextFromRuntime(context);
+    return true;
+}
+
 bool runGamepad(
     ScenarioExecutionContext &context,
     const ScenarioStep &step,
@@ -8375,6 +9648,29 @@ bool runPressAction(
         return true;
     }
 
+    // click: a left click at `pointer` of the 640x480 view (a fullscreen screen's buttons).
+    if (action == "click")
+    {
+        const YAML::Node pointerNode = step.payload.IsMap() ? step.payload["pointer"] : YAML::Node();
+        if (!pointerNode.IsSequence() || pointerNode.size() != 2)
+        {
+            failures.push_back(stepLocation(step) + ": press_action click requires pointer: [x, y]");
+            return false;
+        }
+        if (!ensureRuntimeDriver(context, failures))
+        {
+            return false;
+        }
+        std::string failure;
+        if (!context.runtimeDriver->clickPointer(pointerNode[0].as<float>(), pointerNode[1].as<float>(), failure))
+        {
+            failures.push_back(stepLocation(step) + ": " + failure);
+            return false;
+        }
+        syncContextFromRuntime(context);
+        return true;
+    }
+
     // A key binding by its settings name (attack, cast_ready, follower_1, ...), held for `seconds` (one frame).
     const auto binding = std::find_if(keyboardBindingDefinitions().begin(), keyboardBindingDefinitions().end(),
         [&action](const KeyboardBindingDefinition &definition)
@@ -8390,8 +9686,20 @@ bool runPressAction(
         }
         const float seconds = step.payload.IsMap() ? step.payload["seconds"].as<float>(1.0f / 30.0f)
                                                   : 1.0f / 30.0f;
+        // pointer: [x, y] holds the key under the Classic controls with the pointer resting there (640x480 view).
+        std::optional<std::array<float, 2>> pointer;
+        if (step.payload.IsMap() && step.payload["pointer"])
+        {
+            const YAML::Node pointerNode = step.payload["pointer"];
+            if (!pointerNode.IsSequence() || pointerNode.size() != 2)
+            {
+                failures.push_back(stepLocation(step) + ": press_action pointer must be [x, y]");
+                return false;
+            }
+            pointer = std::array<float, 2>{pointerNode[0].as<float>(), pointerNode[1].as<float>()};
+        }
         std::string failure;
-        if (!context.runtimeDriver->holdGameplayAction(binding->action, seconds, failure))
+        if (!context.runtimeDriver->holdGameplayAction(binding->action, seconds, failure, pointer))
         {
             failures.push_back(stepLocation(step) + ": " + failure);
             return false;
@@ -9052,6 +10360,7 @@ bool runMovementSegment(
     command.jump = heldKey("jump");
     command.flyUp = heldKey("fly_up");
     command.flyDown = heldKey("fly_down");
+    command.startFlying = heldKey("flying");
 
     const YAML::Node rawStart = step.payload["raw_start"];
     const YAML::Node modifierSource = rawStart && rawStart.IsMap() ? rawStart : step.payload;
@@ -9535,6 +10844,15 @@ bool runAssertMechanism(
     return assertMechanismPayload(context, step, step.payload, failures);
 }
 
+bool runAssert(
+    ScenarioExecutionContext &context,
+    const ScenarioStep &step,
+    std::vector<std::string> &failures);
+bool runWaitUntilAssert(
+    ScenarioExecutionContext &context,
+    const ScenarioStep &step,
+    std::vector<std::string> &failures);
+
 bool runWaitUntil(
     ScenarioExecutionContext &context,
     const ScenarioStep &step,
@@ -9543,6 +10861,11 @@ bool runWaitUntil(
     if (!payloadIsMap(step, failures))
     {
         return false;
+    }
+
+    if (step.payload["until"])
+    {
+        return runWaitUntilAssert(context, step, failures);
     }
 
     float timeoutSeconds = 0.0f;
@@ -9583,6 +10906,53 @@ bool runWaitUntil(
     }
 
     return true;
+}
+
+// wait_until: {until: {<assert>}, timeout_runtime_seconds}: the game runs in steps of PollSeconds until the assert
+// holds, at most the timeout; then the assert is checked once more, reported as any assert step.
+bool runWaitUntilAssert(
+    ScenarioExecutionContext &context,
+    const ScenarioStep &step,
+    std::vector<std::string> &failures)
+{
+    constexpr float PollSeconds = 0.25f;
+    const float timeoutSeconds = step.payload["timeout_runtime_seconds"].as<float>(30.0f);
+    ScenarioStep check = step;
+    // reset, not assignment: an assignment would write through to the step's own payload.
+    check.payload.reset(step.payload["until"]);
+
+    if (!check.payload.IsMap() || !ensureRuntimeDriver(context, failures))
+    {
+        failures.push_back(stepLocation(step) + ": wait_until until must be an assert map");
+        return false;
+    }
+
+    const bool traceEnabled = context.traceEnabled;
+
+    for (float waited = 0.0f; waited < timeoutSeconds; waited += PollSeconds)
+    {
+        std::vector<std::string> pollFailures;
+        context.traceEnabled = false;
+        const bool holds = runAssert(context, check, pollFailures);
+        context.traceEnabled = traceEnabled;
+
+        if (holds)
+        {
+            break;
+        }
+
+        std::string failure;
+
+        if (!context.runtimeDriver->advanceRuntime(PollSeconds, failure))
+        {
+            failures.push_back(stepLocation(step) + ": " + failure);
+            return false;
+        }
+
+        syncContextFromRuntime(context);
+    }
+
+    return runAssert(context, check, failures);
 }
 
 bool runAdvanceGameTime(
@@ -10170,6 +11540,50 @@ bool runSaveGame(
         return context.mode != ScenarioMode::Faithful;
     }
 
+    // as_ruleset: maw rewrites the save as one of that ruleset, so its load switches rulesets and checks the content
+    // mods under it first; content_mods: [ids] keeps only those of the mods it records (a save made without the
+    // others), so its load is refused while they are on.
+    if (step.payload.IsMap() && (step.payload["as_ruleset"] || step.payload["content_mods"]))
+    {
+        std::optional<GameSaveData> rewritten = loadGameDataFromPath(path, failure);
+
+        if (!rewritten)
+        {
+            failures.push_back(stepLocation(step) + ": " + failure);
+            return false;
+        }
+
+        if (step.payload["as_ruleset"])
+        {
+            rewritten->ruleset.id = step.payload["as_ruleset"].as<std::string>();
+        }
+
+        if (const YAML::Node kept = step.payload["content_mods"])
+        {
+            if (!kept.IsSequence())
+            {
+                failures.push_back(stepLocation(step) + ": content_mods needs a list of mod ids");
+                return false;
+            }
+
+            std::vector<std::string> ids;
+
+            for (const YAML::Node &id : kept)
+            {
+                ids.push_back(id.as<std::string>());
+            }
+
+            std::erase_if(rewritten->contentMods.mods, [&ids](const SavedContentMod &mod)
+                { return std::find(ids.begin(), ids.end(), mod.id) == ids.end(); });
+        }
+
+        if (!saveGameDataToPath(path, *rewritten, failure))
+        {
+            failures.push_back(stepLocation(step) + ": " + failure);
+            return false;
+        }
+    }
+
     // required_package_schema: {package: rulesets/maw, schema: 999} rewrites the save to need a package schema the
     // game does not have, so a load of it fails its package check.
     if (step.payload.IsMap() && step.payload["required_package_schema"])
@@ -10266,6 +11680,38 @@ bool runSaveGame(
     return true;
 }
 
+// The runner reads maps and journal rows independently of the live game. A save can switch either the
+// ruleset or the adventure under it, just as a new_game_flow can.
+bool syncLoadedGame(ScenarioExecutionContext &context, std::vector<std::string> &failures)
+{
+    const RulesetSelection &ruleset = context.runtimeDriver->ruleset();
+
+    if (context.gameDataLoader.activeRuleset().id != ruleset.id
+        || context.gameDataLoader.activeScenario() != ruleset.options.scenario)
+    {
+        std::string error;
+        const std::optional<RulesetDefinition> definition = loadRulesetDefinition(context.assetFileSystem,
+            ruleset.id, error);
+
+        if (!definition)
+        {
+            failures.push_back(error);
+            return false;
+        }
+
+        context.gameDataLoader.setActiveRuleset(*definition, ruleset.options.scenario);
+        context.gameDataLoaded = false;
+
+        if (!ensureGameDataLoaded(context, failures))
+        {
+            return false;
+        }
+    }
+
+    syncContextFromRuntime(context);
+    return true;
+}
+
 // quick_load: {save, expect: loaded | warned, expect_status}: one press of the quick load key with the named
 // scenario save as the quicksave. warned: the press only showed the rules' load warning and loaded nothing.
 bool runQuickLoad(
@@ -10299,7 +11745,11 @@ bool runQuickLoad(
         return false;
     }
 
-    syncContextFromRuntime(context);
+    if (!syncLoadedGame(context, failures))
+    {
+        return false;
+    }
+
     std::cout << "QUICK LOAD " << (loaded ? "loaded" : "not loaded") << ": " << status << '\n';
     bool ok = true;
 
@@ -10363,11 +11813,31 @@ bool runLoadGame(
     const bool expectFailure = step.payload.IsMap() && step.payload["expect_failure"].as<bool>(false);
     const bool loaded = context.runtimeDriver->loadGameFromPath(path, failure);
 
+    // expect_status: the refusal must give this reason (the status line's text), so a damaged save or another
+    // failure cannot pass for the refusal a scenario means.
+    const std::string expectedStatus =
+        step.payload.IsMap() ? step.payload["expect_status"].as<std::string>("") : std::string();
+
+    if (!expectedStatus.empty() && !expectFailure)
+    {
+        failures.push_back(stepLocation(step) + ": load_game expect_status needs expect_failure: true");
+        return false;
+    }
+
     if (expectFailure)
     {
         if (loaded)
         {
             failures.push_back(stepLocation(step) + ": load_game was expected to fail but loaded '" + name + "'");
+            return false;
+        }
+
+        std::cout << "LOAD REFUSED " << name << ": " << failure << '\n';
+
+        if (!expectedStatus.empty() && failure.find(expectedStatus) == std::string::npos)
+        {
+            failures.push_back(stepLocation(step) + ": load_game was refused for another reason than \""
+                + expectedStatus + "\": " + failure);
             return false;
         }
 
@@ -10382,8 +11852,7 @@ bool runLoadGame(
     }
 
     context.saveGamePaths[name] = path;
-    syncContextFromRuntime(context);
-    return true;
+    return syncLoadedGame(context, failures);
 }
 
 bool assertCurrentMap(
@@ -11223,12 +12692,15 @@ bool assertVariableObservations(
     return success;
 }
 
-// ai_trace: {actor_index | arena_monster, decision | event, target, min_count, max_count, max_in_window, within_seconds,
-// after, before, report}: how many trace lines match (an AI arena's decision trace): a decision (actorAiDecisionName) or
-// a world event (spawn, motion, target, damaged, healed, died, revived, anim), of the actor (any without one), against
-// the target ("party", "actor:N"), whose detail contains `detail`, in the last within_seconds of the trace clock or
-// between after and before (trace seconds). Without bounds at least one must match. max_in_window: {count, seconds}:
-// no span of that many trace seconds holds more than count of them (an animation's crossfades flickering).
+// ai_trace: {actor_index | arena_monster, decision | event, target, latest, min_count, max_count, max_in_window,
+// within_seconds, after, before, report}: how many trace lines match (an AI arena's decision trace): a decision
+// (actorAiDecisionName) or a world event (spawn, motion, target, damaged, healed, died, revived, anim), of the actor
+// (any without one), against the target ("party", "actor:N", a kind such as "actor", or "pet", "beast", "fiend": an
+// actor that is a Summoner's pet of that kind now), whose detail contains `detail`, in the last within_seconds of the
+// trace clock or between after and before (trace seconds). latest: only the actor's last line of that decision or event
+// counts (`event: target, latest: true, target: party`: what it targets now). Without bounds at least one must match.
+// max_in_window: {count, seconds}: no span of that many trace seconds holds more than count of them (an animation's
+// crossfades flickering).
 bool assertAiTrace(
     ScenarioExecutionContext &context,
     const ScenarioStep &step,
@@ -11297,11 +12769,48 @@ bool assertAiTrace(
     const ActorAiTrace &trace = context.runtimeDriver->aiTrace();
     const std::string target = node["target"].as<std::string>("");
     const std::string detail = node["detail"].as<std::string>("");
+    const bool latest = node["latest"].as<bool>(false);
     const float after = node["within_seconds"]
         ? trace.timeSeconds() - node["within_seconds"].as<float>()
         : node["after"].as<float>(-1.0f);
     const float before = node["before"].as<float>(std::numeric_limits<float>::max());
     std::vector<const ActorAiTraceEntry *> matches;
+
+    if (latest && !actorIndex)
+    {
+        failures.push_back(stepLocation(step) + ": ai_trace latest needs actor_index or arena_monster");
+        return false;
+    }
+
+    // A pet target: the trace names the actor ("actor:N"); whether it is a pet is the actor's state now.
+    const auto targetMatches = [&context, &target](const std::string &entryTarget)
+    {
+        if (target.empty() || entryTarget == target || entryTarget.starts_with(target + ":"))
+        {
+            return true;
+        }
+
+        if ((target != "pet" && target != "beast" && target != "fiend") || !entryTarget.starts_with("actor:"))
+        {
+            return false;
+        }
+
+        GameplayActorInspectState inspectState = {};
+        GameplayRuntimeActorState runtimeState = {};
+        bool hasRuntimeState = false;
+        std::string failure;
+        const size_t index = size_t(std::strtoul(entryTarget.c_str() + 6, nullptr, 10));
+
+        if (!context.runtimeDriver->actorInspectState(index, inspectState, runtimeState, hasRuntimeState, failure)
+            || !hasRuntimeState)
+        {
+            return false;
+        }
+
+        return target == "pet" ? runtimeState.petKind != SummonedPetKind::None
+            : runtimeState.petKind == (target == "beast" ? SummonedPetKind::Beast : SummonedPetKind::Fiend);
+    };
+    const ActorAiTraceEntry *pLatest = nullptr;
 
     for (const ActorAiTraceEntry &entry : trace.entries())
     {
@@ -11310,12 +12819,23 @@ bool assertAiTrace(
             : std::find(decisions.begin(), decisions.end(), entry.name) != decisions.end();
 
         if ((!actorIndex || entry.actorIndex == *actorIndex) && entry.decision == !decisions.empty() && nameMatches
-            && (target.empty() || entry.target == target || entry.target.starts_with(target + ":"))
-            && (detail.empty() || entry.detail.find(detail) != std::string::npos)
             && entry.timeSeconds >= after && entry.timeSeconds <= before)
         {
-            matches.push_back(&entry);
+            if (latest)
+            {
+                pLatest = &entry;
+            }
+            else if (targetMatches(entry.target) && (detail.empty() || entry.detail.find(detail) != std::string::npos))
+            {
+                matches.push_back(&entry);
+            }
         }
+    }
+
+    if (pLatest != nullptr && targetMatches(pLatest->target)
+        && (detail.empty() || pLatest->detail.find(detail) != std::string::npos))
+    {
+        matches.push_back(pLatest);
     }
 
     const bool bounded = node["min_count"] || node["max_count"] || node["max_in_window"];
@@ -11384,8 +12904,8 @@ bool assertAiTrace(
     return true;
 }
 
-// actor_count: {name, monster_id, boss, shrunk, hurt, hostile, near: [x, y, radius], min, max}: the living actors of the
-// map that match; `near` keeps those standing within `radius` of (x, y).
+// actor_count: {name, monster_id, monster_ids, not_monster_ids, boss, shrunk, hurt, hostile, near: [x, y, radius], min,
+// max}: the living actors of the map that match; `near` keeps those standing within `radius` of (x, y).
 bool assertActorCount(
     ScenarioExecutionContext &context,
     const ScenarioStep &step,
@@ -11406,6 +12926,27 @@ bool assertActorCount(
 
     const std::string name = countNode["name"].as<std::string>("");
     const int monsterId = countNode["monster_id"].as<int>(0);
+    // monster_ids: any of these monster rows (a family's tiers); not_monster_ids: none of them.
+    const auto readIds = [&countNode](const char *pKey)
+    {
+        std::vector<int> ids;
+
+        if (const YAML::Node idsNode = countNode[pKey]; idsNode && idsNode.IsSequence())
+        {
+            for (const YAML::Node &idNode : idsNode)
+            {
+                ids.push_back(idNode.as<int>());
+            }
+        }
+
+        return ids;
+    };
+    const std::vector<int> monsterIds = readIds("monster_ids");
+    const std::vector<int> notMonsterIds = readIds("not_monster_ids");
+    const auto listed = [](const std::vector<int> &ids, int id)
+    {
+        return std::find(ids.begin(), ids.end(), id) != ids.end();
+    };
     const auto optionalFlag = [&countNode](const char *pKey)
     {
         return countNode[pKey] ? std::optional<bool>(countNode[pKey].as<bool>()) : std::nullopt;
@@ -11416,6 +12957,8 @@ bool assertActorCount(
     const std::optional<bool> hurt = optionalFlag("hurt");
     // Hostile to the party.
     const std::optional<bool> hostile = optionalFlag("hostile");
+    // Shown, not hidden by the Invisible monster bit (a script's hidden actors).
+    const std::optional<bool> visible = optionalFlag("visible");
     const YAML::Node nearNode = countNode["near"];
 
     if (nearNode && (!nearNode.IsSequence() || nearNode.size() != 3))
@@ -11441,10 +12984,13 @@ bool assertActorCount(
 
         if ((name.empty() || inspectState.displayName == name)
             && (monsterId == 0 || inspectState.monsterId == monsterId)
+            && (monsterIds.empty() || listed(monsterIds, int(inspectState.monsterId)))
+            && !listed(notMonsterIds, int(inspectState.monsterId))
             && (!boss || (inspectState.rulesetFacts.bossAffix != 0) == *boss)
             && (!shrunk || (inspectState.shrinkRemainingSeconds > 0.0f) == *shrunk)
             && (!hurt || (inspectState.currentHp < inspectState.maxHp) == *hurt)
             && (!hostile || (hasRuntimeState && runtimeState.hostileToParty == *hostile))
+            && (!visible || (hasRuntimeState && runtimeState.isInvisible != *visible))
             && (!nearNode || (hasRuntimeState
                 && std::hypot(runtimeState.preciseX - nearNode[0].as<float>(),
                     runtimeState.preciseY - nearNode[1].as<float>()) <= nearNode[2].as<float>())))
@@ -13142,10 +14688,15 @@ bool runAssert(
     success = assertGameHour(context, step, failures) && success;
     success = assertShownHour(context, step, failures) && success;
     success = assertMusicTrack(context, step, failures) && success;
+    success = assertMusicFile(context, step, failures) && success;
+    success = assertMusicPlaying(context, step, failures) && success;
+    success = assertLoadingPictures(context, step, failures) && success;
     success = assertSoundPlayed(context, step, failures) && success;
     success = assertJournalMapNote(context, step, failures) && success;
+    success = assertQuestMarker(context, step, failures) && success;
     success = assertAutonote(context, step, failures) && success;
     success = assertTeacherLedger(context, step, failures) && success;
+    success = assertCreationOffers(context, step, failures) && success;
     success = assertQuickItemRing(context, step, failures) && success;
     success = assertQuickItemPopup(context, step, failures) && success;
     success = assertImplantsShown(context, step, failures) && success;
@@ -13158,6 +14709,9 @@ bool runAssert(
     success = assertCombatLog(context, step, failures) && success;
     success = assertTurnBased(context, step, failures) && success;
     success = assertMemberPoints(context, step, failures) && success;
+    success = assertMemberState(context, step, failures) && success;
+    success = assertSummonedPets(context, step, failures) && success;
+    success = assertPetLooks(context, step, failures) && success;
     success = assertRecoveryProgress(context, step, failures) && success;
 
     if (step.payload["mechanism"])
@@ -13641,6 +15195,29 @@ ScenarioRunResult ScenarioRunner::run(
             return result;
         }
 
+        // The `extra` mod folders beside the fixture's own, never over one of them.
+        for (const std::filesystem::path &extraMod : document.mods->extraMods)
+        {
+            const std::filesystem::path target = scenarioModsCopy / extraMod.filename();
+
+            if (!std::filesystem::exists(target, copyError))
+            {
+                std::filesystem::copy(extraMod, target, std::filesystem::copy_options::recursive, copyError);
+            }
+            else
+            {
+                copyError = std::make_error_code(std::errc::file_exists);
+            }
+
+            if (copyError)
+            {
+                result.failures.push_back("could not copy the extra mod " + extraMod.string() + " beside the fixture: "
+                    + copyError.message());
+                std::filesystem::remove_all(scenarioModsCopy, copyError);
+                return result;
+            }
+        }
+
         if (document.mods->enabled)
         {
             std::ofstream enabledFile(scenarioModsCopy / EnabledModListFileName, std::ios::binary | std::ios::trunc);
@@ -13690,7 +15267,16 @@ ScenarioRunResult ScenarioRunner::run(
             return result;
         }
 
-        context.gameDataLoader.setNamedMods(modCatalog.mountedManifests());
+        // As the game's start does, through the same check: a content selection that does not compose under the
+        // first ruleset, or whose sky files do not, is put aside whole, here and there alike.
+        std::vector<SkyLibraryModText> skyTexts;
+        std::string refusal;
+
+        if (!context.gameDataLoader.activateContentMods(context.assetFileSystem, modCatalog, skyTexts, refusal))
+        {
+            result.failures.push_back("could not clear the refused content mods' mounts: " + refusal);
+            return result;
+        }
     }
 
     scenarioLog(context, ScenarioLogColor::Blue, "Scenario run: " + document.id);
@@ -13756,6 +15342,9 @@ ScenarioRunResult ScenarioRunner::run(
             break;
         case ScenarioStepKind::Gamepad:
             stepSuccess = runGamepad(context, step, result.failures);
+            break;
+        case ScenarioStepKind::PetHudClick:
+            stepSuccess = runPetHudClick(context, step, result.failures);
             break;
         case ScenarioStepKind::PressInteract:
             stepSuccess = runPressInteract(context, step, result.failures);

@@ -13,6 +13,7 @@
 #include "game/debug/GameplayDebugTrace.h"
 #include "game/FaceEnums.h"
 #include "game/gameplay/GenericActorDialog.h"
+#include "game/rules/MonsterInspect.h"
 #include "game/fx/ParticleRenderer.h"
 #include "game/gameplay/GameMechanics.h"
 #include "game/gameplay/GameplayCombatController.h"
@@ -192,43 +193,6 @@ constexpr int JournalRevealWidth = 88;
 constexpr int JournalRevealHeight = 88;
 constexpr int JournalRevealBytesPerRow = 11;
 constexpr float JournalMapWorldHalfExtent = 32768.0f;
-
-bool decodeBmpBytesToBgra(
-    const std::vector<uint8_t> &bmpBytes,
-    int &width,
-    int &height,
-    std::vector<uint8_t> &pixels)
-{
-    SDL_IOStream *pIoStream = SDL_IOFromConstMem(bmpBytes.data(), bmpBytes.size());
-
-    if (pIoStream == nullptr)
-    {
-        return false;
-    }
-
-    SDL_Surface *pLoadedSurface = SDL_LoadBMP_IO(pIoStream, true);
-
-    if (pLoadedSurface == nullptr)
-    {
-        return false;
-    }
-
-    SDL_Surface *pConvertedSurface = SDL_ConvertSurface(pLoadedSurface, SDL_PIXELFORMAT_BGRA32);
-    SDL_DestroySurface(pLoadedSurface);
-
-    if (pConvertedSurface == nullptr)
-    {
-        return false;
-    }
-
-    width = pConvertedSurface->w;
-    height = pConvertedSurface->h;
-    const size_t pixelCount = static_cast<size_t>(width) * static_cast<size_t>(height) * 4;
-    pixels.resize(pixelCount);
-    std::memcpy(pixels.data(), pConvertedSurface->pixels, pixelCount);
-    SDL_DestroySurface(pConvertedSurface);
-    return true;
-}
 
 void clampJournalMapState(GameplayUiController::JournalScreenState &journalScreen)
 {
@@ -905,6 +869,13 @@ constexpr const char *MagicSkillNames[] = {
     "LightMagic",
     "DarkMagic",
     "ArcaneMagic",
+    "Summoning",
+    "Fury",
+    "Runes",
+    "Hellfire",
+    "Void",
+    "Brood",
+    "Dominion",
 };
 
 constexpr const char *ArmorSkillNames[] = {
@@ -2401,6 +2372,12 @@ OutdoorGameView::~OutdoorGameView()
     shutdown();
 }
 
+void OutdoorGameView::setLoadingPump(std::function<void()> pump)
+{
+    m_worldFxSystem.setLoadingPump(pump);
+    m_loadingPump = std::move(pump);
+}
+
 void OutdoorGameView::setCameraEyeHeight(float eyeHeight)
 {
     m_cameraEyeHeight = eyeHeight;
@@ -2505,6 +2482,10 @@ bool OutdoorGameView::initialize(
     GameplayScreenRuntime &screenRuntime = m_gameSession.gameplayScreenRuntime();
     EventRuntimeState *pMutableEventRuntimeState = m_pOutdoorWorldRuntime->eventRuntimeState();
     timingLogger.stage("view state assigned");
+    if (m_loadingPump)
+    {
+        m_loadingPump();
+    }
 
     const EventRuntimeState *pEventRuntimeState = pMutableEventRuntimeState;
     screenRuntime.resetOverlayInteractionState(
@@ -2518,8 +2499,13 @@ bool OutdoorGameView::initialize(
                         ? m_pOutdoorPartyRuntime->party().members().size()
                         : 0,
                 .initializeHouseVideoPlayer = true,
+                .loadingPump = m_loadingPump,
             });
     timingLogger.stage("shared ui runtime initialized");
+    if (m_loadingPump)
+    {
+        m_loadingPump();
+    }
 
     OutdoorInteractionController::rebuildInteractiveDecorationBindings(*this);
     timingLogger.stage("interactive decoration bindings rebuilt");
@@ -2584,10 +2570,18 @@ bool OutdoorGameView::initialize(
         return false;
     }
     timingLogger.stage("world render resources initialized");
+    if (m_loadingPump)
+    {
+        m_loadingPump();
+    }
 
     timingLogger.beginStage("billboard resources initialization");
     OutdoorBillboardRenderer::initializeBillboardResources(*this);
     timingLogger.stage("billboard resources initialized");
+    if (m_loadingPump)
+    {
+        m_loadingPump();
+    }
 
     if (m_gameSettings.waitForLevelSprites)
     {
@@ -2661,6 +2655,10 @@ bool OutdoorGameView::initialize(
     m_secretPulseParamsUniformHandle = bgfx::createUniform("u_secretPulseParams", bgfx::UniformType::Vec4);
     m_bmodelTextureLayerUniformHandle = bgfx::createUniform("u_bmodelTextureLayer", bgfx::UniformType::Vec4);
     timingLogger.stage("outdoor uniforms created");
+    if (m_loadingPump)
+    {
+        m_loadingPump();
+    }
 
     constexpr bool requireTerrainResources = true;
 
@@ -2770,7 +2768,7 @@ void OutdoorGameView::render(int width, int height, const GameplayInputFrame &in
     }
 #endif
 
-    // A playing cinematic draws the frame from its camera (devdocs/mm9_rework/MM9_CUTSCENES.md): its eye, angles and
+    // A playing cinematic draws the frame from its camera (docs/mm9_rework/MM9_CUTSCENES.md): its eye, angles and
     // field of view stand in for the party's for this render and are put back at its end; the party keeps its own.
     const CinematicRuntime &cinematic = m_gameSession.cinematicRuntime();
     m_viewVerticalFovDegrees = static_cast<float>(m_gameSettings.fieldOfViewDegrees);
@@ -4787,13 +4785,19 @@ std::string OutdoorGameView::terrainMaterialsStatus() const
     const OutdoorTerrainMaterials::Stats &stats = m_terrainMaterials.stats();
     out << " active=yes triangles=" << stats.triangles << " single_material=" << stats.singleTriangles << " chunks=" << m_terrainMaterials.chunks().size()
         << " deviation_max=" << stats.maximumDeviation << " deviation_mean=" << stats.meanLandDeviation
-        << " gpu_mb=" << double(stats.gpuBytes) / (1024.0 * 1024.0);
+        << " gpu_mb=" << double(stats.gpuBytes) / (1024.0 * 1024.0)
+        << " under_floors=" << stats.coveredTriangles << " clipped_by_floors=" << stats.clippedTriangles;
     return out.str();
 }
 
 void OutdoorGameView::snapSky()
 {
     m_skyRenderer.state().snap();
+}
+
+void OutdoorGameView::setContentModSkyTexts(std::vector<SkyLibraryModText> texts)
+{
+    m_skyRenderer.setContentModTexts(std::move(texts));
 }
 
 const WeatherPresentation &OutdoorGameView::weatherPresentation() const
@@ -4977,7 +4981,7 @@ void OutdoorGameView::updateCombatFeedback(float deltaSeconds)
     const std::vector<GameplayCombatFeedbackEvent> events = m_pOutdoorWorldRuntime->drainCombatFeedbackEvents();
     m_gameSession.gameplayScreenRuntime().updateEnemyHealthBars(elapsedSeconds, events);
     m_combatFloatingText.update(
-        elapsedSeconds, events, m_pOutdoorWorldRuntime->mapActorCount(), m_gameSettings.combatText);
+        elapsedSeconds, events, m_pOutdoorWorldRuntime->mapActorCount(), m_gameSettings);
 }
 
 void OutdoorGameView::renderCombatFeedbackOverlay(
@@ -5168,7 +5172,7 @@ void OutdoorGameView::updateActorInspectOverlayState(int width, int height, cons
 
     if (worldHit.kind != GameplayWorldHitKind::Actor || !worldHit.actor)
     {
-        // No actor: a destructible with an inspect title under the cursor (devdocs/INDOOR_DESTRUCTIBLES.md, as indoors).
+        // No actor: a destructible with an inspect title under the cursor (docs/INDOOR_DESTRUCTIBLES.md, as indoors).
         GameplayWorldObjectInspectState objectState = {};
 
         if (m_pOutdoorWorldRuntime->worldObjectInspectState(worldHit, objectState))
@@ -5253,7 +5257,7 @@ void OutdoorGameView::updateActorInspectOverlayState(int width, int height, cons
                     const int monsterLevel =
                         pActorState->rulesetFacts.level > 0 ? pActorState->rulesetFacts.level : pStats->level;
                     const SpeechId speechId = GameMechanics::resolveIdentifyMonsterSpeech(
-                        pParty->rules().skills.identifyMonsterReveal(*pParty, monsterLevel),
+                        actorInspectReveal(pParty, monsterLevel, pActorState->petKind),
                         *pIdentifier,
                         monsterLevel);
 

@@ -21,7 +21,12 @@ class MainMenuScreen : public MenuDesignScreen
     using Action = std::function<void()>;
     struct Actions
     {
-        Action newGame, loadGame, saveGame, quit, resume, mainMenu;
+        Action loadGame, saveGame, quit, resume, mainMenu;
+        // Opens the New Game screen; false when the game's tables could not be loaded for it.
+        std::function<bool()> newGame;
+        // Development: starts the debug God Lich in a Standard game in New Sorpigal ([debug] quick_god_lich); false when
+        // the game did not start.
+        std::function<bool()> quickGodLich;
         // The Multiplayer screen (CoopMenuScreen): at once from the game menu; from the title menu once the game
         // that the title menu then continues or starts is running.
         Action multiplayer;
@@ -29,6 +34,16 @@ class MainMenuScreen : public MenuDesignScreen
         std::function<bool(const GameSettings &, bool, std::string &)> applySettings;
         // Changes the options of the game in progress (the pause menu's Rules tab).
         std::function<bool(const RulesetOptions &, std::string &)> applyRuleset;
+        // The title menu's Mods screen (ModsScreen).
+        Action openMods;
+        // The mods refused at this start, counted on the Mods button.
+        size_t refusedModCount = 0;
+        // The mods folder changed since this start: the Mods button is marked, and Continue, New Game, Load Game
+        // and Multiplayer ask for a restart first (restartForMods) instead of playing with the mods of this start.
+        bool modsRestartPending = false;
+        Action restartForMods;
+        // The player's sentence for why the content mods refused the last load; empty otherwise.
+        std::function<std::string()> lastLoadRefusal;
     };
     // The ruleset of the game in progress; the pause menu of a game with a ruleset shows it in a Rules tab.
     struct CurrentGame
@@ -40,6 +55,8 @@ class MainMenuScreen : public MenuDesignScreen
         // The party's adventurers and MM9 hirelings: a party of one may become a solo run (the Solo run row).
         size_t partySize = 0;
         size_t hirelingCount = 0;
+        bool mutatorsLocked = false;
+        DoomfallOptions mapDoomfall;
     };
     MainMenuScreen(const Engine::AssetFileSystem &assets, const GameDataRepository &gameData, GameAudioSystem *pAudio,
                    const GameSettings &settings, Actions actions, std::string &settingsSection, bool paused = false,
@@ -71,6 +88,13 @@ class MainMenuScreen : public MenuDesignScreen
     {
         std::string id, name;
     };
+    // An entry of the Credits screen (ui/menu/credits_entries.yml) in English; drawn translated, names as written.
+    struct CreditsEntry
+    {
+        std::string heading, text, note, linkLabel, linkUrl;
+        // Each person's name and role.
+        std::vector<std::pair<std::string, std::string>> people;
+    };
     enum class Page
     {
         Home,
@@ -80,9 +104,13 @@ class MainMenuScreen : public MenuDesignScreen
     void drawScreen(float deltaSeconds) override;
     void drawHome();
     void drawSettings(float deltaSeconds);
-    // A slider's position (0-1) while the left button drags it: grabbed by a press inside its track and held until
-    // release, so the pointer may leave the track and both ends are reachable.
-    std::optional<float> sliderDragPosition(const std::string &id, const Rect &rect, bool enabled);
+    void drawMutators();
+    // The credits, one entry under another in a scroll box (menu/credits.yml).
+    void drawCredits();
+    void loadCredits();
+    // Draws text in a template of the credits scroll box, its top `top` design units into the content; returns the
+    // text's height in design units.
+    float drawCreditsText(const std::string &id, const std::string &text, float top);
     void drawKeyboard(const std::string &prefix, const Rect &viewport);
     void drawGamepadLayout(const Rect &viewport, GamepadStyle style);
     // The pad family whose button names the menu shows: the Button names setting being edited, else the pad's.
@@ -111,6 +139,8 @@ class MainMenuScreen : public MenuDesignScreen
     void revertDisplay();
     // The main menu's update notice, question and progress (packaging/UPDATER_PLAN.md 10).
     void drawUpdates();
+    // The Mods button's mark: a restart pending, else the count of refused mods.
+    void drawModsMark();
     void drawUpdateSettings(const std::string &prefix);
     void askAboutUpdates();
     void setUpdateCheck(const std::string &mode);
@@ -122,9 +152,13 @@ class MainMenuScreen : public MenuDesignScreen
     GameSettings m_draft;
     std::optional<CurrentGame> m_currentGame;
     RulesetOptions m_rulesetDraft;
+    std::optional<DoomfallOptions> m_mutators;
     std::vector<Setting> m_settings;
     std::vector<Binding> m_bindings;
     std::vector<Section> m_sections;
+    std::vector<CreditsEntry> m_credits;
+    // The credits' height in design units as last drawn, which the scroll box needs before it draws them.
+    float m_creditsHeight = 0;
     std::optional<std::filesystem::path> m_latestSave;
     std::string m_latestSaveMap;
     std::string m_latestSaveLocation;
@@ -161,8 +195,6 @@ class MainMenuScreen : public MenuDesignScreen
     int m_lootFilterRule = -1;
     float m_displaySeconds = 0;
     float m_scroll = 0;
-    // The settings slider the left button grabbed; it follows the pointer until release (sliderDragPosition).
-    std::string m_draggedSlider;
     GameUpdater *m_pUpdater = nullptr;
     bool m_updatesStarted = false;
     bool m_followingUpdate = false;

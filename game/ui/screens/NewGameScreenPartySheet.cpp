@@ -5,6 +5,7 @@
 #include "engine/Localization.h"
 #include "engine/Utf8Text.h"
 #include "game/rules/GameRules.h"
+#include "game/ui/ClassInfoPanel.h"
 #include "game/ui/GameplayUiSkin.h"
 
 #include "game/StringUtils.h"
@@ -33,23 +34,6 @@ constexpr std::array<std::pair<std::string_view, SpeechId>, 3> VoiceLines = {{
     {Engine::trNoop("Hello"), SpeechId::HelloDay},
     {Engine::trNoop("Yes"), SpeechId::Yes},
 }};
-// A race as the sheet names it: character_selection.yml names races by identifier ("DarkElf"), the race tables and the
-// language packs by name ("Dark Elf"); Lizardfolk has no race table row of its own.
-std::string raceDisplayName(const std::string &race)
-{
-    if (race == "DarkElf")
-    {
-        return Engine::localizeKnown("Dark Elf");
-    }
-
-    if (race == "Lizardfolk")
-    {
-        return Engine::tr("Lizardfolk");
-    }
-
-    return Engine::localizeKnown(race);
-}
-
 // How long the pointer rests on a skill before its card opens (the right button opens it at once).
 constexpr float SkillCardDelaySeconds = 0.35f;
 
@@ -95,35 +79,16 @@ constexpr uint32_t CardFill = 0xf712140bu;
 constexpr uint32_t CardEdge = 0xff5d8da4u;
 constexpr uint32_t ChevronColour = 0xff7aa2b9u;
 constexpr uint32_t TitleText = 0xffa8d1e6u;
-// The best mastery a skill reaches: grey Normal, white Expert, turquoise Master, gold Grandmaster.
-constexpr std::array<uint32_t, 5> MasteryColours = {0xff6c766fu, 0xff929e9cu, 0xffe2ecf0u, 0xffccd88fu, 0xff4cc9f2u};
 constexpr std::array<std::string_view, 5> MasteryNames = {"", Engine::trNoop("Normal"), Engine::trNoop("Expert"),
     Engine::trNoop("Master"), Engine::trNoop("Grandmaster")};
-
-// A mastery's letter in the mastery tables.
-std::string masteryLetter(SkillMastery mastery)
-{
-    switch (mastery)
-    {
-    case SkillMastery::Normal:
-        return Engine::trc("mastery letter", "N");
-    case SkillMastery::Expert:
-        return Engine::trc("mastery letter", "E");
-    case SkillMastery::Master:
-        return Engine::trc("mastery letter", "M");
-    case SkillMastery::Grandmaster:
-        return Engine::trc("mastery letter", "G");
-    default:
-        return {};
-    }
-}
 
 // The opacity of a skill that is no choice now, only later from a teacher.
 constexpr uint32_t LaterSkillAlpha = 0x78;
 
+// The best mastery a skill reaches: grey Normal, white Expert, turquoise Master, gold Grandmaster.
 uint32_t masteryColour(SkillMastery mastery)
 {
-    return MasteryColours[std::min<size_t>(size_t(mastery), MasteryColours.size() - 1)];
+    return ClassInfoPanel::masteryColour(mastery);
 }
 
 uint32_t mixColour(uint32_t from, uint32_t to, float t)
@@ -409,8 +374,13 @@ void NewGameScreen::drawCharacterCreation(float deltaSeconds)
 
 void NewGameScreen::drawCreationHeader()
 {
-    label("CharacterCreationContinent", Engine::localizeKnown(m_selectedContinent.name) + " · "
-                                             + Engine::localize(chosenRulesetDefinition().name));
+    std::string adventure = Engine::localizeKnown(m_selectedContinent.name) + " · "
+        + Engine::localize(chosenRulesetDefinition().name);
+    if (m_ruleset.options.scenario != AdventureScenario::Original)
+    {
+        adventure += " · " + Engine::tr(adventureScenarioName(m_ruleset.options.scenario));
+    }
+    label("CharacterCreationContinent", adventure);
     size_t ready = 0;
 
     for (size_t slotIndex = 0; slotIndex < m_partySize; ++slotIndex)
@@ -431,7 +401,7 @@ void NewGameScreen::drawCreationHeader()
     }
 
     label("CharacterCreationPartySummary",
-          summary + Engine::tr("{size} / 5 adventurers · {ready} ready", {{"size", m_partySize}, {"ready", ready}}));
+          summary + Engine::tr("{size} / 6 adventurers · {ready} ready", {{"size", m_partySize}, {"ready", ready}}));
 }
 
 void NewGameScreen::drawCreationRoster(bool input)
@@ -439,13 +409,19 @@ void NewGameScreen::drawCreationRoster(bool input)
     const Rect roster = designRect("CharacterCreationRoster");
     const float u = sheetPx(1);
     const bool godLich = isGodLichSelected();
+    // Up to four adventurers have tall cards; five and six have lower ones, so that six, or five and the button that
+    // adds the sixth, fit the column (694 high).
+    const bool lowCards = m_partySize > 4;
+    const float pitch = lowCards ? 116.0f : 137.0f;
+    const float cardHeight = lowCards ? 110.0f : 130.0f;
+    const float portraitWidth = lowCards ? 69.0f : 82.0f;
 
     for (size_t slotIndex = 0; slotIndex < m_partySize && slotIndex < m_partyStates.size(); ++slotIndex)
     {
         const CreationState &state = slotIndex == m_activePartySlot ? m_state : m_partyStates[slotIndex];
         const bool selected = slotIndex == m_activePartySlot;
-        const Rect card{roster.x, roster.y + slotIndex * 137 * u, roster.width, 130 * u};
-        const Rect portrait{card.x + 7 * u, card.y + 7 * u, 82 * u, 114 * u};
+        const Rect card{roster.x, roster.y + slotIndex * pitch * u, roster.width, cardHeight * u};
+        const Rect portrait{card.x + 7 * u, card.y + 7 * u, portraitWidth * u, (cardHeight - 14) * u};
         const Hotspot cardInput = hotspot("card-" + std::to_string(slotIndex), card, input);
         skin(selected ? "save_row_selected" : "save_row", card, true);
 
@@ -473,16 +449,16 @@ void NewGameScreen::drawCreationRoster(bool input)
             sheetText(bar, Engine::tr("change"), "menu_lucida", 13, NameText, 0);
         }
 
-        const float textX = card.x + 97 * u;
+        const float textX = card.x + (portraitWidth + 15) * u;
         const float textWidth = card.x + card.width - textX - 30 * u;
-        sheetText({textX, card.y + 7 * u, textWidth, 26 * u}, state.name, "menu_arrus", 20, NameText);
+        sheetText({textX, card.y + (lowCards ? 4 : 7) * u, textWidth, 26 * u}, state.name, "menu_arrus", 20, NameText);
         const std::string className = classNameForState(state);
-        drawTexture(classIconTextureName(className), {textX, card.y + 36 * u, 20 * u, 20 * u});
-        sheetText({textX + 24 * u, card.y + 34 * u, textWidth + 4 * u, 24 * u},
-                  Engine::localize(displayClassName(className)), "fondamento", 17, ClassText);
+        drawTexture(classIconTextureName(className), {textX, card.y + (lowCards ? 30 : 36) * u, 20 * u, 20 * u});
+        sheetText({textX + 24 * u, card.y + (lowCards ? 28 : 34) * u, textWidth + 4 * u, 24 * u},
+                  Engine::localize(displayClassName(className), "class"), "fondamento", 17, ClassText);
         const CharacterDollEntry *pEntry = characterEntryForState(state);
         const bool female = pEntry != nullptr && pEntry->defaultSex == 1;
-        sheetText({textX, card.y + 60 * u, card.x + card.width - textX - 6 * u, 18 * u},
+        sheetText({textX, card.y + (lowCards ? 52 : 60) * u, card.x + card.width - textX - 6 * u, 18 * u},
                   raceDisplayName(candidateForState(state).raceName) + " · "
                       + (female ? Engine::tr("female") : Engine::tr("male")),
                   "menu_lucida", 13, RaceText);
@@ -490,7 +466,7 @@ void NewGameScreen::drawCreationRoster(bool input)
         const int pool = bonusPoolForState(state);
         const size_t required = requiredSkillCount(state);
         const size_t skillsLeft = required - std::min(required, state.selectedOptionalSkills.size());
-        const Rect status{textX, card.y + 90 * u, card.x + card.width - textX - 6 * u, 34 * u};
+        const Rect status{textX, card.y + (lowCards ? 72 : 90) * u, card.x + card.width - textX - 6 * u, 34 * u};
 
         if (stateComplete(state))
         {
@@ -555,7 +531,7 @@ void NewGameScreen::drawCreationRoster(bool input)
         }
     }
 
-    // The solo run (devdocs/solo_action/README.md): one adventurer played in first person with the solo HUD. It is
+    // The solo run (docs/solo_action/README.md): one adventurer played in first person with the solo HUD. It is
     // offered for a party of one and keeps the party at one.
     const bool soloOffered = m_partySize == 1 && !godLich;
     setSoloRun(m_soloRun && soloOffered);
@@ -580,6 +556,13 @@ void NewGameScreen::drawCreationRoster(bool input)
         sheetText({box.x + 28 * u, solo.y + 30 * u, solo.width - 46 * u, 20 * u},
                   Engine::tr("One adventurer in first person, with an action bar"), "menu_lucida", 12, 0xff93aeb6u);
 
+        if (!m_soloRun && m_ruleset.id == MawRulesetId)
+        {
+            sheetText({roster.x, solo.y + solo.height + 8 * u, roster.width, 22 * u},
+                      Engine::tr("Starting alone in MAW gives bonuses and locks recruitment."),
+                      "menu_lucida", 12, Gold);
+        }
+
         if (soloInput.activated)
         {
             setSoloRun(!m_soloRun);
@@ -587,9 +570,9 @@ void NewGameScreen::drawCreationRoster(bool input)
         }
     }
 
-    if (m_partySize < 5 && !godLich && !m_soloRun)
+    if (m_partySize < Party::MaxMembers && !godLich && !m_soloRun)
     {
-        const Rect add{roster.x, roster.y + m_partySize * 137 * u, roster.width, 70 * u};
+        const Rect add{roster.x, roster.y + m_partySize * pitch * u, roster.width, 70 * u};
         const Hotspot addInput = hotspot("add-adventurer", add, input);
         skin("save_row", add, true);
         outline(add, addInput.hovered ? Gold : 0xff4a5649u);
@@ -634,7 +617,7 @@ void NewGameScreen::drawCreationIdentity(bool input)
     drawTexture(classIconTextureName(selectedClassName()),
                 {classRect.x + 10 * u, classRect.y + (classRect.height - 34 * u) / 2, 34 * u, 34 * u});
     sheetText({classRect.x + 54 * u, classRect.y, classRect.width - 90 * u, classRect.height},
-              Engine::localize(displayClassName(selectedClassName())), "fondamento", 27,
+              Engine::localize(displayClassName(selectedClassName()), "class"), "fondamento", 27,
               pointerInside(classRect) && classEnabled
                   ? HoverEdge : 0xffa6d5ecu);
     drawTextureColor("hud_x2/menus/omenu_chevron_down.png",
@@ -899,7 +882,7 @@ void NewGameScreen::drawCreationSkills(bool input, float deltaSeconds)
 
         for (size_t level = 1; level < MasteryNames.size(); ++level)
         {
-            items.push_back({nullptr, Engine::tr(MasteryNames[level]), MasteryColours[level]});
+            items.push_back({nullptr, Engine::tr(MasteryNames[level]), masteryColour(SkillMastery(level))});
         }
 
         float textWidth = 0;
@@ -1130,7 +1113,7 @@ void NewGameScreen::drawCreationSkills(bool input, float deltaSeconds)
             case CreationSkillState::Fixed:
                 m_state.statusMessage =
                     Engine::tr("{skill} is a starting skill of the {class}.",
-                               {{"skill", name}, {"class", Engine::localize(displayClassName(className))}});
+                               {{"skill", name}, {"class", Engine::localize(displayClassName(className), "class")}});
                 break;
             case CreationSkillState::Later:
                 m_state.statusMessage = item.reach.now > SkillMastery::None
@@ -1413,7 +1396,7 @@ void NewGameScreen::drawCreationSkillCard(size_t slotIndex, const std::string &s
             for (const std::string &promotion :
                  table.getClosestPromotionClassesWithEffectiveCap(className, raceId, skill, row.mastery))
             {
-                promotions.push_back(Engine::localize(displayClassName(promotion)));
+                promotions.push_back(Engine::localize(displayClassName(promotion), "class"));
             }
 
             row.reach = promotions.empty() ? Engine::tr("promotion") : joinedNames(promotions, " / ");
@@ -1459,7 +1442,7 @@ void NewGameScreen::drawCreationSkillCard(size_t slotIndex, const std::string &s
     sheetText({panel.x + pad, y, inner * 0.6f, 30 * u}, Engine::localize(displaySkillName(skill)), "fondamento", 27,
               TitleText);
     sheetText({panel.x + pad, y, inner, 30 * u},
-              upperCase(state.name + " · " + Engine::localize(displayClassName(className))),
+              upperCase(state.name + " · " + Engine::localize(displayClassName(className), "class")),
               "menu_lucida", 12, CaptionText, 1);
     y += 32 * u;
     const float descriptionHeight = textBlockHeight(text.description, "menu_lucida", bodySize, inner);
@@ -2004,140 +1987,83 @@ void NewGameScreen::drawVoicePicker()
     setDesignClip(std::nullopt);
 }
 
-float NewGameScreen::drawClassLineTable(float x, float y, float width, uint32_t raceId, const std::string &className,
-                                        uint32_t startingClassId)
+// The class detail panel (ClassInfoPanel.h) on the sheet: its CSS pixels are the mockup's, as sheetRect and sheetText
+// take them.
+class NewGameScreenClassCanvas final : public ClassInfoCanvas
 {
-    if (m_pGameData == nullptr)
+public:
+    explicit NewGameScreenClassCanvas(NewGameScreen &screen)
+        : m_screen(screen)
     {
-        return 0;
     }
 
-    const float u = sheetPx(1);
-    const ClassSkillTable &table = m_pGameData->classSkillTable();
-    const std::optional<std::string> startingClass = table.classNameForId(startingClassId);
-    std::vector<std::string> classes;
-
-    for (const std::vector<std::string> &step : creationClassLine(table, className))
+    void text(const ClassInfoRect &box, const std::string &value, ClassInfoFont font, float size, uint32_t colour,
+        int align) override
     {
-        classes.insert(classes.end(), step.begin(), step.end());
+        m_screen.sheetText(rect(box), value, fontName(font), size, colour, align);
     }
 
-    constexpr float SkillColumn = 190;
-    constexpr float MarkColumn = 26;
-    const float classColumn = (width - SkillColumn - MarkColumn) / std::max<size_t>(1, classes.size());
-    const Rect origin = sheetRect(x, y, width, 0);
-    float rowY = origin.y;
-
-    // The class names stand on the table's top rule: a name that wraps in its column grows upward, and the header
-    // grows with the longest one, so every name ends on the same line. A word longer than its column is set smaller.
-    std::vector<std::string> names;
-    std::vector<float> nameSizes;
-    std::vector<float> nameHeights;
-    float headerHeight = 30 * u;
-
-    for (const std::string &line : classes)
+    float textWidth(const std::string &value, ClassInfoFont font, float size) override
     {
-        names.push_back(Engine::localize(displayClassName(line)));
-        float size = 13;
-        std::istringstream words(names.back());
-        std::string word;
+        return m_screen.sheetTextWidth(value, fontName(font), size) / m_screen.sheetPx(1);
+    }
 
-        while (words >> word)
+    void paragraph(const ClassInfoRect &box, const std::string &value, ClassInfoFont font, float size,
+        uint32_t colour, bool centred) override
+    {
+        m_screen.textInRect(rect(box), value, fontName(font), logicalSize(font, size), colour, centred);
+    }
+
+    float paragraphHeight(const std::string &value, ClassInfoFont font, float size, float width) override
+    {
+        const float u = m_screen.sheetPx(1);
+        return m_screen.textBlockHeight(value, fontName(font), logicalSize(font, size), width * u) / u;
+    }
+
+    void fill(const ClassInfoRect &box, uint32_t colour) override
+    {
+        m_screen.drawSolidRect(rect(box), colour);
+    }
+
+    void texture(const std::string &name, const ClassInfoRect &box, uint32_t tint) override
+    {
+        if (tint == 0xffffffffu)
         {
-            const float wordWidth = sheetTextWidth(word, "menu_lucida", size);
-
-            if (wordWidth > classColumn * u - 4 * u && wordWidth > 0)
-            {
-                size = std::max(13 * MinimumFit, size * (classColumn * u - 4 * u) / wordWidth);
-            }
+            m_screen.drawTexture(name, rect(box));
         }
-
-        nameSizes.push_back(size * BrowserToLogical * FaithfulFontScale);
-        nameHeights.push_back(textBlockHeight(names.back(), "menu_lucida", nameSizes.back(), classColumn * u));
-        headerHeight = std::max(headerHeight, nameHeights.back() + 8 * u);
-    }
-
-    for (size_t index = 0; index < classes.size(); ++index)
-    {
-        textInRect({origin.x + (SkillColumn + MarkColumn + index * classColumn) * u,
-                       rowY + headerHeight - nameHeights[index] - 5 * u, classColumn * u, nameHeights[index]},
-            names[index], "menu_lucida", nameSizes[index], 0xff92abb2u, true);
-    }
-
-    rowY += headerHeight;
-    drawSolidRect({origin.x, rowY - 1 * u, width * u, std::max(1.0f, designScale() * 0.5f)}, 0xff47636du);
-
-    for (const CreationSkillGroup &group : creationSkillGroups())
-    {
-        bool headerDrawn = false;
-
-        for (const std::string &skill : group.skills)
+        else
         {
-            SkillMastery best = SkillMastery::None;
-
-            for (const std::string &line : classes)
-            {
-                best = std::max(best, table.getEffectiveCap(line, raceId, skill));
-            }
-
-            if (best == SkillMastery::None)
-            {
-                continue;
-            }
-
-            if (!headerDrawn)
-            {
-                sheetText({origin.x, rowY + 6 * u, width * u, 18 * u}, upperCase(Engine::tr(group.title)),
-                          "menu_lucida", 12, CaptionText);
-                rowY += 24 * u;
-                drawSolidRect({origin.x, rowY - 1 * u, width * u, std::max(1.0f, designScale() * 0.5f)}, 0x1affffffu);
-                headerDrawn = true;
-            }
-
-            const SkillMastery start = table.getEffectiveCap(className, raceId, skill);
-
-            for (size_t index = 0; index < classes.size(); ++index)
-            {
-                const SkillMastery cap = table.getEffectiveCap(classes[index], raceId, skill);
-                const Rect cell{origin.x + (SkillColumn + MarkColumn + index * classColumn) * u, rowY,
-                                classColumn * u, 25 * u};
-
-                if (index > 0 && cap > start)
-                {
-                    drawSolidRect(cell, 0x245ac4e9u);
-                }
-
-                sheetText(cell, cap == SkillMastery::None ? std::string("·") : masteryLetter(cap), "menu_lucida", 16,
-                          cap == SkillMastery::None ? 0xff4a504au : masteryColour(cap), 0);
-            }
-
-            sheetText({origin.x + 4 * u, rowY, SkillColumn * u, 25 * u}, Engine::localize(displaySkillName(skill)),
-                      "menu_arrus", 17,
-                      0xffbbd3ddu);
-
-            if (startingClass)
-            {
-                const StartingSkillAvailability availability =
-                    table.getEffectiveStartingSkillAvailability(*startingClass, raceId, skill);
-                const Rect mark{origin.x + (SkillColumn + 6) * u, rowY + 7 * u, 11 * u, 11 * u};
-
-                if (availability == StartingSkillAvailability::HasByDefault)
-                {
-                    glyph("diamond", mark, MarkerGold);
-                }
-                else if (availability == StartingSkillAvailability::CanLearn)
-                {
-                    glyph("ring", mark, MarkerGold);
-                }
-            }
-
-            rowY += 25 * u;
-            drawSolidRect({origin.x, rowY - 1 * u, width * u, std::max(1.0f, designScale() * 0.5f)}, 0x0dffffffu);
+            m_screen.drawTextureColor(name, rect(box), tint);
         }
     }
 
-    return (rowY - origin.y) / u;
-}
+private:
+    static std::string fontName(ClassInfoFont font)
+    {
+        switch (font)
+        {
+        case ClassInfoFont::Title:
+            return "fondamento";
+        case ClassInfoFont::Row:
+            return "menu_arrus";
+        default:
+            return "menu_lucida";
+        }
+    }
+
+    // A CSS size in logical pixels, as sheetText sets it.
+    static float logicalSize(ClassInfoFont font, float size)
+    {
+        return size * BrowserToLogical * (font == ClassInfoFont::Title ? 1.0f : FaithfulFontScale);
+    }
+
+    MenuScreenBase::Rect rect(const ClassInfoRect &box) const
+    {
+        return m_screen.sheetRect(box.x, box.y, box.width, box.height);
+    }
+
+    NewGameScreen &m_screen;
+};
 
 void NewGameScreen::drawClassPicker()
 {
@@ -2189,7 +2115,7 @@ void NewGameScreen::drawClassPicker()
 
         drawTexture(classIconTextureName(className), {card.x + 10 * u, card.y + (card.height - 34 * u) / 2, 34 * u,
                                                       34 * u});
-        const std::string shownClass = Engine::localize(displayClassName(className));
+        const std::string shownClass = Engine::localize(displayClassName(className), "class");
         sheetText({card.x + 56 * u, card.y + 6 * u, 260 * u, 32 * u}, shownClass, "fondamento", 24,
                   previewed ? HoverEdge : TitleText);
 
@@ -2236,13 +2162,16 @@ void NewGameScreen::drawClassPicker()
     m_popupContentHeight = ((classIds.size() + 1) / 2) * (CardHeight + 10) * BrowserToLogical;
     setDesignClip(std::nullopt);
 
-    // The previewed class: its description and its line's mastery table for this race.
+    // The previewed class (ClassInfoPanel.h): its picture and name, then its description, traits and line's mastery
+    // table for this race, which scroll together.
     const std::string previewName = table.classNameForId(m_classPreviewId).value_or(selectedClassName());
     const float panelX = X + 790;
     const float panelWidth = W - 790 - 44;
-    drawTexture(classIconTextureName(previewName), sheetRect(panelX, Y + 96, 40, 40));
-    const std::string previewClass = Engine::localize(displayClassName(previewName));
-    sheetText(sheetRect(panelX + 52, Y + 92, 360, 48), previewClass, "fondamento", 32, TitleText);
+    NewGameScreenClassCanvas canvas(*this);
+    const ClassInfoPanel::Content content =
+        ClassInfoPanel::classContent(m_pGameData->characterInspectTable(), previewName);
+    ClassInfoPanel::drawTitle(canvas, content, panelX, Y + 92, 360);
+    const std::string &previewClass = content.name;
     const bool keep = m_classPreviewId == m_state.selectedClassId;
 
     if (button("class-choose", sheetRect(panelX + panelWidth - 250, Y + 96, 250, 40),
@@ -2260,24 +2189,16 @@ void NewGameScreen::drawClassPicker()
         return;
     }
 
-    float descriptionHeight = 0;
-
-    if (const ClassInspectEntry *pHelp = m_pGameData->characterInspectTable().getClass(previewName))
-    {
-        const float size = 14 * BrowserToLogical * FaithfulFontScale;
-        const Rect text = sheetRect(panelX, Y + 148, panelWidth, 0);
-        const std::string description = Engine::localize(pHelp->description);
-        descriptionHeight = textBlockHeight(description, "menu_lucida", size, text.width);
-        textInRect({text.x, text.y, text.width, descriptionHeight}, description, "menu_lucida", size, 0xffb1c7cfu);
-    }
-
-    const float tableTop = Y + 158 + descriptionHeight / u;
-    const Rect viewport = sheetRect(panelX, tableTop, panelWidth, std::max(80.0f, Y + H - 34 - tableTop));
+    constexpr float DetailTop = Y + 148;
+    constexpr float TableGap = 10;
+    const Rect viewport = sheetRect(panelX, DetailTop, panelWidth, Y + H - 34 - DetailTop);
     scrollViewport(viewport, m_tableContentHeight, m_tableScroll, 50);
     setDesignClip(viewport);
-    const float height = drawClassLineTable(panelX, tableTop - m_tableScroll / BrowserToLogical, panelWidth - 14,
-                                            candidate.raceId, previewName, m_classPreviewId);
-    m_tableContentHeight = height * BrowserToLogical;
+    const float detailY = DetailTop - m_tableScroll / BrowserToLogical;
+    const float textHeight = ClassInfoPanel::drawText(canvas, content, panelX, detailY, panelWidth - 14);
+    const float tableHeight = ClassInfoPanel::drawLineTable(canvas, table,
+        {previewName, candidate.raceId, previewName, {}}, panelX, detailY + textHeight + TableGap, panelWidth - 14);
+    m_tableContentHeight = (textHeight + TableGap + tableHeight) * BrowserToLogical;
     setDesignClip(std::nullopt);
 }
 
@@ -2295,15 +2216,18 @@ void NewGameScreen::drawMasteryTablePopup()
 
     sheetText(sheetRect(X + 330, Y + 38, 900, 34),
               upperCase(raceDisplayName(selectedCandidate().raceName) + " · "
-                        + Engine::localize(displayClassName(selectedClassName())) + " · "
+                        + Engine::localize(displayClassName(selectedClassName()), "class") + " · "
                         + Engine::tr("starting class and its promotions, shaded where a promotion adds rank")),
               "menu_lucida", 12, CaptionText);
     const float tableTop = Y + 96;
     const Rect viewport = sheetRect(X + 44, tableTop, W - 88, H - 130);
     scrollViewport(viewport, m_popupContentHeight, m_popupScroll, 60);
     setDesignClip(viewport);
-    const float height = drawClassLineTable(X + 44, tableTop - m_popupScroll / BrowserToLogical, W - 88 - 20,
-                                            selectedCandidate().raceId, selectedClassName(), m_state.selectedClassId);
+    NewGameScreenClassCanvas canvas(*this);
+    const float height = m_pGameData == nullptr ? 0.0f
+        : ClassInfoPanel::drawLineTable(canvas, m_pGameData->classSkillTable(),
+              {selectedClassName(), selectedCandidate().raceId, selectedClassName(), {}}, X + 44,
+              tableTop - m_popupScroll / BrowserToLogical, W - 88 - 20);
     m_popupContentHeight = height * BrowserToLogical;
     setDesignClip(std::nullopt);
 }
@@ -2360,8 +2284,8 @@ void NewGameScreen::drawPartyBoard()
             }
 
             sheetText(sheetRect(cx - memberColumn / 2, y + 48, memberColumn, 18),
-                      Engine::localize(displayClassName(members[slot].className)), "menu_lucida", 11, 0xff92abb2u,
-                      0);
+                      Engine::localize(displayClassName(members[slot].className), "class"), "menu_lucida", 11,
+                      0xff92abb2u, 0);
         }
 
         sheetText(sheetRect(left + halfWidth - PartyColumn, y + 30, PartyColumn, 18), upperCase(Engine::tr("Party")),

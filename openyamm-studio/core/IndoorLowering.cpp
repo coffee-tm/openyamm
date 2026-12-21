@@ -16,6 +16,7 @@
 
 #include <algorithm>
 #include <filesystem>
+#include <fstream>
 #include <functional>
 #include <optional>
 #include <charconv>
@@ -1368,6 +1369,38 @@ std::set<std::string> worldSoundNames(
         }
     }
 
+    // The content mods' sounds a staged mount holds (`oymap mod stage` writes the composed sounds.txt there): the rows
+    // from the mods' first number on (30000, Game::ContentModSoundFirstId), which the game finds by name in its
+    // catalogue.
+    if (!mountRoot.empty())
+    {
+        std::ifstream table(mountRoot / "engine" / "data_tables" / "sounds.txt");
+        std::string row;
+
+        while (std::getline(table, row))
+        {
+            const size_t tab = row.find('\t');
+
+            if (tab == std::string::npos)
+            {
+                continue;
+            }
+
+            const size_t numberEnd = std::min(row.find('\t', tab + 1), row.size());
+            const char *pBegin = row.data() + tab + 1;
+            const char *pEnd = row.data() + numberEnd;
+            uint32_t value = 0;
+            const std::from_chars_result parsed = std::from_chars(pBegin, pEnd, value);
+
+            if (parsed.ec == std::errc() && parsed.ptr == pEnd && pBegin != pEnd && value >= 30000)
+            {
+                const std::string name = lowerText(row.substr(0, tab));
+                names.insert(name);
+                names.insert(name + ".wav");
+            }
+        }
+    }
+
     return names;
 }
 
@@ -1399,7 +1432,8 @@ public:
             return false;
         }
 
-        m_decorationCollision.emplace(m_options.assetRoot, textOr(card, "world", ""), m_lowered.mapStem, true);
+        m_decorationCollision.emplace(
+            m_options.assetRoot, textOr(card, "world", ""), m_lowered.mapStem, true, m_options.mountRoot);
         checkSurfaceSizes();
         readRooms();
 
@@ -1728,7 +1762,7 @@ private:
             : liquid == "water" || liquid == "liquid" ? FaceFluid : 0u;
         surface.faceBits |= flow == "down" ? FaceFlowDown : flow == "up" ? FaceFlowUp : flow == "left" ? FaceFlowLeft
             : flow == "right" ? FaceFlowRight : 0u;
-        // Where an open sky shows (S6 item S: the game's IndoorSky bit, devdocs/INDOOR_OPEN_SKY.md).
+        // Where an open sky shows (S6 item S: the game's IndoorSky bit, docs/INDOOR_OPEN_SKY.md).
         surface.faceBits |= textOr(node, "sky", "false") == "true" ? FaceIndoorSky : 0u;
         // Drawn see-through (the scene's `translucent_faces`): an opacity, or {opacity, tint, two_sided}.
         const YAML::Node translucent = node["translucent"];
@@ -10944,8 +10978,8 @@ private:
             else if (key == "qbit")
             {
                 terms.push_back(
-                    "IsQBitSet(QBit(" + std::to_string(resolveNamedNumber(value, "qbits", "wiring.yml", path + ".qbit"))
-                        + "))");
+                    "evt.HasQuestBit(" + std::to_string(resolveNamedNumber(value, "qbits", "wiring.yml", path + ".qbit"))
+                        + ")");
             }
             else if (key == "map_var")
             {
@@ -11341,8 +11375,8 @@ private:
             }
             else if (key == "qbit" || key == "clear_qbit")
             {
-                body.push_back(indent + (key == "qbit" ? "SetQBit(QBit(" : "ClearQBit(QBit(")
-                    + std::to_string(resolveNamedNumber(value, "qbits", "wiring.yml", effectPath + "." + key)) + "))");
+                body.push_back(indent + (key == "qbit" ? "evt.SetQuestBit(" : "evt.ClearQuestBit(")
+                    + std::to_string(resolveNamedNumber(value, "qbits", "wiring.yml", effectPath + "." + key)) + ")");
             }
             else if (key == "give_item" && value.IsMap() && (value["level"] || value["kind"]))
             {
@@ -13811,9 +13845,9 @@ private:
             else if (key == "qbit")
             {
                 body.push_back(
-                    "SetQBit(QBit("
+                    "evt.SetQuestBit("
                         + std::to_string(resolveNamedNumber(iterator->second, "qbits", "wiring.yml", path + ".qbit"))
-                        + "))");
+                        + ")");
             }
             else
             {
@@ -15673,7 +15707,8 @@ private:
                     issue("objects.yml", path + ".sound", "the world " + world + " has no sound file " + sound.sound
                         + " (looked in worlds/" + world + "/audio and engine/audio of the asset root"
                         + (m_options.mountRoot.empty() ? std::string() : " and of the mount") + ", with and without "
-                        ".wav): name a .wav file of those folders, as `waterdrip.wav`", "reference");
+                        ".wav): name a .wav file of those folders, as `waterdrip.wav`, or a content mod's own sound, "
+                        "staged with oymap mod stage and given with --mount", "reference");
                     continue;
                 }
 
@@ -18913,7 +18948,7 @@ private:
                 static_cast<int>(numberOr(fog, "strong_distance", m_lowered.fogStrongDistance));
         }
 
-        // Ground mist and fog volumes (the scene's `mist` block, devdocs/MIST.md): checked here with the game's own
+        // Ground mist and fog volumes (the scene's `mist` block, docs/MIST.md): checked here with the game's own
         // parser, so that a key or a value the game refuses is said against atmosphere.yml and not at load.
         if (const YAML::Node mist = atmosphere["mist"])
         {
@@ -18923,7 +18958,7 @@ private:
             if (!mist.IsMap() || !Game::parseSceneMistNode(mist, parsedMist, mistError))
             {
                 issue("atmosphere.yml", "mist", "the game refuses this mist: " + (mist.IsMap() ? mistError
-                    : std::string("it is a map of `layer` (or `layers`) and `volumes`")) + " (devdocs/MIST.md)",
+                    : std::string("it is a map of `layer` (or `layers`) and `volumes`")) + " (docs/MIST.md)",
                     "atmosphere");
             }
         }

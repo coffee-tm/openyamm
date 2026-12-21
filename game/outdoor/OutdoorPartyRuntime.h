@@ -26,6 +26,8 @@ public:
     void initialize(float x, float y, float footZHint, bool resetParty = true);
     // keepHeight: the party is placed at footZHint in the air and falls from there (a fall from the sky).
     void teleportTo(float x, float y, float footZHint, bool keepHeight = false);
+    // A party under Fly moved to a place in the air (a Swap with a flying pet): it stays there, flying.
+    void teleportFlying(float x, float y, float footZ);
     void update(
         const OutdoorMovementInput &input,
         float deltaSeconds,
@@ -49,6 +51,8 @@ public:
     const OutdoorPartyMovementState &partyMovementState() const;
     // A special jump (the event Jump, a MAW Puller's hit) waits for its first step or still carries the party.
     bool specialJumpActive() const;
+    // A dash (requestDash) still carries the party.
+    bool dashActive() const;
     const Party &party() const;
     Party &party();
     const std::string &movementStatusText() const;

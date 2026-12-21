@@ -277,6 +277,8 @@ enum class GameplayMinimapMarkerType
 {
     FriendlyActor,
     HostileActor,
+    // A living Summoner's pet of any party (co-op guests' too): orange, shown with or without Wizard Eye.
+    PetActor,
     CorpseActor,
     WorldItem,
     // A ground item the party has spotted (WorldItemSpotter): the gather key on a completed map takes it.
@@ -664,6 +666,8 @@ enum class GameplayHudPointerTargetType
     InventoryButton,
     QuickReferenceButton,
     StatisticsButton,
+    // The hive mind's stud on the minimap rim (GameplayHiveMind).
+    HiveMindButton,
     QuickCastButton,
     AttackButton,
     TriggerButton,
@@ -695,7 +699,15 @@ enum class GameplayHudPointerTargetType
     // The touch screen's Menu button: opens the menu ring (GameplayMenuRing).
     MenuRingButton,
     // The map progress bar's tab under rules that gather loot (MAW): Gather Loot, as its key.
-    MapProgressTab
+    MapProgressTab,
+    // The Summoner's pet HUD (GameplayPetHud): an order's button in the basebar's compartment or the solo row (index:
+    // the PetCommand), the touch compartment as one tap target, the touch Pet button, a pet's badge on a portrait or
+    // its solo frame (index: the record in Party::summonedPets, or past them a dead pet's cooldown).
+    PetOrder,
+    PetCompartment,
+    PetButton,
+    PetBadge,
+    PetFrame
 };
 
 struct GameplayHudPointerTarget
@@ -879,6 +891,31 @@ struct GameplayMenuRingState
     std::optional<size_t> pressEntry;
     // The game speed now (1 while fast mode is off), for the speed entry; the application keeps it up to date.
     float gameSpeed = 1.0f;
+    // The ring shows the Summoner's pet orders (Defend, Stay, Follow, Recall: GameplayPetHud) in place of the menu.
+    bool petOrders = false;
+};
+
+// What the pet HUD (GameplayPetHud) keeps between frames, all presentation: each pet body's HP last seen and when it
+// last fell (its badge's aggro mark), and the longest time a timed pet was seen to have (its timer's share); the pad's
+// pet buttons, which act on a tap or a hold.
+struct GameplayPetHudState
+{
+    struct Watch
+    {
+        uint32_t actorId = 0;
+        int32_t health = 0;
+        uint64_t hitTicks = 0;
+        float longestSeconds = 0.0f;
+        bool seen = false;
+    };
+
+    std::vector<Watch> watches;
+    uint64_t padOrderPressTicks = 0;
+    bool padOrderHoldDone = false;
+    uint64_t padModePressTicks = 0;
+    bool padModeHoldDone = false;
+    // The active member's bond meter was full last frame (its filling is heard once).
+    bool bondFull = false;
 };
 
 struct GameplayOverlayInteractionState
@@ -908,6 +945,9 @@ struct GameplayOverlayInteractionState
     // The map progress bar's numbers (GameplayMapProgressBar): the count walks every actor of the map, and the bar,
     // its tab's bounds and the solo HUD's buff rows all ask for it in one frame.
     HudReading<std::optional<RulesetMapProgress>, const IGameplayWorldRuntime *> mapProgress;
+    // Where the journal map marks the map's last living monsters (GameplayMapProgressBar::showsRemainingMonsters),
+    // empty when it marks none: found by the same walk.
+    HudReading<std::vector<GameplayWorldPoint>, const IGameplayWorldRuntime *> remainingMonsterMarks;
     // A solo run's action-bar swap slot (a weapon slot with id 1) was pressed: swap the melee weapon and the bow.
     bool soloWeaponSwapRequested = false;
     // A solo run's action bar asked for a talent (its index in the talent table), used by the world interaction frame.
@@ -939,7 +979,7 @@ struct GameplayOverlayInteractionState
     std::optional<size_t> overlayPersonalBuffPressedIndex;
     bool followerPanelOpen = false;
     size_t followerPanelScrollOffset = 0;
-    // The quick item ring (the potion radial, devdocs/maw/GAPS.md H.6): open at a member's portrait, the slot under
+    // The quick item ring (the potion radial, docs/maw/GAPS.md H.6): open at a member's portrait, the slot under
     // the pointer, the wheel key's press (a tap leaves the ring open, a hold uses the slot it is released over), and
     // the picker beside it filling one slot, with its list's scroll.
     bool quickItemRingOpen = false;
@@ -965,6 +1005,7 @@ struct GameplayOverlayInteractionState
     // The MM9 formation builder (GameplayFormationBuilder): open over the paused game while it edits.
     Mm9FormationBuilderState formationBuilder;
     GameplayMenuRingState menuRing;
+    GameplayPetHudState petHud;
     // An on-screen command that is a key's (the menu ring's Quick Save, Game Speed or Unstuck, the map progress tab's
     // Gather Loot): the application holds that action for the next frame.
     std::optional<KeyboardAction> pulsedAction;
@@ -1040,7 +1081,7 @@ struct GameplayOverlayInteractionState
     bool eventDialogSelectUpLatch = false;
     bool eventDialogSelectDownLatch = false;
     bool eventDialogAcceptLatch = false;
-    std::array<bool, 5> eventDialogPartySelectLatches = {};
+    std::array<bool, Party::MaxMembers> eventDialogPartySelectLatches = {};
     // The MM9 conversation bar's number keys, 0-9.
     std::array<bool, 10> eventDialogNumberLatches = {};
     bool activateInspectLatch = false;

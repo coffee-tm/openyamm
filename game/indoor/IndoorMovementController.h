@@ -232,6 +232,12 @@ public:
     void invalidateRuntimeGeometryCache();
     void applyMechanismGeometryUpdate(const std::vector<uint32_t> &changedDoorIds);
     bool supportFaceIsBurning(size_t faceIndex) const;
+    // One of an open-air map's sky faces: the party that stands on it has left the map.
+    bool supportFaceIsSky(size_t faceIndex) const;
+    // A face of a door, a lift or another mover.
+    bool supportFaceMoves(size_t faceIndex) const;
+    // Whether any sector has a floor under the point, however far below.
+    bool hasFloorBelow(float x, float y, float z) const;
     // The map's vertices with the doors where they stand now (water volumes bound to a mover follow them).
     const std::vector<IndoorVertex> &runtimeVertices() const
     {
@@ -320,7 +326,7 @@ private:
         std::vector<uint8_t> floorFaceTopsSolidStates;
         IndoorFaceGeometryCache geometryCache;
         // Narrows floor queries to the faces near a point (attached to geometryCache by refreshRuntimeGeometryCache):
-        // a region's open air is one sector of 25 000 floors (devdocs/mm9_rework/BLV_GEOMETRY_COSTS.md, E2).
+        // a region's open air is one sector of 25 000 floors (docs/mm9_rework/BLV_GEOMETRY_COSTS.md, E2).
         IndoorSectorFaceGrid sectorFaceGrid;
         // Each face's place in its sectors' floor, wall and ceiling lists (sector, position): the grid's candidates
         // are taken in the order the sector lists give, so ties between equally near faces go the same way.
@@ -435,7 +441,7 @@ private:
     mutable RuntimeGeometryCache m_runtimeGeometryCache;
 
     std::vector<uint8_t> buildCollisionFaceMask() const;
-    // The runtime cache's monster-only wall mask, or null when this controller has none.
+    // The runtime cache's monster-only wall mask, or null when this controller has none or a flying move resolves.
     const std::vector<uint8_t> *actorBarrierFaceMask() const;
     SweptCollisionRequest buildSweptCollisionRequest(
         const IndoorMoveState &state,
@@ -535,6 +541,9 @@ private:
     ) const;
     IndoorSlopeRule m_slopeRule = IndoorSlopeRule::Actor;
     bool m_blockedByActorBarriers = false;
+    // Set while resolveMove runs a flying move: the monster-only walls hold walkers alone (MM9's flyers do not check
+    // its AIBarrier brushes), so a flyer neither collides with them nor rests on their tops.
+    mutable bool m_resolvingFlyingMove = false;
     std::vector<IndoorActorCollision> m_actorColliders;
     std::vector<IndoorCylinderCollision> m_decorationColliders;
     std::vector<IndoorCylinderCollision> m_spriteObjectColliders;

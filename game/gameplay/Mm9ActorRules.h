@@ -6,7 +6,7 @@
 
 namespace OpenYAMM::Game
 {
-// MM9's walker rules (devdocs/mm9_rework/MM9_MONSTER_AI_PLAN.md phase 2) as pure functions: the crawler loop of
+// MM9's walker rules (docs/mm9_rework/MM9_MONSTER_AI_PLAN.md phase 2) as pure functions: the crawler loop of
 // BaseCrawl.inc, Range.inc's shots, BaseRun.inc's flight and the native perception, wince and ShouldRunAway of
 // object.lto (monster_ai/MM9_AI_DATA_AND_SCRIPTS.md section 3, monster_ai/MM9_AI_NATIVE_RE.md). Times are seconds,
 // distances ours (MM9's LithTech units x 2.56). The AI (GameplayActorAiSystem) and both world runtimes use them.
@@ -261,10 +261,13 @@ float mm9FlyPassSpeedShare(bool targetMoving, float flySpeed);
 float mm9TurretScanSeconds(float unit);
 float mm9TurretScanTurnRadians(float angleUnit, float sideUnit);
 
-// lobber.scr's AttackCheck: a pod when it can lob (CanLob: its attack ready and fewer than five pods alive; the
-// script's own 5-10 s wait never runs, MM9 quirk reproduced), else a shot within its range attack range, taken without
-// a clear shot only when GetRandomInt 0, 100 is not below 75 (26 in 101).
-bool mm9TurretCanLob(bool attackReady, int livePods);
+// lobber.scr's AttackCheck: a pod when it can lob (CanLob: its attack ready and fewer than five pods alive; ruling
+// Q1 of pin archive p11 adds the script's own 5-10 s wait between launches, which MM9 never ran, and a lifetime total,
+// 0: no limit), else a shot within its range attack range, taken without a clear shot only when GetRandomInt 0, 100
+// is not below 75 (26 in 101).
+bool mm9TurretCanLob(bool attackReady, int livePods, int launchedPods, int podTotal, float cooldownSeconds);
+// The wait after a launch: from minSeconds to maxSeconds by unit (0-1).
+float mm9TurretPodCooldownSeconds(float minSeconds, float maxSeconds, float unit);
 float mm9TurretShotChance(bool clearShot);
 
 // BaseSwim.inc: a swimmer runs from any target that is not in water (whether it is in water itself); AISwimFly targets

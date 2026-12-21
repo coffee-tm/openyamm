@@ -7,11 +7,16 @@
 #include "game/gameplay/GameplayInputFrame.h"
 #include "game/gameplay/GameplayScreenRuntime.h"
 #include "game/gameplay/PartyHostileAlert.h"
+#include "game/gameplay/SummoningSpellCasts.h"
 #include "game/gameplay/TurnBasedCombatRuntime.h"
 #include "game/items/QuickItemSlots.h"
 #include "game/party/PartySpellSystem.h"
 #include "game/party/SkillData.h"
 #include "game/party/SpellIds.h"
+#include "game/party/SummonerPets.h"
+#include "game/gameplay/ClassAbilityLooks.h"
+#include "game/rules/ClassAbilities.h"
+#include "game/rules/ClassResources.h"
 #include "game/rules/GameRules.h"
 #include "game/tables/ItemTable.h"
 #include "game/tables/SpellTable.h"
@@ -19,6 +24,7 @@
 #include "game/ui/GameplayHudCommon.h"
 #include "game/ui/GameplayMapProgressBar.h"
 #include "game/ui/GameplayObsidianPainter.h"
+#include "game/ui/GameplayPetHud.h"
 #include "game/ui/GameplayPortraitGems.h"
 #include "game/ui/GameplayUiRuntime.h"
 #include "game/ui/GameplayUiSkin.h"
@@ -66,9 +72,10 @@ constexpr float RageArcSweep = -165.0f;
 constexpr uint32_t DebuffEdge = abgr(0xc6473a);
 constexpr uint32_t TileEdge = abgr(0xa58f5f);
 constexpr uint32_t TrailFill = abgr(0xe4c793);
-constexpr uint32_t ReservedFill = abgr(0x0d1a14, 0xd0);
 constexpr uint32_t ShieldLine = abgr(0x4ad2f0);
-constexpr uint32_t Expiring = abgr(0xf2c66b);
+// A buff tile's rim as it runs out (soloBuffExpiry): amber under an hour, red in its last ten minutes (game time).
+constexpr uint32_t ExpirySoonEdge = abgr(0xf2b54a);
+constexpr uint32_t ExpiryEndingEdge = abgr(0xff4a36);
 constexpr uint32_t TextOutline = abgr(0x050708);
 constexpr uint32_t ClassText = abgr(0xd9d2b6);
 
@@ -171,11 +178,28 @@ std::optional<GameplayHudTextureHandle> glowTexture(GameplayUiRuntime &ui, float
     return texture;
 }
 
-std::string durationText(float seconds)
+// A soft glow round an oval (`band` wide), 0xrrggbb `colour` at `strength`: the medallion's alert and Frenzy.
+void renderOvalGlow(GameplayScreenRuntime &context, const GameplayResolvedHudLayoutElement &oval, float band,
+    uint32_t colour, float strength)
 {
-    const int whole = int(std::ceil(std::max(seconds, 0.0f)));
-    return whole >= 3600 ? std::to_string((whole + 3599) / 3600) + "h"
-        : whole >= 60 ? std::to_string((whole + 59) / 60) + "m" : std::to_string(whole) + "s";
+    if (oval.width <= 0 || oval.height <= 0 || band <= 0)
+    {
+        return;
+    }
+    const std::optional<GameplayHudTextureHandle> texture =
+        glowTexture(context.gameplayUiRuntime(), oval.width / (oval.width + 2 * band));
+    if (!texture)
+    {
+        return;
+    }
+    GameplayHudBatchQuad quad;
+    quad.textureHandle = texture->textureHandle;
+    quad.x = oval.x - band;
+    quad.y = oval.y - band;
+    quad.width = oval.width + 2 * band;
+    quad.height = oval.height + 2 * band;
+    quad.tintAbgr = abgr(colour, uint8_t(std::lround(255 * std::clamp(strength, 0.0f, 1.0f))));
+    context.submitHudQuadBatch({quad});
 }
 
 // One tile of the buff rows: what it shows and where it points.
@@ -188,10 +212,12 @@ struct BuffTile
     bool debuff = false;
     GameplayHudPointerTarget target;
     // A solo run's talent state (Onslaught, Cheat Death): an item icon (the talents' own), a count in the corner
-    // (stacks), and a cooldown the tile shows dimmed with its time.
+    // (stacks), and a cooldown the tile shows dimmed. Their timers are seconds long, so their rims do not warn
+    // (`expiryRim`): Onslaught would pulse all the time.
     std::string itemIcon;
     std::string corner;
     float cooldownSeconds = 0;
+    bool expiryRim = true;
 };
 
 void drawItemIcon(GameplayScreenRuntime &context, const std::string &iconName, const GameplayObsidianRect &icon);
@@ -380,6 +406,7 @@ std::pair<std::vector<BuffTile>, std::vector<BuffTile>> buffTiles(const Party &p
         tile.itemIcon = "talent_onslaught";
         tile.remainingSeconds = talents.onslaughtSeconds;
         tile.corner = std::to_string(talents.onslaughtStacks);
+        tile.expiryRim = false;
         tile.target = {GameplayHudPointerTargetType::PersonalBuffs, memberIndex};
         talentTiles.push_back(std::move(tile));
     }
@@ -390,6 +417,7 @@ std::pair<std::vector<BuffTile>, std::vector<BuffTile>> buffTiles(const Party &p
         tile.itemIcon = "talent_cheat_death";
         tile.remainingSeconds = talents.cheatDeathSeconds;
         tile.cooldownSeconds = talents.cheatDeathSeconds > 0.0f ? 0.0f : talents.cheatDeathCooldown;
+        tile.expiryRim = false;
         tile.target = {GameplayHudPointerTargetType::PersonalBuffs, memberIndex};
         talentTiles.push_back(std::move(tile));
     }
@@ -481,30 +509,65 @@ void renderTile(GameplayScreenRuntime &context, const SoloPainter &painter, cons
     {
         GameplayUiSkin::renderTexture(context, tile.icon, resolved(box, painter.scale()));
     }
-    if (!tile.debuff && tile.remainingSeconds > 0)
+    // No timer text (unreadable at the tile's size): the sweep and the rim tell the time left, hovering the exact time.
+    const bool timed = !tile.debuff && tile.remainingSeconds > 0;
+    const SoloBuffExpiry expiry = timed && tile.expiryRim ? soloBuffExpiry(tile.remainingSeconds)
+        : SoloBuffExpiry::Lasting;
+    SoloPainter::Quads quads;
+    if (timed)
     {
         const float spent = soloBuffSpent(tile.remainingSeconds, longestSeen(context, tile.key, tile.remainingSeconds));
-        painter.fill({box.x, box.y, box.width, box.height * spent}, abgr(0x06080a, 0x9e));
-        painter.text("SMALLNUM", 5.4f, tile.remainingSeconds < 30 ? Expiring : Ivory,
-            durationText(tile.remainingSeconds), x + size / 2, y + size + 0.8f, 1);
+        painter.addFill(quads, {box.x, box.y, box.width, box.height * spent}, abgr(0x06080a, 0x9e));
     }
     if (tile.cooldownSeconds > 0)
     {
-        // Spent for now: veiled, its time to ready below.
-        painter.fill(box, abgr(0x06080a, 0xb4));
-        painter.text("SMALLNUM", 5.4f, Ivory, durationText(tile.cooldownSeconds), x + size / 2, y + size + 0.8f, 1);
+        // Spent for now: veiled until ready.
+        painter.addFill(quads, box, abgr(0x06080a, 0xb4));
     }
+    if (expiry == SoloBuffExpiry::Ending)
+    {
+        // The last ten minutes: the icon fades into the tile and back once a second, a veil of the tile's own colour
+        // whose alpha moves in eight steps, so the HUD palette gains at most eight shades.
+        const float phase = float(context.animationTicks() % 128) / 128.0f;
+        const float fade = 0.5f - 0.5f * std::cos(phase * 6.2831853f);
+        const uint32_t step = uint32_t(std::lround(fade * 7.0f));
+        if (step > 0)
+        {
+            painter.addFill(quads, box, abgr(0x1b1f22, step * 0x1c));
+        }
+    }
+    if (expiry == SoloBuffExpiry::Lasting)
+    {
+        painter.addFrame(quads, box, tile.debuff ? DebuffEdge : TileEdge);
+    }
+    else
+    {
+        // A double rim in the warning colour, readable at a glance.
+        const uint32_t edge = expiry == SoloBuffExpiry::Soon ? ExpirySoonEdge : ExpiryEndingEdge;
+        const float line = std::max(1.0f, std::round(painter.scale() * 0.6f));
+        painter.addFrame(quads, box, edge);
+        painter.addFrame(quads, {box.x + line, box.y + line, box.width - 2 * line, box.height - 2 * line}, edge);
+    }
+    painter.submit(quads);
     if (!tile.corner.empty())
     {
         outlinedText(painter, "SMALLNUM", 6.4f, Ivory, tile.corner, x + size - 1.0f, y + size - 7.2f, 2);
     }
-    painter.frame(box, tile.debuff ? DebuffEdge : TileEdge);
 }
 
+// A meter of the unit frame: HP, SP, or a class bar in the SP meter's place (`pClassBar`, ClassResources.h), filled in
+// the bar's colours and glowing while full; not while Frenzy rages (`frenzy`: the bar is its timer, and Frenzy glows
+// round the medallion instead).
 void renderMeter(GameplayScreenRuntime &context, const SoloPainter &painter, const SoloHudRect &area, float amount,
-    float trail, float reserved, bool health, const std::string &label)
+    float trail, float reserved, bool health, const std::string &label,
+    const ClassResourceDefinition *pClassBar = nullptr, bool frenzy = false)
 {
     const GameplayObsidianRect box = painter.at(area);
+    if (!frenzy && pClassBar != nullptr && amount >= 1.0f)
+    {
+        GameplayUiSkin::renderMeterGlow(context, {box.x, box.y, box.width, box.height, painter.scale()},
+            pClassBar->colors[0]);
+    }
     SoloPainter::Quads under;
     painter.addFill(under, box, Dark);
     const float inset = std::max(1.0f, painter.scale() * 0.5f);
@@ -518,6 +581,7 @@ void renderMeter(GameplayScreenRuntime &context, const SoloPainter &painter, con
     painter.submit(under);
     const std::optional<GameplayHudTextureHandle> texture = health
         ? GameplayUiSkin::healthMeterTexture(context, amount)
+        : pClassBar != nullptr ? GameplayUiSkin::coloredMeterTexture(context, pClassBar->colors)
         : context.gameplayUiRuntime().ensureHudTextureLoaded("obsidian_hud_meter_sp");
     if (texture && amount > 0)
     {
@@ -526,10 +590,21 @@ void renderMeter(GameplayScreenRuntime &context, const SoloPainter &painter, con
             segment.width, segment.height, 0, 0, amount, 1);
     }
     SoloPainter::Quads over;
-    if (reserved > 0)
+    if (reserved > 0 && inner.height >= 1 && inner.width > 0)
     {
         const GameplayResolvedHudLayoutElement segment = GameplayUiSkin::meterSegment(inner, 1 - reserved, 1, false);
-        painter.addFill(over, {segment.x, segment.y, segment.width, segment.height}, ReservedFill);
+        if (const auto hatch = GameplayUiSkin::reservedMeterTexture(context, health))
+        {
+            // Square tiles keep the stripes at 45 degrees even when only part of the last tile fits.
+            for (float x = 0; x < segment.width; x += segment.height)
+            {
+                const float width = std::min(segment.height, segment.width - x);
+                context.gameplayUiRuntime().submitHudTexturedQuad(hatch->textureHandle, segment.x + x, segment.y,
+                    width, segment.height, 0, 0, width / segment.height, 1);
+            }
+        }
+        painter.addFill(over, {segment.x, segment.y, std::min(segment.width, 1.2f * inner.scale), segment.height},
+            TalentGold);
     }
     painter.addFrame(over, box, Brass);
     painter.submit(over);
@@ -557,15 +632,26 @@ void renderUnitFrame(GameplayScreenRuntime &context, const Party &party, size_t 
     const SoloUnitFrameLayout layout = soloUnitFrameLayout();
     const float scale = frame.scale;
 
-    // The alert's glow round the medallion, under the box and the ring.
-    GameplaySoloHud::renderAlertGlow(context, resolved(painter.at(layout.medallion), scale), 8.0f * scale, alert);
+    // The alert's glow round the medallion, under the box and the ring. While Frenzy rages the medallion glows its
+    // blood red instead (the party HUD's portrait arcs do the same), breathing twice a second.
+    const bool frenzy = classResourceOf(member) != nullptr && ClassAbilities::frenzyRunning(member);
+    if (frenzy)
+    {
+        const float strength = 0.85f + 0.15f * std::sin(float(context.animationTicks()) * 6.2831853f / 64.0f);
+        renderOvalGlow(context, resolved(painter.at(layout.medallion), scale), 10.0f * scale,
+            ClassAbilityLooks::FrenzyGlowColor, strength);
+    }
+    else
+    {
+        GameplaySoloHud::renderAlertGlow(context, resolved(painter.at(layout.medallion), scale), 8.0f * scale, alert);
+    }
 
     // The box: the native Obsidian frame pieces at half the menu border.
     const GameplayObsidianRect box = painter.at(layout.box);
     GameplayUiSkin::renderPanel(context, resolved(box, scale), false, 0.5f);
     painter.fill(painter.rect(layout.name.x, layout.name.y + layout.name.height, layout.name.width, 0.6f), BoxRule);
 
-    const std::string name = painter.fitted("Fondamento", 10.5f, member.name, layout.name.width * 0.62f);
+    const std::string name = painter.fitted("Fondamento", 10.5f, member.displayName(), layout.name.width * 0.62f);
     painter.text("Fondamento", 10.5f, NameGold, name, layout.name.x + 1, layout.name.y + 0.4f);
     outlinedText(painter, "Lucida", 8.0f, ClassText, Engine::localize(displayClassName(member.className), "class"),
         layout.name.x + layout.name.width - 1, layout.name.y + 2.4f, 2);
@@ -596,7 +682,15 @@ void renderUnitFrame(GameplayScreenRuntime &context, const Party &party, size_t 
         painter.fill(painter.rect(layout.health.x, layout.health.y - 1.4f, layout.health.width * shield, 1.0f),
             ShieldLine);
     }
-    if (maximumMana > 0)
+    // A class whose bar replaces spell points (ClassResources.h) has the bar in the SP meter's place. When the bar is
+    // the Arms path's rage too (the Barbarian's), the medallion's rage arc below stays away: one meter.
+    if (const ClassResourceDefinition *pClassBar = classResourceOf(member))
+    {
+        renderMeter(context, painter, layout.mana, ClassResources::share(member), 0, 0, false,
+            std::to_string(int(member.classResource)) + " / " + std::to_string(int(pClassBar->maximum)), pClassBar,
+            frenzy);
+    }
+    else if (maximumMana > 0)
     {
         const float reservedMana = std::clamp(float(party.rules().spells.reservedSpellPoints(party, memberIndex))
             / float(maximumMana), 0.0f, 1.0f);
@@ -630,10 +724,10 @@ void renderUnitFrame(GameplayScreenRuntime &context, const Party &party, size_t 
     }
     ring(context, medallion, scale, 2.2f);
 
-    // The Arms path's rage (devdocs/solo_action/ARCHETYPES_BUILD.md): an arc round the medallion's right side that
+    // The Arms path's rage (docs/solo_action/ARCHETYPES_BUILD.md): an arc round the medallion's right side that
     // fills upward, as the party frame's SP arcs do (the user, 2026-11-18); gold when full, which is when its
     // abilities can be used. The weapon socket sits over it.
-    if (context.soloTalents() && hasRageBar(soloTalentTable(), member))
+    if (context.soloTalents() && hasRageBar(soloTalentTable(), member) && !armsRageIsClassBar(member))
     {
         using GameplayUiSkin::ArcMaterial;
         const float out = RageArcOut * scale;
@@ -903,6 +997,9 @@ void renderSlot(GameplayScreenRuntime &context, const SoloPainter &painter, cons
         // An Arms ability whose rage the bar cannot pay yet.
         bool noRage = false;
         std::optional<uint32_t> cost;
+        // A class ability's cost (ClassAbilities.h): the bar it needs, shown in the bar's colour.
+        std::optional<uint32_t> barCost;
+        uint32_t barCostColour = ManaText;
         std::optional<size_t> count;
         // A talent's cooldown: the share still to run (0: ready) and its seconds.
         float cooldownShare = 0.0f;
@@ -912,7 +1009,16 @@ void renderSlot(GameplayScreenRuntime &context, const SoloPainter &painter, cons
         {
             cost = PartySpellSystem::manaCost(party, member, *context.spellTable(), slot.id);
             noMana = cost && int(*cost) > member.spellPoints;
-            painter.spellIcon(slot.id, icon, noMana);
+            if (const ClassResourceDefinition *pClassBar = classResourceOf(member);
+                pClassBar != nullptr && classAbility(slot.id) != nullptr)
+            {
+                const float needed = ClassAbilities::barNeeded(member, slot.id);
+                cost.reset();
+                barCost = uint32_t(std::lround(needed));
+                barCostColour = abgr(pClassBar->colors[0]);
+                noRage = ClassResources::amount(member) < needed;
+            }
+            painter.spellIcon(slot.id, icon, noMana || noRage);
             // A spell's cooldown (SpellCooldowns.h) shows as a talent's does.
             cooldownLeft = spellCooldownRemaining(member, slot.id);
             const SpellEntry *pSpell = context.spellTable()->findById(int(slot.id));
@@ -929,7 +1035,7 @@ void renderSlot(GameplayScreenRuntime &context, const SoloPainter &painter, cons
             cooldownShare = cooldownLeft > 0.0f ? std::clamp(cooldownLeft / total, 0.0f, 1.0f) : 0.0f;
             const SoloTalentState &state = member.talentState;
             talentEffectOn = talent.id == "spell_surge" && state.spellSurgeArmed;
-            noRage = talent.rageCost > 0.0f && state.rage < talent.rageCost;
+            noRage = talent.rageCost > 0.0f && armsRage(member) < talent.rageCost;
         }
         else if ((slot.kind == ActionBarSlotKind::Item || slot.kind == ActionBarSlotKind::Weapon)
             && context.itemTable() != nullptr)
@@ -938,7 +1044,8 @@ void renderSlot(GameplayScreenRuntime &context, const SoloPainter &painter, cons
             const bool swapSlot = slot.kind == ActionBarSlotKind::Weapon && slot.id == ActionBarWeaponSwapId;
             const uint32_t itemId = slot.kind == ActionBarSlotKind::Item ? slot.item.itemId
                 : swapSlot && !context.viewModelLink().bowSelected ? member.equipment.bow
-                : member.equipment.mainHand;
+                : member.equipment.mainHand != 0 ? member.equipment.mainHand
+                : member.equipment.bow;
             const ItemDefinition *pItem = itemId != 0 ? context.itemTable()->get(itemId) : nullptr;
             if (pItem != nullptr)
             {
@@ -953,6 +1060,21 @@ void renderSlot(GameplayScreenRuntime &context, const SoloPainter &painter, cons
         else if (slot.kind == ActionBarSlotKind::Upkeep)
         {
             drawItemIcon(context, UpkeepSlotIcon, icon);
+        }
+        else if (slot.kind == ActionBarSlotKind::PetCommand)
+        {
+            // A pet order (GameplayPetHud): the mode's slot and a running Attack framed gold, Recall's cooldown;
+            // Defend's slot shows the stance (Defend or Aggressive).
+            painter.texture(GameplayPetHud::orderGlyph(slot.id, GameplayPetHud::aggressiveStance(&party)), icon);
+            talentEffectOn = GameplayPetHud::orderLit(party, slot.id) || GameplayPetHud::orderPressed(party, slot.id);
+            if (slot.id == PetHud::RecallOrder && party.summonerPetTable() != nullptr)
+            {
+                cooldownLeft = party.petRecallCooldownSeconds();
+                cooldownShare = PetHud::cooldownShare(cooldownLeft,
+                    std::max(cooldownLeft, party.summonerPetTable()->recallCooldownSeconds));
+            }
+            // Orders need no ready member.
+            recoveryProgress = 1;
         }
         if (noMana)
         {
@@ -974,13 +1096,17 @@ void renderSlot(GameplayScreenRuntime &context, const SoloPainter &painter, cons
             painter.text("SMALLNUM", 7.0f, Ivory, seconds, area.x + area.width / 2,
                 area.y + area.height / 2 - 3.5f, 1);
         }
-        if (cost)
+        if (cost || barCost)
         {
-            const std::string costText = compactCost(*cost);
+            std::string costText = cost && *cost == 0 ? summoningReservationText(party, slot.id) : std::string{};
+            if (costText.empty())
+            {
+                costText = compactCost(cost ? *cost : *barCost);
+            }
             painter.fill(painter.rect(area.x + 0.8f, area.y + 0.8f, painter.width("SMALLNUM", 5.2f, costText) + 1.6f,
                 6.2f), abgr(0x08101c, 0xcc));
-            painter.text("SMALLNUM", 5.2f, noMana ? abgr(0xff8a78) : ManaText, costText, area.x + 1.6f,
-                area.y + 1.2f);
+            painter.text("SMALLNUM", 5.2f, noMana ? abgr(0xff8a78) : cost ? ManaText : barCostColour, costText,
+                area.x + 1.6f, area.y + 1.2f);
         }
         if (count)
         {
@@ -1009,13 +1135,7 @@ GameplaySoloHud::SoloAlert GameplaySoloHud::soloAlert(GameplayScreenRuntime &con
 void GameplaySoloHud::renderAlertGlow(GameplayScreenRuntime &context, const GameplayResolvedHudLayoutElement &oval,
     float band, SoloAlert alert)
 {
-    if (alert == SoloAlert::Unlit || oval.width <= 0 || oval.height <= 0 || band <= 0)
-    {
-        return;
-    }
-    const std::optional<GameplayHudTextureHandle> texture =
-        glowTexture(context.gameplayUiRuntime(), oval.width / (oval.width + 2 * band));
-    if (!texture)
+    if (alert == SoloAlert::Unlit)
     {
         return;
     }
@@ -1028,14 +1148,7 @@ void GameplaySoloHud::renderAlertGlow(GameplayScreenRuntime &context, const Game
     const uint32_t colour = alert == SoloAlert::Green ? 0x4cc85a
         : alert == SoloAlert::Yellow ? 0xf0c040
         : alert == SoloAlert::Red ? 0xff3a28 : 0x4a90ff;
-    GameplayHudBatchQuad quad;
-    quad.textureHandle = texture->textureHandle;
-    quad.x = oval.x - band;
-    quad.y = oval.y - band;
-    quad.width = oval.width + 2 * band;
-    quad.height = oval.height + 2 * band;
-    quad.tintAbgr = abgr(colour, uint8_t(std::lround(255 * strength)));
-    context.submitHudQuadBatch({quad});
+    renderOvalGlow(context, oval, band, colour, strength);
 }
 
 void GameplaySoloHud::renderHud(GameplayScreenRuntime &context, int width, int height, SoloAlert alert)
@@ -1194,6 +1307,28 @@ std::optional<GameplaySoloHud::BuffTileHit> GameplaySoloHud::buffTileAt(Gameplay
         }
     }
     return std::nullopt;
+}
+
+float GameplaySoloHud::buffRowsBottom(GameplayScreenRuntime &context, int width, int height)
+{
+    const Party *pParty = context.partyReadOnly();
+    const Character *pMember = pParty != nullptr ? pParty->activeMember() : nullptr;
+    const std::optional<GameplayResolvedHudLayoutElement> frame = pMember != nullptr && context.soloHud()
+        ? context.resolveHudLayoutElement("SoloUnitFrame", width, height, 0, 0)
+        : std::nullopt;
+    if (!frame || frame->scale <= 0)
+    {
+        return 0;
+    }
+    const SoloUnitFrameLayout layout = soloUnitFrameLayout();
+    const auto [buffs, debuffs] = buffTiles(*pParty, pParty->activeMemberIndex(), *pMember);
+    float bottom = 0;
+    for (const PlacedTile &placed :
+        placeTiles(layout, buffRowShift(context, width, height, *frame, layout), buffs, debuffs))
+    {
+        bottom = std::max(bottom, placed.y + layout.tile);
+    }
+    return bottom;
 }
 
 std::optional<GameplaySoloHud::CounterHit> GameplaySoloHud::counterAt(GameplayScreenRuntime &context, int width,
@@ -1372,7 +1507,8 @@ void GameplaySoloHud::renderSlotIcon(GameplayScreenRuntime &context, const Gamep
     {
         const uint32_t itemId = slot.kind == ActionBarSlotKind::Item ? slot.item.itemId
             : slot.id == ActionBarWeaponSwapId ? member.equipment.bow
-            : member.equipment.mainHand;
+            : member.equipment.mainHand != 0 ? member.equipment.mainHand
+            : member.equipment.bow;
         if (const ItemDefinition *pItem = itemId != 0 ? context.itemTable()->get(itemId) : nullptr)
         {
             drawItemIcon(context, pItem->iconName, icon);
@@ -1381,6 +1517,11 @@ void GameplaySoloHud::renderSlotIcon(GameplayScreenRuntime &context, const Gamep
     else if (slot.kind == ActionBarSlotKind::Upkeep)
     {
         drawItemIcon(context, UpkeepSlotIcon, icon);
+    }
+    else if (slot.kind == ActionBarSlotKind::PetCommand)
+    {
+        painter.texture(
+            GameplayPetHud::orderGlyph(slot.id, GameplayPetHud::aggressiveStance(context.partyReadOnly())), icon);
     }
     if (dim && slot.kind != ActionBarSlotKind::Spell)
     {

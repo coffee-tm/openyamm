@@ -202,7 +202,7 @@ the ids `NPC01`–`NPC15` (workspace `npcNN/`, prefix `9npcNN-`). Every set has 
 eyes closed 04, head turns 07/10, look up 13, look down 16, smiles 20/21, stern 25, sad 26, drowsy drop 28, drunk 30,
 pained or thrown back 31, slumped 32, mouth shapes 45/47/49/51. More slots take their state from the template than
 for the PCs. Check sex and race from the hireling's map object class (`characters.json` `mm9_object_class`, from
-the "Where met" column of `devdocs/mm9/MM9_HIRELINGS.md` 1.1 and `assets_editor_dev/worlds/mm9/maps/<map>.raw_objects.yml`),
+the "Where met" column of `docs/mm9/MM9_HIRELINGS.md` 1.1 and `assets_editor_dev/worlds/mm9/maps/<map>.raw_objects.yml`),
 not from the face: Randver is a dwarf, Alvar a human, Cleirach a male elf, Edina an elf with hidden ears.
 
 They are MM9 world portraits for the hireling rail, not player portraits: installation (with the user's approval)
@@ -267,5 +267,11 @@ pilot:
 - Codex renders darker and greyer native skin lighter and warmer under the template lighting (PC09, PC10); hair
   often comes out curlier and more orange than the native (PC01, PC06, PC08).
 - Beards and heavy brows skew the face measure (PC11 30 checks, PC13, PC15); judge those on the sheets.
+- `verify` judges each slot on its own, so a slot that looks like the character's neutral 01 passes when the
+  identity already leans that way. MM6 girle (2026-12-17, heavy lids): tired 03 and paralyzed 10 came out as her
+  01 and the user caught them. Compare every slot's change from 01 with the template's: her
+  `level_generation/ui/mm6_heather_pc_20261217/delta_gate.py` (blendshape deltas, rises and eye opening only;
+  MediaPipe reads her strong straight brows as never raised, so ignore that feature for such brows). Repair
+  briefs then say how far from 01 the slot must go ("lids far above her neutral frame 01").
 
 Next: user review of the 20 spritesheets (`overview.png`), then installation (step 9) as separate work.

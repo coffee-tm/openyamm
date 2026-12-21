@@ -37,6 +37,10 @@ struct ItemGenerationRequest
     bool omnipotent = false;
     // The roll leaves a ruleset's bad-luck counters as they are (MAW: gear made for mercenaries on offer).
     bool sparesLuck = false;
+    // At grade six the ruleset spends the upgrade on rarity or enchantments instead.
+    bool upgradedAtCap = false;
+
+    void rollMonsterLootUpgrade(const DoomfallOptions &options, std::mt19937 &rng);
 };
 
 class ItemGenerator
@@ -54,6 +58,18 @@ public:
         Party *pParty,
         std::mt19937 &rng,
         const std::function<bool(const ItemDefinition &)> &filter = {});
+    // What random loot of the request's treasure level does to the item once it is chosen: a wand's charges, a
+    // potion's power, and the ruleset's enchantment roll (rollEnchantments, or rollPlainItem for an item that takes
+    // none) within the world's curated pool. Artifacts and relics stay as they are. evt.GiveItem's {enchant = true}
+    // gives a fixed item this roll.
+    static void rollLootEnchantments(
+        InventoryItem &item,
+        const ItemTable &itemTable,
+        const StandardItemEnchantTable &standardItemEnchantTable,
+        const SpecialItemEnchantTable &specialItemEnchantTable,
+        const ItemGenerationRequest &request,
+        Party *pParty,
+        std::mt19937 &rng);
     // MM8 potion power by where the potion comes from: random treasure 2d4 x treasure level, placed on a map or in
     // a chest 5-19, carried by a monster 2-8. Each leaves anything but a potion without power untouched.
     static void assignTreasurePotionPower(
@@ -68,7 +84,7 @@ public:
     static void assignSpecialItemEnchants(InventoryItem &item, const ItemDefinition &itemDefinition);
     // Whether a shop of a world drawing from `worldPools` (ItemTable::lootPoolsForWorld) may stock the item: weapons,
     // armour, jewellery, artifacts and relics only from those pools, everything else from anywhere. Random loot keeps
-    // to them on maps that draw on the merged MM6-MM8 base (devdocs/LOOT_POOL.md). No pools allow everything.
+    // to them on maps that draw on the merged MM6-MM8 base (docs/LOOT_POOL.md). No pools allow everything.
     static bool shopPoolAllows(const ItemDefinition &entry, const std::vector<std::string> &worldPools);
     // Whether random loot or a shop of the world may give the item while the Gameplay setting "MM6-MM8 loot from its
     // own game only" is on (Party::ownGameLoot): the merged base's weapons, armour, jewellery and rare items only from

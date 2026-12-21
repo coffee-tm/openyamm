@@ -4,6 +4,7 @@
 #include "core/Json.h"
 #include "core/Ops.h"
 #include "core/OutdoorBuild.h"
+#include "core/OutdoorModelCopies.h"
 
 #include <algorithm>
 #include <charconv>
@@ -21,7 +22,7 @@ YAML::Node childOf(const YAML::Node &node, const char *pKey)
 }
 
 // A world that declares its own map ids (world.yml idRanges.maps, as Xeen does) owns its maps' table rows: its own
-// generator writes them, and the game reads them through world.yml tableContributions (devdocs/xeen/lanes/TABLES.md).
+// generator writes them, and the game reads them through world.yml tableContributions (docs/xeen/lanes/TABLES.md).
 bool worldOwnsMapRows(const std::filesystem::path &assetRoot, const std::string &world)
 {
     std::string manifest;
@@ -434,6 +435,17 @@ bool writeStudioMapFile(
 
                 text += "]\n";
             }
+        }
+
+        // An outdoor map's models copied from shipped maps, for the audit of the installed map.
+        const YAML::Node card = built.document("project.yml");
+
+        const YAML::Node kind = childOf(card, "kind");
+        const YAML::Node world = childOf(card, "world");
+
+        if (kind.IsScalar() && kind.Scalar() == "outdoor" && !childOf(card, "base").IsDefined() && world.IsScalar())
+        {
+            text += modelCopiesStudioText(sketchModelCopies(built.document("sketch.yml"), world.Scalar()));
         }
     }
 

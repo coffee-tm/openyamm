@@ -57,6 +57,9 @@ public:
         const PathObject &object
     ) const;
     bool canReachDirectly(const PathPoint &from, const PathPoint &to, const PathObject &object) const;
+    // The level distance from a point to the nearest wall that stands between `bottom` and `top` above it, at most
+    // `limit`.
+    float wallDistance(const PathPoint &point, float bottom, float top, float limit) const;
 
 private:
     struct FacetGeometry
@@ -125,7 +128,8 @@ private:
         bool checkBody,
         TraceCandidateCache *pCache,
         float riserHeight = 0.0f,
-        bool probeVerticalMoves = false) const;
+        bool probeVerticalMoves = false,
+        const std::vector<size_t> *pNearbyFacets = nullptr) const;
     bool traceWalkSegmentInternal(
         const PathPoint &from,
         const PathPoint &to,

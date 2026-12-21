@@ -1,6 +1,7 @@
 #include "game/rules/maw/MawCharacterSheet.h"
 
 #include "game/party/Party.h"
+#include "game/rules/ClassWeapons.h"
 #include "game/rules/maw/MawClassRules.h"
 #include "game/rules/maw/MawCombatFormulas.h"
 #include "game/rules/maw/MawItemRules.h"
@@ -26,7 +27,7 @@ constexpr MasteryRow UnarmedAttack = {0, 2, 2, 3, 3};
 constexpr MasteryRow StaffArmor = {0, 0, 2, 3, 4};
 constexpr MasteryRow SwordArmor = {0, 0, 0, 1, 2};
 constexpr MasteryRow SpearArmor = {0, 0, 4, 6, 8};
-constexpr MasteryRow DodgingArmor = {0, 4, 5, 6, 6};
+constexpr MasteryRow DodgingArmor = {0, 6, 8, 10, 10};
 constexpr MasteryRow BodyArmorPercent = {0, 3, 4, 5, 6};
 constexpr MasteryRow ShieldArmorPercent = {0, 4, 6, 8, 10};
 constexpr MasteryRow LeatherResistancePercent = {0, 2, 3, 4, 5};
@@ -34,7 +35,7 @@ constexpr MasteryRow ChainResistancePercent = {0, 1, 2, 3, 4};
 constexpr MasteryRow PlateResistancePercent = {0, 0, 1, 2, 3};
 constexpr MasteryRow ShieldResistancePercent = {0, 4, 6, 8, 10};
 // Armsmaster damage per point by mastery none, N, E, M, G, Supreme.
-constexpr std::array<double, 6> ArmsmasterDamage = {0, 0, 1, 1, 1.5, 2};
+constexpr std::array<double, 6> ArmsmasterDamage = {0, 2, 3, 3, 4, 5};
 
 struct Skill
 {
@@ -94,7 +95,8 @@ void applyDragonRows(const MawRules &rules, const Character &character, const Ch
 {
     static constexpr std::array<double, 5> FangDamage = {0, 4, 6, 8, 10};
     static constexpr std::array<double, 5> FangAttack = {0, 2, 3, 4, 5};
-    static constexpr std::array<double, 5> BreathDamage = {0, 3, 4, 5, 6};
+    static constexpr std::array<double, 5> BreathDamage = {0, 2, 4, 6, 8};
+    static constexpr std::array<double, 5> BreathMultiplier = {1, 1, 1, 1.5, 2};
     static constexpr std::array<double, 5> ScalesArmor = {0, 2, 3, 3, 4};
     static constexpr std::array<double, 5> ScalesResistance = {0, 1, 1, 2, 3};
     const double level = dragonLevel(rules, character);
@@ -108,16 +110,22 @@ void applyDragonRows(const MawRules &rules, const Character &character, const Ch
         return size_t(std::clamp(skill.mastery, 0, 4));
     };
 
-    const double bite = (1 + FangDamage[rank(fangs)] * fangs.level / 100) * (2 * level + 30);
-    const double biteRoll =
-        (bite * (1 + might / 1000) + mightEffect * might / 1000) * mawDragonSkillDamage(fangs.level);
+    const auto hit = [&](double bonus, double rank, double growth)
+    {
+        const double base = (1 + bonus * rank / 100) * (2 * level + 10);
+        // Keep OpenYAMM's constant attack speed and compensate for MAW's slower recovery.
+        return (base * (1 + might / 1000) + mightEffect * might / 1000) * (1 + growth * rank) / (1 + 0.016 * rank);
+    };
+    const std::optional<double> heroism = rules.auraSkill(51, &character);
+    const double biteRoll = hit(FangDamage[rank(fangs)], fangs.level, 0.03)
+        * (1 + (heroism ? mawBuffMultiplier(51, *heroism, rules.buffScale()) : 0));
     // The bite is an item bonus on top of the engine's melee base, which carries Might's effect (CL:765-772).
     rows.meleeMinimumDamage = int(mawRound(biteRoll * 0.75) + mightEffect);
     rows.meleeMaximumDamage = int(mawRound(biteRoll * 1.25) + mightEffect);
     rows.meleeAttack = mawStatEffect(stats.accuracy) + int(FangAttack[rank(fangs)] * fangs.level + 10);
 
-    const double flame = ((1 + BreathDamage[rank(breath)] * breath.level / 100) * (20 + 2 * level) + mightEffect)
-        * (1 + might / 1000) * mawDragonSkillDamage(breath.level);
+    const double flame =
+        hit(BreathDamage[rank(breath)], breath.level, 0.02) * 0.5 * BreathMultiplier[rank(breath)];
     rows.rangedMinimumDamage = int(mawRound(flame * 0.75));
     rows.rangedMaximumDamage = int(mawRound(flame * 1.25));
     rows.rangedAttack = mawStatEffect(stats.accuracy) + int(breath.level);
@@ -193,6 +201,9 @@ CharacterCombatRows mawCombatRows(
     const ItemDefinition *pBow = character.equipmentRuntime.bow.broken ? nullptr : equipped(character.equipment.bow);
     const bool shieldInOffHand = pOffHand != nullptr && canonicalSkillName(pOffHand->skillGroup) == "Shield";
     const std::string mainSkill = pMainHand != nullptr ? canonicalSkillName(pMainHand->skillGroup) : std::string();
+    // A class whose blasters shoot as bows (the Marksman's maw_blaster, ClassWeapons.h): the main hand's blaster rolls
+    // the ranged rows of such a bow, on its own MAW base.
+    const bool blasterAsBow = mainSkill == "Blaster" && ClassWeapons::mawBlaster(character) != nullptr;
 
     std::vector<HeldWeapon> weapons;
     const auto addWeapon = [&](const ItemDefinition *pItem, const EquippedItemRuntimeState &state, bool bow)
@@ -204,13 +215,15 @@ CharacterCombatRows mawCombatRows(
 
         const std::string skill = mawWeaponSkill(character, *pItem);
 
-        if ((bow && skill == "Bow") || (!bow && isMeleeWeaponSkill(skill)))
+        // The class blaster rolls the ranged rows on the skill it trains on (Bow for the Marksman, Blaster for the
+        // Kreegan lines).
+        if ((bow && (skill == "Bow" || blasterAsBow)) || (!bow && isMeleeWeaponSkill(skill)))
         {
             weapons.push_back({pItem, &state, skill, bow});
         }
     };
     addWeapon(pOffHand, character.equipmentRuntime.offHand, false);
-    addWeapon(pMainHand, character.equipmentRuntime.mainHand, false);
+    addWeapon(pMainHand, character.equipmentRuntime.mainHand, blasterAsBow);
     addWeapon(pBow, character.equipmentRuntime.bow, true);
 
     // A blaster in the main hand puts every other weapon away, the bow too (IT:2816-2819).
@@ -218,9 +231,9 @@ CharacterCombatRows mawCombatRows(
     {
         std::erase_if(
             weapons,
-            [](const HeldWeapon &weapon)
+            [&character, blasterAsBow](const HeldWeapon &weapon)
             {
-                return weapon.skill != "Blaster";
+                return blasterAsBow ? weapon.pState != &character.equipmentRuntime.mainHand : weapon.skill != "Blaster";
             });
     }
 
@@ -279,14 +292,23 @@ CharacterCombatRows mawCombatRows(
             arms = staff.mastery >= 4 ? Skill{unarmed.level / 2, unarmed.mastery} : Skill{};
         }
 
-        // skillDamage: 2 % a point, 4 % for a blaster (a bow's was 4 % until MAW ed2e57cd).
-        const double percent = weapon.skill == "Blaster" ? 4 : 2;
-        const double multiplier = 1 + weaponSkill.level * percent / 100;
+        const double multiplier = 1 + weaponSkill.level * 0.04;
         double side = sides * multiplier;
         double add = bonus * multiplier;
         double armsDamage = ArmsmasterDamage[size_t(std::clamp(arms.mastery, 0, 5))] * arms.level * multiplier;
 
-        if (!weapon.bow && heldAxes >= 2)
+        // A class's pair of two-handers (the Barbarian's, ClassWeapons::handShare) deals its share of each weapon's
+        // rows in place of the two axes' cut; Armsmaster is halved per hand below as for any dual wielder.
+        const ItemDefinition *pOtherHand = weapon.pDefinition == pMainHand ? pOffHand : pMainHand;
+        const double handShare =
+            weapon.bow ? 1.0 : double(ClassWeapons::handShare(character, *weapon.pDefinition, pOtherHand));
+
+        if (handShare != 1.0)
+        {
+            side *= handShare;
+            add *= handShare;
+        }
+        else if (!weapon.bow && heldAxes >= 2)
         {
             side *= 1 - 0.1 * twoHandedAxes;
             add *= 1 - 0.1 * twoHandedAxes;
@@ -294,7 +316,7 @@ CharacterCombatRows mawCombatRows(
 
         if (weapon.skill == "Staff")
         {
-            armsDamage = 2 * arms.level * multiplier;
+            armsDamage = 4 * arms.level * multiplier;
         }
 
         if (!weapon.bow)
@@ -331,7 +353,7 @@ CharacterCombatRows mawCombatRows(
         else
         {
             meleeAttackRow += mawRound(bonus);
-            meleeMinimumRow += dice + mawRound(total);
+            meleeMinimumRow += dice * handShare + mawRound(total);
             meleeMaximumRow += mawRound(side) * dice + mawRound(total);
         }
     }
@@ -405,8 +427,14 @@ CharacterCombatRows mawCombatRows(
     rows.rangedMaximumDamage = std::max(rows.rangedMinimumDamage,
         int(rangedMaximumRow + (rangedMaximumRow + mightEffect) * (mightMultiplier - 1)));
 
-    // A blaster shot rolls the melee rows (DM:462-474).
-    if (std::any_of(weapons.begin(), weapons.end(), [](const HeldWeapon &weapon) { return weapon.skill == "Blaster"; }))
+    // A blaster shot rolls the melee rows (DM:462-474); the Marksman's the ranged ones, at the ranged attack.
+    if (blasterAsBow && !weapons.empty())
+    {
+        rows.blasterDamage = std::pair(rows.rangedMinimumDamage, rows.rangedMaximumDamage);
+        rows.blasterAttack = rows.rangedAttack;
+    }
+    else if (std::any_of(
+                 weapons.begin(), weapons.end(), [](const HeldWeapon &weapon) { return weapon.skill == "Blaster"; }))
     {
         rows.blasterDamage = std::pair(rows.meleeMinimumDamage, rows.meleeMaximumDamage);
     }
@@ -518,7 +546,7 @@ double mawAssassinationBonus(const MawRules &rules, const Character &character, 
         return 0;
     }
 
-    // The main hand's weapon, else the off hand's, multiplies the bonus by its skill's 2 % a point; a staff takes
+    // The main hand's weapon, else the off hand's, multiplies the bonus by its skill's 4 % a point; a staff takes
     // half of Unarmed as its Armsmaster at Grandmaster.
     const ItemDefinition *pWeapon = nullptr;
 
@@ -540,7 +568,7 @@ double mawAssassinationBonus(const MawRules &rules, const Character &character, 
     }
 
     const std::string skill = mawWeaponSkill(character, *pWeapon);
-    const double multiplier = 1 + skillOf(character, skill).level * 2.0 / 100;
+    const double multiplier = 1 + skillOf(character, skill).level * 0.04;
     Skill arms = {skillOf(character, "Armsmaster").level, armsmasterMastery(rules, character)};
 
     if (skill == "Staff")

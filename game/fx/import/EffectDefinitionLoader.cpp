@@ -508,6 +508,59 @@ std::shared_ptr<EffectDefinition> parseDefinition(const YAML::Node &node, std::s
     }
     return definition;
 }
+
+std::optional<std::vector<std::shared_ptr<const EffectDefinition>>> parseLibrary(
+    const YAML::Node &root,
+    std::string &error)
+{
+    try
+    {
+        std::string schema;
+        if (!root.IsMap() || !readRequired(root, "schema", schema, error) ||
+            schema != "openyamm.effectLibrary.v1")
+        {
+            if (error.empty())
+            {
+                error = "unsupported effect library schema '" + schema + "'";
+            }
+            return std::nullopt;
+        }
+        const YAML::Node effectsNode = root["effects"];
+        if (!effectsNode || !effectsNode.IsSequence())
+        {
+            error = "field 'effects' must be a sequence";
+            return std::nullopt;
+        }
+        std::vector<std::shared_ptr<const EffectDefinition>> definitions;
+        definitions.reserve(effectsNode.size());
+        for (size_t index = 0; index < effectsNode.size(); ++index)
+        {
+            std::shared_ptr<EffectDefinition> definition = parseDefinition(effectsNode[index], error);
+            if (definition == nullptr)
+            {
+                error = "effect index " + std::to_string(index) + ": " + error;
+                return std::nullopt;
+            }
+            definitions.push_back(std::move(definition));
+        }
+        EffectLibrary validator;
+        if (!validator.replace(definitions, error))
+        {
+            return std::nullopt;
+        }
+        return definitions;
+    }
+    catch (const YAML::Exception &exception)
+    {
+        error = std::string("invalid effect library YAML: ") + exception.what();
+        return std::nullopt;
+    }
+    catch (const std::exception &exception)
+    {
+        error = std::string("failed to parse effect library: ") + exception.what();
+        return std::nullopt;
+    }
+}
 }
 
 EffectDefinitionLoader::EffectDefinitionLoader(const Engine::AssetFileSystem *pAssetFileSystem)
@@ -539,13 +592,23 @@ std::optional<std::vector<std::shared_ptr<const EffectDefinition>>> EffectDefini
             error = "failed to read effect library '" + path + "'";
             return false;
         }
-        const auto parsed = parse(*text, error);
+        YAML::Node root;
+        try
+        {
+            root = YAML::Load(*text);
+        }
+        catch (const YAML::Exception &exception)
+        {
+            error = std::string("invalid effect library YAML: ") + exception.what();
+            return false;
+        }
+        const auto parsed = parseLibrary(root, error);
         if (!parsed)
         {
             return false;
         }
         definitions.insert(definitions.end(), parsed->begin(), parsed->end());
-        const YAML::Node imports = YAML::Load(*text)["imports"];
+        const YAML::Node imports = root["imports"];
         if (imports)
         {
             if (!imports.IsSequence())
@@ -615,50 +678,11 @@ std::optional<std::vector<std::shared_ptr<const EffectDefinition>>> EffectDefini
 {
     try
     {
-        const YAML::Node root = YAML::Load(text);
-        std::string schema;
-        if (!root.IsMap() || !readRequired(root, "schema", schema, error) ||
-            schema != "openyamm.effectLibrary.v1")
-        {
-            if (error.empty())
-            {
-                error = "unsupported effect library schema '" + schema + "'";
-            }
-            return std::nullopt;
-        }
-        const YAML::Node effectsNode = root["effects"];
-        if (!effectsNode || !effectsNode.IsSequence())
-        {
-            error = "field 'effects' must be a sequence";
-            return std::nullopt;
-        }
-        std::vector<std::shared_ptr<const EffectDefinition>> definitions;
-        definitions.reserve(effectsNode.size());
-        for (size_t index = 0; index < effectsNode.size(); ++index)
-        {
-            std::shared_ptr<EffectDefinition> definition = parseDefinition(effectsNode[index], error);
-            if (definition == nullptr)
-            {
-                error = "effect index " + std::to_string(index) + ": " + error;
-                return std::nullopt;
-            }
-            definitions.push_back(std::move(definition));
-        }
-        EffectLibrary validator;
-        if (!validator.replace(definitions, error))
-        {
-            return std::nullopt;
-        }
-        return definitions;
+        return parseLibrary(YAML::Load(text), error);
     }
     catch (const YAML::Exception &exception)
     {
         error = std::string("invalid effect library YAML: ") + exception.what();
-        return std::nullopt;
-    }
-    catch (const std::exception &exception)
-    {
-        error = std::string("failed to parse effect library: ") + exception.what();
         return std::nullopt;
     }
 }

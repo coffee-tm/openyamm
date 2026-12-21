@@ -13,7 +13,7 @@
 
 using namespace OpenYAMM::Game;
 
-// The rules of the MAW 88a9d7b4 sync (devdocs/maw/UPSTREAM_SYNC_88a9d7b4.md) that no other suite covers.
+// The rules of the MAW 88a9d7b4 sync (docs/maw/UPSTREAM_SYNC_88a9d7b4.md) that no other suite covers.
 TEST_CASE("MAW's denser difficulties cut area damage (sync 88a9d7b4 item 6)")
 {
     CHECK_EQ(mawDensityAreaMultiplier(1), doctest::Approx(1));
@@ -90,8 +90,8 @@ TEST_CASE("Under MAW each caster may cast Divine Intervention once a game day (i
     CHECK_FALSE(spells.castRefusal(party, 1, divineIntervention).has_value());
     CHECK_FALSE(spells.castRefusal(party, 0, 68).has_value());
 
-    party.setGameMinutes(1000.0f + 24 * 60 - 1);
+    party.setGameMinutes((24 + 3) * 60 - 1);
     CHECK(spells.castRefusal(party, 0, divineIntervention).has_value());
-    party.setGameMinutes(1000.0f + 24 * 60);
+    party.setGameMinutes((24 + 3) * 60);
     CHECK_FALSE(spells.castRefusal(party, 0, divineIntervention).has_value());
 }

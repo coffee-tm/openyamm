@@ -171,7 +171,11 @@ int masteryTeacherCost(const std::string &skillName, SkillMastery targetMastery)
             || canonicalSkill == "EarthMagic"
             || canonicalSkill == "SpiritMagic"
             || canonicalSkill == "MindMagic"
-            || canonicalSkill == "BodyMagic")
+            || canonicalSkill == "BodyMagic"
+            || canonicalSkill == "Hellfire"
+            || canonicalSkill == "Void"
+            || canonicalSkill == "Brood"
+            || canonicalSkill == "Dominion")
         {
             return 1000;
         }
@@ -655,7 +659,7 @@ bool applySkillMasteryTraining(
     party.refreshDerivedState();
     message = Engine::tr(
         "{name} is now a {mastery} in {skill}.",
-        {{"name", pCharacter->name},
+        {{"name", pCharacter->displayName()},
          {"mastery", Engine::localize(masteryDisplayName(evaluation->targetMastery), "mastery")},
          {"skill", Engine::localize(displaySkillName(evaluation->skillName), "skill")}});
     return true;

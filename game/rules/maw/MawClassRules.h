@@ -15,7 +15,7 @@ class ClassSkillTable;
 class ItemTable;
 class MawRules;
 
-// MAW's classes (devdocs/maw/CLASSES_SPELLS_SPEC.md §5): HP and SP from MAW's stat effects, with Personality adding to
+// MAW's classes (docs/maw/CLASSES_SPELLS_SPEC.md §5): HP and SP from MAW's stat effects, with Personality adding to
 // every class's mana and Elder and Ultimate promotions raising the per-level gains; fixed spell point pools for
 // Death Knights, Dragons and the Assassin line.
 class MawClassRules : public ClassRules
@@ -56,12 +56,13 @@ public:
     // refills by 2 SP a second (5 for a Great Wyrm), doubled 20 seconds after it last fell and four times over with
     // no enemy near (S:1438-1477). Austerity gives every member Identify Monster 10 Grandmaster on each map, none after
     // a respec until the next (AL:40-46).
-    void update(Party &party, const IGameplayWorldRuntime &world, float deltaSeconds) const override;
+    void update(Party &party, IGameplayWorldRuntime &world, float deltaSeconds) const override;
     // None in Beyond Madness (NPCMercenaries.lua:562-768).
     bool offersMercenaries() const override;
     // 4 + floor(i / 10 + 1) for each level i from 2 (NPCMercenaries.lua:196-199).
     uint32_t mercenarySkillPoints(uint32_t level) const override;
-    // MAW's kinds: every continent's vanilla kinds and Peasants, MAW's own classes in Enroth (NPCMercenaries.lua:13-17).
+    // MAW's kinds: every continent's vanilla kinds and Peasants, MAW's own classes in Enroth
+    // (NPCMercenaries.lua:13-17), and the layers' class lines the continent offers (registeredClassPromotionLines).
     std::vector<uint32_t> mercenaryClassKinds(uint32_t continentId, std::vector<uint32_t> offeredKinds) const override;
     // The race's flat skill bonuses, resistances and immunities, and the vampires' night Preservation.
     std::vector<std::string> raceNotes(const Character &character) const override;
@@ -69,6 +70,7 @@ public:
     // MAW's L key lifts the party 100 units, then waits five game minutes (zzMAW-Skills.lua:2501-2510).
     std::optional<float> unstuckLift(double gameMinutes) const override;
     bool hasUnstuck() const override;
+    bool talentsActive() const override;
     // A lone Knight, Cavalier, Black Knight or Champion charges a monster 500-3000 units away: the party covers 20/22
     // of the way and the monster is paralysed 3, 4 or 5 seconds by promotion (diminishing returns), once every 25
     // seconds (zzMAW-Skills.lua:950-1037).
@@ -145,25 +147,18 @@ struct MawClassDefense
     double flatReduction = 0;
 };
 
-// Shaman Air divides every hit by 1 + s/100, Death Knight Blood physical and Unholy other hits; the Seraphim's
-// Spirit and Shaman's Water take round(monsterDamage(L + 1) x s / estimatedSkill(L) x averageTaken / 2 x
-// 0.99^estimatedSkill(L)) off each hit, L the party's banked level, by the balance model of the party's size (CMB-8).
-// An Austerity Shaman's Water takes round(monsterDamage(L + 1) x averageTaken x 0.25 x (s/R)^2) instead
-// (shamanWaterFlat, zzMaw-Stats.lua:746-764).
+// Shaman Water and Seraph Spirit subtract part of an estimated hit after mitigation.
 MawClassDefense mawClassDefense(const MawRules &rules, const Character &character, int partyCount);
 
-// What an Ascension level is read for: a spell's mana, its heal, its damage, its cast time or a crowd control's
-// duration.
 enum class MawAscensionUse : uint8_t
 {
     Cost,
     Heal,
     Damage,
     CastTime,
-    // Crowd control's duration (an Elementalist reads Learning) and its cast time (an Elementalist reads the floored
-    // average of the four elements, ST:176-187; SPL-11).
+    // Elementalists use Learning for both. Their spell delay follows CastTime.
     CrowdControl,
-    CrowdControlCastTime,
+    LegendaryEffect,
 };
 
 struct MawAscension
@@ -172,18 +167,13 @@ struct MawAscension
     SkillMastery mastery = SkillMastery::None;
 };
 
-// The caster's Ascension (CLASSES_SPELLS_SPEC.md §2.1): the Learning skill; Elementalists a quarter of their four
-// elements (floored for cast time) at Grandmaster for spells and their cast time; Shamans a seventh of their seven
-// schools at Grandmaster for costs, heals and damage, damage adding the items' Ascension (their cast time and crowd
-// control read Learning, which they cannot learn); Death Knights and Assassins none.
-MawAscension mawAscension(const Character &caster, MawAscensionUse use);
-// The same in the rules' challenge mode: in Austerity a Shaman's damage spells get no Ascension from the schools, only
-// the Learning skill with its item bonuses that MAW's damage roll reads (ade59c61; DEVIATIONS 199 holds elsewhere).
+// Shamans use the trained seven-school average at Grandmaster. Austerity keeps Learning for
+// damage, recovery and control. Elementalists average their four elements and floor it for cast time.
 MawAscension mawAscension(const MawRules &rules, const Character &caster, MawAscensionUse use);
 // Focused Ascension (Austerity only; ascensionFocusAllowed, isAscensionFocused, zzMaw-Spells.lua:2264-2307). Allowed
 // for every class line but the dragons, Shamans, Death Knights, Elementalists and Assassins; focused when the trained
 // Ascension (Learning) is above the trained Meditation, item bonuses not counted. A focused caster's focus spells use
-// the focused curves for damage, heals and mana, from mawAscension(caster, ...) as before.
+// the focused curves for damage, heals and mana, from mawAscension(rules, caster, ...) as before.
 bool mawAscensionFocusAllowed(const MawRules &rules, const Character &caster);
 bool mawAscensionFocused(const MawRules &rules, const Character &caster);
 // The spells focus changes: 1 to 99 and the Arcane school (133-143) but Mass Distortion (44) and Resurrection (55)
@@ -194,20 +184,6 @@ bool mawFocusedCast(const MawRules &rules, const Character &caster, uint32_t spe
 // The Shaman's sum of the seven elemental and self schools (spell damage x (1 + sum/200), heals x (1 + sum/400));
 // 0 for every other class.
 double mawShamanSchoolSum(const Character &caster);
-// Austerity's Shaman Fire, Earth and Water (Formulas.shamanSchoolFactor, Formulas.lua:390-406; MAW 40fd209a,
-// ade59c61): (trained school / R)^2, R = 0.81 x the balance model's expected skill at the character's own level, so
-// each school's share holds steady across levels. Fire adds 15 % of the melee weapon hit as fire, Earth 15 % melee
-// damage, Water takes 25 % of an average hit off each hit, each at R.
-struct MawShamanSchoolShares
-{
-    double reference = 0.81;
-    double fire = 0.15;
-    double earth = 0.15;
-    double water = 0.25;
-};
-
-inline constexpr MawShamanSchoolShares MawShamanAusterity {};
-
 double mawShamanSchoolReference(const MawRules &rules, const Character &shaman);
 double mawShamanSchoolFactor(const MawRules &rules, const Character &shaman, const char *pSchool);
 // Whether the Shaman's Austerity rules apply: an Austerity game and a Shaman, Sekhem or Marabou.

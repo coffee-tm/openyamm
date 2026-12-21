@@ -85,7 +85,7 @@ struct MawPartyRuntime
     float auraSeconds = 0.0f;
 };
 
-// The MAW ruleset of one game (devdocs/maw/HANDOFF.md phase 3): its options, its level banks and the rules objects
+// The MAW ruleset of one game (docs/maw/HANDOFF.md phase 3): its options, its level banks and the rules objects
 // the party plays by. The session owns it and installs gameRules() on the party.
 class MawRules
 {
@@ -254,6 +254,8 @@ public:
     // the party in play, for a hit that names none: runtime only, set on every class update.
     double soloMonsterCut() const;
     void setSoloMonsterCut(double cut);
+    // Shared by weapon attacks and spells. Weapon-paced spells inherit it from their attack delay.
+    double recoveryMultiplier(const Character &member) const;
     // The curve the characters train by: MAW's, or in a solo run MAW's with the solo table's experience surcharge
     // (SoloTalentTable::experienceSurcharge). Monster levels and the continent banks always follow MAW's.
     const MawExperienceCurve &characterCurve() const;
@@ -298,6 +300,8 @@ public:
         double nowSeconds,
         double seconds,
         bool boss) const;
+    // A whole hold of the group or none (CrowdControlDiminishingReturns::applyWhole), on the same history.
+    bool wholeCrowdControlHold(uint64_t targetKey, int group, double nowSeconds, double seconds) const;
     // Every monster's level on a map at the current banks, by monster id (rebuilt when the map or the banks change).
     // The levels the map's monsters gain over their table level (mawMapBolster), as corpse gold reads it.
     double mapBolster(const MonsterTable &monsterTable, const MapStatsEntry &map) const;

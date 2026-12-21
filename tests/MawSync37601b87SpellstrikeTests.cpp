@@ -1,4 +1,4 @@
-// Austerity's Spellstrike of the MAW 37601b87 sync (devdocs/maw/UPSTREAM_SYNC_37601b87.md: S1-S7, P3; MAW
+// Austerity's Spellstrike of the MAW 37601b87 sync (docs/maw/UPSTREAM_SYNC_37601b87.md: S1-S7, P3; MAW
 // Modules/MawCore/Spellstrike.lua, 620334fa, 61a16bab, ce16e7a7, e3713aa9, fc6125c9): who has it, the divisor, the
 // weapon part of offensive spells, the channeled heal, the hit lines, the Skill Points text, the H key's hold-back of
 // auto-mastery and its save field (version 208).
@@ -19,6 +19,7 @@
 #include "game/tables/SpellTable.h"
 #include "tests/RegressionGameData.h"
 #include "tests/SaveIndoorResetCarryCuts.h"
+#include "tests/TestTempPath.h"
 
 #include <algorithm>
 #include <bit>
@@ -187,7 +188,7 @@ std::vector<uint8_t> readBytes(const std::filesystem::path &path)
 std::vector<uint8_t> savedBytes(const GameSaveData &save, const std::string &name)
 {
     const std::filesystem::path path =
-        std::filesystem::temp_directory_path() / ("openyamm_spellstrike_" + name + ".oysav");
+        OpenYAMM::Tests::processTempPath("openyamm_spellstrike_" + name + ".oysav");
     std::string error;
     REQUIRE_MESSAGE(saveGameDataToPath(path, save, error), error);
     std::vector<uint8_t> bytes = readBytes(path);
@@ -263,7 +264,7 @@ std::vector<size_t> timeStopOffsets(const GameSaveData &save, const std::vector<
 std::optional<GameSaveData> loadBytes(const std::vector<uint8_t> &bytes, const std::string &name)
 {
     const std::filesystem::path path =
-        std::filesystem::temp_directory_path() / ("openyamm_spellstrike_" + name + ".oysav");
+        OpenYAMM::Tests::processTempPath("openyamm_spellstrike_" + name + ".oysav");
     {
         std::ofstream file(path, std::ios::binary);
         file.write(reinterpret_cast<const char *>(bytes.data()), std::streamsize(bytes.size()));
@@ -763,6 +764,8 @@ TEST_CASE("Save version 208 keeps the hold-back switch; a 207 save holds nothing
     REQUIRE_EQ(differing.size(), 1u);
     std::vector<size_t> cuts = timeStopOffsets(saveWithHoldBack(true), bytes);
     cuts.push_back(differing[0]);
+    // Version 224 adds the one-hero flag immediately after the hold-back switch.
+    cuts.push_back(differing[0] + 1);
     // Nor what version 214 added.
     const std::vector<size_t> resetCarryBytes = SaveIndoorResetCarryCuts::offsets(saveWithHoldBack(true));
     cuts.insert(cuts.end(), resetCarryBytes.begin(), resetCarryBytes.end());
@@ -773,6 +776,7 @@ TEST_CASE("Save version 208 keeps the hold-back switch; a 207 save holds nothing
         bytes.erase(bytes.begin() + std::ptrdiff_t(offset));
     }
 
+    SaveIndoorResetCarryCuts::eraseDoomfall(saveWithHoldBack(true), bytes);
     const uint32_t previousVersion = 207;
     std::memcpy(bytes.data() + 8, &previousVersion, sizeof(previousVersion));
     const std::optional<GameSaveData> old = loadBytes(bytes, "207_load");

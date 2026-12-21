@@ -48,6 +48,9 @@ class MenuDesignScreen : public MenuScreenBase
                 bool enabled = true, bool selected = false, const std::string &font = "fondamento");
     bool selectBox(const std::string &id, const Rect &rect, const std::string &value, bool enabled = true,
                    float logicalSize = 11.52f, const std::string &font = "menu_lucida");
+    // Returns the selected step. A custom value (-1) has no thumb until the player chooses a step.
+    int stepSlider(const std::string &id, const Rect &rect, int current, int count, bool enabled = true);
+    std::optional<float> sliderDragPosition(const std::string &id, const Rect &rect, bool enabled);
     void skin(const std::string &name, const Rect &rect, bool sliced = false, float padding = 0);
     void outline(const Rect &rect, uint32_t color);
     void confirm(const std::string &title, const std::string &body, std::vector<std::string> choices,
@@ -65,6 +68,10 @@ class MenuDesignScreen : public MenuScreenBase
     void setDesignClip(const std::optional<Rect> &rect);
     // A static text of the layout that drawDesign leaves out this frame (cleared by beginDesign).
     void hideDesignElement(const std::string &id);
+    // A layout image that drawDesign draws this frame at its width's scale, only the band between top and bottom
+    // (fractions of the image's height) stretched to the element's height: a frame whose corner ornaments a taller
+    // element must not distort (cleared by beginDesign).
+    void stretchDesignElementBand(const std::string &id, float top, float bottom);
     bool pointerInside(const Rect &rect) const;
     // What a gamepad's D-pad can move to (clipped to a scrolled list); adjustable for sliders.
     void addGamepadTarget(const Rect &rect, bool adjustable = false) const;
@@ -81,6 +88,16 @@ class MenuDesignScreen : public MenuScreenBase
 
   private:
     std::vector<std::string> m_hiddenDesignElements;
+
+    struct StretchBand
+    {
+        std::string id;
+        float top = 0.0f;
+        float bottom = 1.0f;
+    };
+
+    std::vector<StretchBand> m_stretchBands;
+    void drawStretchedBand(const std::string &asset, const Rect &rect, const StretchBand &band);
     std::vector<std::string> wrapParagraph(const std::string &paragraph, const std::string &font, float scale,
                                            float width);
     std::string m_designScreen;
@@ -97,6 +114,7 @@ class MenuDesignScreen : public MenuScreenBase
         bool moving = false;
     };
     std::optional<ContentDrag> m_contentDrag;
+    std::string m_draggedSlider;
     std::string m_focus;
     std::string m_pressed;
     bool m_keyboardFocus = false;

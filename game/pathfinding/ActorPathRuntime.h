@@ -34,6 +34,8 @@ struct ActorPathResolveRequest
     float sourceSnapDistance = 0.0f;
     // PathPlanRequest::goalDistance.
     float goalDistance = 0.0f;
+    // PathPlanRequest::preferredWallClearance.
+    float preferredWallClearance = 0.0f;
     float planningRange = 12000.0f;
     float waypointReachDistance = 0.0f;
     double nowSeconds = 0.0;
@@ -111,6 +113,21 @@ private:
         PathPlanResult result;
     };
 
+    // An actor's last search that fell short of its target (any result but Success). Searched again from about the
+    // same place toward about the same target, on the same map, it gives the same answer: none starts before
+    // `retrySeconds` (2, 4, then 8 s while the answer repeats). Kept across an actor reset (leaving pursuit) and a
+    // finished route; a success, a clear straight line, a map change or moving away from it ends it.
+    struct ShortSearch
+    {
+        bool valid = false;
+        uint32_t mapRevision = 0;
+        PathPoint source;
+        PathPoint bestPoint;
+        PathPoint target;
+        double retrySeconds = 0.0;
+        double backoffSeconds = 0.0;
+    };
+
     ActorPathResolveResult resolveWaypointInternal(
         const PathMap &pathMap,
         std::shared_ptr<const PathMap> pathMapSnapshot,
@@ -154,12 +171,16 @@ private:
         const ActorPathResolveRequest &request,
         ActorPathResolveResult &result
     );
-    void discardCompletedPlans(size_t actorIndex);
+    void discardPlans(size_t actorIndex);
+    bool shortSearchMatches(const ShortSearch &search, const ActorPathResolveRequest &request) const;
+    bool shortSearchHolds(const ActorPathResolveRequest &request) const;
+    void recordSearchResult(const ActorPathResolveRequest &request, const PathPlanResult &planResult);
     void stopWorkers();
     void workerLoop();
 
     PathPlanner m_planner;
     std::vector<ActorPathState> m_actorStates;
+    std::vector<ShortSearch> m_shortSearches;
     std::deque<size_t> m_pendingReachabilityActors;
     std::vector<bool> m_reachabilityQueued;
     std::vector<bool> m_reachabilityGranted;

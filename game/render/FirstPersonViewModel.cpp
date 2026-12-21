@@ -50,6 +50,10 @@ const char *setPrefix(FirstPersonViewModel::WeaponSet set)
             return "dual";
         case FirstPersonViewModel::WeaponSet::Crossbow:
             return "crossbow";
+        case FirstPersonViewModel::WeaponSet::Blaster:
+            return "blaster";
+        case FirstPersonViewModel::WeaponSet::BlasterRifle:
+            return "rifle";
         case FirstPersonViewModel::WeaponSet::Pole:
             return "pole";
         case FirstPersonViewModel::WeaponSet::Claws:
@@ -63,7 +67,8 @@ const char *setPrefix(FirstPersonViewModel::WeaponSet set)
 // The sets whose attack shoots (a missile leaves at the clip's Release) rather than swings.
 bool shoots(FirstPersonViewModel::WeaponSet set)
 {
-    return set == FirstPersonViewModel::WeaponSet::Bow || set == FirstPersonViewModel::WeaponSet::Crossbow;
+    using Set = FirstPersonViewModel::WeaponSet;
+    return set == Set::Bow || set == Set::Crossbow || set == Set::Blaster || set == Set::BlasterRifle;
 }
 
 // A dragon's spells cast from the mouth (Flame Blast): how far in front of the eye their glow sits (the arms' units) and
@@ -682,6 +687,18 @@ void FirstPersonViewModel::holdWeapon(const std::string &heldModel, const std::s
             attachment.localMatrix = matrix;
         }
         attachments.push_back(attachment);
+        // A blaster's emitter sits above the grip and can be behind the tips of its shroud.
+        const HeldWeaponGrip *pKind = heldGrip(heldIcon);
+        const HeldKindTemplate *pModel = pKind != nullptr ? heldKindTemplate(skinRules(), pKind->kind) : nullptr;
+        if (pModel != nullptr && pModel->muzzle)
+        {
+            bladeTip = *pModel->muzzle;
+            for (float &coordinate : bladeTip)
+            {
+                coordinate *= scale;
+            }
+            return;
+        }
         // The positive end of the model's longest axis: the blade's tip or a club's head (Oblivion's weapons point
         // along +Y from the grip; a staff's butt reaches further the other way).
         const Engine::ModelBounds &bounds = weapon->staticBounds;
@@ -759,12 +776,29 @@ std::optional<std::array<float, 2>> FirstPersonViewModel::nodeScreenPoint(uint32
     return std::array<float, 2>{clip.x, clip.y};
 }
 
-void FirstPersonViewModel::startTalent(const std::string &talent, const Kit &kit, float recoverySeconds)
+void FirstPersonViewModel::startTalent(
+    const std::string &talent, const Kit &kit, float recoverySeconds, uint32_t repeats, float repeatRate)
 {
-    // Each talent borrows a clip of the set (devdocs/solo_action/TALENTS.md): Cleave a sideways power attack,
-    // Whirlwind two sweeps at speed, Charge the forward lunge, Volley the bow shot, the rest a cast.
+    // Each talent borrows a clip of the set (docs/solo_action/TALENTS.md): Cleave a sideways power attack,
+    // Whirlwind a spin, Charge the forward lunge, Volley the bow shot, the rest a cast.
     constexpr float TalentRate = 1.6f;
     constexpr float WhirlwindRate = 2.4f;
+    const std::optional<ClipInfo> spin = talent == "whirlwind" ? setClip("whirlwind") : std::nullopt;
+    // Turn-based combat's spins all at once: the clip once per spin, back to back, faster.
+    const uint32_t spins = std::clamp<uint32_t>(repeats, 1, 16);
+    const float spinRate = spins > 1 && std::isfinite(repeatRate) ? std::clamp(repeatRate, 1.0f, 4.0f) : 1.0f;
+    if (spin && spins == 1 && m_action && m_action->index == spin->index)
+    {
+        // Gameplay notes each spin as it strikes, one every half second, the length of the clip: a spin noted while
+        // the last one still turns follows it without a blend (the clip ends in the pose it starts in).
+        m_actionQueue.assign(1, {*spin, 1.0f});
+        if (m_trace)
+        {
+            std::cout << "viewmodel trace t=" << m_clock << " talent whirlwind " << m_asset->clips[spin->index].name
+                      << " follows at +" << (spin->duration - m_actionSeconds) / m_actionRate << '\n';
+        }
+        return;
+    }
     m_actionQueue.clear();
     std::optional<ClipInfo> first;
     if (talent == "cleave")
@@ -774,8 +808,19 @@ void FirstPersonViewModel::startTalent(const std::string &talent, const Kit &kit
         // A dragon's forelegs have no power attacks: the sideways claw swipe.
         first = first ? first : setClip("attackleft");
     }
+    else if (spin)
+    {
+        // One full turn of the held weapons round the eye per spin (level_generation/props/items_claude/
+        // whirlwind_20261211): each sweeps the view from right to left and passes behind out of view.
+        first = spin;
+        for (uint32_t index = 1; index < spins; ++index)
+        {
+            m_actionQueue.emplace_back(*spin, spinRate);
+        }
+    }
     else if (talent == "whirlwind")
     {
+        // Arms without the spin clips: two sideways power sweeps at speed.
         first = setClip("attackleftpower");
         if (std::optional<ClipInfo> second = setClip("attackrightpower"))
         {
@@ -794,7 +839,8 @@ void FirstPersonViewModel::startTalent(const std::string &talent, const Kit &kit
     }
     else
     {
-        first = castClip(false, kit);
+        // Feeding Frenzy draws on the bond: the self cast, its glow blood red (the others the forward cast).
+        first = castClip(talent == "feeding_frenzy", kit);
     }
     if (first)
     {
@@ -802,7 +848,8 @@ void FirstPersonViewModel::startTalent(const std::string &talent, const Kit &kit
         // an ordinary attack does, and play fitted to the member's recovery like it: the talent costs the time of an
         // attack and quickens with attack speed.
         const bool waited = talent == "cleave" || talent == "heroic_strike" || talent == "volley";
-        float rate = talent == "whirlwind" ? WhirlwindRate : TalentRate;
+        // The spin clip lasts one spin as authored (turn-based: spinRate times faster).
+        float rate = spin ? spinRate : talent == "whirlwind" ? WhirlwindRate : TalentRate;
         if (waited && recoverySeconds > 0.0f)
         {
             const float span = first->chainSeconds >= 0.0f ? first->chainSeconds
@@ -817,7 +864,7 @@ void FirstPersonViewModel::startTalent(const std::string &talent, const Kit &kit
             // Blink, Spell Surge, Purify ...: a cast with the hand's arcane glow.
             m_actionIsCast = true;
             m_actionCastHands = castHands(m_asset->clips[first->index].name);
-            m_actionCastColor = schoolColor("");
+            m_actionCastColor = talent == "feeding_frenzy" ? std::array<float, 3>{1.0f, 0.22f, 0.12f} : schoolColor("");
         }
         // Cleave, Charge, Multishot, Power Shot: the weapon glints (a cast already glows in the hand).
         m_actionGlint = !m_actionIsCast;
@@ -825,7 +872,8 @@ void FirstPersonViewModel::startTalent(const std::string &talent, const Kit &kit
         {
             std::cout << "viewmodel trace t=" << m_clock << " talent " << talent << " "
                       << m_asset->clips[first->index].name << " hit at +"
-                      << (first->hitSeconds >= 0.0f ? first->hitSeconds / m_actionRate : -1.0f) << '\n';
+                      << (first->hitSeconds >= 0.0f ? first->hitSeconds / m_actionRate : -1.0f) << ", "
+                      << m_actionQueue.size() << " more at " << rate << "x\n";
         }
     }
 }
@@ -872,6 +920,11 @@ std::array<float, 3> FirstPersonViewModel::schoolColor(const std::string &school
         // Additive light cannot darken: a deep violet stands for darkness.
         return {0.42f, 0.08f, 0.72f};
     }
+    if (has("summon"))
+    {
+        // The summoning circle's amber.
+        return {1.0f, 0.66f, 0.24f};
+    }
     return {0.85f, 0.8f, 1.0f};
 }
 
@@ -903,7 +956,7 @@ std::optional<FirstPersonViewModel::ClipInfo> FirstPersonViewModel::castClip(boo
     }
     // The crossbow's and the pole's own casts: the left hand casts, the right holds the weapon low (arms without them:
     // Oblivion's one-handed casts below).
-    if (kit.set == WeaponSet::Crossbow || kit.set == WeaponSet::Pole)
+    if (shoots(kit.set) || kit.set == WeaponSet::Pole)
     {
         if (std::optional<ClipInfo> own = clip(std::string(setPrefix(kit.set)) + (self ? "castself" : "casttarget")))
         {
@@ -921,7 +974,7 @@ std::optional<FirstPersonViewModel::ClipInfo> FirstPersonViewModel::castClip(boo
 
 uint8_t FirstPersonViewModel::castHands(const std::string &clipName)
 {
-    // Measured on the clips (devdocs/solo_action/README.md "Casting"): the *alt clips cast from the right hand, the
+    // Measured on the clips (docs/solo_action/README.md "Casting"): the *alt clips cast from the right hand, the
     // one-handed ones from the left with the weapon hand still, the bare-handed self and touch casts with both; a
     // dragon breathes from the mouth.
     if (clipName == "clawsbreath")
@@ -1040,6 +1093,19 @@ void FirstPersonViewModel::updateTalentEffects(const Input &input, float delta)
     // Gold, apart from every school's and element's colour.
     constexpr std::array<float, 3> GlintColor = {1.0f, 0.82f, 0.4f};
     m_fx.setHandEmbers(input.onslaught > 0.0f ? handPoints() : std::vector<std::array<float, 3>>(), input.onslaught);
+    // A running rune or Frenzy: a steady stream of its motes along each held weapon, the colours sharing it.
+    constexpr float WeaponGlowRate = 0.75f;
+    for (size_t glow = 0; glow < std::min<size_t>(input.weaponGlowCount, input.weaponGlowColors.size()); ++glow)
+    {
+        for (const bool offHand : {false, true})
+        {
+            if (const auto points = bladePoints(offHand))
+            {
+                m_fx.sparkle(points->first, points->second, 0.6f, input.weaponGlowColors[glow],
+                    delta * WeaponGlowRate / float(input.weaponGlowCount));
+            }
+        }
+    }
     if (m_action && m_actionGlint)
     {
         bool weapon = false;
@@ -1179,6 +1245,7 @@ FirstPersonViewModel::Output FirstPersonViewModel::update(const Input &input)
     {
         return output;
     }
+    m_instances.setMaterialVariant(m_handle, armVariant(*m_asset, input.armRaceId));
     const float delta = std::max(input.deltaSeconds, 0.0f);
     m_clock += delta;
     if (m_trace && (input.memberRecoverySeconds > 0.0f) != (m_lastMemberRecovery > 0.0f))
@@ -1327,7 +1394,7 @@ FirstPersonViewModel::Output FirstPersonViewModel::update(const Input &input)
         }
         else if (kit.set == WeaponSet::Claws)
         {
-            // A dragon's breath leaves at once with no inhale (devdocs/solo_action/DRAGON.md): the forelegs show
+            // A dragon's breath leaves at once with no inhale (docs/solo_action/DRAGON.md): the forelegs show
             // nothing more.
         }
         else if (shot && !shooting)
@@ -1343,7 +1410,7 @@ FirstPersonViewModel::Output FirstPersonViewModel::update(const Input &input)
     }
     if (m_seenSerials && input.talentSerial != m_lastTalentSerial && !(m_action && m_actionWaitsForBlow))
     {
-        startTalent(input.talentClip, kit, input.swingRecoverySeconds);
+        startTalent(input.talentClip, kit, input.swingRecoverySeconds, input.talentRepeats, input.talentRate);
     }
     m_lastTalentSerial = input.talentSerial;
     m_lastSwingSerial = input.swingSerial;
@@ -1406,6 +1473,11 @@ FirstPersonViewModel::Output FirstPersonViewModel::update(const Input &input)
                 startAction(next.first, false, next.second);
                 m_actionTrails = trails;
                 m_actionGlint = glint;
+                if (m_trace)
+                {
+                    std::cout << "viewmodel trace t=" << m_clock << " next " << m_asset->clips[next.first.index].name
+                              << " at " << next.second << "x, " << m_actionQueue.size() << " more\n";
+                }
             }
         }
     }
@@ -1480,6 +1552,10 @@ FirstPersonViewModel::Output FirstPersonViewModel::update(const Input &input)
     m_fx.update(delta);
 
     const std::optional<std::array<float, 2>> bladePoint = bladeScreenPoint();
+    if ((kit.set == WeaponSet::Blaster || kit.set == WeaponSet::BlasterRifle) && !m_weaponHidden)
+    {
+        output.blasterMuzzleScreen = bladePoint;
+    }
     // Bare fists strike with either hand, and so do two blades: the left fist's (or the off-hand blade's) path too,
     // and the blow follows the one that travelled further since the swing began (at contact the punching fist slows,
     // so speed alone can pick the other).
@@ -1550,8 +1626,18 @@ void FirstPersonViewModel::updateBow(uint32_t clipIndex, float time, float delta
         transformFromMatrix(*pTorch), delta, transition, {}, restart);
 }
 
+static void viewModelProjection(float *pProjection, float aspect, float scale, bool homogeneousDepth)
+{
+    bx::mtxProj(pProjection, ViewModelFovDegrees, aspect, ViewModelNearClip, ViewModelFarClip, homogeneousDepth,
+        bx::Handedness::Right);
+    // Scale around the bottom centre so the forearms still extend below the screen (clip w = -z).
+    pProjection[0] *= scale;
+    pProjection[5] *= scale;
+    pProjection[9] = 1.0f - scale;
+}
+
 void FirstPersonViewModel::render(Engine::ModelRenderer &renderer, bgfx::FrameBufferHandle target, uint16_t width,
-    uint16_t height, const Engine::ModelRenderLighting *pScene, float yawRadians, float pitchRadians)
+    uint16_t height, const Engine::ModelRenderLighting *pScene, float yawRadians, float pitchRadians, float scale)
 {
     if (m_failed || !m_instances.contains(m_handle) || width == 0 || height == 0
         || bgfx::getRendererType() == bgfx::RendererType::Noop)
@@ -1568,11 +1654,11 @@ void FirstPersonViewModel::render(Engine::ModelRenderer &renderer, bgfx::FrameBu
     float view[16];
     float projection[16];
     bx::mtxLookAt(view, eye, bx::add(eye, forward), {0.0f, 0.0f, 1.0f}, bx::Handedness::Right);
-    bx::mtxProj(projection, ViewModelFovDegrees, float(width) / float(height), ViewModelNearClip, ViewModelFarClip,
-        bgfx::getCaps()->homogeneousDepth, bx::Handedness::Right);
+    m_aspect = float(width) / float(height);
+    m_scale = scale;
+    viewModelProjection(projection, m_aspect, m_scale, bgfx::getCaps()->homogeneousDepth);
     bx::mtxMul(m_viewProjection.data(), view, projection);
     m_hasViewProjection = true;
-    m_aspect = float(width) / float(height);
 
     const uint16_t viewId = FirstPersonViewModelView;
     bgfx::setViewName(viewId, "First-person view model");
@@ -1591,7 +1677,7 @@ void FirstPersonViewModel::render(Engine::ModelRenderer &renderer, bgfx::FrameBu
     bgfx::setUniform(m_worldClipPlaneUniform, noClip);
     const Engine::ModelRenderLighting lighting = pScene != nullptr
         ? sceneViewModelLighting(*pScene, yawRadians, pitchRadians, eye) : viewModelLighting();
-    renderer.renderPortrait(m_instances, m_handle, viewId, {eye.x, eye.y, eye.z}, lighting);
+    renderer.renderPortrait(m_instances, m_handle, viewId, {eye.x, eye.y, eye.z}, lighting, true);
     if (m_bowShown && m_instances.contains(m_bowHandle))
     {
         renderer.renderPortrait(m_instances, m_bowHandle, viewId, {eye.x, eye.y, eye.z}, lighting);
@@ -1690,8 +1776,7 @@ std::string FirstPersonViewModel::pathJson(const std::string &clipName, int samp
     json << "{\"clip\":\"" << clipName << "\",\"duration\":" << info->duration << ",\"hit\":" << info->hitSeconds
          << ",\"chain\":" << info->chainSeconds << ",\"aspect\":" << m_aspect << ",\"samples\":[";
     float projection[16];
-    bx::mtxProj(projection, ViewModelFovDegrees, m_aspect, ViewModelNearClip, ViewModelFarClip, false,
-        bx::Handedness::Right);
+    viewModelProjection(projection, m_aspect, m_scale, false);
     for (int sample = 0; sample < samples; ++sample)
     {
         const float time = info->duration * float(sample) / float(samples - 1);

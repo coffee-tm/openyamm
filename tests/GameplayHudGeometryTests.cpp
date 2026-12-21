@@ -20,6 +20,7 @@
 #include <sstream>
 #include <string>
 #include <unordered_map>
+#include <vector>
 
 using namespace OpenYAMM::Game;
 
@@ -182,6 +183,88 @@ TEST_CASE("Obsidian thumb controls retain bottom placement until the party frame
     GameplayResolvedHudLayoutElement alreadyClear = group;
     alreadyClear.y += offset;
     CHECK(GameplayHudCommon::touchPanelVerticalOffset(alreadyClear, fullParty) == 0);
+}
+
+TEST_CASE("the party bar of up to six members fits every screen and clears the thumb buttons")
+{
+    UiLayoutManager desktop;
+    REQUIRE(desktop.loadLayoutText("gameplay.yml", loadGameplayLayout("gameplay.yml")));
+    UiLayoutManager touch;
+    REQUIRE(touch.loadLayoutText("gameplay.yml", loadGameplayLayout("gameplay.yml")));
+    REQUIRE(touch.loadLayoutText("touch_controls.yml", loadGameplayLayout("touch_controls.yml")));
+    REQUIRE(desktop.findElement("ObsidianPc6Face") != nullptr);
+    REQUIRE(desktop.findElement("ObsidianOverlayPc6Face") != nullptr);
+
+    // As GameplayScreenRuntime::fullSizePartyBar and partyBarFit place it; the fitted scale.
+    const auto fitBar = [](const UiLayoutManager &layouts, const std::array<int, 2> &screen, size_t members,
+                            float growth, bool thumbs)
+    {
+        const float width = float(screen[0]);
+        const float height = float(screen[1]);
+        const bool six = members > 5;
+        const float reach = GameplayUiSkin::PartyBasebarOrnamentReach;
+        GameplayResolvedHudLayoutElement bar =
+            resolveLayout(layouts, "OutdoorGameplayBasebar", screen[0], screen[1]);
+        const float unused = (5.0f - float(members)) * 80.0f * bar.scale;
+        bar.x += unused * 0.5f - growth * bar.scale * (thumbs ? 1.0f : 0.5f);
+        bar.width += growth * bar.scale - unused;
+        std::vector<GameplayResolvedHudLayoutElement> panels;
+
+        if (thumbs)
+        {
+            panels.push_back(resolveLayout(layouts, "OutdoorMobileSystemPanel", screen[0], screen[1]));
+            panels.push_back(resolveLayout(
+                layouts, six ? "OutdoorMobileStackedPanel" : "OutdoorMobileActionPanel", screen[0], screen[1]));
+        }
+
+        const GameplayHudCommon::PartyBarFit fit = GameplayHudCommon::fitPartyBar(bar, (reach + 2) * bar.scale, width,
+            six ? 0.78f : 0.92f, thumbs ? &panels[0] : nullptr, thumbs ? &panels[1] : nullptr);
+        bar.x = width * 0.5f + (bar.x - width * 0.5f) * fit.scale + fit.shift;
+        bar.y = height + (bar.y - height) * fit.scale;
+        bar.width *= fit.scale;
+        bar.height *= fit.scale;
+        bar.scale *= fit.scale;
+        GameplayResolvedHudLayoutElement drawn = bar;
+        drawn.x -= reach * bar.scale;
+        drawn.width += 2 * reach * bar.scale;
+        CHECK(drawn.x >= -0.01f);
+        CHECK(drawn.x + drawn.width <= width + 0.01f);
+        CHECK(bar.y + bar.height == doctest::Approx(height));
+
+        for (GameplayResolvedHudLayoutElement panel : panels)
+        {
+            panel.y += GameplayHudCommon::touchPanelVerticalOffset(panel, bar, reach + 2);
+            CHECK_FALSE(intersects(panel, drawn));
+            CHECK(panel.y >= 0);
+        }
+        return fit.scale;
+    };
+
+    const std::array<std::array<int, 2>, 7> screens = {{{2160, 1080}, {2400, 1080}, {2520, 1080}, {1920, 1080},
+        {2560, 1600}, {2048, 1536}, {1280, 720}}};
+
+    for (const std::array<int, 2> &screen : screens)
+    {
+        for (size_t members = 1; members <= 6; ++members)
+        {
+            for (float growth : {0.0f, 100.0f})
+            {
+                CAPTURE(screen[0]);
+                CAPTURE(screen[1]);
+                CAPTURE(members);
+                CAPTURE(growth);
+                CHECK(fitBar(desktop, screen, members, growth, false) >= 0.78f);
+                CHECK(fitBar(touch, screen, members, growth, true) >= 0.78f);
+            }
+        }
+    }
+
+    // The approved sizes: five with pets at 4:3, and six without, at full size on a desktop; six at full size on
+    // phones, beside Cast above Attack.
+    CHECK(fitBar(desktop, {1440, 1080}, 5, 100, false) == 1.0f);
+    CHECK(fitBar(desktop, {1440, 1080}, 6, 0, false) == 1.0f);
+    CHECK(fitBar(touch, {2160, 1080}, 6, 0, true) == 1.0f);
+    CHECK(fitBar(touch, {2400, 1080}, 6, 100, true) == 1.0f);
 }
 
 TEST_CASE("solo action bar on touch screens lies clear of every thumb control")
@@ -379,7 +462,7 @@ TEST_CASE("Obsidian buffs sort all active effects by expiry with stable ties")
     party.restoreSnapshot(snapshot);
     const auto buffs = sortedGameplayBuffs(party);
     REQUIRE(buffs.size() == PartyBuffCount);
-    CHECK(buffs.front() == PartyBuffId::LavaWalk);
+    CHECK(buffs.front() == PartyBuffId::GuardianAngel);
     CHECK(buffs.back() == PartyBuffId::TorchLight);
     snapshot.partyBuffs[0].remainingSeconds = 1;
     snapshot.partyBuffs[1].remainingSeconds = 1;
@@ -401,7 +484,8 @@ TEST_CASE("Obsidian ordinary party buffs keep their panels or movement indicator
         snapshot.partyBuffs[i].remainingSeconds = 1;
         const GameplayBuffHudDefinition &definition = GameplayBuffHudDefinitions[i];
         if (i == size_t(PartyBuffId::Fly) || i == size_t(PartyBuffId::WaterWalk) || i == size_t(PartyBuffId::Levitate)
-            || i == size_t(PartyBuffId::FleetFoot) || i == size_t(PartyBuffId::LavaWalk))
+            || i == size_t(PartyBuffId::FleetFoot) || i == size_t(PartyBuffId::LavaWalk)
+            || i == size_t(PartyBuffId::GuardianAngel))
         {
             CHECK(definition.presentation == GameplayBuffPresentation::Movement);
             CHECK(gameplayBuffPanelLayoutId(definition.presentation) == nullptr);
@@ -418,7 +502,7 @@ TEST_CASE("Obsidian ordinary party buffs keep their panels or movement indicator
     CHECK(gameplayBuffPanelLayoutId(GameplayBuffPresentation::Special) == nullptr);
 }
 
-TEST_CASE("Obsidian movement indicators line up Fly, Levitate, Water Walk and Fleet Foot")
+TEST_CASE("Obsidian shows Guardian Angel beside the active movement indicators")
 {
     const auto buffs = [](const Party &party)
     {
@@ -441,9 +525,18 @@ TEST_CASE("Obsidian movement indicators line up Fly, Levitate, Water Walk and Fl
     snapshot.partyBuffs[size_t(PartyBuffId::Fly)].remainingSeconds = 60;
     snapshot.partyBuffs[size_t(PartyBuffId::WaterWalk)].spellId = spellIdValue(SpellId::WaterWalk);
     snapshot.partyBuffs[size_t(PartyBuffId::FleetFoot)].remainingSeconds = 60;
+    snapshot.partyBuffs[size_t(PartyBuffId::GuardianAngel)].remainingSeconds = 60;
     party.restoreSnapshot(snapshot);
     CHECK(buffs(party) == std::vector<PartyBuffId>{
-        PartyBuffId::Fly, PartyBuffId::Levitate, PartyBuffId::WaterWalk, PartyBuffId::FleetFoot});
+        PartyBuffId::Fly, PartyBuffId::Levitate, PartyBuffId::WaterWalk, PartyBuffId::FleetFoot,
+        PartyBuffId::GuardianAngel});
+    const GameplayMovementIndicator *pAngel = findGameplayMovementIndicator("OutdoorGuardianAngelBuffIcon");
+    REQUIRE(pAngel != nullptr);
+    CHECK(pAngel->buff == PartyBuffId::GuardianAngel);
+    CHECK(pAngel->pAnimation == nullptr);
+    snapshot.partyBuffs[size_t(PartyBuffId::GuardianAngel)].remainingSeconds = 0;
+    party.restoreSnapshot(snapshot);
+    CHECK_FALSE(pAngel->visible(party));
 }
 
 TEST_CASE("Obsidian vertical meters and damage trails remain anchored at the bottom")
@@ -476,6 +569,7 @@ TEST_CASE("Obsidian skull effects retain the legacy desktop spell meanings")
     CHECK(definition(PartyBuffId::WizardEye).pLayer == &GameplayBuffHudNearEye);
     CHECK(definition(PartyBuffId::FeatherFall).pLayer == &GameplayBuffHudClouds);
     CHECK(definition(PartyBuffId::Stoneskin).pLayer == &GameplayBuffHudStone);
+    CHECK(definition(PartyBuffId::GuardianAngel).pLayer == nullptr);
     CHECK(definition(PartyBuffId::DayOfGods).pLayer == &GameplayBuffHudHalo);
     CHECK(definition(PartyBuffId::ProtectionFromMagic).pLayer == &GameplayBuffHudGarland);
     CHECK(definition(PartyBuffId::Stoneskin).presentation == GameplayBuffPresentation::Skull);
@@ -680,6 +774,26 @@ TEST_CASE("The minimap cluster's plate, studs, medallions and tags keep clear of
         CHECK(icon.centerY() == doctest::Approx(stud.centerY()));
     }
 
+    // The full hit boxes on the lower arc stay separate even when some buttons are hidden.
+    for (size_t count = 1; count <= 3; ++count)
+    {
+        for (size_t slot = 0; slot < count; ++slot)
+        {
+            const Rect button = MinimapCluster::lowerButton(slot, count, 26.0f);
+            const Rect mirror = MinimapCluster::lowerButton(count - 1 - slot, count, 26.0f);
+            CHECK(button.centerX() + mirror.centerX() == doctest::Approx(2 * MinimapCluster::CenterX));
+            CHECK(button.centerY() == doctest::Approx(mirror.centerY()));
+            CHECK(std::hypot(button.centerX() - MinimapCluster::CenterX, button.centerY() - MinimapCluster::CenterY)
+                == doctest::Approx(MinimapCluster::MapRadius + 14.0f));
+            CHECK_FALSE(overlaps(button, zoomOut));
+            CHECK_FALSE(overlaps(button, zoomIn));
+            if (slot > 0)
+            {
+                CHECK(button.x + button.width <= MinimapCluster::lowerButton(slot - 1, count, 26.0f).x);
+            }
+        }
+    }
+
     const Rect skull = MinimapCluster::skullMedallion();
     const Rect hero = MinimapCluster::heroMedallion();
     // The skull's top 2.5 units under the plate (the user asked for the medallions high up), the doll under it.
@@ -755,4 +869,34 @@ TEST_CASE("a texture's opaque bounds are measured once, in logical pixels, and k
         CHECK(maxX == 1);
         CHECK(maxY == 1);
     }
+}
+
+TEST_CASE("a popup too tall for the screen widens only as far as its text needs")
+{
+    std::vector<float> asked;
+    // 12000 square units of text: the wider the popup, the shorter.
+    const auto heightAt = [&asked](float extraWidth)
+    {
+        asked.push_back(extraWidth);
+        return 12000.0f / (100.0f + extraWidth);
+    };
+
+    GameplayHudCommon::PopupFit fit = GameplayHudCommon::widenPopupToFit(120.0f, 90.0f, heightAt);
+    CHECK_EQ(fit.extraWidth, 0.0f);
+    CHECK_EQ(fit.height, 120.0f);
+    CHECK_EQ(asked.size(), 1);
+
+    fit = GameplayHudCommon::widenPopupToFit(90.0f, 90.0f, heightAt);
+    CHECK_EQ(fit.extraWidth, 40.0f);
+    CHECK(fit.height <= 90.0f);
+    CHECK_EQ(asked.back(), fit.extraWidth);
+
+    // Too tall at any width: the whole width, and no search past it.
+    fit = GameplayHudCommon::widenPopupToFit(10.0f, 90.0f, heightAt);
+    CHECK_EQ(fit.extraWidth, 90.0f);
+    CHECK_EQ(asked.back(), 90.0f);
+
+    // A popup already wider than the screen stays as it is.
+    fit = GameplayHudCommon::widenPopupToFit(10.0f, -5.0f, heightAt);
+    CHECK_EQ(fit.extraWidth, 0.0f);
 }

@@ -1,4 +1,4 @@
-// The combat and spell fixes of the MAW audit of 2026-10-24 (devdocs/maw/AUDIT_20261024_PLAN.md, stream 2): one test
+// The combat and spell fixes of the MAW audit of 2026-10-24 (docs/maw/AUDIT_20261024_PLAN.md, stream 2): one test
 // per audit id.
 #include "doctest/doctest.h"
 #include "game/gameplay/GameplayProjectileService.h"
@@ -29,6 +29,7 @@
 #include "game/tables/MonsterTable.h"
 #include "tests/PartySpellTestHarness.h"
 #include "tests/RegressionGameData.h"
+#include "tests/TestTempPath.h"
 
 #include <cmath>
 #include <filesystem>
@@ -191,7 +192,7 @@ TEST_CASE("MAW class perks read the trained school skill, not item and follower 
     Character assassin = auditMember("Assassin", 20);
     assassin.skills["EarthMagic"] = {"EarthMagic", 10, SkillMastery::Master};
     const double trained = mawClassMeleeFlatDamage(rules, assassin);
-    CHECK_EQ(trained, doctest::Approx(10 * (1 + 3)));
+    CHECK_EQ(trained, doctest::Approx(10 * 9));
     assassin.itemSkillBonuses["EarthMagic"] = 10;
     CHECK_EQ(mawClassMeleeFlatDamage(rules, assassin), doctest::Approx(trained));
 }
@@ -943,9 +944,11 @@ TEST_CASE("MAW's crowd-control and Elementalist mana costs stop at 65000 (FSPS-2
 
     const OpenYAMM::Tests::RegressionGameData &gameData = OpenYAMM::Tests::regressionGameData();
     REQUIRE(OpenYAMM::Tests::regressionGameDataLoaded());
-    MawRules rules(RulesetOptions{}, MawMapLevels{});
+    RulesetOptions options;
+    options.challengeMode = RulesetChallengeMode::Austerity;
+    MawRules rules(options, MawMapLevels{});
     Character elementalist = auditMember("Elementalist", 100);
-    // An Elementalist's Ascension is the four elements' average.
+    // The exponential Austerity curve reaches the mana limit.
     for (const char *pSchool : {"FireMagic", "AirMagic", "WaterMagic", "EarthMagic"})
     {
         elementalist.skills[pSchool] = {pSchool, 300, SkillMastery::Grandmaster};
@@ -999,9 +1002,9 @@ TEST_CASE("Armsmaster's mastery lines: speed from Master, 1.5 damage at Grandmas
     knight.skills["Armsmaster"] = {"Armsmaster", 10, SkillMastery::Expert};
     Party party = auditParty(rules, {knight});
     const SkillTooltipText text = rules.gameRules().skills.skillTooltip(party, *party.member(0), "Armsmaster", {});
-    CHECK_EQ(text.masteryLines[1], "Each point adds 1 damage, 1 attack");
-    CHECK_EQ(text.masteryLines[2], "Each point adds 1 damage, 1 attack, 1 % speed");
-    CHECK_EQ(text.masteryLines[3], "Each point adds 1.5 damage, 1 attack, 1 % speed");
+    CHECK_EQ(text.masteryLines[1], "Each point adds 3 damage, 1 attack");
+    CHECK_EQ(text.masteryLines[2], "Each point adds 3 damage, 1 attack, 1 % speed");
+    CHECK_EQ(text.masteryLines[3], "Each point adds 4 damage, 1 attack, 1 % speed");
 }
 
 TEST_CASE("Dimension affix 26 slows the attack itself, not only the HUD's number, and only once (CMB-6)")
@@ -1316,10 +1319,17 @@ TEST_CASE("Hazards take legendaries 18 and 22's cut and dimension affix 2's crit
     MawRules rules(RulesetOptions{}, MawMapLevels{}, MawItemData{}, MawPromotionData{}, MawCraftingData{},
         MawTextData{}, dimensions);
     rules.state().addBankedExperience(3.0e6, 1);
+    rules.setCurrentMap("6d02.blv");
+    MawDimensionRun plainRun;
+    plainRun.power = 10;
+    rules.state().dimensionRuns["6d02.blv"] = plainRun;
+    rules.setMapInstanceId(MawRiftInstanceId);
     Party party = auditParty(rules, {auditMember("Knight", 50)});
     const CombatRules &combat = rules.gameRules().combat;
     const int plain = combat.environmentDamage(party, 0, 7, CombatDamageType::Fire, true);
     REQUIRE_GT(plain, 20);
+    const int group = combat.environmentDamage(party, 0, 7, CombatDamageType::Fire, true, true);
+    CHECK_LE(std::abs(2 * group - plain), 1);
 
     // Legendary 18: x 0.9.
     Character &wearer = *party.member(0);
@@ -1444,13 +1454,54 @@ TEST_CASE("Ethric's Staff spares the Lich class only; Horn of Ros and Ghost Ring
 
     for (int minute = 0; minute < 6; ++minute)
     {
-        party.advanceTimedStates(1.9f);
+        party.advanceTimedStates(60.0f);
+        CHECK(party.hasPartyBuff(PartyBuffId::DetectLife));
+        CHECK(party.hasCharacterBuff(2, CharacterBuffId::Preservation));
         world.advanceGameMinutes(1);
         combat.updateCombat(party, world, 0.016f);
         CHECK(party.hasPartyBuff(PartyBuffId::DetectLife));
         CHECK(party.hasCharacterBuff(2, CharacterBuffId::Preservation));
-        CHECK_GT(party.partyBuff(PartyBuffId::DetectLife)->remainingSeconds, 5.9f);
+        CHECK_EQ(party.partyBuff(PartyBuffId::DetectLife)->remainingSeconds, 180.0f);
     }
+}
+
+TEST_CASE("MAW Feather Fall artifacts protect the whole party while worn")
+{
+    MawRules rules(RulesetOptions{}, MawMapLevels{}, installedItemData());
+    Party party = auditParty(rules, {auditMember("Knight", 30), auditMember("Cleric", 30)});
+    OpenYAMM::Tests::PartySpellTestWorldRuntime world;
+    world.bindParty(&party);
+    Character &wearer = *party.member(1);
+    SUBCASE("Hermes' Sandals")
+    {
+        wearer.equipment.boots = 1331;
+    }
+    SUBCASE("Archangel Wings")
+    {
+        wearer.equipment.cloak = 522;
+    }
+    SUBCASE("Lady's Escort")
+    {
+        wearer.equipment.ring2 = 1338;
+    }
+
+    const CombatRules &combat = rules.gameRules().combat;
+    combat.updateCombat(party, world, 0.016f);
+    REQUIRE(party.hasPartyBuff(PartyBuffId::FeatherFall));
+    party.advanceTimedStates(60.0f);
+    REQUIRE(party.hasPartyBuff(PartyBuffId::FeatherFall));
+    world.advanceGameMinutes(1);
+    combat.updateCombat(party, world, 0.016f);
+    REQUIRE(party.hasPartyBuff(PartyBuffId::FeatherFall));
+    CHECK_EQ(party.partyBuff(PartyBuffId::FeatherFall)->remainingSeconds, 180.0f);
+
+    wearer.equipmentRuntime.boots.broken = true;
+    wearer.equipment.cloak = 0;
+    wearer.equipment.ring2 = 0;
+    party.advanceTimedStates(240.0f);
+    world.advanceGameMinutes(4);
+    combat.updateCombat(party, world, 0.016f);
+    CHECK_FALSE(party.hasPartyBuff(PartyBuffId::FeatherFall));
 }
 
 TEST_CASE("A broken Lichs' weapon is no faster (FITM-2-7)")
@@ -1608,7 +1659,7 @@ TEST_CASE("A Regenerating boss counts the party's damage with itself, and a save
     save.hasOutdoorRuntimeState = true;
     save.outdoorWorld.mapActors.push_back(actor);
     save.outdoorWorldStates[save.mapFileName] = save.outdoorWorld;
-    const std::filesystem::path path = std::filesystem::temp_directory_path() / "openyamm_regenerating_hits.oysav";
+    const std::filesystem::path path = OpenYAMM::Tests::processTempPath("openyamm_regenerating_hits.oysav");
     std::string error;
     REQUIRE_MESSAGE(saveGameDataToPath(path, save, error), error.c_str());
     const std::optional<GameSaveData> restored = loadGameDataFromPath(path, error);
@@ -1852,7 +1903,7 @@ TEST_CASE("A summoned actor keeps its summoner across a save, indoors and outdoo
     save.outdoorWorldStates[save.mapFileName] = save.outdoorWorld;
     save.indoorSceneStates["6d19.blv"].mapDeltaData.emplace();
     save.indoorSceneStates["6d19.blv"].mapDeltaData->actors.push_back(indoorActor);
-    const std::filesystem::path path = std::filesystem::temp_directory_path() / "openyamm_summoner.oysav";
+    const std::filesystem::path path = OpenYAMM::Tests::processTempPath("openyamm_summoner.oysav");
     std::string error;
     REQUIRE_MESSAGE(saveGameDataToPath(path, save, error), error.c_str());
     const std::optional<GameSaveData> restored = loadGameDataFromPath(path, error);
@@ -1865,11 +1916,9 @@ TEST_CASE("A summoned actor keeps its summoner across a save, indoors and outdoo
     CHECK_EQ(delta->actors[0].summonerMemberIndex, 1);
 }
 
-TEST_CASE("A party's own blast under MAW is the caster's dice, falling off over 512, at the caster's level (D-222)")
+TEST_CASE("A party's own blast under MAW keeps the full missile roll regardless of distance (D-222)")
 {
-    // Xeen XD-23 p3 (2026-11-30): a party Fireball that caught its caster was sized by the map (5 HP in XD-01, 317 in
-    // FD-04). MAW's own rule (Damage.lua:1607-1621) has no map term: (add + one roll of the caster's dice per skill
-    // point) x max(1 - distance / 512, 0), mitigated at the caster's base level.
+    // The full missile roll is mitigated at the caster's level, without a map term.
     const OpenYAMM::Tests::RegressionGameData &gameData = OpenYAMM::Tests::regressionGameData();
     REQUIRE(OpenYAMM::Tests::regressionGameDataLoaded());
     const SpellEntry *pFireball = gameData.spellTable.findById(int(spellIdValue(SpellId::Fireball)));
@@ -1932,7 +1981,7 @@ TEST_CASE("A party's own blast under MAW is the caster's dice, falling off over 
     harmless.id = 130;
     CHECK_FALSE(rules.gameRules().combat.partyBlastFacts(castOf(harmless)).has_value());
 
-    // The blast on a member without resistances: `own` is the missile's own roll, which the hit does not use.
+    // The blast on a member without resistances.
     const auto blast = [](const MawRules &on, const Character &victim, const std::optional<PartyBlastFacts> &noted,
                            float distance, int own, CombatDamageType type)
     {
@@ -1950,20 +1999,16 @@ TEST_CASE("A party's own blast under MAW is the caster's dice, falling off over 
         return on.gameRules().combat.damageToCharacter(hit);
     };
     const Character victim = auditMember("Knight", 154);
-    std::mt19937 expectedRng(Seed);
-    int rolled = facts->add;
-
-    for (uint32_t roll = 0; roll < Skill; ++roll)
-    {
-        rolled += std::uniform_int_distribution<int>(facts->diceMin, facts->diceMax)(expectedRng);
-    }
-
     const int full = blast(rules, victim, facts, 0.0f, 148, CombatDamageType::Fire);
-    CHECK_EQ(full, rolled);
-    CHECK_EQ(blast(rules, victim, facts, 0.0f, 5, CombatDamageType::Fire), full);
-    CHECK_EQ(blast(rules, victim, facts, 256.0f, 148, CombatDamageType::Fire), int(mawRound(rolled * 0.5)));
-    CHECK_EQ(blast(rules, victim, facts, 512.0f, 148, CombatDamageType::Fire), 0);
-    CHECK_EQ(blast(rules, victim, facts, 600.0f, 148, CombatDamageType::Fire), 0);
+    CHECK_EQ(full, 148);
+    CHECK_EQ(blast(rules, victim, facts, 0.0f, 5, CombatDamageType::Fire), 5);
+    CHECK_EQ(blast(rules, victim, facts, 512.0f, 148, CombatDamageType::Fire), full);
+    RulesetOptions austerity;
+    austerity.challengeMode = RulesetChallengeMode::Austerity;
+    MawRules austere(austerity, MawMapLevels{});
+    CHECK(austere.gameRules().spells.immolationRequiresSight());
+    CHECK_FALSE(rules.gameRules().spells.immolationRequiresSight());
+    CHECK_EQ(blast(austere, victim, facts, 600.0f, 148, CombatDamageType::Fire), full);
 
     // Mitigated at the caster's base level, whoever stands on the map: the victim's fire resistance counts for less
     // against a higher caster.
@@ -1986,7 +2031,7 @@ TEST_CASE("A party's own blast under MAW is the caster's dice, falling off over 
     {
         CAPTURE(what);
         CHECK_EQ(blast(other, victim, facts, 0.0f, 148, CombatDamageType::Fire), full);
-        CHECK_EQ(blast(other, victim, facts, 256.0f, 148, CombatDamageType::Fire), int(mawRound(rolled * 0.5)));
+        CHECK_EQ(blast(other, victim, facts, 256.0f, 148, CombatDamageType::Fire), full);
         CHECK_EQ(blast(other, resistant, facts, 0.0f, 148, CombatDamageType::Fire), againstHigh);
         CHECK_EQ(blast(other, victim, std::nullopt, 100.0f, 50, CombatDamageType::Physical), arrow);
     };

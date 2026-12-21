@@ -37,7 +37,7 @@ std::string withoutColor(std::string text)
 }
 }
 
-// The worked examples of devdocs/maw/TRAINERS_SKILLS.md §2-4.
+// The worked examples of docs/maw/TRAINERS_SKILLS.md §2-4.
 namespace
 {
 Character characterWith(const std::string &className, const std::vector<std::pair<std::string, uint32_t>> &skills)
@@ -235,7 +235,7 @@ TEST_CASE("MAW's new skills climb their ladders and stop at their caps")
     CHECK_FALSE(skills.canRaiseSkill(knight, "Cover"));
     CHECK_EQ(knight.skills["Retaliation"].level, 1u);
     CHECK_EQ(skills.skillLevelCap("Alchemy").value_or(0), 60u);
-    CHECK_EQ(skills.skillLevelCap("ManaShield").value_or(0), 50u);
+    CHECK_EQ(skills.skillLevelCap("ManaShield").value_or(0), 40u);
     // Every other skill stops at MAW's base limit of 500.
     CHECK_EQ(skills.skillLevelCap("Sword").value_or(0), 500u);
     CHECK_FALSE(standardSkillRules().skillLevelCap("Cover").has_value());
@@ -253,7 +253,7 @@ TEST_CASE("MAW's promotion grants the ladder masteries the new class allows")
     ClassSkillTable classes;
     REQUIRE(classes.loadCapsFromRows({{"", "Cleric", "Priest"}, {"Enlightenment", "E", "G"}, {"ManaShield", "E", "M"},
         {"Cover", "M", "G"}, {"Retaliation", "-", "B"}}));
-    Character cleric = characterWith("Cleric", {{"Enlightenment", 20}, {"ManaShield", 50}, {"Cover", 30}});
+    Character cleric = characterWith("Cleric", {{"Enlightenment", 20}, {"ManaShield", 40}, {"Cover", 30}});
     cleric.skills["Enlightenment"].mastery = SkillMastery::Expert;
     cleric.skills["ManaShield"].mastery = SkillMastery::Expert;
     cleric.skills["Cover"].mastery = SkillMastery::Master;
@@ -265,7 +265,7 @@ TEST_CASE("MAW's promotion grants the ladder masteries the new class allows")
     party.setClassSkillTable(&classes);
     party.setRules(&rules.gameRules());
 
-    // Mana Shield at its level cap of 50 and Cover at 30 cannot be raised again, so only the promotion can grant them.
+    // Mana Shield at its level cap of 40 and Cover at 30 cannot be raised again, so only the promotion can grant them.
     REQUIRE(party.setMemberClassName(0, "Priest", true));
     const Character &priest = party.members()[0];
     CHECK_EQ(priest.findSkill("Enlightenment")->mastery, SkillMastery::Grandmaster);
@@ -281,6 +281,18 @@ TEST_CASE("MAW's promotion grants the ladder masteries the new class allows")
     CHECK_EQ(standard.findSkill("Enlightenment")->mastery, SkillMastery::Normal);
 }
 
+TEST_CASE("MAW Meditation follows caster training on either side of the Mana Shield cap")
+{
+    MawRules rules(RulesetOptions{}, MawMapLevels{});
+    const MawBalanceModel &model = rules.model(5);
+    CHECK_EQ(model.levelAtCasterSkill(20), 119);
+    CHECK_EQ(model.levelAtCasterSkill(50), 336);
+    CHECK_EQ(mawMeditationSpellPerSecond(SkillMastery::Normal, 100, 400), doctest::Approx(3));
+    CHECK_EQ(mawMeditationSpellPerSecond(SkillMastery::Expert, 100, 400), doctest::Approx(4));
+    CHECK_EQ(mawMeditationSpellPerSecond(SkillMastery::Master, 100, 400), doctest::Approx(5));
+    CHECK_EQ(mawMeditationSpellPerSecond(SkillMastery::Grandmaster, 100, 400), doctest::Approx(6));
+}
+
 TEST_CASE("MAW Cover and Mana Shield follow their formulas")
 {
     CHECK(mawCoverChance(0, false) == doctest::Approx(0.10));
@@ -290,18 +302,19 @@ TEST_CASE("MAW Cover and Mana Shield follow their formulas")
     CHECK_EQ(mawCoverRequiredMastery(false, false), SkillMastery::Expert);
     CHECK_EQ(mawCoverRequiredMastery(true, false), SkillMastery::Master);
 
-    // At 50 points every spell point absorbs 5 damage.
-    const MawManaShieldResult full = mawManaShield(100, 1000, 50, SkillMastery::Grandmaster);
+    // At 40 points every spell point absorbs 5 damage. Old saves can exceed the new cap.
+    CHECK_EQ(mawManaShieldEfficiency(50), 5);
+    const MawManaShieldResult full = mawManaShield(100, 1000, 40, SkillMastery::Grandmaster);
     CHECK_EQ(full.damage, 0);
     CHECK_EQ(full.spellPointsSpent, 20);
     // Mana runs out: 10 SP absorb 50 of the hit.
     const MawManaShieldResult empty = mawManaShield(100, 10, 50, SkillMastery::Grandmaster);
     CHECK_EQ(empty.damage, 50);
     CHECK_EQ(empty.spellPointsSpent, 10);
-    // Expert at 10 points: half the hit, 1 + 10^1.4 / 60 damage per spell point.
+    // Expert at 10 points absorbs half the hit at two damage per spell point.
     const MawManaShieldResult expert = mawManaShield(100, 1000, 10, SkillMastery::Expert);
     CHECK_EQ(expert.damage, 50);
-    CHECK_EQ(expert.spellPointsSpent, 35);
+    CHECK_EQ(expert.spellPointsSpent, 25);
 }
 
 TEST_CASE("MAW Cover moves a hit to a covering member, or halves it alone")
@@ -635,8 +648,6 @@ TEST_CASE("MAW skill popups fill every number for every class line and keep the 
             skills.resistanceCut(party, party.members()[0], "FireResistance");
         REQUIRE(plain);
         CHECK_FALSE(plain->raisedByItem);
-        // The label in the element's colour (zzMaw-Stats.lua:892).
-        CHECK_EQ(plain->labelRgb, 0xff4646u);
         party.member(0)->itemResistanceEnchants.fire = 10;
         const std::optional<CharacterResistanceCut> fire =
             skills.resistanceCut(party, party.members()[0], "FireResistance");
@@ -812,4 +823,14 @@ TEST_CASE("MAW skill popups preview what one more point does to the power rows, 
     // Without the points for the next raise there is no preview.
     party.member(0)->skillPoints = 0;
     CHECK_EQ(footer("Bodybuilding").find("With one more point"), std::string::npos);
+}
+
+TEST_CASE("MAW Meditation potions cannot more than double trained Meditation")
+{
+    MawRules rules(RulesetOptions{}, MawMapLevels{});
+    Character member;
+    member.skills["Meditation"] = {"Meditation", 4, SkillMastery::Normal};
+    member.itemSkillBonuses["Meditation"] = 10;
+    rules.gameRules().skills.applyStatBonuses(member);
+    CHECK_EQ(member.itemSkillBonuses["Meditation"], 4);
 }

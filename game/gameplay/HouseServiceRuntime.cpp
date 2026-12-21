@@ -507,7 +507,7 @@ std::vector<InventoryItem> generateStockItems(
     };
 
     std::vector<Candidate> candidates;
-    // A shop keeps its world's pools (devdocs/LOOT_POOL.md): a candidate from outside them would be refused below and
+    // A shop keeps its world's pools (docs/LOOT_POOL.md): a candidate from outside them would be refused below and
     // sold as a plain copy.
     const std::vector<std::string> worldPools = itemTable.lootPoolsForWorld(houseEntry.worldId);
     // "MM6-MM8 loot from its own game only" keeps an MM6-MM8 shop to its own game's equipment too.
@@ -515,10 +515,13 @@ std::vector<InventoryItem> generateStockItems(
 
     for (const ItemDefinition &entry : itemTable.entries())
     {
-        // Implants are never sold, whatever their flags (only scripts and placed chests give them).
+        // Implants are never sold, whatever their flags (only scripts and placed chests give them). Nor is a NoRandom
+        // item of a package outside the shop's pools: a content mod's items (all NoRandom, their package the mod's).
         if (entry.itemId == 0
             || entry.name.empty()
             || entry.hasContentFlag("NoShop")
+            || (entry.hasContentFlag("NoRandom")
+                && std::find(worldPools.begin(), worldPools.end(), entry.packageId) == worldPools.end())
             || entry.equipStat == "Implant"
             || !entry.availableInWorld(houseEntry.worldId)
             || !ItemGenerator::shopPoolAllows(entry, worldPools)
@@ -973,13 +976,19 @@ std::vector<InventoryItem> generateGuildSpellbookStock(
         const std::optional<std::pair<uint32_t, uint32_t>> spellRange =
             spellIdRangeForMagicSkill(GuildSchoolSkillNames[schools[shelf]]);
 
-        for (uint32_t spellInSchool = 0; spellRange && spellInSchool < maxSpellInSchool
-             && spellRange->first + spellInSchool <= spellRange->second;
-             ++spellInSchool)
+        if (!spellRange)
         {
-            const std::optional<uint32_t> itemId = itemTable.spellbookItemIdForSpell(
-                spellRange->first + spellInSchool,
-                houseEntry.worldId);
+            continue;
+        }
+
+        for (const uint32_t spellId : schoolSpellIds(spellRange->first, spellRange->second))
+        {
+            if (spellTierSlot(spellId) - spellRange->first >= maxSpellInSchool)
+            {
+                continue;
+            }
+
+            const std::optional<uint32_t> itemId = itemTable.spellbookItemIdForSpell(spellId, houseEntry.worldId);
 
             if (itemId && *itemId == Mm7DivineInterventionBookItemId && !mm7DivineInterventionSold)
             {
@@ -1011,8 +1020,10 @@ std::vector<InventoryItem> generateGuildSpellbookStock(
         }
         else
         {
-            std::shuffle(candidates.begin(), candidates.end(), rng);
-            selected.assign(candidates.begin(), candidates.begin() + shelfSize);
+            // Thirteen books fit a twelve-slot guild by rotating one of the first four Novice books.
+            // Keep the high-tier books, including Divine Intervention once unlocked, available every refill.
+            std::shuffle(candidates.begin(), candidates.begin() + 4, rng);
+            selected.assign(candidates.end() - shelfSize, candidates.end());
         }
 
         std::sort(selected.begin(), selected.end());
@@ -1028,13 +1039,14 @@ std::vector<InventoryItem> generateGuildSpellbookStock(
 }
 
 // A vendor's fixed stock for one restock: the page of the restock's turn. A tiered lane (a row gated by the world's
-// objectives, min_objectives) shows instead every row the party has earned, in page and slot order, a page's worth at
-// a time, each restock the next (wrapping; a short list repeats).
+// objectives, min_objectives) shows instead every row the party has earned, in page and slot order: a ledger (it
+// scrolls) all of them, a shelf a page's worth at a time, each restock the next (wrapping; a short list repeats).
 std::vector<InventoryItem> deterministicStockItems(
     const ItemTable &itemTable,
     const std::vector<HouseEntry::DeterministicStockPage> &pages,
     uint32_t refreshSequence,
-    size_t objectivesDone)
+    size_t objectivesDone,
+    bool ledger)
 {
     if (pages.empty())
     {
@@ -1065,9 +1077,11 @@ std::vector<InventoryItem> deterministicStockItems(
 
     if (tiered)
     {
-        for (size_t slot = 0; slot < pageSize && !earned.empty(); ++slot)
+        const size_t shownCount = ledger ? earned.size() : (earned.empty() ? 0 : pageSize);
+
+        for (size_t slot = 0; slot < shownCount; ++slot)
         {
-            shown.push_back(earned[(pageOrdinal * pageSize + slot) % earned.size()]);
+            shown.push_back(ledger ? earned[slot] : earned[(pageOrdinal * pageSize + slot) % earned.size()]);
         }
     }
     else
@@ -1126,12 +1140,14 @@ CampaignState::HouseStockState &ensureHouseStockGenerated(
             itemTable,
             houseEntry.deterministicStandardStockPages,
             state.refreshSequence,
-            party.objectivesDone());
+            party.objectivesDone(),
+            houseEntry.shopBuyView == ShopBuyView::Ledger);
         state.specialStock = deterministicStockItems(
             itemTable,
             houseEntry.deterministicSpecialStockPages,
             state.refreshSequence,
-            party.objectivesDone());
+            party.objectivesDone(),
+            houseEntry.shopBuyView == ShopBuyView::Ledger);
         state.spellbookStock.clear();
         const ItemRules &fixedStockRules = gameRulesFor(&party).items;
 
@@ -1682,7 +1698,7 @@ int HouseServiceRuntime::sellPrice(
 {
     const ItemDefinition *pItemDefinition = itemTable.get(item.objectDescriptionId);
 
-    if (pItemDefinition == nullptr)
+    if (item.stolen || pItemDefinition == nullptr)
     {
         return 0;
     }
@@ -1716,8 +1732,7 @@ bool HouseServiceRuntime::canSellItemToHouse(
         return false;
     }
 
-    // Every shop that buys at all buys every item with a value, whatever it stocks itself.
-    return supportsEquipmentSell(houseEntry) && pItemDefinition->value > 0;
+    return !item.stolen && supportsEquipmentSell(houseEntry) && pItemDefinition->value > 0;
 }
 
 std::string HouseServiceRuntime::buildBuyHoverText(
@@ -1779,6 +1794,11 @@ std::string HouseServiceRuntime::buildSellHoverText(
     const InventoryItem &item,
     int effectiveReputation)
 {
+    if (item.stolen)
+    {
+        return Engine::tr("I won't buy contraband.");
+    }
+
     const ItemDefinition *pItemDefinition = itemTable.get(item.objectDescriptionId);
 
     if (pItemDefinition == nullptr)
@@ -2060,7 +2080,8 @@ bool HouseServiceRuntime::tryStealStockItem(
         return false;
     }
 
-    const InventoryItem item = oneFromStockSlot((*pStock)[slotIndex]);
+    InventoryItem item = oneFromStockSlot((*pStock)[slotIndex]);
+    item.stolen = true;
     const ItemDefinition *pItemDefinition = itemTable.get(item.objectDescriptionId);
     const Character *pMember = party.activeMember();
 
@@ -2377,7 +2398,7 @@ bool HouseServiceRuntime::trySellInventoryItem(
 
     if (!canSellItemToHouse(itemTable, houseEntry, *pItem))
     {
-        statusText = Engine::tr("That item cannot be sold.");
+        statusText = pItem->stolen ? Engine::tr("I won't buy contraband.") : Engine::tr("That item cannot be sold.");
 
         if (pResult != nullptr)
         {

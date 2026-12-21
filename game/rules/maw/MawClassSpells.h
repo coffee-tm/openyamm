@@ -13,7 +13,7 @@ namespace OpenYAMM::Game
 {
 struct Character;
 
-// A spell of a class that has its own spell list (devdocs/maw/data/spells.yml class_variants): Death Knights and the
+// A spell of a class that has its own spell list (docs/maw/data/spells.yml class_variants): Death Knights and the
 // reworked Thief line know these by school mastery instead of from spell books, at fixed costs.
 struct MawClassSpell
 {
@@ -48,10 +48,22 @@ std::vector<uint32_t> mawElementalistKnownSpells(const Character &character, boo
 double mawElementalistNextSpellPercent(double progress);
 // The spell a school's casting progress reaches next (school 0-3: Fire, Air, Water, Earth); none past the last.
 std::optional<uint32_t> mawElementalistNextSpell(size_t school, double progress);
+// The spells of a school the casting progress has reached but the school's mastery has not: those the next mastery
+// still missing opens, and that mastery. No spells when none wait.
+struct MawElementalistWaitingSpells
+{
+    SkillMastery mastery = SkillMastery::None;
+    std::vector<uint32_t> spells;
+};
+
+MawElementalistWaitingSpells mawElementalistWaitingSpells(const Character &character, size_t school, bool insanity);
+// The element spells in `known` a member did not know yet, for the message that practice taught them; none for a
+// member whose spells were never filled in (a new character starts with them).
+std::vector<uint32_t> mawElementalistNewSpells(const Character &character, const std::vector<uint32_t> &known);
 
 // The class's own spellbook look (Death Knight Frost, Blood and Unholy pages; Assassin Combat, Subtlety, Poisons and
 // Assassination pages), or null for a class with the standard book. Art: level_generation/ui/
-// maw_class_spellbooks_20261108 (devdocs/maw/CLASS_SPELLBOOKS.md).
+// maw_class_spellbooks_20261108 (docs/maw/CLASS_SPELLBOOKS.md).
 const SpellbookSkin *mawClassSpellbookSkin(const std::string &className);
 
 // A class school's own name (Death Knight Frost, Blood, Unholy; Assassin Combat, Subtlety, Poisons,

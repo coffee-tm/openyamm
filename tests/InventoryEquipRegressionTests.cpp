@@ -193,7 +193,7 @@ TEST_CASE("inventory item use spell scroll prepares a master cast")
 
 TEST_CASE("inventory item use: the Dimension Door scroll and Verdant's connector stones do nothing")
 {
-    // Dimensional travel is the towns' pedestals and fountains and the Town Portal continent buttons (Verdant removed,
+    // Dimensional travel is the towns' pedestals and the Town Portal continent buttons (Verdant removed,
     // 2026-11-09): the scroll (a Gem item) and the stones are not usable: a use is refused and spends nothing.
     const OpenYAMM::Tests::RegressionGameData &gameData = requireRegressionGameData();
     OpenYAMM::Game::Party party = makeRegressionParty(gameData);
@@ -421,6 +421,30 @@ TEST_CASE("inventory item use spellbook fails without required mastery and prese
     CHECK(result.speechId == OpenYAMM::Game::SpeechId::CantLearnSpell);
 }
 
+TEST_CASE("spellbook descriptions use the learning mastery across worlds and rulesets")
+{
+    using namespace OpenYAMM::Game;
+    const ItemTable &items = requireRegressionGameData().itemTable;
+    const auto description = [&items](uint32_t itemId)
+    {
+        const ItemDefinition *pBook = items.get(itemId);
+        REQUIRE(pBook != nullptr);
+        return InventoryItemUseRuntime::spellbookDescription(*pBook).value_or("");
+    };
+
+    CHECK(description(1903).find("know the Fire Magic skill") != std::string::npos);
+    CHECK(description(405).find("know Expert Fire Magic") != std::string::npos);
+    CHECK(description(1209).find("know Master Fire Magic") != std::string::npos);
+    CHECK(description(2234).find("know Grandmaster Arcane Magic") != std::string::npos);
+    CHECK(description(2260).find("know the Dark Magic skill") != std::string::npos);
+    CHECK(description(1).empty());
+
+    MawRules rules(RulesetOptions{}, MawMapLevels{});
+    bindGameRules(&rules.gameRules());
+    CHECK(description(2260).find("know Master Dark Magic") != std::string::npos);
+    bindGameRules(nullptr);
+}
+
 TEST_CASE("spellbook knowledge markers follow the learning rule for each member")
 {
     using OpenYAMM::Game::SkillMastery;
@@ -454,6 +478,16 @@ TEST_CASE("spellbook knowledge markers follow the learning rule for each member"
     CHECK(knowledge[1] == SpellbookKnowledge::Known);
     CHECK(knowledge[2] == SpellbookKnowledge::CanLearn);
     CHECK(knowledge[3] == SpellbookKnowledge::NeedsTraining);
+
+    // A Ranger lacks Body until Hunter and reaches Expert after a second promotion.
+    // A Paladin already at Normal can train to Expert as a Crusader.
+    party.member(0)->className = "Ranger";
+    party.member(3)->className = "Paladin";
+    const std::vector<SpellbookKnowledge> afterPromotion =
+        OpenYAMM::Game::InventoryItemUseRuntime::spellbookKnowledge(party, *pBook);
+    REQUIRE(afterPromotion.size() == party.memberCount());
+    CHECK(afterPromotion[0] == SpellbookKnowledge::NeedsTraining);
+    CHECK(afterPromotion[3] == SpellbookKnowledge::NeedsTraining);
 
     // Whoever the markers say can learn it, learns it from the book.
     OpenYAMM::Game::InventoryItem spellbook = {};
@@ -1085,7 +1119,13 @@ TEST_CASE("a refused gated artifact says who may wear it")
         == "Requires the Plate Armor skill");
 
     paladin.skills["PlateArmor"] = {"PlateArmor", 1, OpenYAMM::Game::SkillMastery::Normal};
-    CHECK(OpenYAMM::Game::GameMechanics::equipRefusalReason(paladin, *pSupremePlate, &dollType) == "Knights only");
+    // "Knights only", or with the advanced classes' layer loaded "Knight, Barbarian, Jarl only" (its lines follow the
+    // Knight's and pass the restriction).
+    const std::optional<std::string> knightsOnly =
+        OpenYAMM::Game::GameMechanics::equipRefusalReason(paladin, *pSupremePlate, &dollType);
+    REQUIRE(knightsOnly.has_value());
+    CHECK_EQ(knightsOnly, OpenYAMM::Game::ItemRuntime::wearRequirementText(*pSupremePlate));
+    CHECK(knightsOnly->rfind("Knight", 0) == 0);
 
     OpenYAMM::Game::Character champion = paladin;
     champion.className = "Champion";

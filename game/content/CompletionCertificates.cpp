@@ -10,6 +10,7 @@
 #include <cmath>
 #include <ctime>
 #include <exception>
+#include <initializer_list>
 #include <optional>
 #include <string_view>
 
@@ -17,7 +18,7 @@ namespace OpenYAMM::Game
 {
 namespace
 {
-constexpr const char *GrandCertificatePath = "Data/ui/certificates.yml";
+constexpr const char *CertificatesPath = "Data/ui/certificates.yml";
 constexpr float GameStartMinutes = 9.0f * 60.0f;
 constexpr uint64_t MinutesPerDay = 24u * 60u;
 constexpr uint64_t DaysPerMonth = 28u;
@@ -85,53 +86,69 @@ bool loadCompletionCertificates(
         certificates.push_back(std::move(certificate));
     }
 
-    const std::optional<std::string> grandText = assetFileSystem.readTextFile(GrandCertificatePath);
+    const std::optional<std::string> text = assetFileSystem.readTextFile(CertificatesPath);
 
-    if (!grandText)
+    if (!text)
     {
         return true;
     }
 
     try
     {
-        const YAML::Node grandNode = YAML::Load(*grandText)["grand"];
-
-        if (!grandNode)
+        const YAML::Node root = YAML::Load(*text);
+        const YAML::Node grandNode = root["grand"];
+        if (grandNode)
         {
-            return true;
-        }
-
-        CompletionCertificateDefinition grand;
-        grand.id = GrandCertificateId;
-        grand.art = grandNode["art"].as<std::string>();
-        grand.headline = grandNode["headline"].as<std::string>();
-        grand.text = grandNode["text"].as<std::string>("");
-
-        for (const YAML::Node &worldNode : grandNode["worlds"])
-        {
-            grand.worldIds.push_back(worldNode.as<std::string>());
-        }
-
-        if (grand.worldIds.empty())
-        {
-            errorMessage = std::string(GrandCertificatePath) + ": grand must name its worlds";
-            return false;
-        }
-
-        // A grand certificate of worlds that are not all mounted could never be earned.
-        for (const std::string &worldId : grand.worldIds)
-        {
-            if (findCertificate(certificates, worldId) == nullptr)
+            CompletionCertificateDefinition grand;
+            grand.id = GrandCertificateId;
+            grand.art = grandNode["art"].as<std::string>();
+            grand.headline = grandNode["headline"].as<std::string>();
+            grand.text = grandNode["text"].as<std::string>("");
+            grand.worldIds = grandNode["worlds"].as<std::vector<std::string>>();
+            if (grand.worldIds.empty())
             {
-                return true;
+                errorMessage = std::string(CertificatesPath) + ": grand must name its worlds";
+                return false;
+            }
+
+            // The grand certificate is earnable only if all its worlds have a certificate.
+            if (std::ranges::all_of(grand.worldIds, [&certificates](const std::string &worldId)
+                    { return findCertificate(certificates, worldId) != nullptr; }))
+            {
+                certificates.push_back(std::move(grand));
             }
         }
 
-        certificates.push_back(std::move(grand));
+        const YAML::Node scenarios = root["scenarios"];
+        if (scenarios && !scenarios.IsMap())
+        {
+            errorMessage = std::string(CertificatesPath) + ": scenarios must map scenario ids to certificate lists";
+            return false;
+        }
+
+        for (const auto &entry : scenarios)
+        {
+            const std::string id = entry.first.as<std::string>();
+            const std::optional<AdventureScenario> scenario = parseAdventureScenario(id);
+            if (!scenario || *scenario == AdventureScenario::Original || !entry.second.IsSequence())
+            {
+                errorMessage = std::string(CertificatesPath) + ": invalid scenario entry " + id;
+                return false;
+            }
+
+            const std::vector<std::string> ids = entry.second.as<std::vector<std::string>>();
+            for (CompletionCertificateDefinition &certificate : certificates)
+            {
+                if (std::ranges::find(ids, certificate.id) != ids.end())
+                {
+                    certificate.scenarios.push_back(*scenario);
+                }
+            }
+        }
     }
     catch (const std::exception &exception)
     {
-        errorMessage = std::string(GrandCertificatePath) + ": " + exception.what();
+        errorMessage = std::string(CertificatesPath) + ": " + exception.what();
         return false;
     }
 
@@ -274,13 +291,31 @@ std::string formatPlayTime(float gameMinutes)
 CompletionCertificate buildCompletionCertificate(
     const CompletionCertificateDefinition &definition,
     const std::vector<CompletionCertificateDefinition> &certificates,
-    const Party &party)
+    const Party &party,
+    AdventureScenario scenario)
 {
     CompletionCertificate certificate;
     certificate.id = definition.id;
     certificate.art = definition.art;
     certificate.grand = !definition.worldIds.empty();
     certificate.originalLayout = definition.layout;
+    if (std::ranges::find(definition.scenarios, scenario) != definition.scenarios.end())
+    {
+        certificate.scenarioLine = Engine::tr(adventureScenarioName(scenario));
+    }
+
+    const DoomfallOptions &doomfall = party.doomfall();
+    if (doomfall.active())
+    {
+        const std::initializer_list<Engine::TextArgument> settings = {
+            {"difficulty", Engine::trc("doomfall", doomfallDifficultyName(doomfall.difficulty))},
+            {"density", Engine::trc("doomfall", doomfallDensityName(doomfall.density))},
+            {"bosses", Engine::trc("doomfall", doomfallBossesName(doomfall.bosses))}};
+        certificate.doomfallLine = doomfall.density != 0 && !doomfall.densityRewards
+            ? Engine::tr("Doomfall {difficulty} / {density} / {bosses} (full rewards)", settings)
+            : Engine::tr("Doomfall {difficulty} / {density} / {bosses}", settings);
+    }
+
     const bool original = definition.layout.declared;
     // A world's texts are English in its world.yml, translated under the world's context; the grand certificate's
     // come from the engine's certificates.yml.
@@ -302,13 +337,13 @@ CompletionCertificate buildCompletionCertificate(
     {
         const std::string className = !member.className.empty() ? member.className : member.role;
         const std::string displayClass =
-            !className.empty() ? Engine::localizeKnown(displayClassName(className)) : Engine::tr("Adventurer");
+            !className.empty() ? Engine::localizeKnown(displayClassName(className), "class") : Engine::tr("Adventurer");
         const uint32_t level = std::max<uint32_t>(1u, member.level);
         certificate.partyLines.push_back(original
                 ? Engine::tr("{name} the Level {level} {class}",
-                    {{"name", member.name}, {"level", level}, {"class", displayClass}})
+                    {{"name", member.displayName()}, {"level", level}, {"class", displayClass}})
                 : Engine::tr("{name}, Level {level} {class}",
-                    {{"name", member.name}, {"level", level}, {"class", displayClass}}));
+                    {{"name", member.displayName()}, {"level", level}, {"class", displayClass}}));
     }
 
     for (const std::string &worldId : definition.worldIds)

@@ -135,6 +135,8 @@ public:
     void setDebugSkyTheme(const std::optional<std::string> &themeName);
     // The next Enhanced sky update jumps to its target instead of cross-fading.
     void snapSky();
+    // The content mods' sky files (readContentModSkyTexts), set by the game before the sky first loads.
+    void setContentModSkyTexts(std::vector<SkyLibraryModText> texts);
     // The Enhanced sky for the current frame, or nullptr while the Classic sky is drawn.
     const SkyFrameState *enhancedSkyFrame() const;
     // Weather as shown this frame: faded precipitation, gusting wind and lightning.
@@ -145,7 +147,7 @@ public:
     const SkyPresetLibrary *skyPresetLibrary() const;
     // Terrain square for the Enhanced map-edge fog and the sea past it, for the current camera height.
     SkySurroundings skySurroundings() const;
-    // What the map's mist takes of the hour's and the weather's ambient light, 1 at a clear noon (devdocs/MIST.md).
+    // What the map's mist takes of the hour's and the weather's ambient light, 1 at a clear noon (docs/MIST.md).
     std::array<float, 3> mistLight() const;
     // Baked sun/sky light colours (u_bakedLighting), hue-tinted by the Enhanced sky when it is active.
     std::array<std::array<float, 4>, 2> bakedLightingColors(
@@ -211,6 +213,8 @@ public:
     bool canMovePartyToStartPoint(std::string_view startPointName) const;
     void syncCameraToParty();
     void setCameraEyeHeight(float eyeHeight);
+    // Called between the steps of initialize, to keep the loading screen moving.
+    void setLoadingPump(std::function<void()> pump);
     void reopenMenuScreen();
     bool requestQuickSave();
     bool requestTravelAutosave();
@@ -346,6 +350,8 @@ private:
         bx::Vec3 boundsMax = {0.0f, 0.0f, 0.0f};
         bool hasBounds = false;
         bool translucent = false;
+        // The face's back is culled unless its texture is see-through (OutdoorBModelFace::backCulled).
+        bool backCulled = false;
         uint16_t lightmapPageIndex = 0xffff;
     };
 
@@ -359,7 +365,7 @@ private:
         std::vector<bgfx::TextureHandle> frameTextureHandles;
         int32_t arrayIndex = -1;
         uint16_t arrayLayer = 0;
-        // Surface material maps of a single-frame texture (devdocs/SURFACE_MATERIALS_PLAN.md): a layer of the size
+        // Surface material maps of a single-frame texture (docs/SURFACE_MATERIALS_PLAN.md): a layer of the size
         // array's material arrays (-1: none), or 2D textures beside a 2D frame.
         int32_t materialLayer = -1;
         bgfx::TextureHandle materialNormal = BGFX_INVALID_HANDLE;
@@ -369,6 +375,9 @@ private:
         uint16_t height = 0;
         std::vector<uint32_t> frameLengthTicks;
         std::vector<bool> frameHasPartialAlphaPixels;
+        // A frame has see-through texels (a fence, a grate): its faces are drawn from both sides whatever the world's
+        // backFaceCulling.
+        bool seeThrough = false;
         uint32_t animationLengthTicks = 0;
     };
 
@@ -398,6 +407,8 @@ private:
         uint16_t lightmapPageIndex = 0xffff;
         bool usesStaticLighting = false;
         bool waterSurface = false;
+        // Its faces' backs are culled (world.yml backFaceCulling).
+        bool backCulled = false;
     };
 
     struct BModelWorldRenderFace
@@ -1007,6 +1018,7 @@ private:
     float m_viewShakeYawRadians = 0.0f;
     float m_viewShakePitchRadians = 0.0f;
     float m_cameraEyeHeight;
+    std::function<void()> m_loadingPump;
     float m_cameraDistance;
     float m_cameraOrthoScale;
     float m_mouseRotateSpeed = 0.0045f;

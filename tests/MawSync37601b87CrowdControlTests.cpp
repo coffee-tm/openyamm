@@ -1,4 +1,4 @@
-// Row C8 of the MAW 37601b87 sync (devdocs/maw/UPSTREAM_SYNC_37601b87.md): Austerity's old chance-based crowd control
+// Row C8 of the MAW 37601b87 sync (docs/maw/UPSTREAM_SYNC_37601b87.md): Austerity's old chance-based crowd control
 // (MAW da0d7bc0, the CC as of a08f29f1), with no diminishing returns, Stun included. Other modes keep the February
 // 2026 rework.
 #include "doctest/doctest.h"
@@ -152,19 +152,24 @@ TEST_CASE("Austerity's old CC holds its flat time with no diminishing returns, S
         {81, 8}, {92, 8}, {96, 12}, {48, 10}, {94, 8}, {102, 8},
     }};
     uint64_t key = 1;
+    RulesetOptions options = austerityOptions();
+    options.soloRun = true;
+    MawRules solo(options, MawMapLevels{});
 
     for (const auto &[spellId, expected] : seconds)
     {
         CAPTURE(spellId);
 
-        // No mastery, Ascension, resistance, solo or boss part, and no diminishing returns on a recast.
+        // A regular party of one holds for triple time. Dedicated solo keeps the existing duration.
         for (int recast = 0; recast < 6; ++recast)
         {
             CrowdControlCast cast = sureCast(spellId, caster, key, recast * expected);
             cast.mastery = recast % 2 == 0 ? SkillMastery::Normal : SkillMastery::Grandmaster;
             cast.partySize = recast < 3 ? 4 : 1;
             cast.boss = recast == 5;
-            CHECK_EQ(spells.crowdControlSeconds(cast).value_or(-1), doctest::Approx(expected));
+            const float duration = cast.partySize == 1 ? 3 * expected : expected;
+            CHECK_EQ(spells.crowdControlSeconds(cast).value_or(-1), doctest::Approx(duration));
+            CHECK_EQ(solo.gameRules().spells.crowdControlSeconds(cast).value_or(-1), doctest::Approx(expected));
         }
 
         ++key;
@@ -218,7 +223,7 @@ TEST_CASE("Austerity's old CC lands at its chance, counted on the table level th
         const std::optional<float> seconds = partyCrowdControlSeconds(
             &party, 0, 35, 20, SkillMastery::Master, 30, facts, 60, false, "test", size_t(cast % 7), cast);
         REQUIRE(seconds.has_value());
-        CHECK((*seconds == 0.0f || *seconds == doctest::Approx(12)));
+        CHECK((*seconds == 0.0f || *seconds == doctest::Approx(36)));
         landed += *seconds > 0 ? 1 : 0;
     }
 
@@ -269,7 +274,7 @@ TEST_CASE("Austerity's old CC mana: level and difficulty, every mastery, Persona
 
     // Other modes keep the rework's Ascension-scaled cost.
     MawRules maw(RulesetOptions{}, MawMapLevels{});
-    const MawAscension ascension = mawAscension(caster, MawAscensionUse::Cost);
+    const MawAscension ascension = mawAscension(maw, caster, MawAscensionUse::Cost);
     CHECK_EQ(maw.gameRules().spells.manaCost(castOf(caster, slow, SkillMastery::Master, 10), 10),
         mawSpellManaCost(MawSpellCategory::CrowdControl, 10, ascension.skill, ascension.mastery, 1));
 }
@@ -361,11 +366,10 @@ TEST_CASE("Austerity's CC texts: flat time and chance, and the Ascension popup's
     // Stun: 30 / 67.5 x 1.1 = 49 %, paralysis 2 + 10 x 4 / 128 at Grandmaster.
     const SpellTooltipText stun = spellText(austerity, 34);
     CHECK(withoutColor(stun.masteryLines[3]).find("Paralyses for 2.3 seconds, 49 % chance") != std::string::npos);
-    // Other modes keep the rework's durations: Ascension lengthens Grandmaster's 12 s up to Earth's 10 points, to
-    // 13.9 (MAW's 16.2 at Ascension 20 slowed the cast; user, 2026-12-08).
+    // Regular control uses all 20 points of Ascension even with Earth Magic 10.
     const SpellTooltipText rework = spellText(maw, 35);
     CHECK(withoutColor(rework.masteryLines[0]).find("chance") == std::string::npos);
-    CHECK(withoutColor(rework.masteryLines[3]).find("Lasts 13.9 seconds") != std::string::npos);
+    CHECK(withoutColor(rework.masteryLines[3]).find("Lasts 16.2 seconds") != std::string::npos);
 
     const SkillTooltipText table = {"Table description.", {"N", "E", "M", "G"}};
     const auto learning = [&](const MawRules &rules)

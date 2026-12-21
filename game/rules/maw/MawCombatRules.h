@@ -20,7 +20,7 @@ struct MawCrit;
 struct MawDraws;
 struct GameplayRuntimeActorState;
 
-// MAW's combat (devdocs/maw/COMBAT_SPEC.md §5, §7). Monster attacks: every attack rolls against the target's Speed
+// MAW's combat (docs/maw/COMBAT_SPEC.md §5, §7). Monster attacks: every attack rolls against the target's Speed
 // and a Grandmaster's Dodging instead of armour; the hit is the model damage of the attacker's family with a ±25 %
 // spread, mitigated hyperbolically against the attacker's level. Hits on monsters are divided by 2^(resistance / 100).
 // Other hits (traps, chest traps, event missiles, and monsters the ruleset did not resolve) take MAW's trap damage indoors
@@ -56,13 +56,16 @@ public:
         size_t memberIndex,
         int damage,
         CombatDamageType type,
-        bool indoor) const override;
+        bool indoor,
+        bool eventTargetsAll = false) const override;
     int rollSpellDamage(const CharacterSpellCast &cast, bool *pCritical = nullptr) const override;
     // The least and the most of the roll below without a crit, and the spell crit (the class spells' blow crit).
     std::optional<SpellDamagePreview> spellDamagePreview(const CharacterSpellCast &cast) const override;
     // Mass Distortion: 15 % + 0.5 % per point of the target's hit points, less on harder difficulties and bosses, more
     // on monsters above level 250 (SP:1714-1718, 1819-1850).
     std::optional<int> spellDamageOnTarget(const CharacterSpellCast &cast, const SpellTargetState &target) const override;
+    FingerOfDeathOdds fingerOfDeathOdds(uint32_t rank, SkillMastery mastery, int level,
+        int darkResistance, const ActorRulesetFacts &target) const override;
     bool weaponKindMultiplierApplies() const override;
     bool addsWeaponElementalDamage() const override;
     std::optional<int> worldSpellDamage(const CharacterSpellCast &cast) const override;
@@ -79,7 +82,6 @@ public:
     int reflectedDamage(const Party &party, size_t memberIndex, int damage, CombatDamageType type) const override;
     // Chain Lightning leaps on with one mastery less until Novice: Novice hits once, Grandmaster four times (DM:399-428).
     std::optional<SkillMastery> spellChainMastery(int spellId, SkillMastery mastery) const override;
-    std::optional<size_t> monsterAttackTarget(const Party &party, const ActorRulesetFacts &attacker) const override;
     // Members with Cover switched on and the mastery the attack needs each roll their chance; of those who succeed,
     // the one with the most HP takes the hit, and may store a Retaliation stack (COMBAT_SPEC.md §7.3).
     std::optional<CoverOutcome> coverMonsterAttack(Party &party, const MonsterAttackCover &attack) const override;
@@ -98,6 +100,7 @@ public:
     // A poisoning sets the poison's time to 25 seconds, or adds 5 up to 50.
     void characterConditionApplied(Party &party, size_t memberIndex, CharacterCondition condition) const override;
     void characterDamaged(Party &party, size_t memberIndex) const override;
+    void monsterHitTaken(Party &party, size_t memberIndex, int damage) const override;
     // Thorn and Reflecting bosses return the hit; leech heals the attacker (COMBAT_SPEC.md §8.1); the Seraphim's
     // Body heals the most wounded member, a Shaman's Mind and Body return SP and HP, a Death Knight's hits refill
     // their spell points (§8.2, CLASSES_SPELLS_SPEC.md §5).
@@ -112,9 +115,8 @@ public:
     bool autoRepairs(const Party &party, const ItemDefinition &item) const override;
     // With the preference off (the default), hits on monsters not hostile to the party do nothing (DM:1197-1202).
     bool harmsFriendlyActors() const override;
-    // A Swapper boss swaps places with every other living, visible, hostile monster in reach in turn and takes no
-    // damage, while there is one (Damage.lua:933-941).
-    bool deflectsPartyHit(IGameplayWorldRuntime &world, size_t actorIndex) const override;
+    // The pets too, under the same preference.
+    bool harmsPets() const override;
     // Mist Form cuts physical damage taken by 75 % (DM:1729-1731).
     float mistFormPhysicalShare() const override;
     // The Doom modes and Austerity: 370 units a movement phase (MON:3663-3679).
@@ -126,14 +128,6 @@ public:
     float reviveRecoverySeconds(CharacterCondition worstCured) const override;
     // The party's Blades are physical (DM:519-522).
     CombatDamageType partySpellDamageType(uint32_t spellId, CombatDamageType tableType) const override;
-    void applyMonsterHitEffects(
-        Party &party,
-        IGameplayWorldRuntime *pWorld,
-        size_t memberIndex,
-        const ActorRulesetFacts &attacker,
-        uint32_t attackerActorId,
-        int appliedDamage,
-        CombatDamageType type) const override;
     // "Name hits Target for N points!", "shoots" for missiles, "inflicts N points killing Target!", an area spell's
     // "Spell hits for a total of N points!", with the spell named as the attacker, "(CRIT!)" and MAW's short numbers
     // (Damage.lua:1365-1430).
@@ -157,9 +151,6 @@ private:
         size_t actorIndex = 0;
     };
 
-    // partyFeet: the party the summoner fights (halfway to it the new monster appears).
-    void summonBossFamilyMember(IGameplayWorldRuntime &world, const GameplayRuntimeActorState &summoner,
-        const GameplayWorldPoint &partyFeet, std::mt19937 &rng) const;
     // MAW's artifact effects on the regeneration tick (every 5 game minutes) and its 2-second buff refresh.
     void updateArtifacts(Party &party, IGameplayWorldRuntime &world) const;
     // Counts the living hostile monsters around a place for the party in play (MawPartyRuntime).
@@ -185,7 +176,8 @@ private:
         const StandardItemEnchantTable *pStandardTable,
         const SpecialItemEnchantTable *pSpecialTable,
         CombatDamageType type,
-        int partyCount) const;
+        int partyCount,
+        bool eventTargetsAll = false) const;
     // A hit of `damage` on the member after their armour or resistances (calcMawDamage), measured against
     // attackerLevel, with a dimension map's affixes on armour and resistance and legendaries 18 and 22.
     int mitigatedDamage(const CharacterDamageHit &hit, double damage, double attackerLevel) const;
@@ -273,8 +265,8 @@ struct MawPowerReport
 int mawSeraphBodyHeal(const MawRules &rules, const Character &seraph, const Party &party);
 // A Shaman's melee blow returns s^1.25 SP from Mind and max(round(FullHP^0.5 s^1.5 / 70 (0.5 + m/2)), s) HP from Body,
 // at the trained levels (DM:673-693).
-double mawShamanMindSpellPoints(const Character &shaman);
-int mawShamanBodyHeal(const Character &shaman);
+double mawShamanMindSpellPoints(const MawRules &rules, const Character &shaman);
+int mawShamanBodyHeal(const MawRules &rules, const Character &shaman);
 
 // A Mace's (15 %) or Staff's (10 %) chance to paralyse a monster of this level with a blow from Master up, 0 below
 // or with another weapon: skill / reference skill x share x speed multiplier / min(1 + L / 150, 3) (DM:599-610).
@@ -314,12 +306,8 @@ std::optional<std::string> mawStrongestSchoolSpell(
 
 // The dice and flat damage per point a MAW damage spell rolls for the caster (Ascension, Empower Magic, an
 // Elementalist's stacks), or nothing for a spell MAW leaves to the engine.
-std::optional<MawSpellDice> mawCasterSpellDice(const MawRules &rules, const Character &caster, const SpellEntry &spell);
-
-// The share of MAW's damage, healing and mana a cast gives and costs, which MAW would slow with Ascension instead
-// (mawAscensionCastShare): damage and heal spells, not the Death Knight's or Assassin's weapon casts, Flame Blast,
-// Austerity's Mass Distortion (it slows by level) or an aura (Immolation burns per tick). 1 for every other spell.
-double mawCasterAscensionShare(const MawRules &rules, const Character &caster, uint32_t spellId);
+std::optional<MawSpellDice> mawCasterSpellDice(const MawRules &rules, const Character &caster, const SpellEntry &spell,
+    SkillMastery mastery = SkillMastery::None);
 
 // A party member's weapon delay under MAW (COMBAT_SPEC §4.1-4.2) from the weapons held, the weapon, Armsmaster and
 // Unarmed skills, Speed, the class terms (an Assassin's Subtlety stacks too), swiftness, Haste and armour impairment.
@@ -330,6 +318,22 @@ MawAttackDelay mawCharacterAttackDelay(
     CharacterAttackMode mode,
     double speed,
     std::optional<double> hasteSkill = std::nullopt);
+
+// The shot of a class whose blasters shoot as bows (the Marksman's maw_blaster) with its main hand's blaster: the damage
+// range after the speed multiplier and Precision (before crit and resistances), and the delay in ticks; none without
+// such a blaster in hand (the item tooltip's comparison).
+struct MawClassBlasterShot
+{
+    int minimum = 0;
+    int maximum = 0;
+    int delay = 0;
+};
+std::optional<MawClassBlasterShot> mawClassBlasterShot(
+    const MawRules &rules,
+    const Character &character,
+    const ItemTable &itemTable,
+    const StandardItemEnchantTable *pStandardItemEnchantTable,
+    const SpecialItemEnchantTable *pSpecialItemEnchantTable);
 
 // The percent an offhand shield and the body armour slow attacks and casting by, at the character's masteries
 // (weaponImpair).
@@ -348,7 +352,7 @@ double mawSpearStackPercent(const MawRules &rules, const Character &attacker, co
 // 1 / (n x the difficulty's area multiplier)), so one monster takes it whole (carnageHitMult, Damage.lua:525-529).
 double mawCarnageShare(int targets, int difficulty);
 // What one hit adds to a monster's legendary 29 stack, in percent: the hit's speed multiplier (a blow's or a blaster's
-// melee one, an arrow's bow one, a Death Knight's or Assassin's spell the melee one, any other spell 1.015^Learning),
+// melee one, an arrow's bow one, Death Knight and Assassin spells use melee, other spells use Learning recovery),
 // half for an arrow, a quarter for a Carnage arrow (Damage.lua:479-497, 676-686; MAW aecde600).
 double mawLegendaryDamageTakenStack(const MawRules &rules, const Character &attacker, const ItemTable &itemTable,
     bool melee, uint32_t spellId, bool blaster, bool carnageArrow);

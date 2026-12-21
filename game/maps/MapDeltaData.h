@@ -3,6 +3,7 @@
 #include "game/indoor/IndoorMapData.h"
 #include "game/outdoor/OutdoorMapData.h"
 #include "game/party/InventoryItem.h"
+#include "game/party/SummonedPetTypes.h"
 #include "game/rules/ActorRulesetFacts.h"
 #include "game/tables/Mm9MonsterAi.h"
 
@@ -92,7 +93,7 @@ struct MapDeltaActor
     bool dormant = false;
     // Waypoints it walks in turn, round and round, while it has nothing to fight (scene patrol: [[x, y, z], ...]).
     std::vector<std::array<int32_t, 3>> patrolPoints;
-    // An MM9 placement's AI settings (scene mm9_ai, written by the MM9 map converters; devdocs/mm9_rework/monster_ai/
+    // An MM9 placement's AI settings (scene mm9_ai, written by the MM9 map converters; docs/mm9_rework/monster_ai/
     // PROFILE.md). Data only for now: nothing changes how the actor behaves.
     std::optional<Mm9AiPlacementRecord> mm9Ai;
     uint32_t attributes = 0;
@@ -124,6 +125,12 @@ struct MapDeltaActor
     int16_t fillSectorId = 0;
     // The party member whose spell summoned it, -1 for none (MM8's Summoner field: a caster's summon limit counts it).
     int32_t summonerMemberIndex = -1;
+    // The body of a Summoner's pet (SummonerPetRuntime) and the player whose party it serves (a PlayerId); saved, so
+    // that a body the party no longer has is found and removed.
+    SummonedPetKind petKind = SummonedPetKind::None;
+    uint8_t petOwnerPlayer = 0;
+    // Its numbers while it is a pet, set by the pet runtime (not saved).
+    PetBodyNumbers petNumbers;
     float bolsterRewardMultiplier = 1.0f;
     ActorRulesetFacts rulesetFacts;
 };
@@ -253,6 +260,8 @@ struct MapDeltaData
     // append those the rules' density factor reaches right after the scene's actors (before encounter spawns), so the
     // k-th appended actor is always reserve entry k.
     std::vector<MapDeltaPackReserveActor> packReserve;
+    // Part of the initial layout. The save keeps the setting with the party and the resulting actors with the map.
+    uint8_t doomfallDensity = 0;
     std::vector<MapDeltaSpriteObject> spriteObjects;
     std::vector<MapDeltaChest> chests;
     uint32_t doorSlotCount = 0;

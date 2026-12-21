@@ -2,8 +2,12 @@
 
 #include "game/data/GameDataLoader.h"
 
+#include "engine/Localization.h"
+#include "game/content/ContentModTableCatalog.h"
+
 #include <algorithm>
 #include <cassert>
+#include <unordered_map>
 
 namespace OpenYAMM::Game
 {
@@ -21,6 +25,7 @@ void GameDataRepository::clear()
 {
     m_rulesetGuideUrl.clear();
     m_rulesetWorlds.clear();
+    m_spellbookClassSchoolsOnly = false;
     m_pMapStats = nullptr;
     m_pMonsterTable = nullptr;
     m_pMonsterProjectileTable = nullptr;
@@ -43,6 +48,8 @@ void GameDataRepository::clear()
     m_pMm9RudeDialogueTable = nullptr;
     m_pMm9SkillTrainerTable = nullptr;
     m_pMm9HirelingTable = nullptr;
+    m_pSummonerPetTable = nullptr;
+    m_pHiveMindTable = nullptr;
     m_pMm9TransportRouteTable = nullptr;
     m_pMm9QuestInteractionTable = nullptr;
     m_pRosterTable = nullptr;
@@ -82,6 +89,22 @@ void GameDataRepository::clear()
     m_pMergedRaceSkillTable = nullptr;
     m_pMergedTeacherAutonoteTable = nullptr;
     m_pTrainerDirectory = nullptr;
+    m_pContentModSaveRecord = nullptr;
+    m_contentModTranslations.clear();
+    Engine::setModTexts({}, {});
+}
+
+void GameDataRepository::setContentModTranslations(const std::vector<ContentModManifest> &translations)
+{
+    m_contentModTranslations.clear();
+
+    for (const ContentModManifest &mod : translations)
+    {
+        if (mod.isTranslationAddOn())
+        {
+            m_contentModTranslations.push_back({mod.id, mod.translationFor});
+        }
+    }
 }
 
 void GameDataRepository::bind(const GameDataLoader &loader)
@@ -108,6 +131,8 @@ void GameDataRepository::bind(const GameDataLoader &loader)
     m_pMm9RudeDialogueTable = &loader.getMm9RudeDialogueTable();
     m_pMm9SkillTrainerTable = &loader.getMm9SkillTrainerTable();
     m_pMm9HirelingTable = &loader.getMm9HirelingTable();
+    m_pSummonerPetTable = loader.getSummonerPetTable();
+    m_pHiveMindTable = loader.getHiveMindTable();
     m_pMm9TransportRouteTable = &loader.getMm9TransportRouteTable();
     m_pMm9QuestInteractionTable = &loader.getMm9QuestInteractionTable();
     m_pRosterTable = &loader.getRosterTable();
@@ -149,12 +174,54 @@ void GameDataRepository::bind(const GameDataLoader &loader)
     m_pMawTextData = loader.mawTextData();
     m_rulesetGuideUrl = loader.activeRuleset().guideUrl;
     m_rulesetWorlds = loader.activeRuleset().worlds;
+    m_spellbookClassSchoolsOnly = loader.layersShowClassSchoolsOnly();
     m_pMergedReagentSettingTable = &loader.getMergedReagentSettingTable();
     m_pMergedComplexItemPictureTable = &loader.getMergedComplexItemPictureTable();
     m_pMergedTeacherTopicTable = &loader.getMergedTeacherTopicTable();
     m_pMergedRaceSkillTable = &loader.getMergedRaceSkillTable();
     m_pMergedTeacherAutonoteTable = &loader.getMergedTeacherAutonoteTable();
     m_pTrainerDirectory = &loader.getTrainerDirectory();
+    m_pContentModSaveRecord = &loader.contentModSaveRecord();
+    bindContentModTexts(loader);
+}
+
+void GameDataRepository::bindContentModTexts(const GameDataLoader &loader)
+{
+    std::vector<Engine::ModTextPackage> packages;
+
+    for (const ContentModManifest &mod : loader.contentMods())
+    {
+        if (!mod.isTranslationAddOn())
+        {
+            packages.push_back({mod.id, std::string()});
+        }
+    }
+
+    packages.insert(packages.end(), m_contentModTranslations.begin(), m_contentModTranslations.end());
+
+    // The owner index: every displayed field a mod supplied, appended or patched, by its translation context. The
+    // provenance lists the writes in order, so the last writer, whose text the table holds, owns it.
+    std::unordered_map<std::string, std::string> owners;
+
+    for (const std::string &table : contentModTableNames())
+    {
+        const ContentModTableProvenance *pProvenance = loader.contentModProvenance(table);
+
+        if (pProvenance == nullptr)
+        {
+            continue;
+        }
+
+        for (const ContentModFieldOrigin &field : pProvenance->fields)
+        {
+            if (field.display && !field.textContext.empty() && !field.source.mod.empty())
+            {
+                owners[field.textContext] = field.source.mod;
+            }
+        }
+    }
+
+    Engine::setModTexts(std::move(packages), std::move(owners));
 }
 
 bool GameDataRepository::isBound() const
@@ -275,6 +342,16 @@ const Mm9SkillTrainerTable &GameDataRepository::mm9SkillTrainerTable() const
 const Mm9HirelingTable &GameDataRepository::mm9HirelingTable() const
 {
     return requireBound(m_pMm9HirelingTable);
+}
+
+const SummonerPetTable *GameDataRepository::summonerPetTable() const
+{
+    return m_pSummonerPetTable;
+}
+
+const HiveMindTable *GameDataRepository::hiveMindTable() const
+{
+    return m_pHiveMindTable;
 }
 
 const Mm9TransportRouteTable &GameDataRepository::mm9TransportRouteTable() const
@@ -473,6 +550,11 @@ bool GameDataRepository::rulesetSupportsWorld(const std::string &worldId) const
         != m_rulesetWorlds.end();
 }
 
+bool GameDataRepository::spellbookShowsClassSchoolsOnly() const
+{
+    return m_spellbookClassSchoolsOnly;
+}
+
 const MawTextData *GameDataRepository::mawTextData() const
 {
     return m_pMawTextData;
@@ -511,5 +593,10 @@ const MergedTeacherAutonoteTable &GameDataRepository::mergedTeacherAutonoteTable
 const TrainerDirectory &GameDataRepository::trainerDirectory() const
 {
     return requireBound(m_pTrainerDirectory);
+}
+
+const ContentModSaveRecord &GameDataRepository::contentModSaveRecord() const
+{
+    return requireBound(m_pContentModSaveRecord);
 }
 } // namespace OpenYAMM::Game

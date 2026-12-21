@@ -820,7 +820,7 @@ void renderJournalProgress(
 
         paint.fill(paint.rect(ListLeft, y + RowHeight - 0.5f, ListRight - ListLeft, 0.5f), RowRule);
         paint.text(TextFont, TextHeight, Ivory,
-            paint.fitted(TextFont, TextHeight, Engine::localizeKnown(map.name),
+            paint.fitted(TextFont, TextHeight, Engine::localizeMapName(map.name, map.fileName, true),
                 combined ? CombinedNameWidth : NameWidth),
             ListLeft + 4, y + 4);
 
@@ -895,7 +895,7 @@ void renderJournalProgress(
         const RulesetProgressMap &map = *pShown;
         constexpr float Left = DetailLeft + 8;
         constexpr float Right = DetailRight - 6;
-        const std::string mapName = Engine::localizeKnown(map.name);
+        const std::string mapName = Engine::localizeMapName(map.name, map.fileName, true);
         paint.text("Fondamento", 14, Label, paint.fitted("Fondamento", 14, mapName, Right - Left), Left, DetailTop + 4);
         float y = DetailTop + 26;
         const auto row = [&](const std::string &key, const std::string &value)
@@ -967,7 +967,10 @@ void renderJournalProgress(
         x += paint.text(TextFont, TextHeight, Ivory, value, x, FooterTop) + 14;
     };
     record(Engine::tr("Dimension quest"), summary.dimensionQuest);
-    record(Engine::tr("Dimension runs"), Engine::tr("{count} cleared", {{"count", summary.dimensionRunsCleared}}));
+    record(Engine::tr("Dimension runs"), summary.highestDimensionLevel > 0
+            ? Engine::tr("{count} cleared, best {level}",
+                  {{"count", summary.dimensionRunsCleared}, {"level", summary.highestDimensionLevel}})
+            : Engine::tr("{count} cleared", {{"count", summary.dimensionRunsCleared}}));
     record(Engine::tr("Current run"), summary.currentRun);
     record(Engine::tr("Bounties"), Engine::tr("{count} claimed, {gold} gold",
         {{"count", summary.bountiesClaimed}, {"gold", summary.bountyGold}}));

@@ -1,12 +1,15 @@
 #include "game/gameplay/GameplayInputController.h"
+#include "game/ui/GameplayHiveMind.h"
 #include "game/ui/GameplaySoloTalentsPage.h"
 #include "engine/Localization.h"
 #include "game/ui/GameplayBattleOrders.h"
 #include "game/ui/GameplayFormationBuilder.h"
 #include "game/ui/GameplayMenuRing.h"
+#include "game/ui/GameplayPetHud.h"
 #include "game/ui/GameplaySoloBarSelector.h"
 #include "game/ui/GameplayLootSummaryRenderer.h"
 #include "game/ui/GameplayModalOverlays.h"
+#include "game/ui/GameplayMm9TalkBar.h"
 
 #include "game/audio/SoundIds.h"
 #include "game/gameplay/GameplayActionController.h"
@@ -345,6 +348,15 @@ void GameplayInputController::handleStandardUiHotkeys(
             return;
         }
 
+        // An MM9 talk's Escape is its exit row's, as a click on it (the dialogue overlay's input takes it): closing the
+        // talk here skipped that row's keys, so a promotion's "Thank you." paid nothing and promoted no one.
+        if (activeEventDialog && context.activeEventDialog().presentation == EventDialogPresentation::Mm9Rude
+            && GameplayMm9TalkBar::exitAction(context.activeEventDialog()))
+        {
+            context.interactionState().menuToggleLatch = true;
+            return;
+        }
+
         if (activeEventDialog || houseShopActive || houseBankInputActive)
         {
             context.handleDialogueCloseRequest();
@@ -542,7 +554,8 @@ void GameplayInputController::handleStandardUiHotkeys(
         GameplayLootSummaryRenderer::close(context);
     }
 
-    // MAW's keys (devdocs/maw/GAPS.md §11 D.18), listed in the key bindings of a MAW game only.
+    // MAW's keys (docs/maw/GAPS.md §11 D.18), listed in the key bindings of a MAW game only; Gather Loot is every
+    // ruleset's (a cleared map's loot-all).
     if (Party *pParty = context.party(); gameplayIdle && pParty != nullptr && pWorldRuntime != nullptr)
     {
         if (isActionNewlyPressed(context, KeyboardAction::Unstuck, config.pInputFrame, config.pKeyboardState))
@@ -571,26 +584,12 @@ void GameplayInputController::handleStandardUiHotkeys(
         }
     }
 
-    // MMMerge's follower keys (NPCFollowers.lua:345-351): the follower panel, and a word with each of the first four
-    // followers; none in a world without followers (MM9).
+    // The follower panel stays on 0. GameplayScreenController handles the numbers shared with party selection.
     const Party *pFollowerParty = context.partyReadOnly();
-    if (gameplayIdle && pFollowerParty != nullptr && pFollowerParty->npcFollowersActive())
+    if (gameplayIdle && pFollowerParty != nullptr && pFollowerParty->npcFollowersActive()
+        && isActionNewlyPressed(context, KeyboardAction::FollowerPanel, config.pInputFrame, config.pKeyboardState))
     {
-        if (isActionNewlyPressed(context, KeyboardAction::FollowerPanel, config.pInputFrame, config.pKeyboardState))
-        {
-            context.toggleFollowerPanel();
-        }
-
-        constexpr std::array<KeyboardAction, 4> FollowerActions = {KeyboardAction::Follower1,
-            KeyboardAction::Follower2, KeyboardAction::Follower3, KeyboardAction::Follower4};
-
-        for (size_t follower = 0; follower < FollowerActions.size(); ++follower)
-        {
-            if (isActionNewlyPressed(context, FollowerActions[follower], config.pInputFrame, config.pKeyboardState))
-            {
-                context.openFollowerNpcDialogueByIndex(follower);
-            }
-        }
+        context.toggleFollowerPanel();
     }
 
     // The potion radial's slots for the active member (GAPS.md H.6), in every world.
@@ -677,6 +676,14 @@ void GameplayInputController::handleStandardUiHotkeys(
         {
             context.openQuickReferenceOverlay(page);
         }
+    }
+
+    // The hive mind is a page of the same overlay, in a game that has one; it says why it stays shut in danger.
+    if (GameplayHiveMind::available(context)
+        && isActionNewlyPressed(context, KeyboardAction::HiveMind, config.pInputFrame, config.pKeyboardState)
+        && (quickReferenceActive || canToggleQuickReference))
+    {
+        GameplayHiveMind::toggle(context);
     }
 
     if (!canCyclePartyMember
@@ -1100,7 +1107,7 @@ GameplaySharedInputFrameResult GameplayInputController::updateSharedGameplayInpu
             }
         }
 
-        // A solo run's action bar (devdocs/solo_action/HUD.md): keys 1-0 use the active member's slot. A spell casts
+        // A solo run's action bar (docs/solo_action/HUD.md): keys 1-0 use the active member's slot. A spell casts
         // through the quick spell's path (its hold, repeat, recovery and attack fallback), a potion or scroll kind is
         // used as a quick item slot is, the weapon slot attacks. A left click on a key acts as that key held while the
         // button stays down.
@@ -1147,6 +1154,11 @@ GameplaySharedInputFrameResult GameplayInputController::updateSharedGameplayInpu
                 else if (slot.kind == ActionBarSlotKind::Upkeep)
                 {
                     heldBarUpkeep = true;
+                }
+                else if (slot.kind == ActionBarSlotKind::PetCommand && pressed)
+                {
+                    // A pet order, given as its key gives it (the action pulsed for the next frame).
+                    GameplayPetHud::issueOrder(context, slot.id);
                 }
             }
         }
@@ -1299,13 +1311,16 @@ GameplaySharedInputFrameResult GameplayInputController::updateSharedGameplayInpu
             viewModel.quickCastWaiting = false;
             viewModel.blowReleased = false;
             viewModel.swingWaitSeconds = 0.0f;
+            GameplaySpellActionController::TargetQueries targets = buildSpellActionTargetQueries(screenState, config);
+            targets.preferredActorIndex = viewModel.fingerTarget;
+            viewModel.fingerTarget.reset();
             if (context.worldRuntime() != nullptr)
             {
                 const GameplaySpellActionController::SpellActionResult released =
                     GameplaySpellActionController::tryBeginQuickSpellCast(
                         context,
                         spellService,
-                        buildSpellActionTargetQueries(screenState, config),
+                        targets,
                         viewModel.quickCastExtraSlot,
                         viewModel.quickCastBarSpell);
                 Party *pParty = context.party();
@@ -1318,7 +1333,7 @@ GameplaySharedInputFrameResult GameplayInputController::updateSharedGameplayInpu
         }
     }
 
-    // The Upkeep key (devdocs/BATTLE_ORDERS.md "Upkeep"): a ready member casts the first due spell of their list.
+    // The Upkeep key (docs/BATTLE_ORDERS.md "Upkeep"): a ready member casts the first due spell of their list.
     if (config.processQuickCast)
     {
         const bool turnBased = context.turnBasedCombatRuntime().active();

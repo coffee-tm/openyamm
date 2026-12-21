@@ -20,6 +20,7 @@
 #include "game/tables/SpriteTables.h"
 
 #include <algorithm>
+#include <array>
 #include <cmath>
 #include <limits>
 #include <random>
@@ -39,6 +40,19 @@ constexpr float DeathBlossomFalloutYawJitter = 0.22f;
 // The original launches each shard level, at a random 5-500 units per second, and lets it fall.
 constexpr float DeathBlossomFalloutMinSpeed = 5.0f;
 constexpr float DeathBlossomFalloutMaxSpeed = 500.0f;
+// Ice Blast's shards leave over a fan of 150 degrees around the direction away from the wall the ball struck (all
+// round off a floor, a ceiling or a creature, as the original's eight-way burst), from just off the surface, nearly
+// level, at the original's 1000 units a second, and ricochet off walls without losing speed until they strike a
+// creature or melt (spells.txt row 32).
+constexpr float IceBlastShardArcRadians = 150.0f * Pi / 180.0f;
+constexpr float IceBlastShardYawJitter = 0.12f;
+constexpr float IceBlastShardPitchJitter = 0.05f;
+constexpr float IceBlastShardFloorPitch = 0.08f;
+constexpr float IceBlastShardSpeed = 1000.0f;
+constexpr float IceBlastShardSurfaceGap = 8.0f;
+constexpr float IceBlastShardAimDistance = 512.0f;
+// A normal with less horizontal share than this is a floor or a ceiling: the shards leave all round.
+constexpr float IceBlastShardLevelShare = 0.35f;
 constexpr float MeteorShowerSpawnBaseHeight = 2500.0f;
 constexpr float MeteorShowerSpawnHeightVariance = 1000.0f;
 constexpr float MeteorShowerTargetSpread = 512.0f;
@@ -220,6 +234,32 @@ bool isPrimaryDeathBlossomProjectile(const GameplayProjectileService::Projectile
 {
     return spellIdFromValue(static_cast<uint32_t>(projectile.spellId)) == SpellId::DeathBlossom
         && toLowerCopy(projectile.objectName) != "shard";
+}
+
+// A missile that bursts into shards where it ends: Death Blossom, or one cast with shards (Ice Blast's ball).
+bool projectileFallsOut(const GameplayProjectileService::ProjectileState &projectile)
+{
+    return isPrimaryDeathBlossomProjectile(projectile) || !projectile.falloutDamages.empty();
+}
+
+bool isIceBlastShard(const GameplayProjectileService::ProjectileState &projectile)
+{
+    return spellIdFromValue(static_cast<uint32_t>(projectile.spellId)) == SpellId::IceBlast
+        && toLowerCopy(projectile.objectName) == "shard";
+}
+
+// The unit direction a missile flies (straight up when it stands still).
+std::array<float, 3> projectileFlightDirection(const GameplayProjectileService::ProjectileState &projectile)
+{
+    const float length = std::sqrt(projectile.velocityX * projectile.velocityX
+        + projectile.velocityY * projectile.velocityY + projectile.velocityZ * projectile.velocityZ);
+
+    if (length <= 0.0001f)
+    {
+        return {0.0f, 0.0f, 1.0f};
+    }
+
+    return {projectile.velocityX / length, projectile.velocityY / length, projectile.velocityZ / length};
 }
 
 bool projectileContinuesAfterOeWorldImpact(const GameplayProjectileService::ProjectileState &projectile)
@@ -566,6 +606,8 @@ GameplayProjectileService::ProjectileSpawnResult GameplayProjectileService::spaw
         projectile.shieldTier = request.shieldTier;
         projectile.shieldModifiers = request.shieldModifiers;
         projectile.weakerOfPhysicalAndFire = request.weakerOfPhysicalAndFire;
+        projectile.infusionDamage = request.infusionDamage;
+        projectile.infusionType = request.infusionType;
         projectile.explosionRadius = request.explosionRadius;
         projectile.blastMinimumDamage = request.blastMinimumDamage;
         projectile.blastMaximumDamage = request.blastMaximumDamage;
@@ -576,6 +618,8 @@ GameplayProjectileService::ProjectileSpawnResult GameplayProjectileService::spaw
         projectile.hitCredit = request.hitCredit;
         projectile.quietBlast = request.quietBlast;
         projectile.partyBlast = request.partyBlast;
+        projectile.falloutDamages = request.falloutDamages;
+        projectile.falloutCriticalMask = request.falloutCriticalMask;
         projectile.useActorHitChance = request.useActorHitChance;
         projectile.turnBasedPendingAction = request.turnBasedPendingAction;
         projectile.lifetimeTicks = request.definition.lifetimeTicks;
@@ -627,6 +671,10 @@ GameplayProjectileService::ProjectileSpawnResult GameplayProjectileService::spaw
     projectile.y = request.sourceY + directionY * spawnForwardOffset;
     projectile.z = request.sourceZ + directionZ * spawnForwardOffset;
     float speed = request.definition.speed;
+    if (isSpellId(projectile.spellId, SpellId::SpiritArrow))
+    {
+        speed *= 1.0f + 0.25f * float(std::clamp(int(request.skillMastery) - 1, 0, 3));
+    }
     projectile.lifetimeTicks = request.definition.lifetimeTicks;
 
     if (!request.eventMissile && request.speedMultiplier > 1.0f)
@@ -664,6 +712,8 @@ GameplayProjectileService::ProjectileSpawnResult GameplayProjectileService::spaw
     projectile.shieldTier = request.shieldTier;
     projectile.shieldModifiers = request.shieldModifiers;
     projectile.weakerOfPhysicalAndFire = request.weakerOfPhysicalAndFire;
+    projectile.infusionDamage = request.infusionDamage;
+    projectile.infusionType = request.infusionType;
     projectile.explosionRadius = request.explosionRadius;
     projectile.blastMinimumDamage = request.blastMinimumDamage;
     projectile.blastMaximumDamage = request.blastMaximumDamage;
@@ -674,6 +724,8 @@ GameplayProjectileService::ProjectileSpawnResult GameplayProjectileService::spaw
     projectile.hitCredit = request.hitCredit;
     projectile.quietBlast = request.quietBlast;
     projectile.partyBlast = request.partyBlast;
+    projectile.falloutDamages = request.falloutDamages;
+    projectile.falloutCriticalMask = request.falloutCriticalMask;
     projectile.useActorHitChance = request.useActorHitChance;
     projectile.turnBasedPendingAction = request.turnBasedPendingAction;
     projectile.sectorId = request.sectorId;
@@ -1282,19 +1334,41 @@ std::optional<GameplayProjectileService::ProjectileSpawnRequest> GameplayProject
     return request;
 }
 
+std::optional<GameplayProjectileService::ProjectileFalloutObjects> GameplayProjectileService::falloutObjects(
+    const ProjectileState &projectile)
+{
+    if (isPrimaryDeathBlossomProjectile(projectile))
+    {
+        return ProjectileFalloutObjects{4092, 4091};
+    }
+
+    // Ice Blast's shards (object 3092) burst as its ball does (3091).
+    if (!projectile.falloutDamages.empty()
+        && spellIdFromValue(static_cast<uint32_t>(projectile.spellId)) == SpellId::IceBlast)
+    {
+        return ProjectileFalloutObjects{3092, 3091};
+    }
+
+    return std::nullopt;
+}
+
 std::vector<GameplayProjectileService::ProjectileSpawnRequest>
-GameplayProjectileService::buildDeathBlossomFalloutSpawnRequests(
+GameplayProjectileService::buildFalloutSpawnRequests(
     const ProjectileState &projectile,
     const ProjectileDefinition &shardDefinition,
-    float x,
-    float y,
-    float z) const
+    const ProjectileFallout &fallout) const
 {
+    const bool deathBlossom = isPrimaryDeathBlossomProjectile(projectile);
+    const uint32_t shardCount =
+        deathBlossom ? DeathBlossomFalloutShardCount : static_cast<uint32_t>(projectile.falloutDamages.size());
+    const float x = fallout.point.x;
+    const float y = fallout.point.y;
+    const float z = fallout.point.z;
     std::vector<ProjectileSpawnRequest> requests;
-    requests.reserve(DeathBlossomFalloutShardCount);
+    requests.reserve(shardCount);
 
     ProjectileDefinition definition = shardDefinition;
-    definition.spellId = spellIdValue(SpellId::DeathBlossom);
+    definition.spellId = projectile.spellId;
     definition.effectSoundId = 0;
 
     std::mt19937 rng(
@@ -1305,14 +1379,16 @@ GameplayProjectileService::buildDeathBlossomFalloutSpawnRequests(
         -DeathBlossomFalloutYawJitter,
         DeathBlossomFalloutYawJitter);
     std::uniform_real_distribution<float> launchSpeed(DeathBlossomFalloutMinSpeed, DeathBlossomFalloutMaxSpeed);
-    const float angleStep = (2.0f * Pi) / static_cast<float>(DeathBlossomFalloutShardCount);
+    std::uniform_real_distribution<float> shardYawJitter(-IceBlastShardYawJitter, IceBlastShardYawJitter);
+    std::uniform_real_distribution<float> shardPitchJitter(-IceBlastShardPitchJitter, IceBlastShardPitchJitter);
+    const float angleStep = (2.0f * Pi) / static_cast<float>(std::max<uint32_t>(1, shardCount));
+    const float horizontalShare = std::hypot(fallout.normalX, fallout.normalY);
+    const bool leavesAllRound = horizontalShare < IceBlastShardLevelShare;
+    const float awayYaw = std::atan2(fallout.normalY, fallout.normalX);
+    const float shardGap = float(shardDefinition.radius) + IceBlastShardSurfaceGap;
 
-    for (uint32_t shardIndex = 0; shardIndex < DeathBlossomFalloutShardCount; ++shardIndex)
+    for (uint32_t shardIndex = 0; shardIndex < shardCount; ++shardIndex)
     {
-        const float yaw = angleStep * static_cast<float>(shardIndex) + yawJitter(rng);
-        // Only the direction of the target matters: the shard flies level at its own speed.
-        const float distance = SpellImpactAoeRadius;
-
         ProjectileSpawnRequest request = {};
         request.sourceKind = projectile.sourceKind;
         request.sourceId = projectile.sourceId;
@@ -1321,22 +1397,47 @@ GameplayProjectileService::buildDeathBlossomFalloutSpawnRequests(
         request.fromSummonedMonster = projectile.fromSummonedMonster;
         request.ability = projectile.ability;
         request.definition = definition;
-        request.definition.speed = launchSpeed(rng);
         request.skillLevel = projectile.skillLevel;
         request.skillMastery = projectile.skillMastery;
-        request.damage = projectile.damage;
         request.attackBonus = projectile.attackBonus;
         request.damageType = projectile.damageType;
-        request.critical = projectile.critical;
         request.partyBlast = projectile.partyBlast;
-        request.sourceX = x;
-        request.sourceY = y;
-        request.sourceZ = z + DeathBlossomFalloutSourceHeightOffset;
-        request.targetX = x + std::cos(yaw) * distance;
-        request.targetY = y + std::sin(yaw) * distance;
-        request.targetZ = request.sourceZ;
         request.sectorId = projectile.sectorId;
         request.allowInstantImpact = true;
+
+        if (deathBlossom)
+        {
+            const float yaw = angleStep * static_cast<float>(shardIndex) + yawJitter(rng);
+            // Only the direction of the target matters: the shard flies level at its own speed.
+            const float distance = SpellImpactAoeRadius;
+            request.definition.speed = launchSpeed(rng);
+            request.damage = projectile.damage;
+            request.critical = projectile.critical;
+            request.sourceX = x;
+            request.sourceY = y;
+            request.sourceZ = z + DeathBlossomFalloutSourceHeightOffset;
+            request.targetX = x + std::cos(yaw) * distance;
+            request.targetY = y + std::sin(yaw) * distance;
+            request.targetZ = request.sourceZ;
+            requests.push_back(std::move(request));
+            continue;
+        }
+
+        // Ice Blast: each shard with its own damage, nearly level, over the fan away from what the ball struck.
+        const float yaw = leavesAllRound
+            ? angleStep * static_cast<float>(shardIndex) + shardYawJitter(rng)
+            : awayYaw + ((float(shardIndex) + 0.5f) / float(shardCount) - 0.5f) * IceBlastShardArcRadians
+                + shardYawJitter(rng);
+        const float pitch = IceBlastShardFloorPitch * fallout.normalZ + shardPitchJitter(rng);
+        request.definition.speed = IceBlastShardSpeed;
+        request.damage = projectile.falloutDamages[shardIndex];
+        request.critical = shardIndex < 32 && (projectile.falloutCriticalMask & (1u << shardIndex)) != 0;
+        request.sourceX = x + fallout.normalX * shardGap;
+        request.sourceY = y + fallout.normalY * shardGap;
+        request.sourceZ = z + fallout.normalZ * shardGap;
+        request.targetX = request.sourceX + std::cos(pitch) * std::cos(yaw) * IceBlastShardAimDistance;
+        request.targetY = request.sourceY + std::cos(pitch) * std::sin(yaw) * IceBlastShardAimDistance;
+        request.targetZ = request.sourceZ + std::sin(pitch) * IceBlastShardAimDistance;
         requests.push_back(std::move(request));
     }
 
@@ -1344,15 +1445,13 @@ GameplayProjectileService::buildDeathBlossomFalloutSpawnRequests(
 }
 
 std::vector<GameplayProjectileService::ProjectileSpawnResult>
-GameplayProjectileService::spawnDeathBlossomFalloutProjectiles(
+GameplayProjectileService::spawnFalloutProjectiles(
     const ProjectileState &projectile,
     const ProjectileDefinition &shardDefinition,
-    float x,
-    float y,
-    float z)
+    const ProjectileFallout &fallout)
 {
     const std::vector<ProjectileSpawnRequest> requests =
-        buildDeathBlossomFalloutSpawnRequests(projectile, shardDefinition, x, y, z);
+        buildFalloutSpawnRequests(projectile, shardDefinition, fallout);
     std::vector<ProjectileSpawnResult> results;
     results.reserve(requests.size());
 
@@ -1584,6 +1683,7 @@ GameplayProjectileService::buildProjectileReleaseAudioRequest(
 
     ProjectileAudioRequest request = {};
     request.soundId = static_cast<uint32_t>(projectile.effectSoundId);
+    request.mergeNearby = isSpellId(projectile.spellId, SpellId::FireBlast);
     request.sourceId = projectile.sourceId;
     request.x = x;
     request.y = y;
@@ -1627,6 +1727,7 @@ GameplayProjectileService::buildProjectileImpactAudioRequest(
         projectile.impactSoundIdOverride != 0
             ? projectile.impactSoundIdOverride
             : static_cast<uint32_t>(projectile.effectSoundId + 1);
+    request.mergeNearby = isSpellId(projectile.spellId, SpellId::FireBlast);
     request.sourceId = projectile.sourceId;
     request.x = x;
     request.y = y;
@@ -1923,7 +2024,7 @@ GameplayProjectileService::buildProjectileDirectPartyDamage(
     const ProjectileState &projectile,
     int nonPartyProjectileDamage) const
 {
-    if (projectile.sourceKind == ProjectileState::SourceKind::Party)
+    if (!canProjectileCollideWithParty(projectile))
     {
         return std::nullopt;
     }
@@ -2266,7 +2367,8 @@ bool GameplayProjectileService::steerHomingProjectile(
 
 bool GameplayProjectileService::blastSparesParties(const ProjectileState &projectile)
 {
-    return (projectile.objectFlags & ObjectDescSparesParty) != 0;
+    // Allegiance at launch survives the summon disappearing before impact.
+    return projectile.fromSummonedMonster || (projectile.objectFlags & ObjectDescSparesParty) != 0;
 }
 
 bool GameplayProjectileService::areaImpactReachesParty(
@@ -2321,9 +2423,10 @@ GameplayProjectileService::ProjectileFrameResult GameplayProjectileService::upda
     {
         const GameplayWorldPoint impactPoint = {projectile.x, projectile.y, projectile.z};
 
-        if (isPrimaryDeathBlossomProjectile(projectile))
+        if (projectileFallsOut(projectile))
         {
-            result.deathBlossomFalloutPoint = impactPoint;
+            // Out of flight, in the air: the shards leave all round.
+            result.fallout = ProjectileFallout{impactPoint};
         }
         else if (projectile.eventMissile
             || spellIdFromValue(static_cast<uint32_t>(projectile.spellId)) == SpellId::RockBlast)
@@ -2370,12 +2473,16 @@ GameplayProjectileService::ProjectileFrameResult GameplayProjectileService::upda
         return result;
     }
 
-    // In turn-based mode a party shot the queue waits on is removed once it is more than 5120 from the party
-    // (MM8 0x472d20; OE SpriteObject::updateObjects). The party's hit reach does the same in real time.
+    // In turn-based mode a shot the queue waits on is removed once it is more than 5120 from the party (MM8 0x472d20;
+    // OE SpriteObject::updateObjects). The party's hit reach does the same in real time, and holds a party shot in
+    // turn-based mode too where the world's reach is shorter (MM9's 3800: no hit lands past the HUD's green line).
     constexpr float TurnBasedObjectRange = 5120.0f;
-    const float shotReach = facts.turnBasedActive && projectile.turnBasedPendingAction
-        ? TurnBasedObjectRange
-        : projectile.sourceKind == ProjectileState::SourceKind::Party ? facts.partyShotReach : 0.0f;
+    float shotReach = projectile.sourceKind == ProjectileState::SourceKind::Party ? facts.partyShotReach : 0.0f;
+
+    if (facts.turnBasedActive && projectile.turnBasedPendingAction)
+    {
+        shotReach = shotReach > 0.0f ? std::min(shotReach, TurnBasedObjectRange) : TurnBasedObjectRange;
+    }
 
     if (shotReach > 0.0f)
     {
@@ -2460,6 +2567,21 @@ GameplayProjectileService::ProjectileFrameResult GameplayProjectileService::upda
         fastEnoughToBounce,
         canBounce);
 
+    // An Ice Blast shard ricochets off any wall, floor or ceiling at full speed, whatever its angle.
+    if (isIceBlastShard(projectile) && facts.collision.kind == ProjectileFrameCollisionKind::World
+        && bounceSurface.canBounce)
+    {
+        result.bounce = ProjectileFrameBounceResult{
+            facts.collision.point,
+            bounceSurface.normalX,
+            bounceSurface.normalY,
+            bounceSurface.normalZ,
+            1.0f,
+            0.0f,
+            1.0f};
+        return result;
+    }
+
     if (canBounce)
     {
         result.bounce = ProjectileFrameBounceResult{
@@ -2473,9 +2595,35 @@ GameplayProjectileService::ProjectileFrameResult GameplayProjectileService::upda
         return result;
     }
 
-    if (isPrimaryDeathBlossomProjectile(projectile))
+    if (projectileFallsOut(projectile))
     {
-        result.deathBlossomFalloutPoint = facts.collision.point;
+        // Off a wall, floor or ceiling the shards leave away from it (its normal turned against the flight); off a
+        // creature or the party, all round from where the ball was (the hit point is the creature's middle, and
+        // shards born there would all strike it): those flying back at it strike it, the rest fly on.
+        result.fallout = ProjectileFallout{facts.collision.kind == ProjectileFrameCollisionKind::World
+                ? facts.collision.point
+                : GameplayWorldPoint{projectile.x, projectile.y, projectile.z}};
+        const float normalLength = std::sqrt(bounceSurface.normalX * bounceSurface.normalX
+            + bounceSurface.normalY * bounceSurface.normalY + bounceSurface.normalZ * bounceSurface.normalZ);
+
+        if (facts.collision.kind == ProjectileFrameCollisionKind::World && normalLength > 0.0001f)
+        {
+            const std::array<float, 3> direction = projectileFlightDirection(projectile);
+            const float sign = bounceSurface.normalX * direction[0] + bounceSurface.normalY * direction[1]
+                    + bounceSurface.normalZ * direction[2] > 0.0f ? -1.0f : 1.0f;
+            result.fallout->normalX = sign * bounceSurface.normalX / normalLength;
+            result.fallout->normalY = sign * bounceSurface.normalY / normalLength;
+            result.fallout->normalZ = sign * bounceSurface.normalZ / normalLength;
+        }
+
+        if (!projectile.falloutDamages.empty())
+        {
+            result.fxRequest = ProjectileFrameFxRequest{
+                ProjectileFrameFxKind::ProjectileImpact,
+                facts.collision.point,
+                facts.collision.kind == ProjectileFrameCollisionKind::Actor};
+        }
+
         result.endPoint = facts.collision.point;
         result.logCollision = true;
         result.expireProjectile = true;
@@ -2634,6 +2782,7 @@ std::optional<GameplayProjectileService::ProjectileWardBlock> GameplayProjectile
 bool GameplayProjectileService::canProjectileCollideWithParty(const ProjectileState &projectile) const
 {
     return projectile.sourceKind != ProjectileState::SourceKind::Party
+        && !blastSparesParties(projectile)
         && (!projectile.eventMissile || projectile.eventMissileStrikesParty);
 }
 
@@ -2695,13 +2844,7 @@ bool GameplayProjectileService::canProjectileCollideWithActor(
         return false;
     }
 
-    if (projectile.sourceKind != ProjectileState::SourceKind::Party
-        && actorFacts.friendlyToProjectileSource)
-    {
-        return false;
-    }
-
-    return true;
+    return !actorFacts.friendlyToProjectileSource;
 }
 
 uint32_t GameplayProjectileService::fireSpikeLimitForMastery(uint32_t skillMastery)
@@ -3153,28 +3296,53 @@ void GameplayProjectileService::addPartyArrowElements(
     const ItemTable *pItemTable,
     std::mt19937 &rng)
 {
-    if (source.pAttacker == nullptr
-        || pParty == nullptr
-        || projectile.spellId != 0
-        || projectile.damageType == CombatDamageType::Irresistible
-        || !pParty->rules().combat.addsWeaponElementalDamage())
+    if (source.pAttacker == nullptr || pParty == nullptr || projectile.spellId != 0)
     {
         return;
     }
 
-    const ElementalDamageBonuses enchantDamage = ItemEnchantRuntime::rollCharacterAttackElementalDamage(
-        *source.pAttacker,
-        CharacterAttackMode::Bow,
-        pItemTable,
-        pParty->specialItemEnchantTable(),
-        rng);
-    ElementalDamageBonuses elements = enchantDamage;
-    elements +=
-        ItemEnchantRuntime::characterWeaponDamageElements(*source.pAttacker, CharacterAttackMode::Bow, pItemTable);
+    // The Marksman's Elemental infusion (ClassWeapons::applyShotPassives) under every ruleset, arrow or blaster shot.
+    ElementalDamageBonuses infusion;
+
+    if (projectile.infusionDamage > 0)
+    {
+        switch (projectile.infusionType)
+        {
+            case CombatDamageType::Fire: infusion.fire = projectile.infusionDamage; break;
+            case CombatDamageType::Air: infusion.air = projectile.infusionDamage; break;
+            case CombatDamageType::Water: infusion.water = projectile.infusionDamage; break;
+            case CombatDamageType::Earth: infusion.earth = projectile.infusionDamage; break;
+            case CombatDamageType::Body: infusion.body = projectile.infusionDamage; break;
+            case CombatDamageType::Light: infusion.light = projectile.infusionDamage; break;
+            case CombatDamageType::Dark: infusion.dark = projectile.infusionDamage; break;
+            default: break;
+        }
+    }
+
+    // Rules whose hit already holds the weapon's elements (Standard) count them in the damage too; MAW resists them
+    // apart and adds them after the boss affixes.
+    const bool addsElements = pParty->rules().combat.addsWeaponElementalDamage();
+    ElementalDamageBonuses enchantDamage;
+    ElementalDamageBonuses elements;
+
+    if (addsElements && projectile.damageType != CombatDamageType::Irresistible)
+    {
+        enchantDamage = ItemEnchantRuntime::rollCharacterAttackElementalDamage(
+            *source.pAttacker,
+            CharacterAttackMode::Bow,
+            pItemTable,
+            pParty->specialItemEnchantTable(),
+            rng);
+        elements = enchantDamage;
+        elements +=
+            ItemEnchantRuntime::characterWeaponDamageElements(*source.pAttacker, CharacterAttackMode::Bow, pItemTable);
+    }
+
+    elements += infusion;
 
     if (elements.total() > 0)
     {
-        source.addedElementalDamage = enchantDamage.total();
+        source.addedElementalDamage = addsElements ? enchantDamage.total() + infusion.total() : 0;
         source.weaponElements = elements;
     }
 }

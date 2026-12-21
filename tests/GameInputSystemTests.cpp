@@ -5,6 +5,7 @@
 
 #if defined(__ANDROID__)
 #include "game/app/GameSession.h"
+#include "game/data/GameDataRepository.h"
 #include "game/outdoor/OutdoorWorldRuntime.h"
 #endif
 
@@ -89,6 +90,71 @@ TEST_CASE("game input preserves repeated taps and secondary button taps")
             CHECK(state.pressed == (frame % 2 == 0));
             CHECK(state.released == (frame % 2 == 1));
         }
+    }
+}
+
+TEST_CASE("a right button bound to an action is that action's in play; screens and the Inspect key keep inspecting")
+{
+    // A player who walks backward with the right button: it must not pause the world as the inspect does (issue #85).
+    GameSettings walker = {};
+    walker.keyboard.setBinding(KeyboardAction::Backward, mouseButtonInputBinding(SDL_BUTTON_RIGHT));
+    walker.keyboard.setBinding(KeyboardAction::Inspect, mouseButtonInputBinding(SDL_BUTTON_MIDDLE));
+    const auto frameAfterTap = [](const GameSettings &settings, uint8_t button, bool inPlay)
+    {
+        GameInputSystem inputSystem;
+        inputSystem.setRightButtonInPlay(inPlay);
+        inputSystem.handleSdlEvent(mouseButtonEvent(SDL_EVENT_MOUSE_BUTTON_DOWN, button, 100.0f, 200.0f));
+        inputSystem.handleSdlEvent(mouseButtonEvent(SDL_EVENT_MOUSE_BUTTON_UP, button, 100.0f, 200.0f));
+        inputSystem.updateFromEngineInput(640, 480, 0.0f, settings);
+        return inputSystem.frame();
+    };
+
+    const GameplayInputFrame inPlay = frameAfterTap(walker, SDL_BUTTON_RIGHT, true);
+    CHECK(inPlay.action(KeyboardAction::Backward).held);
+    CHECK_FALSE(inPlay.rightMouseButton.held);
+
+    // On a screen the right click stays one (an item's popup).
+    CHECK(frameAfterTap(walker, SDL_BUTTON_RIGHT, false).rightMouseButton.held);
+
+    // Unbound, the right button inspects in play as ever.
+    CHECK(frameAfterTap(GameSettings{}, SDL_BUTTON_RIGHT, true).rightMouseButton.held);
+
+    // The Inspect key inspects in play.
+    CHECK(frameAfterTap(walker, SDL_BUTTON_MIDDLE, true).rightMouseButton.held);
+}
+
+TEST_CASE("Shift right-click orders pets once and leaves ordinary inspect alone")
+{
+    for (SDL_Scancode shift : {SDL_SCANCODE_LSHIFT, SDL_SCANCODE_RSHIFT})
+    {
+        GameInputSystem system;
+        GameplayInputFrame &input = system.frame();
+        input.keyboardHeld[shift] = true;
+        input.rightMouseButton = {true, true, false};
+        system.applyPetMoveShortcut(true);
+        CHECK(input.rightMouseButton.pressed);
+
+        system.setRightButtonInPlay(true);
+        system.applyPetMoveShortcut(false);
+        CHECK(input.rightMouseButton.pressed);
+        CHECK_FALSE(input.action(KeyboardAction::PetMove).pressed);
+
+        system.applyPetMoveShortcut(true);
+        CHECK(input.action(KeyboardAction::PetMove).pressed);
+        CHECK_FALSE(input.rightMouseButton.held);
+
+        input = {};
+        input.rightMouseButton.held = true;
+        system.applyPetMoveShortcut(true);
+        CHECK_FALSE(input.action(KeyboardAction::PetMove).pressed);
+        CHECK_FALSE(input.rightMouseButton.held);
+
+        input.rightMouseButton.released = true;
+        system.applyPetMoveShortcut(true);
+        input.rightMouseButton = {true, true, false};
+        system.applyPetMoveShortcut(true);
+        CHECK(input.rightMouseButton.pressed);
+        CHECK_FALSE(input.action(KeyboardAction::PetMove).pressed);
     }
 }
 
@@ -224,7 +290,9 @@ TEST_CASE("Android inventory close stores held items and preserves them when all
     PartySeed seed;
     seed.members.resize(2);
     world.m_party.seed(seed);
+    GameDataRepository data;
     GameSession session;
+    session.bindDataRepository(&data);
     session.bindActiveWorldRuntime(&world);
     GameplayScreenRuntime &runtime = session.gameplayScreenRuntime();
     runtime.characterScreen().open = true;

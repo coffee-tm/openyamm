@@ -1,5 +1,6 @@
 #include "game/coop/CoopLobbyBrowser.h"
 
+#include "game/coop/CoopCharacter.h"
 #include "game/coop/CoopProtocol.h"
 
 namespace OpenYAMM::Game
@@ -99,7 +100,7 @@ std::vector<CoopLobbyBrowser::Entry> CoopLobbyBrowser::entries() const
         Entry entry;
         entry.name = session.info.name;
         entry.world = session.info.world;
-        entry.ruleset = session.info.ruleset;
+        entry.ruleset = coopRulesFromTag(session.info.ruleset);
         entry.protocol = session.info.protocol;
         entry.players = session.info.players;
         entry.maxPlayers = session.info.maxPlayers;
@@ -115,7 +116,7 @@ std::vector<CoopLobbyBrowser::Entry> CoopLobbyBrowser::entries() const
             Entry entry;
             entry.name = session.info.name;
             entry.world = session.info.world;
-            entry.ruleset = session.info.ruleset;
+            entry.ruleset = coopRulesFromTag(session.info.ruleset);
             entry.protocol = session.info.protocolBuild;
             entry.players = session.info.players;
             entry.maxPlayers = session.info.maxPlayers;

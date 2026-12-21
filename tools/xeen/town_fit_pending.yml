@@ -1,6 +1,6 @@
 # Town fit sites (tools/xeen/town_fit_check.py) found on 2026-11-23 by the P2 town agent on maps not rebuilt in that run.
 # Each is a warning in `towns.py --strict` until its map's next rebuild fixes it; a fixed entry left here is an error.
-# What each needs: devdocs/xeen/reviews/PLAYER_FEEDBACK_20261123.md, Results, F24-F28 "Sites".
+# What each needs: docs/xeen/reviews/PLAYER_FEEDBACK_20261123.md, Results, F24-F28 "Sites".
 # 2026-11-24 (final cloud round): `platforms.through`, the land through a platform's top, found when the rule was
 # added; these maps are not rebuilt in that round (D1's and D3's are the final dark round's).
 # 2026-11-24 (final cloud round): `things.overhang`, a mirror's dais, a fountain or a well over a slope, found when the
@@ -18,3 +18,9 @@
 # dug at) a wall's foot within a cell of level street inside a town, found when the rule was added: each needs the
 # terrace's step put behind its wall (D3's quarter: land.py QUARTER_TOP, places.py quarter_walk_*) at its map's next
 # rebuild.
+# 2026-12-17 (D-250, agent xeen-p11 lane): `buildings.no_door`, closed roofed buildings with `door: none`, found when
+# the rule was added on maps not rebuilt in that round; each gets its kit's door (a plot `door` that opens nothing,
+# D-189) on its street side at its map's next rebuild.
+xeen_d2:
+  - buildings.no_door thing:west_blockhouse
+  - buildings.no_door thing:east_blockhouse

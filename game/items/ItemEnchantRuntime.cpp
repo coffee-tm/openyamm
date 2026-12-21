@@ -274,7 +274,11 @@ bool isSpellSchoolSkill(const std::string &skillName)
         || skillName == "MindMagic"
         || skillName == "SpiritMagic"
         || skillName == "WaterMagic"
-        || skillName == "ArcaneMagic";
+        || skillName == "ArcaneMagic"
+        || skillName == "Hellfire"
+        || skillName == "Void"
+        || skillName == "Brood"
+        || skillName == "Dominion";
 }
 
 void addSkillBonus(Character &member, const std::string &skillName, int amount)
@@ -529,6 +533,14 @@ void ItemEnchantRuntime::applySpecialEnchantBonus(Character &member, SpecialItem
 
         case SpecialItemEnchantKind::WaterMagic:
             addHalfLearnedSkillBonus(member, "WaterMagic");
+            break;
+
+        case SpecialItemEnchantKind::ArcaneMagic:
+            addHalfLearnedSkillBonus(member, "ArcaneMagic");
+            break;
+
+        case SpecialItemEnchantKind::SummoningMagic:
+            addHalfLearnedSkillBonus(member, "Summoning");
             break;
 
         case SpecialItemEnchantKind::Thievery:
@@ -1708,8 +1720,9 @@ std::string ItemEnchantRuntime::displayName(
 {
     // The name and its enchantment in the interface language, each from its own table, put together by a template
     // so a language can order them its own way ("Long Sword of Fire" is not every language's order).
-    const std::string baseName =
-        itemDefinition.name.empty() ? Engine::tr("Unknown item") : Engine::localize(itemDefinition.name);
+    const std::string baseName = itemDefinition.name.empty()
+        ? Engine::tr("Unknown item")
+        : Engine::localizeRecord(itemDefinition.name, "item", itemDefinition.itemId, "name");
     const auto withSuffix = [&baseName](const std::string &enchantment)
     {
         return Engine::tr("{item} {enchantment}", {{"item", baseName}, {"enchantment", enchantment}});
@@ -1818,34 +1831,6 @@ void ItemEnchantRuntime::applyStandardEnchantBonus(Character &member, StandardIt
     addStandardEnchantBonus(member, kind, amount);
 }
 
-std::string ItemEnchantRuntime::buildEnchantDescription(
-    const InventoryItem &item,
-    const StandardItemEnchantTable *pStandardTable,
-    const SpecialItemEnchantTable *pSpecialTable)
-{
-    if (item.standardEnchantId != 0 && pStandardTable != nullptr)
-    {
-        if (const StandardItemEnchantEntry *pEntry = pStandardTable->get(item.standardEnchantId))
-        {
-            if (!pEntry->statName.empty() && item.standardEnchantPower > 0)
-            {
-                return Engine::tr("{stat} +{power}",
-                    {{"stat", Engine::localize(pEntry->statName)}, {"power", int(item.standardEnchantPower)}});
-            }
-        }
-    }
-
-    if (item.specialEnchantId != 0 && pSpecialTable != nullptr)
-    {
-        if (const SpecialItemEnchantEntry *pEntry = pSpecialTable->get(item.specialEnchantId))
-        {
-            return Engine::localize(pEntry->description);
-        }
-    }
-
-    return {};
-}
-
 void ItemEnchantRuntime::applyEquippedEnchantEffects(
     const ItemDefinition &itemDefinition,
     const EquippedItemRuntimeState &runtimeState,
@@ -1950,6 +1935,13 @@ void ItemEnchantRuntime::applyContentEffect(
     member.energyDamageTakenPercent += effect.energyDamageTakenPercent;
     member.gunRecoveryReductionTicks += effect.gunRecoveryReductionTicks;
     member.meleeRecoveryReductionTicks += effect.meleeRecoveryReductionTicks;
+
+    // Physical damage taken from monsters (physical_damage_taken_pct): -25 takes a quarter less, never below none.
+    if (effect.physicalDamageTakenPercent != 0)
+    {
+        member.physicalDamageTakenMultiplier *= float(std::max(0, 100 + effect.physicalDamageTakenPercent)) / 100.0f;
+    }
+
     member.magicalBonuses.intellect += effect.intellect;
     member.magicalBonuses.personality += effect.personality;
     member.magicalBonuses.endurance += effect.endurance;
@@ -2026,6 +2018,20 @@ void ItemEnchantRuntime::applyContentEffect(
         else if (flag == "InsanityImmunity")
         {
             addConditionImmunity(member, CharacterCondition::Insane);
+        }
+        // Inflicted curses, deaths and eradications only (monster touches, spells, events): death from lost hit
+        // points is set without the immunity check (updateMemberIncapacitatedCondition), so the wearer still dies.
+        else if (flag == "CurseImmunity")
+        {
+            addConditionImmunity(member, CharacterCondition::Cursed);
+        }
+        else if (flag == "DeathImmunity")
+        {
+            addConditionImmunity(member, CharacterCondition::Dead);
+        }
+        else if (flag == "EradicationImmunity")
+        {
+            addConditionImmunity(member, CharacterCondition::Eradicated);
         }
         else if (flag == "StoneImmunity")
         {

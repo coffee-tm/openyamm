@@ -5,11 +5,18 @@
 
 namespace OpenYAMM::Game::Coop
 {
-// What two games of a co-op session say to each other (devdocs/plans/MULTIPLAYER_LISTEN_SERVER_ARCHITECTURE.md, "What
+// What two games of a co-op session say to each other (docs/plans/MULTIPLAYER_LISTEN_SERVER_ARCHITECTURE.md, "What
 // travels over the network"). Every message starts with its Message byte; the fields follow one by one
 // (Engine::ByteWriter). Larger pieces of state travel as blocks in the save's own encoding (SaveSections.h), which is
 // why both games must be the same build: the admission compares ProtocolVersion and the save version.
-constexpr uint32_t ProtocolVersion = 28;
+// 30: the pets' Aggressive stance (PetMode 3, PetCommand 5; MULTIPLAYER_OPEN_ITEMS.md CO-240).
+// 32: Guardian Angel vitals and temple return, spell HUD effects and Finger of Death's beam.
+// 33: Assassin combo points in CharacterPut, PartyState and PartyVitals.
+// 34: a guest can send its pets to a ground point (CO-246).
+// 35: a guest's missile carries the spell cast when it casts as another (a Kreegan spell's own look), and buffs
+// their displaySpellId.
+// 36: a guest's Ice Blast ball carries its shards' damages (GameplayPartySpellProjectileRequest::falloutDamages).
+constexpr uint32_t ProtocolVersion = 37;
 
 // A message of PackFromBytes or more is sent packed when that makes it smaller: its kind's byte with PackedFlag set,
 // then the rest of it packed (Engine::packBytes). The three messages of the admission are never packed, so that a
@@ -24,7 +31,7 @@ constexpr uint16_t DefaultLobbyPort = 27910;
 constexpr std::string_view DefaultLobbyAddress = "oylobby.jasicek.net";
 constexpr size_t MaxGuests = 3;
 // A party's members after its first, as the players list names them.
-constexpr size_t MaxPartyMates = 4;
+constexpr size_t MaxPartyMates = 5;
 
 // The transport's channels: order is kept within one, so a large state does not hold up play on another.
 constexpr uint8_t ChannelControl = 0;  // Reliable: commands, their results, state that changed.
@@ -76,7 +83,7 @@ enum class Message : uint8_t
     Presentation = 43,
     CommandResult = 44,
     // What the host did for the guest's player that its game has to show: a dialogue that opened or closed, status
-    // lines, sounds.
+    // lines, sounds and HUD effects that depend on the result of a spell in the host's world.
     Outcome = 45,
     // The travel proposal that waits for the players' answers, or that none does.
     TravelVote = 46,
@@ -117,6 +124,12 @@ enum class Message : uint8_t
     // none: such a page is made by what the host did (a topic's node, a trainer's skills and lessons) and from no
     // context the guest's game could present by itself (Outcome). Its texts are in the host's language.
     DialoguePage = 63,
+    // The host's looks (IGameplayWorldRuntime::takeReplicaWorldLooks): pet effects, bursts, and Finger of Death's
+    // chest and caster anchors and outcome.
+    WorldLooks = 64,
+    // What a guest's pets gave their summoners' bond meters in the host's world since the last (MAW solo's Command
+    // path, MawSoloTalents::gainBondFromPetHit): the meter is the guest's game's. An older guest skips the message.
+    BondGains = 65,
 };
 
 // What a guest's player does that the host has to do (Message::Command). Each carries a number of its own, which the

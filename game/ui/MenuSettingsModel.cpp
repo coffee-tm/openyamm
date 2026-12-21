@@ -56,16 +56,16 @@ auto hudGroupSize(Settings &settings, std::string_view id)
                                   : nullptr;
 }
 
-std::optional<int> parseHudSize(const std::string &value)
+bool setSize(int &size, const std::string &value, int minimum, int maximum)
 {
     int number = 0;
     const auto result = std::from_chars(value.data(), value.data() + value.size(), number);
-    if (result.ec != std::errc{} || result.ptr != value.data() + value.size() || number < MinHudSize
-        || number > MaxHudSize)
+    if (result.ec != std::errc{} || result.ptr != value.data() + value.size() || number < minimum || number > maximum)
     {
-        return std::nullopt;
+        return false;
     }
-    return number;
+    size = number;
+    return true;
 }
 }
 
@@ -89,6 +89,10 @@ std::string menuSettingValue(const GameSettings &settings, std::string_view id)
     {
         return settings.questMarkers ? "true" : "false";
     }
+    if (id == "entrance_markers")
+    {
+        return settings.entranceMarkers ? "true" : "false";
+    }
     if (id == "map_style")
     {
         return settings.paintedMaps ? "painted" : "lines";
@@ -105,6 +109,10 @@ std::string menuSettingValue(const GameSettings &settings, std::string_view id)
     {
         return std::to_string(settings.hudSize);
     }
+    if (id == "solo_weapon_scale")
+    {
+        return std::to_string(settings.soloWeaponScale);
+    }
     if (const std::optional<int> *pSize = hudGroupSize(settings, id))
     {
         return std::to_string(pSize->value_or(settings.hudSize));
@@ -117,9 +125,17 @@ std::string menuSettingValue(const GameSettings &settings, std::string_view id)
     {
         return settings.basebarItemButtons ? "true" : "false";
     }
+    if (id == "pet_bar_style")
+    {
+        return std::string(PetHud::barStyleName(settings.petBarStyle));
+    }
     if (id == "combat_text")
     {
         return settings.combatText ? "true" : "false";
+    }
+    if (id == "pet_combat_text")
+    {
+        return settings.petCombatText ? "true" : "false";
     }
     if (id == "combat_log")
     {
@@ -349,6 +365,10 @@ std::string menuSettingValue(const GameSettings &settings, std::string_view id)
     {
         return settings.meleeCameraKick ? "true" : "false";
     }
+    if (id == "critical_hit_sound")
+    {
+        return settings.criticalHitSound ? "true" : "false";
+    }
     if (id == "fast_attack_repeat")
     {
         return settings.fastAttackRepeat ? "true" : "false";
@@ -361,9 +381,17 @@ std::string menuSettingValue(const GameSettings &settings, std::string_view id)
     {
         return settings.shopListView ? "true" : "false";
     }
+    if (id == "hide_helmets")
+    {
+        return settings.hideHelmets ? "true" : "false";
+    }
     if (id == "loot_sparkle")
     {
         return settings.lootSparkle ? "true" : "false";
+    }
+    if (id == "map_progress_bar")
+    {
+        return settings.mapProgressBar ? "true" : "false";
     }
     if (id == "quicksave_slots")
     {
@@ -551,13 +579,13 @@ bool setMenuSettingValue(GameSettings &settings, std::string_view id, const std:
         settings.bolsterMonsters = value == "true";
         return true;
     }
-    if (id == "quest_markers")
+    if (id == "quest_markers" || id == "entrance_markers")
     {
         if (value != "true" && value != "false")
         {
             return false;
         }
-        settings.questMarkers = value == "true";
+        (id == "quest_markers" ? settings.questMarkers : settings.entranceMarkers) = value == "true";
         return true;
     }
     if (id == "map_style")
@@ -589,13 +617,11 @@ bool setMenuSettingValue(GameSettings &settings, std::string_view id, const std:
     }
     if (id == "hud_size")
     {
-        const std::optional<int> size = parseHudSize(value);
-        if (!size)
-        {
-            return false;
-        }
-        settings.hudSize = *size;
-        return true;
+        return setSize(settings.hudSize, value, MinHudSize, MaxHudSize);
+    }
+    if (id == "solo_weapon_scale")
+    {
+        return setSize(settings.soloWeaponScale, value, MinSoloWeaponScale, MaxSoloWeaponScale);
     }
     if (std::optional<int> *pSize = hudGroupSize(settings, id))
     {
@@ -605,12 +631,12 @@ bool setMenuSettingValue(GameSettings &settings, std::string_view id, const std:
             pSize->reset();
             return true;
         }
-        const std::optional<int> size = parseHudSize(value);
-        if (!size)
+        int size = 0;
+        if (!setSize(size, value, MinHudSize, MaxHudSize))
         {
             return false;
         }
-        *pSize = *size;
+        *pSize = size;
         return true;
     }
     if (id == "quick_item_rings" || id == "item_buttons")
@@ -622,13 +648,24 @@ bool setMenuSettingValue(GameSettings &settings, std::string_view id, const std:
         (id == "quick_item_rings" ? settings.quickItemRings : settings.basebarItemButtons) = value == "true";
         return true;
     }
-    if (id == "combat_text")
+    if (id == "pet_bar_style")
+    {
+        const std::optional<PetHud::BarStyle> style = PetHud::parseBarStyle(value);
+        if (!style)
+        {
+            return false;
+        }
+        settings.petBarStyle = *style;
+        return true;
+    }
+    if (id == "combat_text" || id == "pet_combat_text")
     {
         if (value != "true" && value != "false")
         {
             return false;
         }
-        settings.combatText = value == "true";
+        bool &enabled = id == "combat_text" ? settings.combatText : settings.petCombatText;
+        enabled = value == "true";
         return true;
     }
     if (id == "combat_log")
@@ -738,7 +775,7 @@ bool setMenuSettingValue(GameSettings &settings, std::string_view id, const std:
     }
     if (id == "craft_preview")
     {
-        if (!validRarityGlowValue(value))
+        if (!validHoldMode(value))
         {
             return false;
         }
@@ -1076,6 +1113,15 @@ bool setMenuSettingValue(GameSettings &settings, std::string_view id, const std:
         settings.meleeCameraKick = value == "true";
         return true;
     }
+    if (id == "critical_hit_sound")
+    {
+        if (value != "true" && value != "false")
+        {
+            return false;
+        }
+        settings.criticalHitSound = value == "true";
+        return true;
+    }
     if (id == "fast_attack_repeat")
     {
         if (value != "true" && value != "false")
@@ -1094,13 +1140,14 @@ bool setMenuSettingValue(GameSettings &settings, std::string_view id, const std:
         settings.formationsEverywhere = value == "true";
         return true;
     }
-    if (id == "shop_list_view")
+    if (id == "shop_list_view" || id == "hide_helmets")
     {
         if (value != "true" && value != "false")
         {
             return false;
         }
-        settings.shopListView = value == "true";
+        bool &enabled = id == "shop_list_view" ? settings.shopListView : settings.hideHelmets;
+        enabled = value == "true";
         return true;
     }
     if (id == "loot_sparkle")
@@ -1110,6 +1157,15 @@ bool setMenuSettingValue(GameSettings &settings, std::string_view id, const std:
             return false;
         }
         settings.lootSparkle = value == "true";
+        return true;
+    }
+    if (id == "map_progress_bar")
+    {
+        if (value != "true" && value != "false")
+        {
+            return false;
+        }
+        settings.mapProgressBar = value == "true";
         return true;
     }
     if (id == "quicksave_slots")

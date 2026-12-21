@@ -9,6 +9,7 @@
 #include <array>
 #include <cmath>
 #include <limits>
+#include <span>
 #include <sstream>
 #include <utility>
 
@@ -1109,6 +1110,48 @@ const IndoorMovementController::RuntimeGeometryCache &IndoorMovementController::
     return m_runtimeGeometryCache;
 }
 
+bool IndoorMovementController::supportFaceIsSky(size_t faceIndex) const
+{
+    const std::vector<uint32_t> &attributes = runtimeGeometryCache().faceAttributes;
+    return faceIndex < attributes.size() && hasFaceAttribute(attributes[faceIndex], FaceAttribute::IndoorSky);
+}
+
+bool IndoorMovementController::supportFaceMoves(size_t faceIndex) const
+{
+    const std::vector<uint16_t> &faceIds = runtimeGeometryCache().mechanismSupportFaceIds;
+    return faceIndex <= std::numeric_limits<uint16_t>::max()
+        && std::find(faceIds.begin(), faceIds.end(), static_cast<uint16_t>(faceIndex)) != faceIds.end();
+}
+
+bool IndoorMovementController::hasFloorBelow(float x, float y, float z) const
+{
+    if (m_pIndoorMapData == nullptr)
+    {
+        return false;
+    }
+
+    constexpr float AnyDrop = 1000000.0f;
+    const RuntimeGeometryCache &cache = runtimeGeometryCache();
+
+    for (size_t sector = 0; sector < m_pIndoorMapData->sectors.size(); ++sector)
+    {
+        const std::span<const uint16_t> faceIds = cache.sectorFaceGrid.empty()
+            ? std::span<const uint16_t>(m_pIndoorMapData->sectors[sector].floorFaceIds)
+            : cache.sectorFaceGrid.floorFacesAt(static_cast<int16_t>(sector), x, y);
+
+        for (uint16_t faceId : faceIds)
+        {
+            if (sampleIndoorFloorOnFace(*m_pIndoorMapData, cache.vertices, faceId, x, y, z, 0.0f, AnyDrop,
+                    &cache.nonBlockingMechanismFaceMask, &m_runtimeGeometryCache.geometryCache).hasFloor)
+            {
+                return true;
+            }
+        }
+    }
+
+    return false;
+}
+
 bool IndoorMovementController::supportFaceIsBurning(size_t faceIndex) const
 {
     if (m_pIndoorMapData == nullptr || faceIndex >= m_pIndoorMapData->faces.size())
@@ -2065,6 +2108,20 @@ IndoorMoveState IndoorMovementController::resolveMove(
         return state;
     }
 
+    struct FlyingMoveScope
+    {
+        bool &flag;
+        const bool previous;
+        FlyingMoveScope(bool &target, bool flying) : flag(target), previous(target)
+        {
+            flag = flying;
+        }
+        ~FlyingMoveScope()
+        {
+            flag = previous;
+        }
+    };
+    const FlyingMoveScope flyingMoveScope(m_resolvingFlyingMove, flyingActive && !jumpRequested);
     const bool mayHoldFootprintSupport = state.grounded && !jumpRequested && !flyingActive && !lockVerticalPosition;
     const auto finishMove = [&](const IndoorMoveState &resolved) -> IndoorMoveState
     {
@@ -5318,7 +5375,7 @@ std::vector<const IndoorFaceGeometryData *> IndoorMovementController::collectSwe
     {
         // Only the faces the grid finds near the move, widened by the body's radius, instead of every face of the
         // sectors: a region's open air is one sector of 27 000 faces, and every monster's move tested them all
-        // (devdocs/mm9_rework/BLV_GEOMETRY_COSTS.md, E2). In face order; the cylinder faces after, with their mask.
+        // (docs/mm9_rework/BLV_GEOMETRY_COSTS.md, E2). In face order; the cylinder faces after, with their mask.
         std::vector<size_t> nearFaces;
         collectIndoorSegmentFaceCandidates(*m_pIndoorMapData, geometryCache, collisionSectorIds,
             {startX, startY, startFootZ}, {startX + movementX, startY + movementY, startFootZ + movementZ},
@@ -5489,7 +5546,7 @@ bool IndoorMovementController::collidesWithActors(
 const std::vector<uint8_t> *IndoorMovementController::actorBarrierFaceMask() const
 {
     const std::vector<uint8_t> &mask = m_runtimeGeometryCache.actorBarrierFaceMask;
-    return mask.empty() ? nullptr : &mask;
+    return mask.empty() || m_resolvingFlyingMove ? nullptr : &mask;
 }
 
 std::vector<uint8_t> IndoorMovementController::buildCollisionFaceMask() const

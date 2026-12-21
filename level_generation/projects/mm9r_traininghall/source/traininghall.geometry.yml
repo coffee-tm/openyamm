@@ -25,41 +25,6 @@
    "texture_height": 128
   },
   {
-   "id": "TRAIUGLI2Q",
-   "source_material": "TRAIUGLI2Q",
-   "texture": "TRAIUGLI2Q",
-   "texture_width": 128,
-   "texture_height": 128
-  },
-  {
-   "id": "TRAIQK55M4",
-   "source_material": "TRAIQK55M4",
-   "texture": "TRAIQK55M4",
-   "texture_width": 128,
-   "texture_height": 128
-  },
-  {
-   "id": "TRAI39PW68",
-   "source_material": "TRAI39PW68",
-   "texture": "TRAI39PW68",
-   "texture_width": 128,
-   "texture_height": 128
-  },
-  {
-   "id": "TRAI5EDEH2",
-   "source_material": "TRAI5EDEH2",
-   "texture": "TRAI5EDEH2",
-   "texture_width": 128,
-   "texture_height": 128
-  },
-  {
-   "id": "TRAIU1TUDJ",
-   "source_material": "TRAIU1TUDJ",
-   "texture": "TRAIU1TUDJ",
-   "texture_width": 128,
-   "texture_height": 128
-  },
-  {
    "id": "TRAIR89AQ4",
    "source_material": "TRAIR89AQ4",
    "texture": "TRAIR89AQ4",
@@ -81,9 +46,37 @@
    "texture_height": 128
   },
   {
+   "id": "TRAIUGLI2Q",
+   "source_material": "TRAIUGLI2Q",
+   "texture": "TRAIUGLI2Q",
+   "texture_width": 128,
+   "texture_height": 128
+  },
+  {
+   "id": "TRAI5EDEH2",
+   "source_material": "TRAI5EDEH2",
+   "texture": "TRAI5EDEH2",
+   "texture_width": 128,
+   "texture_height": 128
+  },
+  {
    "id": "TRAI6437MJ",
    "source_material": "TRAI6437MJ",
    "texture": "TRAI6437MJ",
+   "texture_width": 128,
+   "texture_height": 128
+  },
+  {
+   "id": "TRAIQK55M4",
+   "source_material": "TRAIQK55M4",
+   "texture": "TRAIQK55M4",
+   "texture_width": 128,
+   "texture_height": 128
+  },
+  {
+   "id": "TRAI39PW68",
+   "source_material": "TRAI39PW68",
+   "texture": "TRAI39PW68",
    "texture_width": 128,
    "texture_height": 128
   },
@@ -105,6 +98,13 @@
    "id": "TRAI0CM0OE",
    "source_material": "TRAI0CM0OE",
    "texture": "TRAI0CM0OE",
+   "texture_width": 128,
+   "texture_height": 128
+  },
+  {
+   "id": "TRAIU1TUDJ",
+   "source_material": "TRAIU1TUDJ",
+   "texture": "TRAIU1TUDJ",
    "texture_width": 128,
    "texture_height": 128
   },
@@ -361,34 +361,10 @@
    "id": "room_r03",
    "source_nodes": [
     "ROOM_r03",
-    "TRIGGER_shared_r04_r03",
+    "TRIGGER_nonsolid_r03",
     "TRIGGER_shared_r02_r03",
     "TRIGGER_shared_r01_r03",
-    "TRIGGER_nonsolid_r03",
-    "TRIGGER_cog20236_r03",
-    "TRIGGER_cog20239_r03",
-    "TRIGGER_cog20235_r03",
-    "TRIGGER_cog20238_r03",
-    "TRIGGER_cog20241_r03",
-    "LIGHT_Light2",
-    "LIGHT_Light7",
-    "DECOR_Prop0",
-    "DECOR_Prop1",
-    "DECOR_Prop2",
-    "DECOR_Prop3",
-    "DECOR_Prop4",
-    "DECOR_Prop5",
-    "TRIGGER_perception_PerceptionBrush1_0"
-   ],
-   "min_ambient_light_level": 20
-  },
-  {
-   "id": "room_r04",
-   "source_nodes": [
-    "ROOM_r04",
-    "TRIGGER_nonsolid_r04",
-    "TRIGGER_shared_r09_r04",
-    "TRIGGER_shared_r03_r04",
+    "TRIGGER_shared_r09_r03",
     "MECH_dummy2door",
     "MECH_d2w4",
     "MECH_d2w3",
@@ -402,8 +378,15 @@
     "MECH_d4w4",
     "MECH_d2lever",
     "MECH_d4lever0",
+    "TRIGGER_cog20236_r03",
+    "TRIGGER_cog20239_r03",
+    "TRIGGER_cog20235_r03",
+    "TRIGGER_cog20238_r03",
+    "TRIGGER_cog20241_r03",
+    "LIGHT_Light2",
     "LIGHT_Light34",
     "LIGHT_Light38",
+    "LIGHT_Light7",
     "LIGHT_Light17",
     "LIGHT_Light18",
     "LIGHT_Light19",
@@ -416,6 +399,12 @@
     "DECOR_Dummy6",
     "DECOR_Dummy7",
     "DECOR_Horse7",
+    "DECOR_Prop0",
+    "DECOR_Prop1",
+    "DECOR_Prop2",
+    "DECOR_Prop3",
+    "DECOR_Prop4",
+    "DECOR_Prop5",
     "DECOR_WallTorch0",
     "DECOR_WallTorch2",
     "DECOR_WallTorch3",
@@ -426,7 +415,9 @@
     "DECOR_WallTorch8",
     "DECOR_WallTorch9",
     "DECOR_Fire3",
-    "DECOR_Fire4"
+    "DECOR_Fire4",
+    "TRIGGER_perception_PerceptionBrush1_0",
+    "TRIGGER_propbox_r03"
    ],
    "min_ambient_light_level": 20
   },
@@ -494,6 +485,7 @@
    "source_nodes": [
     "ROOM_r07",
     "TRIGGER_shared_r10_r07",
+    "TRIGGER_nonsolid_r07",
     "TRIGGER_cog20037_r07",
     "TRIGGER_cog20038_r07",
     "TRIGGER_cog20039_r07",
@@ -531,7 +523,8 @@
     "DECOR_Spindummy1",
     "DECOR_Spindummy2",
     "DECOR_Spindummy3",
-    "DECOR_Fire1"
+    "DECOR_Fire1",
+    "TRIGGER_propbox_r08"
    ],
    "min_ambient_light_level": 20
   },
@@ -539,7 +532,7 @@
    "id": "room_r09",
    "source_nodes": [
     "ROOM_r09",
-    "TRIGGER_shared_r04_r09",
+    "TRIGGER_shared_r03_r09",
     "TRIGGER_shared_r11_r09",
     "TRIGGER_shared_r10_r09",
     "LIGHT_Light24",
@@ -705,25 +698,19 @@
    "id": "joust_passages_1",
    "source_node": "PORTAL_joust_passages_1",
    "front_room": "room_r09",
-   "back_room": "room_r04"
+   "back_room": "room_r03"
   },
   {
    "id": "joust_passages_2",
    "source_node": "PORTAL_joust_passages_2",
    "front_room": "room_r09",
-   "back_room": "room_r04"
+   "back_room": "room_r03"
   },
   {
    "id": "range_corridor",
    "source_node": "PORTAL_range_corridor",
    "front_room": "room_r05",
    "back_room": "room_r08"
-  },
-  {
-   "id": "broken_wall",
-   "source_node": "PORTAL_broken_wall",
-   "front_room": "room_r03",
-   "back_room": "room_r04"
   },
   {
    "id": "cave_south",
@@ -776,10 +763,11 @@
    "back_room": "room_r03"
   },
   {
-   "id": "shared_r04_r03",
-   "source_node": "TRIGGER_shared_r04_r03",
-   "flags": [],
-   "back_room": "room_r04"
+   "id": "nonsolid_r03",
+   "source_node": "TRIGGER_nonsolid_r03",
+   "flags": [
+    "untouchable"
+   ]
   },
   {
    "id": "shared_r02_r03",
@@ -794,30 +782,10 @@
    "back_room": "room_r01"
   },
   {
-   "id": "nonsolid_r03",
-   "source_node": "TRIGGER_nonsolid_r03",
-   "flags": [
-    "untouchable"
-   ]
-  },
-  {
-   "id": "nonsolid_r04",
-   "source_node": "TRIGGER_nonsolid_r04",
-   "flags": [
-    "untouchable"
-   ]
-  },
-  {
-   "id": "shared_r09_r04",
-   "source_node": "TRIGGER_shared_r09_r04",
+   "id": "shared_r09_r03",
+   "source_node": "TRIGGER_shared_r09_r03",
    "flags": [],
    "back_room": "room_r09"
-  },
-  {
-   "id": "shared_r03_r04",
-   "source_node": "TRIGGER_shared_r03_r04",
-   "flags": [],
-   "back_room": "room_r03"
   },
   {
    "id": "shared_r06_r05",
@@ -889,6 +857,13 @@
    "back_room": "room_r10"
   },
   {
+   "id": "nonsolid_r07",
+   "source_node": "TRIGGER_nonsolid_r07",
+   "flags": [
+    "untouchable"
+   ]
+  },
+  {
    "id": "shared_r05_r08",
    "source_node": "TRIGGER_shared_r05_r08",
    "flags": [],
@@ -902,10 +877,10 @@
    ]
   },
   {
-   "id": "shared_r04_r09",
-   "source_node": "TRIGGER_shared_r04_r09",
+   "id": "shared_r03_r09",
+   "source_node": "TRIGGER_shared_r03_r09",
    "flags": [],
-   "back_room": "room_r04"
+   "back_room": "room_r03"
   },
   {
    "id": "shared_r11_r09",
@@ -1633,6 +1608,20 @@
     "event_id": 216,
     "type": "click"
    }
+  },
+  {
+   "id": "propbox_r03",
+   "source_node": "TRIGGER_propbox_r03",
+   "flags": [
+    "invisible"
+   ]
+  },
+  {
+   "id": "propbox_r08",
+   "source_node": "TRIGGER_propbox_r08",
+   "flags": [
+    "invisible"
+   ]
   }
  ],
  "mechanisms": [

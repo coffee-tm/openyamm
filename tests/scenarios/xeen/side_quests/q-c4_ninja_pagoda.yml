@@ -11,8 +11,8 @@
 # Act IV, after m20.started), its own promotion quest, not played here.
 # Enemies are cleared within 480 only and the doors are clicked by hand below the top storey: the storeys stand 512
 # apart, and a larger radius (open_door's 1500 included) kills the Clan Master through the ceilings.
-# Routes: devdocs/xeen/briefs/x5/L4/playtest.yml (the monastery 4270, the pagoda door 61),
-# devdocs/xeen/briefs/xd22/L4/playtest.yml (the walk). Quest logic: source/quests/q-c4.yml.
+# Routes: docs/xeen/briefs/x5/L4/playtest.yml (the monastery 4270, the pagoda door 61),
+# docs/xeen/briefs/xd22/L4/playtest.yml (the walk). Quest logic: source/quests/q-c4.yml.
 #   build-xeen/game/openyamm --headless-run-scenario tests/scenarios/xeen/side_quests/q-c4_ninja_pagoda.yml --scenario-no-color
 id: xeen.side_quests.q-c4
 title: "Xeen Q-C4: Kai Wu's pagoda cleared of the Ninja clan; Monks become Initiates"
@@ -120,6 +120,8 @@ steps:
         local s = tostring(status())
         if not string.find(s, [[You have dishonored the Ninjas by entering the Pagoda.]], 1, true) then error("status line: " .. s) end
   - play_lua: {source: "close(); if not qbit(112081) then error('q-c4.clan_master_slain 112081 not set') end"}
+  # D-255: the clan master's death gives Kabuto (12552), once.
+  - play_lua: {source: "for _ = 1, 3 do if held() ~= 0 then stow() end end; if item_count(12552) ~= 1 then error('Kabuto (12552) after the clan master: ' .. item_count(12552)) end"}
   - assert: {actor_visible: {actor_index: 2, dead: true}}
   # Back down the way up: the top stair, the gallery, the armoury door, the crane stair into the Hall of Screens, the
   # maze, the west stair, the dojo and the kitchen ladder; out by the north door. (The gallery's rope is no way down

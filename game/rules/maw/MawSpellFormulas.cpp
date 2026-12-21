@@ -1,5 +1,7 @@
 #include "game/rules/maw/MawSpellFormulas.h"
 
+#include "MawCombatFormulas.h"
+
 #include <algorithm>
 #include <array>
 #include <cmath>
@@ -10,10 +12,10 @@ namespace
 {
 // The Arcane school's damaging spells (Magic Arrow, Force Wave, Spell Reaver, Arcane Missiles, Warding Rune, Power
 // Draw, Mana Storm: 133, 134, 137-140, 142) follow MAW's own; Silence (135) and Arcane Cage (141) are crowd control.
-constexpr std::array<uint32_t, 44> DamageSpells = {
+constexpr std::array<uint32_t, 49> DamageSpells = {
     2, 6, 7, 8, 9, 10, 11, 15, 18, 20, 22, 24, 26, 29, 32, 37, 39, 41, 43,
     44, 52, 59, 65, 70, 76, 78, 79, 84, 87, 90, 93, 97, 98, 99, 103, 111, 123,
-    133, 134, 137, 138, 139, 140, 142,
+    133, 134, 137, 138, 139, 140, 142, 163, 164, 165, 169, 170,
 };
 constexpr std::array<uint32_t, 6> HealSpells = {49, 54, 55, 68, 74, 77};
 constexpr std::array<uint32_t, 15> CrowdControlSpells = {
@@ -56,33 +58,29 @@ int mawSpellManaCost(
     int baseCost,
     double ascensionSkill,
     SkillMastery ascensionMastery,
-    double personalityFactor)
+    double personalityFactor,
+    bool shamanDiscount)
 {
-    const double s = std::max(ascensionSkill, 0.0);
-    const double mastery = masteryCostFactor(ascensionMastery);
-
-    switch (category)
+    if (category == MawSpellCategory::Other)
     {
-        case MawSpellCategory::Damage:
-            return int(std::min(std::ceil(baseCost * (1 + 0.125 * s) * std::pow(1.04, s) * mastery * personalityFactor),
-                double(MawMaximumManaCost)));
-        case MawSpellCategory::Heal:
-            return int(std::min(std::floor(baseCost * (1 + 0.125 * s) * std::pow(1.04, s) * mastery * personalityFactor
-                                           + 0.5),
-                double(MawMaximumManaCost)));
-        case MawSpellCategory::CrowdControl:
-            return int(std::min(std::ceil(baseCost * (1 + 0.2 * s) * std::pow(1.03, s) * mastery * personalityFactor),
-                double(MawMaximumManaCost)));
-        default:
-            return baseCost;
+        return baseCost;
     }
+    const double s = std::max(ascensionSkill, 0.0);
+    const bool control = category == MawSpellCategory::CrowdControl;
+    double scale = (control ? (1 + 0.2 * s) * std::pow(1.03, s) : (1 + 0.125 * s) * std::pow(1.04, s))
+        * masteryCostFactor(ascensionMastery);
+    if (shamanDiscount)
+    {
+        scale = 1 + (scale - 1) / 4;
+    }
+    const double cost = baseCost * scale * personalityFactor;
+    return int(std::min(category == MawSpellCategory::Heal ? std::round(cost) : std::ceil(cost),
+        double(MawMaximumManaCost)));
 }
 
-int mawCrowdControlDelay(int tableDelay, double ascensionSkill, double schoolSkill)
+int mawCrowdControlDelay(int tableDelay, double ascensionSkill, double schoolSkill, double recoveryMultiplier)
 {
-    // Ascension above the school no longer slows the cast; mawCrowdControlMinutes takes the time it held back off the
-    // duration instead (user, 2026-12-08).
-    return int(std::floor(tableDelay * std::pow(1.015, std::min(ascensionSkill - schoolSkill, 0.0)) + 0.5));
+    return int(mawRound(tableDelay * std::pow(1.015, ascensionSkill - schoolSkill) * recoveryMultiplier));
 }
 
 const MawCrowdControlSpell *mawCrowdControlSpell(uint32_t spellId)
@@ -135,7 +133,6 @@ double mawCrowdControlMinutes(
     const MawCrowdControlSpell &spell,
     SkillMastery mastery,
     double ascensionSkill,
-    double schoolSkill,
     int resistance,
     bool soloParty)
 {
@@ -145,10 +142,7 @@ double mawCrowdControlMinutes(
 
     if (!spell.ignoresAscension)
     {
-        // MAW's 1.015^Ascension, less the slowdown mawCrowdControlDelay no longer makes for Ascension above the
-        // school: 1.015^min(Ascension, school).
-        const double grown = std::min(std::max(ascensionSkill, 0.0), std::max(schoolSkill, 0.0));
-        minutes *= std::pow(1.015, grown) / (1 + std::max(resistance, 0) / 100.0);
+        minutes *= std::pow(1.015, std::max(ascensionSkill, 0.0)) / (1 + std::max(resistance, 0) / 100.0);
     }
 
     return minutes * (soloParty ? 2 : 1);
@@ -279,7 +273,7 @@ double mawHealAmount(
     double casterLevel)
 {
     const double s = std::max(ascensionSkill, 0.0);
-    const double ascension = std::pow(1.015, s);
+    const double ascension = mawAscensionRecoveryMultiplier(s);
     // The scaled base and per-point numbers are rounded, as Ascension rounds spell dice.
     const double base = std::floor(spell.base * (1 + 0.01 * s * s) * ascension + 0.5);
     const double perPoint = std::floor(spell.perPoint * (1 + 0.02 * s) * ascension + 0.5);

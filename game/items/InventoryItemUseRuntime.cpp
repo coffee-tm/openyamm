@@ -606,7 +606,9 @@ std::string inactiveCharacterStatusText(const Character &member)
 
 std::string itemDisplayNameForStatus(const ItemDefinition &itemDefinition)
 {
-    return itemDefinition.name.empty() ? Engine::tr("Item") : Engine::localize(itemDefinition.name);
+    return itemDefinition.name.empty()
+        ? Engine::tr("Item")
+        : Engine::localizeRecord(itemDefinition.name, "item", itemDefinition.itemId, "name");
 }
 
 std::string itemCannotBeUsedStatusText(const ItemDefinition &itemDefinition)
@@ -790,8 +792,29 @@ std::string applyDeckOfFateReward(Character &member, float gameMinutes)
     return {};
 }
 
-SkillMastery requiredMasteryForSpell(uint32_t spellId)
+InventoryItemUseResult makeFailure(
+    InventoryItemUseAction action,
+    const std::string &statusText,
+    std::optional<SpeechId> speechId = std::nullopt)
 {
+    InventoryItemUseResult result = {};
+    result.handled = true;
+    result.action = action;
+    result.statusText = statusText;
+    result.speechId = speechId;
+    return result;
+}
+}
+
+SkillMastery InventoryItemUseRuntime::requiredMasteryForSpell(uint32_t spellId)
+{
+    // Standard lets novices learn Finger of Death. MAW keeps the Master requirement of its Dark Grasp slot.
+    if (isSpellId(spellId, SpellId::FingerOfDeath) && &boundGameRules() == &standardGameRules())
+    {
+        return SkillMastery::Normal;
+    }
+
+    spellId = spellTierSlot(spellId);
     const std::optional<std::string> skillName = resolveMagicSkillName(spellId);
 
     if (!skillName)
@@ -831,20 +854,6 @@ SkillMastery requiredMasteryForSpell(uint32_t spellId)
     }
 
     return SkillMastery::Grandmaster;
-}
-
-InventoryItemUseResult makeFailure(
-    InventoryItemUseAction action,
-    const std::string &statusText,
-    std::optional<SpeechId> speechId = std::nullopt)
-{
-    InventoryItemUseResult result = {};
-    result.handled = true;
-    result.action = action;
-    result.statusText = statusText;
-    result.speechId = speechId;
-    return result;
-}
 }
 
 float InventoryItemUseRuntime::potionDurationSeconds(const Party &party, const PotionEffectTable &effects, int power)
@@ -1326,7 +1335,9 @@ InventoryItemUseResult InventoryItemUseRuntime::useItemOnMember(
             result.handled = true;
             // The scroll and book tables stay English; their text is shown in the interface language.
             result.readableTitle =
-                Engine::localize(pItemDefinition->name.empty() ? pEntry->itemName : pItemDefinition->name);
+                pItemDefinition->name.empty()
+                    ? Engine::localize(pEntry->itemName)
+                    : Engine::localizeRecord(pItemDefinition->name, "item", pItemDefinition->itemId, "name");
             result.readableBody = Engine::localize(pEntry->text);
             return result;
         }
@@ -1441,12 +1452,13 @@ InventoryItemUseResult InventoryItemUseRuntime::useItemOnMember(
 
             if (dayOfMonth == 6 || dayOfMonth == 20)
             {
-                party.applyMemberCondition(targetMemberIndex, CharacterCondition::Eradicated, context.gameMinutes);
+                party.applyUnblockableMemberCondition(
+                    targetMemberIndex, CharacterCondition::Eradicated, context.gameMinutes);
                 result.soundId = SoundId::Gong;
             }
             else if (dayOfMonth == 12 || dayOfMonth == 26)
             {
-                party.applyMemberCondition(targetMemberIndex, CharacterCondition::Dead, context.gameMinutes);
+                party.applyUnblockableMemberCondition(targetMemberIndex, CharacterCondition::Dead, context.gameMinutes);
                 result.soundId = SoundId::Gong;
             }
             else if (dayOfMonth == 4 || dayOfMonth == 25)
@@ -1524,6 +1536,27 @@ std::optional<uint32_t> InventoryItemUseRuntime::spellbookSpellId(const ItemDefi
     return spellId && resolveMagicSkillName(*spellId) ? spellId : std::nullopt;
 }
 
+std::optional<std::string> InventoryItemUseRuntime::spellbookDescription(const ItemDefinition &itemDefinition)
+{
+    const std::optional<uint32_t> spellId = spellbookSpellId(itemDefinition);
+    if (!spellId)
+    {
+        return std::nullopt;
+    }
+
+    const std::string skill = Engine::localize(displaySkillName(*resolveMagicSkillName(*spellId)), "skill");
+    const SkillMastery mastery = requiredMasteryForSpell(*spellId);
+    if (mastery == SkillMastery::Normal)
+    {
+        return Engine::tr("A spell book. Pick up the book and left-click your character's picture in the inventory. "
+                          "Your character must know the {skill} skill to learn this spell.", {{"skill", skill}});
+    }
+
+    return Engine::tr("A spell book. Pick up the book and left-click your character's picture in the inventory. "
+                      "Your character must know {mastery} {skill} to learn this spell.",
+                      {{"mastery", Engine::localize(masteryDisplayName(mastery), "mastery")}, {"skill", skill}});
+}
+
 SpellbookLearnCheck InventoryItemUseRuntime::checkSpellbookLearn(const Character &member, uint32_t spellId)
 {
     // Classes whose spells come from their school masteries or from casting (MAW) read no books.
@@ -1587,7 +1620,9 @@ std::vector<SpellbookKnowledge> InventoryItemUseRuntime::spellbookKnowledge(
             case SpellbookLearnCheck::MasteryTooLow:
             {
                 const bool classReaches = pClassSkillTable != nullptr
-                    && pClassSkillTable->getEffectiveCap(member.className, member.raceId, skillName) >= requiredMastery;
+                    && (pClassSkillTable->getEffectiveCap(member.className, member.raceId, skillName) >= requiredMastery
+                        || pClassSkillTable->getHighestPromotionEffectiveCap(
+                               member.className, member.raceId, skillName) >= requiredMastery);
                 knowledge.push_back(classReaches ? SpellbookKnowledge::NeedsTraining : SpellbookKnowledge::CannotLearn);
                 break;
             }

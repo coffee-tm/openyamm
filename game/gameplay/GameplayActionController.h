@@ -134,9 +134,6 @@ public:
     // actor under the crosshair, else the nearest hostile the fallback finds): a solo dragon rakes it, or breathes.
     static bool partyAttackTargetInMeleeReach(IGameplayWorldRuntime &world, const GameplayPartyAttackFrameInput &input,
         std::optional<size_t> directActorIndex);
-    // The actor that attack strikes, picked the same way (a solo run's Sweeping Blows sweeps around it).
-    static std::optional<size_t> partyAttackActorTarget(IGameplayWorldRuntime &world,
-        const GameplayPartyAttackFrameInput &input, std::optional<size_t> directActorIndex);
 
     struct AttackCastResult
     {
@@ -188,7 +185,7 @@ public:
         // from the press, so the time it took is taken off.
         bool swingSoundPlayed = false;
         float recoverySpentSeconds = 0.0f;
-        // A solo run's talent blow (devdocs/solo_action/TALENT_INTERACTIONS.md): the weapon attack whatever the battle
+        // A solo run's talent blow (docs/solo_action/TALENT_INTERACTIONS.md): the weapon attack whatever the battle
         // orders say (Charge's 100 % blow too), at this share of its damage. An extra blow (Cleave's other monsters,
         // Sweeping Blows) plays no sound and costs no recovery; a shot prefers the bow even in melee reach.
         bool talentBlow = false;
@@ -203,6 +200,10 @@ public:
         float talentFanArcRadians = 0.0f;
         // A talent's blow that makes the monster neither flinch nor stagger back (Sweeping Blows' extra blows).
         bool talentNoHitReaction = false;
+        // A Whirlwind spin's blow (ClassAbilities.h): a talent blow (talentBlow) struck whatever the recovery, without
+        // the swing's sound (the spin's whoosh plays) or recovery, the class's follow-ups or rage from the hit; its hit
+        // sound plays where it lands. It is a whole blow to the rules otherwise (its leech, its on-hit effects).
+        bool whirlwindSpin = false;
         // Chaining Arrows: every arrow of a bow shot leaps on from the monster it strikes to this many more, each
         // within chainRadius of the one before and struck at chainShare of its damage.
         uint8_t chainCount = 0;
@@ -217,8 +218,10 @@ public:
     bool preferMelee = false;
         // A talent order (BattleOrderKind::Talent) whose conditions hold: uses the talent now and says whether it was
         // used (learned, off cooldown, a target or a drawn bow where it needs one). Unset, talent orders are passed
-        // over (party runs, turn-based combat, a talent's own blows).
+        // over (party runs, a talent's own blows).
         std::function<bool(const std::string &talentId)> useTalentOrder;
+        // Sweeping Blows needs the actual melee target after orders, before the main blow spends recovery.
+        std::function<void(size_t target)> sweepAround;
     };
 
     struct PartyAttackExecutionResult
@@ -259,7 +262,8 @@ public:
     // The spell the active member's battle orders cast on an Attack made now, as executePartyAttack walks them (whether
     // it finds a target is left to the cast); none when a blow, shot or talent order comes first, or the fallback.
     // config.useTalentOrder is only asked whether the talent is ready. A solo view model shows the cast from the press.
-    static std::optional<std::string> attackOrderSpell(const PartyAttackConfig &config);
+    static std::optional<std::string> attackOrderSpell(
+        const PartyAttackConfig &config, std::optional<size_t> &targetActorIndex);
     // The swing sound of the member's melee weapon at a point (a view model swing plays it as the swing starts).
     static void playMeleeSwingSound(GameplayScreenRuntime &runtime, const Character &attacker, const ItemTable *pItemTable,
                                     float x, float y, float z);
@@ -293,7 +297,7 @@ public:
         GameplayScreenState::UpkeepActionState &upkeepActionState,
         bool upkeepPressed,
         bool turnBased);
-    // An Upkeep press (devdocs/BATTLE_ORDERS.md "Upkeep"): a ready member casts the first spell of their upkeep list
+    // An Upkeep press (docs/BATTLE_ORDERS.md "Upkeep"): a ready member casts the first spell of their upkeep list
     // that is due (PartySpellSystem::upkeepNeed), whose conditions hold and that they can pay for. In real time the
     // active member is tried first, then the other ready members, one cast per press; in turn-based mode only the
     // member whose turn it is, and the cast is that turn.

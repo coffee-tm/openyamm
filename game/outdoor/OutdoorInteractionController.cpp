@@ -1391,7 +1391,7 @@ std::optional<std::string> OutdoorInteractionController::resolveInteractiveDecor
     }
 
     // npc_topic.txt's names are English, as the talks' topics are (EventDialogContent localizes them there too).
-    return Engine::localize(topic->topic);
+    return Engine::localizeRecord(topic->topic, "npc_topic", topic->id, "title");
 }
 
 GameplayDialogController::Context OutdoorInteractionController::createGameplayDialogContext(
@@ -1987,7 +1987,8 @@ std::string OutdoorInteractionController::resolveActorInspectDisplayName(
     }
 
     // world.yml streetNpcs: false (MM9): no generated NPC, so no generated name either.
-    if (pActorState->hostileToParty || pActorState->npcId > 0 || !view.m_gameSession.streetNpcs())
+    if (pActorState->hostileToParty || pActorState->npcId > 0 || pActorState->summonerMemberIndex >= 0
+        || !view.m_gameSession.streetNpcs())
     {
         return inspectHit.name;
     }
@@ -4795,6 +4796,11 @@ bool OutdoorInteractionController::tryActivateActorInspectEvent(OutdoorGameView 
                 return lootResult.lootedAny || lootResult.blockedByInventory || lootResult.empty;
             }
 
+            if (pActorState != nullptr && pActorState->summonerMemberIndex >= 0)
+            {
+                return false;
+            }
+
             if (pActorState != nullptr && actorIsInDeathSequence(*pActorState))
             {
                 pEventRuntimeState->lastActivationResult =
@@ -5464,7 +5470,8 @@ bool OutdoorInteractionController::canActivateActorInspectEvent(
                 return true;
             }
 
-            if (pActorState != nullptr && actorIsInDeathSequence(*pActorState))
+            if (pActorState != nullptr
+                && (pActorState->summonerMemberIndex >= 0 || actorIsInDeathSequence(*pActorState)))
             {
                 return false;
             }

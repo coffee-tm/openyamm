@@ -2,7 +2,7 @@
 """X6 Desert of the Sphinx: writes the L2, L3 and L4 briefs from the approved L1 plan (A5, 2026-11-20; D3's gen.py
 the model).
 
-    gen.py [briefs folder]      (default devdocs/xeen/briefs/x6)
+    gen.py [briefs folder]      (default docs/xeen/briefs/x6)
 
 L1 is the MU-3 plan approved by D-31 (gen_l1.py writes it; this script leaves it alone); L2 the specification (the
 plan without the sketch); L3 the plan with the full sketch; L4 the same, built and installed (ids.lock.yml beside it
@@ -28,7 +28,7 @@ import land as LD            # noqa: E402
 import places as P           # noqa: E402
 import scatter as SC         # noqa: E402
 
-BRIEFS = sys.argv[1] if len(sys.argv) > 1 else os.path.join(P.ROOT, 'devdocs/xeen/briefs/x6')
+BRIEFS = sys.argv[1] if len(sys.argv) > 1 else os.path.join(P.ROOT, 'docs/xeen/briefs/x6')
 
 
 def units(c):
@@ -37,7 +37,7 @@ def units(c):
 
 def neighbour_ground(stem, cell):
     """The installed neighbour's ground under a cell (its height map, 32 a unit)."""
-    sys.path.insert(0, os.path.join(P.ROOT, 'util'))
+    sys.path.insert(0, os.path.join(P.ROOT, 'tools/mm_export'))
     from map_export import parse_odm_file
     p = parse_odm_file(Path(P.WORLD) / 'maps' / stem)['payload']
     hm = p['height_map']
@@ -321,7 +321,7 @@ def sketch():
     s['structures'] = P.structures()
     s['actors'] = V.fill(P.actors(), 'X6')   # D-96: Sphinx Wells' villagers
     s['relations'] = (s.get('relations') or []) + V.relations('X6')
-    # A1's E9 (merge point 20): AU's sand-fall loop (devdocs/xeen/AUDIO.md, 62505) over the three falls on the cove's
+    # A1's E9 (merge point 20): AU's sand-fall loop (docs/xeen/AUDIO.md, 62505) over the three falls on the cove's
     # north wall; one source in the middle of the row (1,600 either side lies inside its inner radius), so three
     # copies of one noise loop never comb against each other
     if P.SANDFALL_LIVE:
@@ -382,6 +382,10 @@ def main():
         if level != 'L2':
             dump(out, 'sketch.yml', sk)
             dump(out, 'atmosphere.yml', atmos)
+        if level == 'L3':
+            # the L3 sketch names the Air Reflector's models beside it too (D-214; vw.sh validates L3: 2026-12-17)
+            import kit_pieces as KP
+            KP.reflector_files(out)
     print('plots', sum(len(v) for v in P.plots_by_space.values()), 'structures', len(sk['structures']),
           'actors', len(sk['actors']), 'scatter', len(sk['scatter']), 'markers',
           sum(1 for a in sk['areas'] if 'slot' in a), 'sand-falls', 'placed' if P.SANDFALL_LIVE else 'off (S)')

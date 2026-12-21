@@ -9,6 +9,7 @@
 
 #include <chrono>
 #include <filesystem>
+#include <limits>
 #include <optional>
 #include <string>
 
@@ -91,6 +92,22 @@ TEST_CASE("solo run: a new character's bar holds the weapon first, then its spel
     CHECK(member.actionBar == before);
 }
 
+TEST_CASE("solo run: a bow with a melee weapon gets the swap on 2; a bow alone is the attack on 1, with no swap")
+{
+    Character archer;
+    archer.equipment.mainHand = 66;
+    archer.equipment.bow = 60;
+    prefillSoloActionBar(archer);
+    CHECK(archer.actionBar[0] == ActionBarSlot{ActionBarSlotKind::Weapon, 0, {}});
+    CHECK(archer.actionBar[1] == ActionBarSlot{ActionBarSlotKind::Weapon, ActionBarWeaponSwapId, {}});
+
+    Character marksman;
+    marksman.equipment.bow = 60;
+    prefillSoloActionBar(marksman);
+    CHECK(marksman.actionBar[0] == ActionBarSlot{ActionBarSlotKind::Weapon, 0, {}});
+    CHECK(marksman.actionBar[1].kind == ActionBarSlotKind::Empty);
+}
+
 TEST_CASE("solo hud: the bar's panel size decides its grid and the keys")
 {
     const SoloActionBarGrid twoByFive = soloActionBarGrid(175.3f, 81.7f, 27.7f, 3.2f, 4.3f, 12, 11);
@@ -124,6 +141,13 @@ TEST_CASE("solo hud: recovery and buff sweeps run from 0 to 1")
     CHECK(soloRecoveryProgress(0.5f, 0) == doctest::Approx(1));
     CHECK(soloBuffSpent(30, 120) == doctest::Approx(0.75f));
     CHECK(soloBuffSpent(10, 0) == doctest::Approx(0));
+    // A buff's rim (game seconds): plain above an hour, amber from an hour, red (pulsing) in the last ten minutes.
+    CHECK(soloBuffExpiry(7200) == SoloBuffExpiry::Lasting);
+    CHECK(soloBuffExpiry(3601) == SoloBuffExpiry::Lasting);
+    CHECK(soloBuffExpiry(3600) == SoloBuffExpiry::Soon);
+    CHECK(soloBuffExpiry(601) == SoloBuffExpiry::Soon);
+    CHECK(soloBuffExpiry(600) == SoloBuffExpiry::Ending);
+    CHECK(soloBuffExpiry(std::numeric_limits<float>::infinity()) == SoloBuffExpiry::Lasting);
 
     // The unit frame's medallion overlaps the box's left end and the bars sit inside the box.
     const SoloUnitFrameLayout layout = soloUnitFrameLayout();

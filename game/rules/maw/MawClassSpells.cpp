@@ -2,6 +2,7 @@
 #include "engine/Localization.h"
 
 #include "game/party/Party.h"
+#include "game/party/SpellSchool.h"
 #include "game/rules/maw/MawClassRules.h"
 
 #include <algorithm>
@@ -216,14 +217,15 @@ namespace
 // Fire 1-11, Air 12-22, Water 23-33, Earth 34-44: a spell's school and its tier 1-11 in it.
 std::pair<size_t, int> elementalSchoolAndTier(uint32_t spellId)
 {
+    spellId = spellTierSlot(spellId);
     return {(spellId - 1) / 11, int((spellId - 1) % 11) + 1};
 }
 }
 
 bool mawElementalistOffensiveSpell(uint32_t spellId)
 {
-    static constexpr std::array<uint32_t, 19> Offensive = {
-        2, 6, 7, 9, 10, 11, 15, 18, 20, 22, 24, 26, 29, 32, 37, 39, 41, 43, 44,
+    static constexpr std::array<uint32_t, 21> Offensive = {
+        2, 6, 7, 9, 10, 11, 15, 18, 20, 22, 24, 26, 29, 32, 37, 39, 41, 43, 44, 163, 164,
     };
     return std::find(Offensive.begin(), Offensive.end(), spellId) != Offensive.end();
 }
@@ -232,9 +234,9 @@ double mawElementalistProgress(uint32_t spellId, int monsterLevel, int partyCoun
 {
     // MAW's area spells of the four elements (aoespells, SP:2147) but Sparks and Poison Spray; Fire Spike left the
     // list in MAW 4d23c690.
-    static constexpr std::array<uint32_t, 8> AreaSpells = {6, 8, 9, 10, 22, 32, 41, 43};
+    static constexpr std::array<uint32_t, 9> AreaSpells = {6, 8, 9, 10, 22, 32, 41, 43, 163};
 
-    if (spellId < 1 || spellId > 44)
+    if (spellId < 1 || spellTierSlot(spellId) > 44)
     {
         return 0;
     }
@@ -257,6 +259,15 @@ namespace
 constexpr std::array<double, 11> ElementalistThresholds = {
     0, 0, 500, 1500, 5000, 10000, 20000, 40000, 80000, 160000, 320000,
 };
+constexpr std::array<const char *, 4> ElementalistSchools = {"FireMagic", "AirMagic", "WaterMagic", "EarthMagic"};
+constexpr std::array<uint32_t, 4> ElementalistAlwaysKnown = {2, 15, 24, 37};
+
+// The mastery a spell of the four elements needs; Insanity holds Invisibility back until Grandmaster.
+int elementalistSpellMastery(uint32_t spellId, int tier, bool insanity)
+{
+    static constexpr std::array<int, 11> Masteries = {1, 1, 1, 1, 2, 2, 2, 3, 3, 3, 4};
+    return insanity && spellId == 19 ? 4 : Masteries[size_t(tier - 1)];
+}
 }
 
 double mawElementalistNextSpellPercent(double progress)
@@ -289,20 +300,17 @@ std::optional<uint32_t> mawElementalistNextSpell(size_t school, double progress)
 
 std::vector<uint32_t> mawElementalistKnownSpells(const Character &character, bool insanity)
 {
-    const std::array<double, 11> &Thresholds = ElementalistThresholds;
-    static constexpr std::array<int, 11> Masteries = {1, 1, 1, 1, 2, 2, 2, 3, 3, 3, 4};
-    static constexpr std::array<const char *, 4> Schools = {"FireMagic", "AirMagic", "WaterMagic", "EarthMagic"};
-    static constexpr std::array<uint32_t, 4> AlwaysKnown = {2, 15, 24, 37};
-    std::vector<uint32_t> known(AlwaysKnown.begin(), AlwaysKnown.end());
+    std::vector<uint32_t> known(ElementalistAlwaysKnown.begin(), ElementalistAlwaysKnown.end());
 
-    for (uint32_t spellId = 1; spellId <= 44; ++spellId)
+    static const std::vector<uint32_t> ElementalSpells = schoolSpellIds(1, 44);
+    for (const uint32_t spellId : ElementalSpells)
     {
         const auto [school, tier] = elementalSchoolAndTier(spellId);
-        const CharacterSkill *pSkill = character.findSkill(Schools[school]);
+        const CharacterSkill *pSkill = character.findSkill(ElementalistSchools[school]);
         const int mastery = pSkill != nullptr ? int(pSkill->mastery) : 0;
-        const int required = insanity && spellId == 19 ? 4 : Masteries[size_t(tier - 1)];
 
-        if (mastery >= required && character.rulesetState.elementalProgress[school] >= Thresholds[size_t(tier - 1)]
+        if (mastery >= elementalistSpellMastery(spellId, tier, insanity)
+            && character.rulesetState.elementalProgress[school] >= ElementalistThresholds[size_t(tier - 1)]
             && std::find(known.begin(), known.end(), spellId) == known.end())
         {
             known.push_back(spellId);
@@ -310,5 +318,54 @@ std::vector<uint32_t> mawElementalistKnownSpells(const Character &character, boo
     }
 
     return known;
+}
+
+MawElementalistWaitingSpells mawElementalistWaitingSpells(const Character &character, size_t school, bool insanity)
+{
+    MawElementalistWaitingSpells waiting;
+    const CharacterSkill *pSkill = character.findSkill(ElementalistSchools[school]);
+
+    if (pSkill == nullptr)
+    {
+        return waiting;
+    }
+
+    for (const uint32_t spellId : schoolSpellIds(uint32_t(school * 11 + 1), uint32_t(school * 11 + 11)))
+    {
+        const int tier = elementalSchoolAndTier(spellId).second;
+        const SkillMastery required = SkillMastery(elementalistSpellMastery(spellId, tier, insanity));
+
+        if (pSkill->mastery >= required
+            || character.rulesetState.elementalProgress[school] < ElementalistThresholds[size_t(tier - 1)])
+        {
+            continue;
+        }
+
+        if (waiting.spells.empty() || required < waiting.mastery)
+        {
+            waiting = {required, {}};
+        }
+
+        if (required == waiting.mastery)
+        {
+            waiting.spells.push_back(spellId);
+        }
+    }
+
+    return waiting;
+}
+
+std::vector<uint32_t> mawElementalistNewSpells(const Character &character, const std::vector<uint32_t> &known)
+{
+    std::vector<uint32_t> spells;
+
+    if (std::all_of(ElementalistAlwaysKnown.begin(), ElementalistAlwaysKnown.end(),
+            [&character](uint32_t spellId) { return character.knownSpellIds.contains(spellId); }))
+    {
+        std::copy_if(known.begin(), known.end(), std::back_inserter(spells),
+            [&character](uint32_t spellId) { return !character.knownSpellIds.contains(spellId); });
+    }
+
+    return spells;
 }
 }

@@ -7,6 +7,7 @@
 #include "game/party/SpellIds.h"
 #include "game/party/SpellSchool.h"
 #include "game/rules/ArcaneSpellRules.h"
+#include "game/rules/GameRules.h"
 #include "game/tables/SpellTable.h"
 
 namespace OpenYAMM::Game
@@ -43,7 +44,8 @@ GameplaySpellActionController::SpellActionResult GameplaySpellActionController::
 bool GameplaySpellActionController::prepareViewModelCast(
     GameplayScreenRuntime &runtime,
     const Character &caster,
-    const std::string &spellName)
+    const std::string &spellName,
+    std::optional<size_t> orderTarget)
 {
     const SpellTable *pSpellTable = runtime.spellTable();
     const SpellEntry *pSpell = pSpellTable != nullptr && !spellName.empty()
@@ -53,12 +55,32 @@ bool GameplaySpellActionController::prepareViewModelCast(
         return false;
     }
     GameplayScreenRuntime::ViewModelLink &link = runtime.viewModelLink();
+    link.fingerTarget.reset();
     const std::optional<PartySpellDescriptor> descriptor = PartySpellSystem::describeSpell(uint32_t(pSpell->id));
     // A spell that opens a window to finish the cast (an item to enchant, Town Portal's destinations, Telekinesis)
     // casts at once, as it does without arms: the window takes over.
     if (descriptor && (descriptor->targetKind == PartySpellCastTargetKind::InventoryItem
             || descriptor->targetKind == PartySpellCastTargetKind::UtilityUi
             || descriptor->targetKind == PartySpellCastTargetKind::TelekinesisTarget))
+    {
+        return false;
+    }
+    // Whirlwind spins at the press: its spins are the arms' motion (strikeWhirlwindSpins), with no cast gesture first.
+    if (spellIdFromValue(uint32_t(pSpell->id)) == SpellId::FuryWhirlwind)
+    {
+        return false;
+    }
+    // A class ability its cast would refuse (cooldown, bar, Second Wind unhurt, Thunder Bolt with no monster in
+    // reach) is cast at once instead: the refusal shows, and no gesture plays for a cast that never happens.
+    const Party *pCasterParty = runtime.party();
+    size_t casterIndex = 0;
+    while (pCasterParty != nullptr && casterIndex < pCasterParty->memberCount()
+        && pCasterParty->member(casterIndex) != &caster)
+    {
+        ++casterIndex;
+    }
+    if (pCasterParty != nullptr && casterIndex < pCasterParty->memberCount()
+        && PartySpellSystem::classAbilityRefusedNow(*pCasterParty, casterIndex, *pSpell, runtime.worldRuntime()))
     {
         return false;
     }
@@ -77,6 +99,24 @@ bool GameplaySpellActionController::prepareViewModelCast(
     // A solo hero's real recovery where the solo rules have their own: the recovery after an Arcane Missiles channel
     // (the channel itself has none).
     const Party *pParty = runtime.party();
+    if (pParty && isSpellId(uint32_t(pSpell->id), SpellId::FingerOfDeath))
+    {
+        const IGameplayWorldRuntime *pWorld = runtime.worldRuntime();
+        if (!pWorld)
+        {
+            return false;
+        }
+
+        link.fingerTarget = orderTarget ? orderTarget : pWorld->spellActionHoveredActorIndex();
+        if (!link.fingerTarget)
+        {
+            link.fingerTarget = PartySpellSystem::quickCastActorTarget(*pWorld, pParty->rules().spells, pSpell->id);
+        }
+        if (!link.fingerTarget)
+        {
+            return false;
+        }
+    }
     const bool solo = pParty != nullptr && pParty->soloRun();
     int recoveryTicks = spellNumbersAtMastery(*pSpell, mastery).recoveryTicks;
 

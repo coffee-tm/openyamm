@@ -26,7 +26,18 @@ std::string SkillRules::skillDisplayName(const Character &, const std::string &c
 
 std::vector<std::pair<std::string, std::array<uint32_t, 3>>> SkillRules::teacherlessMasteryLadders() const
 {
-    return {};
+    // The class ability pages gain their masteries by level under every ruleset (ClassAbilities::grantMasteries), at
+    // the ruleset's levels.
+    std::vector<std::pair<std::string, std::array<uint32_t, 3>>> ladders;
+
+    for (const char *pSkill : AutomaticClassSkills)
+    {
+        ladders.emplace_back(pSkill, std::array<uint32_t, 3>{masteryRequiredLevel(pSkill, SkillMastery::Expert),
+            masteryRequiredLevel(pSkill, SkillMastery::Master),
+            masteryRequiredLevel(pSkill, SkillMastery::Grandmaster)});
+    }
+
+    return ladders;
 }
 
 std::optional<bool> SkillRules::skillSwitch(const Character &, const std::string &) const
@@ -457,11 +468,6 @@ bool SkillRules::compactStatPowerRows() const
 
 std::optional<CharacterResistanceCut> SkillRules::resistanceCut(const Party &, const Character &,
     const std::string &) const
-{
-    return std::nullopt;
-}
-
-std::optional<uint32_t> SkillRules::statLabelRgb(const std::string &) const
 {
     return std::nullopt;
 }

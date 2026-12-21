@@ -858,7 +858,7 @@ bool GameplayItemService::useQuickItemKind(GameplayScreenRuntime &runtime, size_
 
     if (!found)
     {
-        runtime.setStatusBarEvent(Engine::tr("No {item} left", {{"item", Engine::localize(pDefinition->name)}}));
+        runtime.setStatusBarEvent(Engine::tr("No {item} left", {{"item", ItemRuntime::localizedName(*pDefinition)}}));
         return false;
     }
 
@@ -991,6 +991,52 @@ bool GameplayItemService::tryUseHeldItemOnInventoryItem(
         pParty->setHeldItemForQueries(heldItem.item);
     }
     else if (mixResult.heldItemConsumed)
+    {
+        heldItem = {};
+        pParty->clearHeldItemForQueries();
+    }
+
+    applyMixResultEffects(runtime, *pParty, memberIndex, mixResult, false);
+    return true;
+}
+
+bool GameplayItemService::tryUseHeldItemOnEquippedItem(
+    GameplayScreenRuntime &runtime,
+    size_t memberIndex,
+    EquipmentSlot slot)
+{
+    GameplayUiController::HeldInventoryItemState &heldItem = m_session.gameplayUiController().heldInventoryItem();
+    Party *pParty = runtime.party();
+
+    if (!heldItem.active || pParty == nullptr || !m_session.hasDataRepository())
+    {
+        return false;
+    }
+
+    CraftItemRef craftTarget;
+    craftTarget.memberIndex = memberIndex;
+    craftTarget.worn = true;
+    craftTarget.slot = slot;
+
+    if (openWorkbenchForHeldMaterial(runtime, craftTarget))
+    {
+        return true;
+    }
+
+    const InventoryItemMixResult mixResult = InventoryItemMixingRuntime::tryApplyHeldItemToEquippedItem(
+        *pParty,
+        memberIndex,
+        heldItem.item,
+        slot,
+        m_session.data().itemTable(),
+        m_session.data().mergedPotionSettingTable());
+
+    if (!mixResult.handled)
+    {
+        return false;
+    }
+
+    if (mixResult.heldItemConsumed)
     {
         heldItem = {};
         pParty->clearHeldItemForQueries();
@@ -1654,7 +1700,7 @@ std::string GameplayItemService::restockUpkeepPotions(GameplayScreenRuntime &run
     const auto potionName = [&tables](uint32_t itemId)
     {
         const ItemDefinition *pDefinition = tables.itemTable.get(itemId);
-        return pDefinition != nullptr ? Engine::localize(pDefinition->name) : Engine::tr("potion");
+        return pDefinition != nullptr ? ItemRuntime::localizedName(*pDefinition) : Engine::tr("potion");
     };
     std::vector<std::string> brewed;
     std::string shortfall;

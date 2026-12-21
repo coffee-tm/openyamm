@@ -3,6 +3,7 @@
 #include "game/party/InventoryItem.h"
 
 #include <cstdint>
+#include <optional>
 #include <string>
 #include <unordered_map>
 #include <unordered_set>
@@ -29,6 +30,23 @@ struct JournalMapNote
 
 // Personal journal map notes take ids from here up, clear of event and quest pins.
 constexpr uint32_t PersonalJournalMapNoteIdBase = 1000000;
+// A doorway the party used to another map (CampaignState::rememberMapTransition): the base plus the map event id in
+// the low 16 bits, plus 0x10000 for each further doorway of that event. The text is the target map's file name.
+constexpr uint32_t TransitionJournalMapNoteIdBase = 0x20000000u;
+// A service house the party opened: the base plus the house id. The text is the house's English name.
+constexpr uint32_t HouseJournalMapNoteIdBase = 0x40000000u;
+// Uses of one map event closer than this (world units, one terrain tile) are one doorway, as in tools/map_entrances.py.
+constexpr float MapTransitionMergeDistance = 512.0f;
+
+inline bool isTransitionJournalMapNote(uint32_t noteId)
+{
+    return noteId >= TransitionJournalMapNoteIdBase && noteId < HouseJournalMapNoteIdBase;
+}
+
+inline bool isHouseJournalMapNote(uint32_t noteId)
+{
+    return noteId >= HouseJournalMapNoteIdBase && noteId < 0x80000000u;
+}
 
 // A story the party finished (world.yml completion; "grand" for every world of the grand certificate), recorded once
 // when its certificate is given.
@@ -46,11 +64,20 @@ struct WorldCompletionRecord
 // What belongs to the game being played and not to the adventurers playing it: quest progress, the journal, what
 // events and NPCs remember, shop stock, reputation, the artifacts found and the stories finished. A party reaches it
 // through Party::campaign(). It is kept apart from the party so that several parties can play in one game
-// (devdocs/plans/MULTIPLAYER_LISTEN_SERVER_ARCHITECTURE.md, "Who owns what"; the design calls it the world's record,
+// (docs/plans/MULTIPLAYER_LISTEN_SERVER_ARCHITECTURE.md, "Who owns what"; the design calls it the world's record,
 // and the code says campaign because "world" already names a content package such as MM8).
 class CampaignState
 {
 public:
+    struct TempleVisit
+    {
+        std::string mapFileName;
+        int32_t x = 0;
+        int32_t y = 0;
+        int32_t z = 0;
+        int32_t directionYawUnits = 0;
+    };
+
     struct HouseStockState
     {
         uint32_t houseId = 0;
@@ -89,6 +116,7 @@ public:
         std::unordered_set<uint32_t> unavailableNpcIds;
         // Saved where the party's pouches are, as the third of them (SaveGame.cpp, readPouches).
         std::vector<InventoryItem> questPouch;
+        std::optional<TempleVisit> lastTemple;
     };
 
     Snapshot snapshot() const;
@@ -113,6 +141,10 @@ public:
     void setJournalMapNote(const JournalMapNote &note);
     // Removes the note with this map and id; false when there is none.
     bool removeJournalMapNote(const std::string &mapFileName, uint32_t noteId);
+    // Pins a doorway of map event eventId at (x, y) that leads to targetMapFileName (lowercase file names). A doorway
+    // already pinned for that event within MapTransitionMergeDistance keeps its place and takes the new target.
+    void rememberMapTransition(
+        const std::string &mapFileName, uint16_t eventId, int32_t x, int32_t y, const std::string &targetMapFileName);
 
     int32_t eventVariableValue(uint16_t variableId) const;
     void setEventVariableValue(uint16_t variableId, int32_t value);
@@ -138,6 +170,8 @@ public:
     int32_t continentReputation(uint32_t continentId) const;
     void setContinentReputation(uint32_t continentId, int32_t value);
 
+    const std::optional<TempleVisit> &lastTemple() const;
+    void recordTempleVisit(const TempleVisit &visit);
     uint32_t houseStockSeed() const;
     HouseStockState *houseStockState(uint32_t houseId);
     const HouseStockState *houseStockState(uint32_t houseId) const;
@@ -171,6 +205,7 @@ public:
     void clearWorldCompletionsUntracked();
 
 private:
+    std::optional<TempleVisit> m_lastTemple;
     uint32_t m_houseStockSeed = 0;
     std::unordered_set<uint32_t> m_foundArtifactItems;
     std::unordered_set<uint32_t> m_arcomageWonHouseIds;

@@ -197,9 +197,10 @@ public:
         int screenHeight);
     static float snappedHudFontScale(float scale);
     static float touchPanelVerticalOffset(
-        const GameplayResolvedHudLayoutElement &panel, const GameplayResolvedHudLayoutElement &basebar)
+        const GameplayResolvedHudLayoutElement &panel, const GameplayResolvedHudLayoutElement &basebar,
+        float margin = 22.0f)
     {
-        const float ornamentMargin = 22.0f * basebar.scale;
+        const float ornamentMargin = margin * basebar.scale;
         if (panel.x + panel.width <= basebar.x - ornamentMargin
             || panel.x >= basebar.x + basebar.width + ornamentMargin)
         {
@@ -207,6 +208,20 @@ public:
         }
         return std::min(0.0f, basebar.y - 12.0f * panel.scale - panel.y - panel.height);
     }
+    // How much smaller the party bar is drawn, about the bottom centre of the screen, and how far it then moves
+    // sideways (pixels).
+    struct PartyBarFit
+    {
+        float scale = 1.0f;
+        float shift = 0.0f;
+    };
+    // Fits the party bar (full size, with the pets' compartment; `ornament` is how far its end ornaments reach past
+    // it, pixels). On touch screens, `pLeft` and `pRight`, it shrinks to stand between the thumb buttons, down to
+    // `minimumScale`; where that is too small the buttons move above it (touchPanelVerticalOffset) and, as on desktop,
+    // it only has to fit the screen.
+    static PartyBarFit fitPartyBar(const GameplayResolvedHudLayoutElement &bar, float ornament, float screenWidth,
+        float minimumScale, const GameplayResolvedHudLayoutElement *pLeft,
+        const GameplayResolvedHudLayoutElement *pRight);
     static GameplayResolvedHudLayoutElement resolveAttachedHudLayoutRect(
         UiLayoutManager::LayoutAttachMode attachTo,
         const GameplayResolvedHudLayoutElement &parent,
@@ -346,6 +361,18 @@ public:
         const GameplayHudFontData &font,
         const std::string &text,
         float maxWidth);
+    struct PopupFit
+    {
+        float extraWidth = 0.0f;
+        float height = 0.0f;
+    };
+    // The least width to add to a popup, in steps, so that its wrapped text is no taller than `availableHeight`; all
+    // of `maxExtraWidth` when even that is too tall. `heightAt` wraps the text at an added width, and its last call is
+    // for the returned one.
+    static PopupFit widenPopupToFit(
+        float availableHeight,
+        float maxExtraWidth,
+        const std::function<float(float)> &heightAt);
     static void renderHudFontLayer(
         const GameplayHudFontData &font,
         const GameplayHudFontLayer &layer,

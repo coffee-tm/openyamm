@@ -92,7 +92,7 @@ end
 -- without 352) pays 80 000 experience and 5 000 gold (352).
 handlers[50104] = function()
     if not has(352) and has(351) then
-        MM9.giveKey(352); MM9.giveExperience(18500) -- MM9 GiveExp 80000, mm9_quest_xp_profile.yml
+        MM9.giveKey(352); MM9.giveExperience(80000)
         MM9.giveGold(5000); quest()
     end
 end
@@ -221,7 +221,7 @@ RegisterEvent(53112, "Stu Grimssen", handlers[53112])
 RegisterMonsterDamageHook(241, "Njam hurt", handlers[241])
 
 
--- MM9 cutscenes as in-engine cinematics (devdocs/mm9_rework/MM9_CUTSCENES.md; mm9r_common/cutscenes.py).
+-- MM9 cutscenes as in-engine cinematics (docs/mm9_rework/MM9_CUTSCENES.md; mm9r_common/cutscenes.py).
 MM9Cinematic = MM9Cinematic or { steps = {}, play = {} }
 
 function MM9Cinematic.runStep(id, index)

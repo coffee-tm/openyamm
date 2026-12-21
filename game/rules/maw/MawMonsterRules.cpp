@@ -31,45 +31,8 @@ constexpr std::array<double, 4> TierDamageMultipliers = {1, 0.66, 1, 1.5};
 constexpr int MawDifficultyIndex = 3;
 // The named map variable that marks a bounty hunt's map.
 constexpr const char *BountyMapVariable = "MawBounty";
-constexpr int BossLevelCap = 255;
 // hostile.txt's cell for a monster that attacks the party at any range.
 constexpr int HostileRelation = 4;
-// The affixes a boss rolls from (SkillList, zzMaw-Monsters.lua:3122): the fourteen an Omnipotent boss has, then the
-// four it has not.
-constexpr std::array<MawBossAffix, 18> RolledBossAffixes = {
-    MawBossAffix::Summoner,
-    MawBossAffix::Venomous,
-    MawBossAffix::Plagueborn,
-    MawBossAffix::Fixator,
-    MawBossAffix::Exploding,
-    MawBossAffix::Thorn,
-    MawBossAffix::Reflecting,
-    MawBossAffix::Adamantite,
-    MawBossAffix::Swapper,
-    MawBossAffix::Regenerating,
-    MawBossAffix::Puller,
-    MawBossAffix::Leecher,
-    MawBossAffix::Swift,
-    MawBossAffix::Shadow,
-    MawBossAffix::Unstoppable,
-    MawBossAffix::Berserker,
-    MawBossAffix::Cryptic,
-    MawBossAffix::Skilled,
-};
-
-// Whether an Omnipotent boss has this affix (and spawns a boss of it on death): the first fourteen.
-bool omnipotentCovers(MawBossAffix affix)
-{
-    return affix != MawBossAffix::None && affix < MawBossAffix::Broodlord;
-}
-
-// MAW's special bosses, which hatch or spawn others on death.
-bool specialBoss(uint8_t affix)
-{
-    return affix == uint8_t(MawBossAffix::Broodlord) || affix == uint8_t(MawBossAffix::Broodling)
-        || affix == uint8_t(MawBossAffix::Omnipotent);
-}
-
 std::string lowerFileName(const std::string &fileName)
 {
     std::string lower = fileName;
@@ -156,11 +119,11 @@ void rollCraftingDrops(MawRules &rules, const CorpseLootContext &context, int le
     if (gemsAndSpecials && unitDraw(stream) < gemChance)
     {
         // Box-Muller: a normal draw around max(level^0.6 / 4 + 1, level / 40), deviation 2.
-        const double mean = std::max(std::pow(level, 0.6) / 4 + 1, level / 40.0);
+        const double gemLevel = data.gemLevel(level);
+        const double mean = std::max(std::pow(gemLevel, 0.6) / 4 + 1, gemLevel / 40);
         const double radius = std::sqrt(-2 * std::log(std::max(unitDraw(stream), 1e-12)));
         const double normal = mean + 2 * radius * std::cos(2 * 3.14159265358979323846 * unitDraw(stream));
-        const int tier = std::clamp(int(std::floor(normal)), 1, data.gemDropMaxTier());
-        result.extraItems.push_back({data.gemItemId(tier)});
+        result.extraItems.push_back({data.droppedGem(level, int(std::floor(normal)))});
     }
 
     // The specials in id order, each with its own counter: base^(1.38 - base x counter / 2) x bonus.
@@ -401,66 +364,16 @@ void setDisplayedDamage(int &diceRolls, int &diceSides, int &bonus, double damag
 }
 }
 
-std::string mawBossAffixName(MawBossAffix affix)
-{
-    // English identities (badges, actor names); shown through localizedActorName.
-    static constexpr std::array<std::string_view, 22> Names = {
-        "",
-        Engine::trcNoop("monster affix", "Summoner"),
-        Engine::trcNoop("monster affix", "Venomous"),
-        Engine::trcNoop("monster affix", "Plagueborn"),
-        Engine::trcNoop("monster affix", "Fixator"),
-        Engine::trcNoop("monster affix", "Exploding"),
-        Engine::trcNoop("monster affix", "Thorn"),
-        Engine::trcNoop("monster affix", "Reflecting"),
-        Engine::trcNoop("monster affix", "Adamantite"),
-        Engine::trcNoop("monster affix", "Swapper"),
-        Engine::trcNoop("monster affix", "Regenerating"),
-        Engine::trcNoop("monster affix", "Puller"),
-        Engine::trcNoop("monster affix", "Leecher"),
-        Engine::trcNoop("monster affix", "Swift"),
-        Engine::trcNoop("monster affix", "Shadow"),
-        Engine::trcNoop("monster affix", "Broodlord"),
-        Engine::trcNoop("monster affix", "Broodling"),
-        Engine::trcNoop("monster affix", "Omnipotent"),
-        Engine::trcNoop("monster affix", "Unstoppable"),
-        Engine::trcNoop("monster affix", "Berserker"),
-        Engine::trcNoop("monster affix", "Cryptic"),
-        Engine::trcNoop("monster affix", "Skilled"),
-    };
-    return size_t(affix) < Names.size() ? std::string(Names[size_t(affix)]) : std::string();
-}
-
-MawBossAffix mawBossEffectAffix(const ActorRulesetFacts &facts)
-{
-    return facts.bossAffix == uint8_t(MawBossAffix::Cryptic) ? MawBossAffix(facts.crypticAffix)
-                                                              : MawBossAffix(facts.bossAffix);
-}
-
-bool mawHasBossAffix(const ActorRulesetFacts &facts, MawBossAffix affix)
-{
-    const MawBossAffix effect = mawBossEffectAffix(facts);
-    return (affix != MawBossAffix::None && effect == affix)
-        || (omnipotentCovers(affix) && effect == MawBossAffix::Omnipotent);
-}
-
-bool mawIgnoresCrowdControl(const ActorRulesetFacts &facts)
-{
-    return mawHasBossAffix(facts, MawBossAffix::Unstoppable);
-}
-
-double mawBerserkerDamageMultiplier(int currentHp, int maxHp)
-{
-    return 2 - std::clamp(double(currentHp) / std::max(maxHp, 1), 0.0, 1.0);
-}
-
 MawMapCompletion mawMapCompletion(const MapKillProgress &progress, bool insanityRules)
 {
     MawMapCompletion completion;
     const std::string mapFileName = lowerFileName(progress.mapFileName);
     const int counted = progress.countedMonsters - (mapFileName == "mdt15.blv" ? 1 : 0);
 
-    if (mapFileName == "d42.blv" || (counted <= 0 && progress.hiddenMonsters <= 0))
+    // A hidden monster leaves MAW's total (the Invisible bit disables its AI, AIState 19), so a map holding nothing
+    // but hidden ones divides 0 by 0 and is never cleared (zzMaw-Monsters.lua:2686, 2708): Wromthrax's Cave before
+    // Sir Charles Quixote's quest.
+    if (mapFileName == "d42.blv" || counted <= 0)
     {
         return completion;
     }
@@ -579,7 +492,7 @@ GameplayMonsterBolsterResult MawMonsterRules::resolveMonsterByRules(
     // MMMerge's bolster is off under MAW: start from the table row.
     GameplayBolsterRuntimeContext tableContext = context;
     tableContext.bolsterMonstersEnabled = false;
-    GameplayMonsterBolsterResult result = MonsterRules::resolveMonsterByRules(tableContext, stats, pMonsterEntry);
+    GameplayMonsterBolsterResult result = resolveGameplayMonsterBolster(tableContext, stats, pMonsterEntry);
 
     if (context.pMap == nullptr || context.pMonsterTable == nullptr || stats.id <= 0)
     {
@@ -732,17 +645,7 @@ GameplayMonsterBolsterResult MawMonsterRules::resolveMonsterByRules(
         result.moveSpeed = uint16_t(stats.speed + (400 - stats.speed) / 2 + 100);
     }
 
-    // A Swift boss moves three times as fast (MAW doubles its step each frame; DEVIATIONS.md 205).
-    if (mawHasBossAffix(facts, MawBossAffix::Swift))
-    {
-        result.moveSpeed = uint16_t(std::min(3 * int(result.moveSpeed), 65535));
-    }
-
-    // A boss's first spell is cast at its skill times the boss's damage multiplier (generateBoss, MON:3074-3075).
-    if (facts.bossAffix != 0 && result.spell1SkillLevel > 0)
-    {
-        result.spell1SkillLevel = uint32_t(std::floor(result.spell1SkillLevel * facts.bossDamageMultiplier));
-    }
+    applyBossAbilities(result, facts);
 
     // A dimension map's movement speed and spells (zzMaw-Monsters.lua:340-350, 3469-3490): Fireball at skill 10, or
     // Dragon Breath at skill 5, in place of the monster's first spell.
@@ -854,7 +757,9 @@ bool MawMonsterRules::placeMapBosses(
         }
     }
 
-    if (context.pMap == nullptr || config.difficulty < MawDifficultyIndex)
+    const uint8_t bosses = m_rules.options().doomfall.bosses;
+
+    if (context.pMap == nullptr || (bosses == 0 && config.difficulty < MawDifficultyIndex))
     {
         return changed;
     }
@@ -880,10 +785,8 @@ bool MawMonsterRules::placeMapBosses(
     const uint64_t resets = uint64_t(m_rules.state().resetCount(mapFileName))
         ^ (refill != m_refillSeeds.end() ? refill->second : 0);
 
-    if (const std::optional<double> density = m_rules.mapAffix(mapFileName, MawMapAffix::BossDensity))
-    {
-        bossCount = int(std::ceil(bossCount * (1 + *density / 100)));
-    }
+    const double density = 1 + m_rules.mapAffix(mapFileName, MawMapAffix::BossDensity).value_or(0) / 100;
+    bossCount = int(std::ceil(bossCount * density));
 
     // A dimension map may make any unnamed A or B monster a boss before the usual C-tier picks.
     if (const std::optional<double> chance = m_rules.mapAffix(mapFileName, MawMapAffix::BecomeBoss))
@@ -904,6 +807,20 @@ bool MawMonsterRules::placeMapBosses(
         }
     }
 
+    const uint64_t selectionSeed = randomStreamKey(rootSeed, RandomDomain::BossSelect, map, resets);
+
+    if (bosses != 0)
+    {
+        for (size_t index : doomfallBosses(context, monsters, bosses, selectionSeed, density))
+        {
+            const MapMonsterPlacement &monster = monsters[index];
+            changed = makeBoss(*monster.pFacts, randomStreamKey(rootSeed, RandomDomain::BossStats, map, resets, index),
+                0, baseLevelOf(monster)) || changed;
+        }
+
+        return changed;
+    }
+
     std::vector<size_t> candidates;
 
     for (size_t index = 0; index < monsters.size(); ++index)
@@ -922,7 +839,7 @@ bool MawMonsterRules::placeMapBosses(
         return changed;
     }
 
-    RandomStream selection(randomStreamKey(rootSeed, RandomDomain::BossSelect, map, resets));
+    RandomStream selection(selectionSeed);
     const size_t chosenCount = std::min(candidates.size(), size_t(bossCount));
 
     for (size_t chosen = 0; chosen < chosenCount; ++chosen)
@@ -935,6 +852,21 @@ bool MawMonsterRules::placeMapBosses(
     }
 
     return true;
+}
+
+std::string MawMonsterRules::petRulesetRow() const
+{
+    return "maw";
+}
+
+std::optional<SummonedPetAnchor> MawMonsterRules::petAnchor(int level, int partyCount) const
+{
+    MawBalanceModel model(mawModelConfig(m_rules.options(), std::max(1, partyCount)));
+    const double summonerLevel = std::max(1, level);
+    return SummonedPetAnchor{
+        .hp = model.vitality(summonerLevel),
+        .damage = model.power(summonerLevel),
+        .armorClass = model.armorClass(summonerLevel)};
 }
 
 bool MawMonsterRules::makeBoss(ActorRulesetFacts &facts, uint64_t seed, uint8_t forcedAffix) const
@@ -952,26 +884,12 @@ bool MawMonsterRules::makeBoss(ActorRulesetFacts &facts, uint64_t seed, uint8_t 
     }
 
     const MawModelConfig config = mawModelConfig(m_rules.options(), 5);
-    RandomStream stats(randomStreamKey(seed, RandomDomain::BossStats));
-    RandomStream affix(randomStreamKey(seed, RandomDomain::BossAffix));
-    const double healthDraw = unitDraw(stats);
-    const double damageDraw = unitDraw(stats);
-    facts.bossLevelDraw = float(unitDraw(stats));
-    // The health multiplier reads the base level, before the band draw (generateBoss, MON:2999-3008).
-    const double cappedLevel = std::min(baseLevel, BossLevelCap);
-    const double flatten = config.austerity ? 4 : 1;
-    facts.level = bossLevel(facts.level, baseLevel, facts.bossLevelDraw);
-    facts.bossAffix = forcedAffix != 0
-        ? forcedAffix
-        : uint8_t(RolledBossAffixes[affix.uniform(0, uint32_t(RolledBossAffixes.size() - 1))]);
-    // A script's health scale stays on top of the boss's.
-    facts.bossHealthMultiplier *=
-        float(2.5 * (1 + cappedLevel / BossLevelCap / flatten) * (1 + 0.5 * healthDraw / flatten));
-    facts.bossDamageMultiplier = float(1.2 + 0.2 * damageDraw);
-
-    // A rolled boss may be a Broodlord (1 %) and then an Omnipotent one (0.1 %, over a Broodlord's numbers too); x2
-    // in Doom, x3 from Insanity (zzMaw-Monsters.lua:3030-3060).
+    // Special boss chances double in Doom, triple from Insanity.
     const double chances = config.insanityMode || config.madnessMode ? 3 : config.doomMode ? 2 : 1;
+
+    RandomStream affix(randomStreamKey(seed, RandomDomain::BossAffix));
+    rollBossAffix(facts, seed, forcedAffix, baseLevel, config.austerity, config.madnessMode ? 0 : chances, affix);
+    facts.level = bossLevel(facts.level, baseLevel, facts.bossLevelDraw);
 
     if (forcedAffix == 0 && config.madnessMode)
     {
@@ -989,6 +907,7 @@ bool MawMonsterRules::makeBoss(ActorRulesetFacts &facts, uint64_t seed, uint8_t 
             if (broodlordRoll < mawPityChance(0.01 * chances, state.broodlordPity))
             {
                 facts.bossAffix = uint8_t(MawBossAffix::Broodlord);
+                facts.crypticAffix = 0;
                 facts.bossHealthMultiplier *= 2.0f;
                 facts.bossDamageMultiplier *= 1.5f;
                 state.broodlordPity = 0;
@@ -1000,6 +919,7 @@ bool MawMonsterRules::makeBoss(ActorRulesetFacts &facts, uint64_t seed, uint8_t 
                 if (omnipotentRoll < mawPityChance(0.001 * chances, state.omnipotentPity))
                 {
                     facts.bossAffix = uint8_t(MawBossAffix::Omnipotent);
+                    facts.crypticAffix = 0;
                     facts.bossHealthMultiplier *= 4.0f;
                     facts.bossDamageMultiplier *= 2.0f;
                     state.omnipotentPity = 0;
@@ -1011,48 +931,12 @@ bool MawMonsterRules::makeBoss(ActorRulesetFacts &facts, uint64_t seed, uint8_t 
             }
         }
     }
-    else if (forcedAffix == 0)
-    {
-        if (unitDraw(affix) < 0.01 * chances)
-        {
-            facts.bossAffix = uint8_t(MawBossAffix::Broodlord);
-            facts.bossHealthMultiplier *= 1.5f;
-            facts.bossDamageMultiplier = float(1.5 + 0.3 * unitDraw(stats));
-        }
-
-        if (unitDraw(affix) < 0.001 * chances)
-        {
-            facts.bossAffix = uint8_t(MawBossAffix::Omnipotent);
-            facts.bossHealthMultiplier *= 4.0f;
-            facts.bossDamageMultiplier = float(2 + 0.5 * unitDraw(stats));
-        }
-    }
 
     // A dimension map's stronger bosses (zzMaw-Monsters.lua:3009-3011, 3070-3072).
     if (const std::optional<double> strength = m_rules.mapAffix(MawMapAffix::BossStrength))
     {
         facts.bossHealthMultiplier *= float(1 + *strength / 100);
         facts.bossDamageMultiplier *= float(1 + *strength / 100);
-    }
-
-    // A Cryptic boss fights with one of the other rolled affixes, drawn from its own stream so the rolls above stay
-    // as they were (getCrypticSkill, zzMaw-Monsters.lua:3074-3077, 3192-3209).
-    facts.crypticAffix = 0;
-
-    if (facts.bossAffix == uint8_t(MawBossAffix::Cryptic))
-    {
-        std::vector<MawBossAffix> pool;
-
-        for (const MawBossAffix candidate : RolledBossAffixes)
-        {
-            if (candidate != MawBossAffix::Cryptic)
-            {
-                pool.push_back(candidate);
-            }
-        }
-
-        RandomStream hidden(randomStreamKey(seed, RandomDomain::BossAffix, uint64_t(MawBossAffix::Cryptic)));
-        facts.crypticAffix = uint8_t(pool[hidden.uniform(0, uint32_t(pool.size() - 1))]);
     }
 
     return true;
@@ -1264,42 +1148,6 @@ CorpseLoot MawMonsterRules::corpseLoot(const CorpseLootContext &context) const
     }
 
     return result;
-}
-
-std::string MawMonsterRules::actorDisplayName(const ActorRulesetFacts &facts, const std::string &name) const
-{
-    const std::string named =
-        facts.bossAffix != 0 ? mawBossAffixName(MawBossAffix(facts.bossAffix)) + " " + name : name;
-    return facts.risen ? "Resurrected " + named : named;
-}
-
-float MawMonsterRules::actorDrawScale(const ActorRulesetFacts &facts, bool indoor) const
-{
-    if (facts.bossAffix == 0)
-    {
-        return 1.0f;
-    }
-
-    const float scale = indoor ? 1.4f : 2.0f;
-    return facts.bossAffix == uint8_t(MawBossAffix::Omnipotent) ? scale + (scale - 1) * 0.5f : scale;
-}
-
-std::vector<std::string> MawMonsterRules::actorBadges(const ActorRulesetFacts &facts) const
-{
-    if (facts.bossAffix == 0)
-    {
-        return {};
-    }
-
-    // The special bosses show the skull alone, and so do the later affixes, which have no badge art yet.
-    if (!omnipotentCovers(MawBossAffix(facts.bossAffix)))
-    {
-        return {"maw_boss_skull"};
-    }
-
-    std::string affix = mawBossAffixName(MawBossAffix(facts.bossAffix));
-    std::transform(affix.begin(), affix.end(), affix.begin(), [](unsigned char c) { return char(std::tolower(c)); });
-    return {"maw_boss_skull", "maw_boss_" + affix};
 }
 
 namespace
@@ -1961,50 +1809,6 @@ void MawMonsterRules::adjustMapEncounters(MapStatsEntry &map) const
     }
 }
 
-void MawMonsterRules::hatchBoss(IGameplayWorldRuntime &world, uint32_t actorId, const HatchingBoss &boss) const
-{
-    std::mt19937_64 rng(m_rules.randomRootSeed() ^ (uint64_t(actorId) * 0x9e3779b97f4a7c15ull));
-    GameplayMonsterSpawnRequest request;
-    request.x = boss.x;
-    request.y = boss.y;
-    request.z = boss.z;
-    request.radius = 256;
-    request.boss = true;
-    request.moveSpeed = 350;
-    const MawMonsterFamily family = mawMonsterFamily(world.monsterTable(), boss.monsterId);
-    const uint8_t tier = family.tier;
-    const int16_t familyC = int16_t(family.row(3));
-
-    if (boss.affix == uint8_t(MawBossAffix::Omnipotent))
-    {
-        for (const MawBossAffix affix : RolledBossAffixes)
-        {
-            // Not the later four (OmnipotentExcluded, zzMaw-Monsters.lua:4149-4154).
-            if (!omnipotentCovers(affix))
-            {
-                continue;
-            }
-
-            request.monsterId = familyC;
-            request.bossAffix = uint8_t(affix);
-            request.seed = rng();
-            world.spawnMonsters(request);
-        }
-    }
-
-    // A Broodling hatches the tier below its own; an A-tier one nothing.
-    if (boss.affix == uint8_t(MawBossAffix::Broodling) && tier == 1)
-    {
-        return;
-    }
-
-    request.monsterId = boss.affix == uint8_t(MawBossAffix::Broodling) ? int16_t(family.row(tier - 1)) : familyC;
-    request.count = 3;
-    request.bossAffix = uint8_t(MawBossAffix::Broodling);
-    request.seed = rng();
-    world.spawnMonsters(request);
-}
-
 void MawMonsterRules::capInsanityFood(IGameplayWorldRuntime &world) const
 {
     const RulesetChallengeMode mode = m_rules.options().challengeMode;
@@ -2037,12 +1841,6 @@ void MawMonsterRules::capInsanityFood(IGameplayWorldRuntime &world) const
 
 void MawMonsterRules::updateMonsters(IGameplayWorldRuntime &world, float deltaSeconds) const
 {
-    constexpr float RegenerationTickSeconds = 0.1f;
-    constexpr float AuraTickSeconds = 0.5f;
-    constexpr float LeecherRange = 1500.0f;
-    constexpr float ShadowRange = 2000.0f;
-    constexpr double LevelCap = 255;
-
     // The barrels and cauldrons that raised a stat stay empty, also after a refill rolled them again (MAW's
     // AfterLoadMap turns their events into the empty barrel).
     if (EventRuntimeState *pRuntimeState = world.eventRuntimeState();
@@ -2092,14 +1890,12 @@ void MawMonsterRules::updateMonsters(IGameplayWorldRuntime &world, float deltaSe
 
     // A new map starts its boss tracks afresh: actor ids restart per map, and the next map's runtime may take the old
     // one's address (audit ROB-2-4).
-    if (m_trackedMap != m_rules.currentMap())
+    const bool changedMap = m_trackedMap != m_rules.currentMap();
+    if (changedMap)
     {
         m_trackedMap = m_rules.currentMap();
         // The map's refill timer runs from the day it was loaded (GameApplication's lastRespawnDay).
         m_loadDay = int32_t(std::floor(std::max(0.0f, world.gameMinutes()) / (24.0f * 60.0f))) + 1;
-        m_bossTracks.clear();
-        m_regenerationSeconds = 0;
-        m_auraSeconds = 0;
     }
 
     // The Arena's monsters follow the Endless Arena's level: the one being fought, else the next one (MON:577-589).
@@ -2129,10 +1925,8 @@ void MawMonsterRules::updateMonsters(IGameplayWorldRuntime &world, float deltaSe
         capInsanityFood(world);
     }
 
-    if (m_hatchingMap != m_rules.currentMap())
+    if (changedMap)
     {
-        m_hatchingMap = m_rules.currentMap();
-        m_hatchingBosses.clear();
         m_livingMonsters.clear();
         std::optional<int> levels;
 
@@ -2152,33 +1946,7 @@ void MawMonsterRules::updateMonsters(IGameplayWorldRuntime &world, float deltaSe
         }
     }
 
-    // The special bosses seen alive hatch when they are found dead.
-    for (size_t actorIndex = 0; actorIndex < world.mapActorCount(); ++actorIndex)
-    {
-        GameplayActorRulesView state = {};
-
-        if (!world.actorRulesView(actorIndex, state)
-            || !specialBoss(state.rulesetFacts.bossAffix))
-        {
-            continue;
-        }
-
-        if (!state.isDead && state.currentHp > 0)
-        {
-            m_hatchingBosses[state.actorId] = HatchingBoss{
-                state.monsterId, state.rulesetFacts.bossAffix, state.preciseX, state.preciseY, state.preciseZ};
-            continue;
-        }
-
-        const auto hatching = m_hatchingBosses.find(state.actorId);
-
-        if (hatching != m_hatchingBosses.end() && hatching->second.monsterId == state.monsterId)
-        {
-            const HatchingBoss boss = hatching->second;
-            m_hatchingBosses.erase(hatching);
-            hatchBoss(world, state.actorId, boss);
-        }
-    }
+    world.bossRuntime().updateHatching(world, m_rules.randomRootSeed());
 
     // A dimension map's monsters may call one of their family as they die, however they die (zzAlchemy.lua:1118-1148):
     // not the risen, the party's allies, nor Beyond Madness's arenas and bounty maps.
@@ -2308,112 +2076,8 @@ void MawMonsterRules::updateMonsters(IGameplayWorldRuntime &world, float deltaSe
         }
     }
 
-    Party *pParty = world.party();
-    m_regenerationSeconds += deltaSeconds;
-    m_auraSeconds += deltaSeconds;
-    const int regenerationTicks = int(m_regenerationSeconds / RegenerationTickSeconds);
-    const bool auraTick = m_auraSeconds >= AuraTickSeconds;
-    m_regenerationSeconds -= float(regenerationTicks) * RegenerationTickSeconds;
-    m_auraSeconds = auraTick ? 0.0f : m_auraSeconds;
-    // Every Leecher (and Omnipotent) boss in range drains on its own (leecher, MON:3390-3428).
-    std::vector<double> leechStrengths;
-    bool shadowNearby = false;
-
-    for (size_t actorIndex = 0; actorIndex < world.mapActorCount(); ++actorIndex)
-    {
-        GameplayActorRulesView state = {};
-
-        if (!world.actorRulesView(actorIndex, state) || state.rulesetFacts.bossAffix == 0 || state.isDead
-            || state.currentHp <= 0)
-        {
-            continue;
-        }
-
-        const ActorRulesetFacts &facts = state.rulesetFacts;
-
-        if (mawHasBossAffix(facts, MawBossAffix::Regenerating))
-        {
-            BossTrack &track = m_bossTracks[state.actorId];
-            // It regenerates once the party hit it, 1 % slower for each percent of its health dealt, counted with the
-            // actor (FCOR-2-6; MAW: for each hit, DEVIATIONS 201).
-            const double percentDealt = facts.regeneratingDamage / 100.0;
-
-            if (facts.regeneratingDamage > 0 && regenerationTicks > 0)
-            {
-                const double level = std::min(double(state.rulesetFacts.level), LevelCap);
-                track.healCarry += regenerationTicks * state.maxHp * 0.01 * std::pow(0.99, percentDealt)
-                    / (1 + level / 50);
-                const int heal = int(track.healCarry);
-                track.healCarry -= heal;
-
-                if (heal > 0 && world.healMapActor(actorIndex, heal))
-                {
-                    state.currentHp = std::min(state.maxHp, state.currentHp + heal);
-                }
-            }
-        }
-
-        if (!auraTick || pParty == nullptr)
-        {
-            continue;
-        }
-
-        const float dx = state.preciseX - world.partyX();
-        const float dy = state.preciseY - world.partyY();
-        const float dz = state.preciseZ - world.partyFootZ();
-        const float distance = std::sqrt(dx * dx + dy * dy + dz * dz);
-
-        if (mawHasBossAffix(facts, MawBossAffix::Leecher) && distance < LeecherRange)
-        {
-            const double closeness = (LeecherRange - distance) / LeecherRange;
-            leechStrengths.push_back(closeness * closeness * 0.05);
-        }
-
-        shadowNearby = shadowNearby || (mawHasBossAffix(facts, MawBossAffix::Shadow) && distance < ShadowRange);
-    }
-
-    if (pParty == nullptr || !auraTick)
-    {
-        return;
-    }
-
-    m_leechCarry.resize(pParty->members().size());
-
-    for (const double strength : leechStrengths)
-    {
-        for (size_t memberIndex = 0; memberIndex < pParty->members().size(); ++memberIndex)
-        {
-            Character *pMember = pParty->member(memberIndex);
-            auto &[healthCarry, manaCarry] = m_leechCarry[memberIndex];
-
-            if (pMember == nullptr)
-            {
-                continue;
-            }
-
-            // Fractions carry to the next tick; spell points drain even from a member below one hit point.
-            if (pMember->health >= 1)
-            {
-                healthCarry += pMember->maxHealth * strength;
-                const int taken = int(std::floor(healthCarry));
-                pMember->health = std::max(1, pMember->health - taken);
-                healthCarry -= taken;
-            }
-
-            manaCarry += pMember->spellPoints * strength;
-            const int drained = int(std::floor(manaCarry));
-            pMember->spellPoints = std::max(0, pMember->spellPoints - drained);
-            manaCarry -= drained;
-        }
-    }
-
-    // The aura pass leaves Wizard Eye off while the Shadow is near.
-    m_rules.setShadowBossNearby(shadowNearby);
-
-    if (shadowNearby && pParty->hasPartyBuff(PartyBuffId::WizardEye))
-    {
-        pParty->clearPartyBuff(PartyBuffId::WizardEye);
-    }
+    world.bossRuntime().updateAuras(world, deltaSeconds);
+    m_rules.setShadowBossNearby(world.bossRuntime().shadowNearby());
 }
 
 namespace
@@ -2440,6 +2104,11 @@ std::string MawMonsterRules::teleportBlockedText(bool townPortal) const
         : MonsterRules::teleportBlockedText(townPortal);
 }
 
+bool MawMonsterRules::savesCanCostFood() const
+{
+    return nightmareRules(m_rules.options());
+}
+
 int MawMonsterRules::saveFoodCost(
     const std::string &mapFileName, bool indoor, bool enemiesNear, bool nothingToClear) const
 {
@@ -2447,7 +2116,7 @@ int MawMonsterRules::saveFoodCost(
     std::transform(lowercaseMap.begin(), lowercaseMap.end(), lowercaseMap.begin(),
                    [](unsigned char character) { return char(std::tolower(character)); });
 
-    if (!nightmareRules(m_rules.options()) || nothingToClear || m_rules.clearedSinceRefill(lowercaseMap))
+    if (!savesCanCostFood() || nothingToClear || m_rules.clearedSinceRefill(lowercaseMap))
     {
         return 0;
     }
@@ -2688,6 +2357,43 @@ std::optional<std::string> MawMonsterRules::lloydsBeaconRefusal() const
 std::optional<RulesTopicReply> MawMonsterRules::rulesTopic(
     const std::string &topic, Party &party, const IGameplayWorldRuntime *pWorld) const
 {
+    if (topic == "equality" || topic == "equality_confirmed")
+    {
+        RulesTopicReply reply;
+        const size_t count = party.members().size();
+        if (count == 0)
+        {
+            return std::nullopt;
+        }
+        // Divide before summing so a party of high-experience characters cannot overflow.
+        uint64_t each = 0;
+        uint64_t remainder = 0;
+        for (const Character &member : party.members())
+        {
+            if (member.level < 50)
+            {
+                reply.text = Engine::tr("Come back when everyone in your party has reached level 50.");
+                return reply;
+            }
+            each += member.experience / count;
+            remainder += member.experience % count;
+        }
+        each += remainder / count;
+        if (topic == "equality")
+        {
+            reply.text = Engine::tr("I can divide your experience equally. Each of you would have {amount} experience. "
+                                    "Type yes to accept.", {{"amount", std::to_string(each)}});
+            reply.confirmTopic = "equality_confirmed";
+            return reply;
+        }
+        for (size_t index = 0; index < count; ++index)
+        {
+            party.member(index)->experience = each;
+        }
+        reply.text = Engine::tr("Your experience is now shared equally.");
+        return reply;
+    }
+
     if (topic == "dimensional_maps_repeat" || topic == "dimensional_maps_repeat_confirmed")
     {
         return repeatQuestMap(m_rules, party, pWorld, topic == "dimensional_maps_repeat_confirmed");

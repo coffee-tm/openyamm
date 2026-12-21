@@ -1,6 +1,8 @@
 #include "game/render/RuntimeShader.h"
+#include "engine/PumpedTask.h"
 #include "engine/Localization.h"
 #include "game/rules/GameRules.h"
+#include "game/render/BackFaceCullState.h"
 #include "game/render/CinematicGrading.h"
 #include "game/indoor/IndoorRenderer.h"
 #include "game/indoor/IndoorBakedLighting.h"
@@ -97,7 +99,7 @@ constexpr float IndoorDecorationExposure = 1.8f;
 // walls, tinted by the nearby lights) replaced a flat white cube, under which glossy props (iron torches) read as
 // white glints at more than 0.1.
 constexpr float IndoorDecorationReflection = 0.3f;
-// Surface materials of BLV faces (devdocs/SURFACE_MATERIALS_PLAN.md): the distance at which their parallax has faded
+// Surface materials of BLV faces (docs/SURFACE_MATERIALS_PLAN.md): the distance at which their parallax has faded
 // out, and the strengths of their highlights and room reflection.
 constexpr float IndoorSurfaceParallaxDistance = 1600.0f;
 constexpr float IndoorSurfaceHighlightStrength = 1.0f;
@@ -356,6 +358,8 @@ struct RuntimeSpriteObjectBillboard
     uint32_t timeSinceCreatedTicks = 0;
     bool hasContainingItem = false;
     uint32_t containedItemId = 0;
+    // A treasure bag holding loot: drawn and picked as lootBagModelBinding().
+    bool lootBag = false;
     std::string objectName;
 };
 
@@ -683,10 +687,15 @@ std::vector<RuntimeSpriteObjectBillboard> buildRuntimeSpriteObjectBillboards(
                 && (pObjectEntry->flags & ObjectDescUnpickable) == 0);
         billboard.containedItemId =
             billboard.hasContainingItem && !spriteObject.semanticLootContainer ? containedItemId : 0;
+        billboard.lootBag = spriteObject.semanticLootContainer;
         const bool containedItemIdentified =
             spriteObject.rawContainingItem.size() > 0x08 && (spriteObject.rawContainingItem[0x08] & 0x01) != 0;
 
-        if (pContainedItemDefinition != nullptr
+        if (billboard.lootBag)
+        {
+            billboard.objectName = Engine::trNoop("bag");
+        }
+        else if (pContainedItemDefinition != nullptr
             && !containedItemIdentified
             && ItemRuntime::requiresIdentification(*pContainedItemDefinition))
         {
@@ -1276,7 +1285,7 @@ bool mechanismFaceKeepsStoredTexels(
         return false;
     }
 
-    // A rotating or spinning mover (devdocs/INDOOR_ROTATING_MOVERS_AND_LADDERS.md) always turns its stored texels
+    // A rotating or spinning mover (docs/INDOOR_ROTATING_MOVERS_AND_LADDERS.md) always turns its stored texels
     // with it.
     if (const IndoorMoverDefinition *pMover = findIndoorMoverDefinition(indoorMapData, door.doorId);
         pMover != nullptr && (pMover->rotation || pMover->spin))
@@ -2704,6 +2713,12 @@ IndoorRenderer::~IndoorRenderer()
     shutdown();
 }
 
+void IndoorRenderer::setLoadingPump(std::function<void()> pump)
+{
+    m_worldFxSystem.setLoadingPump(pump);
+    m_loadingPump = std::move(pump);
+}
+
 bool IndoorRenderer::initialize(
     const Engine::AssetFileSystem *pAssetFileSystem,
     Engine::AssetScaleTier assetScaleTier,
@@ -2812,7 +2827,7 @@ bool IndoorRenderer::initialize(
                 return findIndoorDecorationWall(*m_pIndoorMapData, billboard.x, billboard.y, billboard.z, height);
             };
         if (!m_decorationModels.load(*pAssetFileSystem, map.worldId, map.fileName, *m_indoorDecorationBillboardSet,
-                error, wallFinder))
+                error, wallFinder, m_loadingPump))
         {
             std::cerr << "IndoorRenderer: decoration models failed to load: " << error << '\n';
             m_decorationModels.clear();
@@ -2820,6 +2835,10 @@ bool IndoorRenderer::initialize(
     }
     m_indoorActorPreviewBillboardSet = indoorActorPreviewBillboardSet;
     m_indoorSpriteObjectBillboardSet = indoorSpriteObjectBillboardSet;
+    if (m_loadingPump)
+    {
+        m_loadingPump();
+    }
     rebuildIndoorRenderMemberships();
     m_indoorLightingRuntime.rebuildStaticCache(
         indoorMapData,
@@ -3037,13 +3056,17 @@ bool IndoorRenderer::initialize(
         std::vector<OutdoorBitmapTexture>().swap(m_indoorSpriteObjectBillboardSet->textures);
     }
 
+    if (m_loadingPump)
+    {
+        m_loadingPump();
+    }
     m_faceCount = static_cast<uint32_t>(indoorMapData.faces.size());
     m_programHandle = loadProgram("vs_cubes", "fs_cubes");
     m_texturedProgramHandle = loadProgram("vs_shadowmaps_texture", "fs_shadowmaps_texture");
     m_hudTintedProgramHandle = loadProgram("vs_shadowmaps_texture", "fs_menu_tint");
     m_hudDrawListProgramHandle = loadProgram("vs_hud", "fs_hud");
     m_indoorLitProgramHandle = loadProgram("vs_indoor_textured_lit", "fs_indoor_textured_lit");
-    // Surface materials (devdocs/SURFACE_MATERIALS_PLAN.md), only for a map loaded with their maps.
+    // Surface materials (docs/SURFACE_MATERIALS_PLAN.md), only for a map loaded with their maps.
     const bool surfaceMaterials = indoorTextureSet && hasSurfaceMaterialMaps(indoorTextureSet->textures);
     // Normal maps alone, loaded for their glow (D-55): the same handles hold the glow variants of the ordinary
     // programs.
@@ -3054,7 +3077,7 @@ bool IndoorRenderer::initialize(
         m_indoorLitMaterialProgramHandle =
             loadProgram("vs_indoor_textured_lit", ("fs_indoor_textured_lit" + materialVariant).c_str());
     }
-    // Baked lighting (devdocs/INDOOR_BAKED_LIGHTING.md), only for a map that has it: its lightmap pages, decoded once.
+    // Baked lighting (docs/INDOOR_BAKED_LIGHTING.md), only for a map that has it: its lightmap pages, decoded once.
     if (indoorMapData.bakedLighting)
     {
         m_indoorBakedProgramHandle = loadProgram("vs_indoor_textured_baked", "fs_indoor_textured_baked");
@@ -3072,6 +3095,10 @@ bool IndoorRenderer::initialize(
         {
             for (const IndoorBakedLightingPage &page : pages)
             {
+                if (m_loadingPump)
+                {
+                    m_loadingPump();
+                }
                 const std::vector<uint32_t> pixels = page.decodePixels();
                 const bgfx::TextureHandle handle = createBgraTexture2D(uint16_t(page.width), uint16_t(page.height),
                     reinterpret_cast<const uint8_t *>(pixels.data()), uint32_t(pixels.size() * sizeof(uint32_t)),
@@ -3092,7 +3119,7 @@ bool IndoorRenderer::initialize(
         }
     }
     m_bakedLightingActive = !m_lightmapTextureHandles.empty();
-    // Translucent faces (devdocs/INDOOR_TRANSLUCENT_FACES.md), only for a map that has them.
+    // Translucent faces (docs/INDOOR_TRANSLUCENT_FACES.md), only for a map that has them.
     if (!indoorMapData.translucentFaces.empty())
     {
         m_indoorTranslucentProgramHandle = loadProgram("vs_indoor_textured_lit", "fs_indoor_textured_translucent");
@@ -3117,7 +3144,7 @@ bool IndoorRenderer::initialize(
             }
         }
     }
-    // Scene water volumes (devdocs/mm9_rework/MM9_WATER_SWIMMING_DESIGN.md): the screen tint under water, only for a
+    // Scene water volumes (docs/mm9_rework/MM9_WATER_SWIMMING_DESIGN.md): the screen tint under water, only for a
     // map that has them.
     if (!indoorMapData.waterVolumes.empty())
     {
@@ -3144,11 +3171,11 @@ bool IndoorRenderer::initialize(
     m_openSkyWeather.configure(std::nullopt);
     m_holeViewApplied = false;
     m_lastSkyStateElapsedTime = -1.0f;
-    // Scene fog (devdocs/INDOOR_FOG.md), only for a map that has it: the face programs' fog variants.
+    // Scene fog (docs/INDOOR_FOG.md), only for a map that has it: the face programs' fog variants.
     m_fog = indoorMapData.fog;
     if (m_openSky.enabled && m_openSky.outdoorView)
     {
-        // The outdoor view's haze replaces the scene fog (devdocs/INDOOR_OPEN_SKY.md "Outdoor view"); the faces draw
+        // The outdoor view's haze replaces the scene fog (docs/INDOOR_OPEN_SKY.md "Outdoor view"); the faces draw
         // it with the fog programs.
         m_fog = {};
         m_fog.enabled = true;
@@ -3162,7 +3189,7 @@ bool IndoorRenderer::initialize(
         m_fog.nearDistance = IndoorWaterNoFogDistance;
         m_fog.farDistance = IndoorWaterNoFogDistance * 2.0f;
     }
-    // Scene mist (devdocs/MIST.md) is drawn by the fog programs too: on a map without fog, with a fog too far to show.
+    // Scene mist (docs/MIST.md) is drawn by the fog programs too: on a map without fog, with a fog too far to show.
     m_mist = indoorMapData.mist;
     m_frameSurroundings = {};
     m_flatSkyFog = {};
@@ -3177,7 +3204,7 @@ bool IndoorRenderer::initialize(
     m_scriptedFogRevision = 0;
     m_outdoorViewDistance = 0.0f;
     m_outdoorSkyFog = {};
-    // Scene daylight (devdocs/INDOOR_OPEN_SKY.md "Daylight"): the sectors open to the sky take the sun and sky light.
+    // Scene daylight (docs/INDOOR_OPEN_SKY.md "Daylight"): the sectors open to the sky take the sun and sky light.
     m_daylight = indoorMapData.daylight;
     m_frameDaylight = {};
     m_frameOpenAirLightScale = 1.0f;
@@ -3217,6 +3244,10 @@ bool IndoorRenderer::initialize(
             std::cerr << "IndoorRenderer: terrain drawn textured: " << terrainError << '\n';
             destroyTerrainResources();
         }
+    }
+    if (m_loadingPump)
+    {
+        m_loadingPump();
     }
     m_billboardProgramHandle = loadProgram("vs_outdoor_billboard_lit", "fs_outdoor_billboard_lit");
     if (!m_spriteAtlasCache.hasProgram())
@@ -4152,7 +4183,7 @@ void IndoorRenderer::render(
         return;
     }
 
-    // A playing cinematic draws the frame from its camera (devdocs/mm9_rework/MM9_CUTSCENES.md): its eye, angles and
+    // A playing cinematic draws the frame from its camera (docs/mm9_rework/MM9_CUTSCENES.md): its eye, angles and
     // field of view stand in for the party's for this render and are put back at its end; the party keeps its own.
     const CinematicRuntime &cinematic = gameSession.cinematicRuntime();
     m_gameplayVerticalFovDegrees =
@@ -4807,6 +4838,7 @@ void IndoorRenderer::render(
                 : actorIndex < mapDeltaData.actors.size() ? mapDeltaData.actors[actorIndex].sectorId : -1;
             return sectorVisibleForRuntimeBillboard(sectorId, &renderVisibleSectorMask);
         });
+        m_worldFxSystem.finishActorPoses(worldRuntime);
         m_worldFxSystem.setObjectModelVisibility([&](int16_t sectorId)
         {
             return sectorVisibleForRuntimeBillboard(sectorId, &renderVisibleSectorMask);
@@ -5052,7 +5084,7 @@ void IndoorRenderer::render(
     renderFxSegmentProjectiles(translucentView, viewMatrix);
     if (settings.mist && settings.mistWisps && m_mist.enabled() && m_frameScriptedMist > 0.01f)
     {
-        // The mist's wisps near the eye (devdocs/MIST.md "Wisps").
+        // The mist's wisps near the eye (docs/MIST.md "Wisps").
         m_mistWisps.update(m_mist, {eye.x, eye.y, eye.z}, m_elapsedTime, m_frameMistLight, m_worldFxSystem.particles());
     }
     emitDecorationSmoke(renderVisibleSectorMask);
@@ -5064,7 +5096,8 @@ void IndoorRenderer::render(
         eye,
         static_cast<float>(viewWidth) / static_cast<float>(viewHeight),
         m_viewVerticalFovDegrees,
-        m_worldFxSystem.glowBillboards());
+        m_worldFxSystem.glowBillboards(),
+        m_worldFxSystem.spellGeometry());
     if (m_pAssetFileSystem != nullptr)
     {
         m_effectRenderer.render(
@@ -5627,6 +5660,95 @@ IndoorRenderer::gameplayActorPickAtCursor(
     pick.sourceWidth = std::max(1.0f, rectMaxX - rectMinX);
     pick.sourceHeight = std::max(1.0f, rectMaxY - rectMinY);
     return pick;
+}
+
+std::optional<IndoorRenderer::GameplayActorPick> IndoorRenderer::gameplayActorPickNearCursor(
+    int viewWidth,
+    int viewHeight,
+    float screenX,
+    float screenY) const
+{
+    if (m_pSceneRuntime == nullptr || viewWidth <= 0 || viewHeight <= 0)
+    {
+        return std::nullopt;
+    }
+
+    // Pixels at a 900-pixel view height; the closer ring wins.
+    constexpr std::array<float, 2> RingRadii = {4.0f, 8.0f};
+    constexpr int RingRays = 8;
+    const IndoorWorldRuntime &worldRuntime = m_pSceneRuntime->worldRuntime();
+    const float pixelScale = static_cast<float>(viewHeight) / 900.0f;
+
+    // The exact pick walks the whole map, so it runs only where the ray meets an actor model's box.
+    const auto meetsActorModel = [&](const GameplayWorldPickRequest &request)
+    {
+        for (size_t actorIndex = 0; actorIndex < worldRuntime.mapActorCount(); ++actorIndex)
+        {
+            const Engine::ModelBounds *pBounds = m_worldFxSystem.actorModelCullingBounds(actorIndex);
+            float distance = 0.0f;
+
+            if (pBounds != nullptr && pBounds->valid
+                && intersectRayAabb(request.rayOrigin, request.rayDirection,
+                    {pBounds->min[0], pBounds->min[1], pBounds->min[2]},
+                    {pBounds->max[0], pBounds->max[1], pBounds->max[2]}, distance))
+            {
+                return true;
+            }
+        }
+
+        return false;
+    };
+
+    for (const float radius : RingRadii)
+    {
+        std::optional<GameplayActorPick> nearestPick;
+        float nearestDistance = std::numeric_limits<float>::max();
+
+        for (int ray = 0; ray < RingRays; ++ray)
+        {
+            const float angle = 2.0f * Pi * static_cast<float>(ray) / static_cast<float>(RingRays);
+            const float rayX = screenX + std::cos(angle) * radius * pixelScale;
+            const float rayY = screenY + std::sin(angle) * radius * pixelScale;
+            const GameplayWorldPickRequest request = buildGameplayWorldPickRequest(
+                GameplayWorldPickRequestInput{
+                    .screenX = rayX,
+                    .screenY = rayY,
+                    .screenWidth = viewWidth,
+                    .screenHeight = viewHeight,
+                    .includeRay = true,
+                });
+
+            if (!request.hasRay || !meetsActorModel(request))
+            {
+                continue;
+            }
+
+            const std::optional<GameplayActorPick> pick =
+                gameplayActorPickAtCursor(viewWidth, viewHeight, rayX, rayY);
+            GameplayRuntimeActorState actorState = {};
+
+            if (!pick || !worldRuntime.actorRuntimeState(pick->runtimeActorIndex, actorState))
+            {
+                continue;
+            }
+
+            const float distance = vecLength(vecSubtract(
+                {actorState.preciseX, actorState.preciseY, actorState.preciseZ}, request.eye));
+
+            if (distance < nearestDistance)
+            {
+                nearestDistance = distance;
+                nearestPick = pick;
+            }
+        }
+
+        if (nearestPick)
+        {
+            return nearestPick;
+        }
+    }
+
+    return std::nullopt;
 }
 
 GameplayWorldPickRequest IndoorRenderer::buildGameplayWorldPickRequest(
@@ -8963,6 +9085,7 @@ void IndoorRenderer::renderActorPreviewBillboards(
         bool hasHealthBar = false;
         bool healthBarFocused = false;
         bool healthBarAttacking = false;
+        bool petHealthBar = false;
         uint16_t healthBarStandingFrame = 0;
         float questMarkerZ = 0.0f;
         uint64_t lightingCacheKey = 0;
@@ -8998,17 +9121,28 @@ void IndoorRenderer::renderActorPreviewBillboards(
     std::vector<BillboardDrawItem> drawItems;
     CombatActorHealthBarSelection healthBarSelection = {};
     const bool useRuntimeBillboards = mapDeltaData.has_value() && m_pSceneRuntime != nullptr;
-    // Offers a hostile actor in view a health bar.
+    // Offers a hostile actor or a Summoner's pet in view a health bar.
     const auto considerActorHealthBar =
         [&](BillboardDrawItem &drawItem, const IndoorWorldRuntime::MapActorAiState *pActorAiState)
         {
             const size_t actorIndex = drawItem.actorIndex;
             if (!renderCombatActorHealthBars
                 || pActorAiState == nullptr
-                || !pActorAiState->hostileToParty
                 || !mapDeltaData
                 || actorIndex >= mapDeltaData->actors.size()
                 || mapDeltaData->actors[actorIndex].hp <= 0)
+            {
+                return;
+            }
+            // The actor's record carries the pet mark, a co-op guest's replica too.
+            if (mapDeltaData->actors[actorIndex].petKind != SummonedPetKind::None)
+            {
+                drawItem.hasHealthBar = petHealthBarShown(pSettings->enemyHealthBarMode, drawItem.distanceSquared);
+                drawItem.petHealthBar = drawItem.hasHealthBar;
+                drawItem.healthBarFocused = focusedActor == actorIndex;
+                return;
+            }
+            if (!pActorAiState->hostileToParty)
             {
                 return;
             }
@@ -9547,7 +9681,7 @@ void IndoorRenderer::renderActorPreviewBillboards(
         {
             m_pendingEnemyHealthBars.push_back({item.actorIndex, {float(item.x), float(item.y), float(item.z)},
                 {float(item.x), float(item.y), item.questMarkerZ + 26.0f}, item.distanceSquared,
-                item.healthBarFocused, item.healthBarAttacking});
+                item.healthBarFocused, item.healthBarAttacking, item.petHealthBar});
         }
         else if (item.hasHealthBar && pGameSession != nullptr)
         {
@@ -9569,7 +9703,7 @@ void IndoorRenderer::renderActorPreviewBillboards(
             const float anchorZ = item.z + (standingTop * pStandingFrame->scale + 26.0f) * item.heightScale;
             m_pendingEnemyHealthBars.push_back({item.actorIndex, {float(item.x), float(item.y), float(item.z)},
                 {float(item.x), float(item.y), anchorZ}, item.distanceSquared,
-                item.healthBarFocused, item.healthBarAttacking});
+                item.healthBarFocused, item.healthBarAttacking, item.petHealthBar});
         }
     }
 
@@ -9587,32 +9721,19 @@ void IndoorRenderer::renderActorPreviewBillboards(
         {Mm9QuestMarkerState::Trainer},
     }};
 
-    // House doors with a quest hand-in (QuestHandInMarkers.h), not in the water's reflection.
-    const std::span<const QuestMarkerDoor> doorMarkers = pGameSession != nullptr && pReflection == nullptr
-        ? std::span<const QuestMarkerDoor>(pGameSession->questMarkerDoors())
-        : std::span<const QuestMarkerDoor>();
-    const auto doorMarkerDistance = [&cameraPosition](const QuestMarkerDoor &marker)
-    {
-        return std::hypot(marker.door.x - cameraPosition.x, marker.door.y - cameraPosition.y,
-            marker.door.z - cameraPosition.z);
-    };
+    // Only actors carry a marker in the world; house doors with a hand-in show it on the journal map alone.
     const bool hasVisibleQuestMarker =
         pGameSession != nullptr
         && pSettings != nullptr
         && pSettings->questMarkers
-        && (std::any_of(
-                drawItems.begin(),
-                drawItems.end(),
-                [pGameSession](const BillboardDrawItem &drawItem)
-                {
-                    return questMarkerAlpha(std::sqrt(drawItem.distanceSquared)) > 0
-                        && !questMarkerTextureName(pGameSession->questMarkerForActor(drawItem.actorIndex)).empty();
-                })
-            || std::any_of(doorMarkers.begin(), doorMarkers.end(),
-                [&doorMarkerDistance](const QuestMarkerDoor &marker)
-                {
-                    return questMarkerAlpha(doorMarkerDistance(marker)) > 0;
-                }));
+        && std::any_of(
+            drawItems.begin(),
+            drawItems.end(),
+            [pGameSession](const BillboardDrawItem &drawItem)
+            {
+                return questMarkerAlpha(std::sqrt(drawItem.distanceSquared)) > 0
+                    && !questMarkerTextureName(pGameSession->questMarkerForActor(drawItem.actorIndex)).empty();
+            });
 
     if (hasVisibleQuestMarker)
     {
@@ -9625,39 +9746,10 @@ void IndoorRenderer::renderActorPreviewBillboards(
             batch.pTexture = findBillboardTexture(std::string(questMarkerTextureName(batch.state)), 0);
         }
 
-        // Each marker as (world point at its origin, state, distance): the actors', then the doors'.
-        struct QuestMarkerPlacement
-        {
-            bx::Vec3 origin;
-            Mm9QuestMarkerState state = Mm9QuestMarkerState::None;
-            float distance = 0.0f;
-        };
-
-        std::vector<QuestMarkerPlacement> placements;
-
         for (const BillboardDrawItem &drawItem : drawItems)
         {
+            const Mm9QuestMarkerState markerState = pGameSession->questMarkerForActor(drawItem.actorIndex);
             const float distance = std::sqrt(drawItem.distanceSquared);
-            const float scale = questMarkerWorldScale(distance);
-            placements.push_back({
-                {static_cast<float>(drawItem.x), static_cast<float>(drawItem.y),
-                    drawItem.questMarkerZ + questMarkerOriginOffset(scale)},
-                pGameSession->questMarkerForActor(drawItem.actorIndex),
-                distance,
-            });
-        }
-
-        for (const QuestMarkerDoor &marker : doorMarkers)
-        {
-            const float distance = doorMarkerDistance(marker);
-            const GameplayWorldPoint point = questMarkerDoorPoint(marker.door, questMarkerWorldScale(distance));
-            placements.push_back({{point.x, point.y, point.z}, marker.state, distance});
-        }
-
-        for (const QuestMarkerPlacement &placement : placements)
-        {
-            const Mm9QuestMarkerState markerState = placement.state;
-            const float distance = placement.distance;
             const uint8_t alpha = questMarkerAlpha(distance);
             const auto batchIterator = std::find_if(
                 questMarkerBatches.begin(),
@@ -9675,8 +9767,12 @@ void IndoorRenderer::renderActorPreviewBillboards(
                 continue;
             }
 
-            const float halfExtent = questMarkerHalfExtent(questMarkerWorldScale(distance));
-            const bx::Vec3 center = transformIndoorPoint(placement.origin, pViewMatrix);
+            const float scale = questMarkerWorldScale(distance);
+            const float halfExtent = questMarkerHalfExtent(scale);
+            const bx::Vec3 center = transformIndoorPoint(
+                {static_cast<float>(drawItem.x), static_cast<float>(drawItem.y),
+                    drawItem.questMarkerZ + questMarkerOriginOffset(scale)},
+                pViewMatrix);
             const bx::Vec3 right = {halfExtent, 0.0f, 0.0f};
             const bx::Vec3 up = {0.0f, halfExtent, 0.0f};
             std::vector<LitBillboardVertex> &vertices = batchIterator->vertices;
@@ -9753,24 +9849,28 @@ void IndoorRenderer::renderPendingSpellAreaMarker(GameSession &gameSession, uint
         gameSession.gameplayScreenState().pendingSpellTarget();
     const GameplayInputFrame *pInputFrame = gameSession.currentGameplayInputFrame();
 
-    if (!pendingSpellCast.active || pInputFrame == nullptr)
+    if (pInputFrame == nullptr)
     {
         return;
     }
 
     const std::optional<GameplaySpellTargetingOverlayRenderer::AreaMarkerVisualPolicy> markerPolicy =
         GameplaySpellTargetingOverlayRenderer::resolveAreaMarkerVisualPolicy(
-            pendingSpellCast, gameSession.gameplayScreenRuntime().partyReadOnly());
+            gameSession.gameplayScreenState(), gameSession.gameplayScreenRuntime().partyReadOnly());
 
     if (!markerPolicy)
     {
         return;
     }
 
-    const std::optional<bx::Vec3> targetPoint = pendingSpellCast.hasSelectedGroundTargetPoint
-        ? std::optional<bx::Vec3>(bx::Vec3{pendingSpellCast.selectedGroundTargetX,
-            pendingSpellCast.selectedGroundTargetY, pendingSpellCast.selectedGroundTargetZ})
-        : gameplayGroundTargetPoint(pInputFrame->pointerX, pInputFrame->pointerY);
+    std::optional<bx::Vec3> targetPoint = markerPolicy->petMovePoint;
+    if (!targetPoint)
+    {
+        targetPoint = pendingSpellCast.hasSelectedGroundTargetPoint
+            ? std::optional<bx::Vec3>(bx::Vec3{pendingSpellCast.selectedGroundTargetX,
+                pendingSpellCast.selectedGroundTargetY, pendingSpellCast.selectedGroundTargetZ})
+            : gameplayGroundTargetPoint(pInputFrame->pointerX, pInputFrame->pointerY);
+    }
 
     if (targetPoint)
     {
@@ -10125,9 +10225,9 @@ void IndoorRenderer::renderSpriteObjectBillboards(
                 continue;
             }
 
-            // Every item on the ground is a model (the placeholder when it has none): it takes the hover outline, and
-            // no sprite is drawn.
-            if (billboard.containedItemId != 0)
+            // Every item on the ground is a model (the placeholder when it has none), as is a loot bag: it takes the
+            // hover outline, and no sprite is drawn.
+            if (billboard.containedItemId != 0 || billboard.lootBag)
             {
                 const bool contextHighlighted =
                     contextActionHighlightsWorldItem(pContextActionHit, billboard.objectIndex);
@@ -11354,7 +11454,7 @@ void IndoorRenderer::renderWaterReflections(const bx::Vec3 &forward,
             }
             submitTexturedBatch(batchIndex, reflection.worldView, lights, nullptr, reflection.camera,
                 reflectedYaw, reflectedPitch, width, height, false, clip,
-                reflection.projectionScale);
+                reflection.projectionScale, true);
         }
         bgfx::setUniform(m_worldClipPlaneUniform, clip.data());
         applySceneSkyFog();
@@ -11403,7 +11503,7 @@ void IndoorRenderer::renderWaterReflections(const bx::Vec3 &forward,
 bool IndoorRenderer::submitTexturedBatch(size_t batchIndex, uint16_t viewId,
     const IndoorDrawLightSet &lights, const Engine::LightGridTextures *pLightGrid, const bx::Vec3 &eye, float yaw,
     float pitch, int width, int height, bool secretFacesDetected, const std::array<float, 4> &clipPlane,
-    float projectionScale)
+    float projectionScale, bool mirrored)
 {
     if (batchIndex >= m_texturedBatches.size() || m_texturedBatches[batchIndex].drawGroup >= m_texturedDrawGroups.size())
     {
@@ -11414,7 +11514,7 @@ bool IndoorRenderer::submitTexturedBatch(size_t batchIndex, uint16_t viewId,
     const IndoorFaceGroupDraw draw = {batch.drawGroup, false, range.firstIndex, range.indexCount};
     return submitTexturedFaces(m_texturedDrawGroups[batch.drawGroup], draw, batch.translucent ? &batch : nullptr,
         viewId, lights, pLightGrid, eye, yaw, pitch, width, height, secretFacesDetected, clipPlane, false,
-        projectionScale);
+        projectionScale, mirrored);
 }
 
 size_t IndoorRenderer::submitMainViewFaces(const std::vector<uint8_t> &drawnBatches, int width, int height,
@@ -11502,7 +11602,8 @@ std::optional<size_t> IndoorRenderer::drawableFaceFrame(const TexturedDrawGroup 
 bool IndoorRenderer::submitTexturedFaces(const TexturedDrawGroup &group, const IndoorFaceGroupDraw &draw,
     const TexturedBatch *pTranslucentBatch, uint16_t viewId, const IndoorDrawLightSet &lights,
     const Engine::LightGridTextures *pLightGrid, const bx::Vec3 &eye, float yaw, float pitch, int width, int height,
-    bool secretFacesDetected, const std::array<float, 4> &clipPlane, bool terrainDepthWritten, float projectionScale)
+    bool secretFacesDetected, const std::array<float, 4> &clipPlane, bool terrainDepthWritten, float projectionScale,
+    bool mirrored)
 {
     const std::array<float, 4> secretPulseParams = {secretFacesDetected ? 1.0f : 0.0f, m_elapsedTime, 0.0f, 0.0f};
     const std::optional<size_t> drawableFrame = drawableFaceFrame(group, draw);
@@ -11636,7 +11737,8 @@ bool IndoorRenderer::submitTexturedFaces(const TexturedDrawGroup &group, const I
         BGFX_STATE_WRITE_RGB
         | BGFX_STATE_WRITE_A
         | BGFX_STATE_WRITE_Z
-        | BGFX_STATE_DEPTH_TEST_LEQUAL | BGFX_STATE_MSAA);
+        | BGFX_STATE_DEPTH_TEST_LEQUAL | BGFX_STATE_MSAA
+        | backFaceCullState(group.key.backCulled, mirrored));
 
     if (group.terrain)
     {
@@ -11904,10 +12006,10 @@ void IndoorRenderer::updateFrameDaylightAndFog()
     {
         channel = std::max(channel, minimumAmbient);
     }
-    // The lightmaps' daylight pages follow the same light (devdocs/INDOOR_BAKED_LIGHTING.md "Daylight pages").
+    // The lightmaps' daylight pages follow the same light (docs/INDOOR_BAKED_LIGHTING.md "Daylight pages").
     m_frameBakedDaylight =
         packIndoorBakedDaylight(indoorBakedDaylightScale(m_daylight, m_frameDaylight, minimumAmbient));
-    // MM9's open-air lights in the static vertex light follow the sun (devdocs/INDOOR_OPEN_SKY.md "Daylight").
+    // MM9's open-air lights in the static vertex light follow the sun (docs/INDOOR_OPEN_SKY.md "Daylight").
     m_frameOpenAirLightScale = indoorOpenAirLightScale(m_daylight, m_frameDaylight);
 }
 
@@ -11929,7 +12031,7 @@ void IndoorRenderer::applyDaylightToLightingFrame(IndoorLightingFrame &lightingF
 
 void IndoorRenderer::applyDaylightSun(Engine::ModelRenderLighting &lighting, float exposure) const
 {
-    // The open air's sun on models (scene daylight, devdocs/INDOOR_OPEN_SKY.md "Daylight"): its direction and colour
+    // The open air's sun on models (scene daylight, docs/INDOOR_OPEN_SKY.md "Daylight"): its direction and colour
     // as the faces take it, times the exposure the batch gives its ambient. Placements and creatures outside the open
     // air take none (decorations: their light's alpha 0; creatures: no call).
     if (!m_daylight.enabled)
@@ -12051,16 +12153,19 @@ bool IndoorRenderer::initializeTerrain(const Engine::AssetFileSystem &assets, co
         return false;
     }
     std::vector<std::string> errors(tasks.size());
-    Engine::parallelFor(tasks.size(), [&tasks, &errors](size_t index)
+    Engine::runPumped(m_loadingPump, [&tasks, &errors]()
     {
-        try
+        Engine::parallelFor(tasks.size(), [&tasks, &errors](size_t index)
         {
-            tasks[index](errors[index]);
-        }
-        catch (const std::exception &exception)
-        {
-            errors[index] = exception.what();
-        }
+            try
+            {
+                tasks[index](errors[index]);
+            }
+            catch (const std::exception &exception)
+            {
+                errors[index] = exception.what();
+            }
+        });
     });
     for (const std::string &taskError : errors)
     {
@@ -12084,13 +12189,17 @@ bool IndoorRenderer::initializeTerrain(const Engine::AssetFileSystem &assets, co
             m_terrainFaceMask[faceIndex] = 1;
         }
     }
-    m_terrainSurface.build(indoorMapData, m_renderVertices, m_terrainFaceMask);
-    m_terrainMeadow = buildTerrainSurfaceMeadow(terrainSurfaceTriangles(), [&indoorMapData](float x, float y, float z)
+    Engine::runPumped(m_loadingPump, [this, &indoorMapData, &config]()
     {
-        return indoorLiquidOver(indoorMapData, x, y, z);
+        m_terrainSurface.build(indoorMapData, m_renderVertices, m_terrainFaceMask);
+        m_terrainMeadow = buildTerrainSurfaceMeadow(terrainSurfaceTriangles(),
+            [&indoorMapData](float x, float y, float z)
+        {
+            return indoorLiquidOver(indoorMapData, x, y, z);
+        });
+        // The weight bits serve only the single-material split.
+        markSingleMaterialTerrainFaces(indoorMapData, *config);
     });
-    // The weight bits serve only the single-material split.
-    markSingleMaterialTerrainFaces(indoorMapData, *config);
     m_terrainMaterials.releaseWeightLayers();
     // The grass's density: the weights of the layers with a meadow strength (grass, grass patches), times it.
     m_grassConfigPath = terrain.grass;
@@ -12380,7 +12489,10 @@ void IndoorRenderer::ensureTerrainGrass()
         return indoorLiquidOver(map, x, y, z);
     };
     surface.pMeadow = &m_terrainMeadow;
-    TerrainDecorationPlacement placement = scatterTerrainDecorationsOnSurface(surface, *config);
+    TerrainDecorationPlacement placement = Engine::runPumped(m_loadingPump, [&surface, &config]()
+    {
+        return scatterTerrainDecorationsOnSurface(surface, *config);
+    });
     std::string bushError;
     if (!m_terrainBushes.load(*m_pAssetFileSystem, config->bushes, placement.bushes, bushError))
     {
@@ -12899,9 +13011,13 @@ bool IndoorRenderer::rebuildAllTexturedBatches(uint64_t &texturedBuildNanosecond
     size_t terrainVertexCount = 0;
     for (size_t faceIndex = 0; faceIndex < m_pIndoorMapData->faces.size(); ++faceIndex)
     {
+        if (m_loadingPump)
+        {
+            m_loadingPump();
+        }
         const IndoorFace &face = m_pIndoorMapData->faces[faceIndex];
         const std::string textureName = resolveFaceTextureName(faceIndex, face, eventRuntimeState);
-        // A translucent face (devdocs/INDOOR_TRANSLUCENT_FACES.md) may be a portal; a map without any skips the lookup.
+        // A translucent face (docs/INDOOR_TRANSLUCENT_FACES.md) may be a portal; a map without any skips the lookup.
         const IndoorFaceTranslucency *pTranslucency = findIndoorFaceTranslucency(*m_pIndoorMapData, faceIndex);
 
         if ((face.isPortal && pTranslucency == nullptr) || textureName.empty() || face.vertexIndices.size() < 3)
@@ -12954,17 +13070,23 @@ bool IndoorRenderer::rebuildAllTexturedBatches(uint64_t &texturedBuildNanosecond
             m_renderVertices, m_pIndoorMapData->vertices,
             faceIndex < rotatingFaceMotions.size() && rotatingFaceMotions[faceIndex]
                 ? &*rotatingFaceMotions[faceIndex] : nullptr);
-        // Terrain faces take the smooth daylight, not their lightmap (devdocs/INDOOR_OPEN_SKY.md "Terrain").
+        // Terrain faces take the smooth daylight, not their lightmap (docs/INDOOR_OPEN_SKY.md "Terrain").
         const bool terrainFace = isTerrainFace(faceIndex);
         const bool singleMaterialTerrain = isSingleMaterialTerrainFace(faceIndex);
         const int32_t lightmapPage = terrainFace ? -1 : faceLightmap.page;
+        // Drawn from its front only (world.yml backFaceCulling), unless its texture has see-through texels (a grate,
+        // a web) the scene does not mark opaque: those show their back through the gaps.
+        const bool seeThrough = materialTexture != texturesByName.end()
+            && materialTexture->second->hasTransparentPixels && !isIndoorFaceOpaque(*m_pIndoorMapData, faceIndex);
+        const bool backCulled = face.backCulled && pTranslucency == nullptr && !terrainFace && waterColorAbgr == 0
+            && !seeThrough;
         // A translucent face is a batch of its own, sorted with the others each frame.
         const std::string batchKey = (pTranslucency != nullptr ? "T" + std::to_string(faceIndex) : std::string())
             + "#" + std::to_string(lightmapPage) + "#" + normalizedTextureName
             + "#" + std::to_string(sectorId)
             + "#" + std::to_string(backSectorId)
             + "#" + std::to_string(waterColorAbgr)
-            + (singleMaterialTerrain ? "#S" : "");
+            + (singleMaterialTerrain ? "#S" : "") + (backCulled ? "#C" : "");
         size_t batchIndex = 0;
         const std::unordered_map<std::string, size_t>::const_iterator batchIterator =
             batchIndicesByTexture.find(batchKey);
@@ -12995,7 +13117,7 @@ bool IndoorRenderer::rebuildAllTexturedBatches(uint64_t &texturedBuildNanosecond
 
             // Its draw group: the batches of every sector with the same draw state (a translucent face alone).
             const IndoorFaceDrawGroupKey groupKey = {normalizedTextureName, lightmapPage, waterColorAbgr,
-                pTranslucency != nullptr ? int32_t(faceIndex) : -1, singleMaterialTerrain};
+                pTranslucency != nullptr ? int32_t(faceIndex) : -1, singleMaterialTerrain, backCulled};
             const auto groupIterator = groupIndicesByKey.find(groupKey);
             if (groupIterator != groupIndicesByKey.end())
             {
@@ -16032,8 +16154,10 @@ IndoorRenderer::InspectHit IndoorRenderer::inspectAtCursor(
                 continue;
             }
 
-            if (object.containedItemId != 0 && m_pItemTable != nullptr)
+            if ((object.containedItemId != 0 || object.lootBag) && m_pItemTable != nullptr)
             {
+                const ItemModelBinding &model =
+                    object.lootBag ? lootBagModelBinding() : m_pItemTable->groundModel(object.containedItemId);
                 // An item is its model: the model's box, turned as it lies (GROUND_ITEMS_3D_BEHAVIOUR.md section 5), or
                 // as its authored pose turns it (a placed item leaning on a wall).
                 const std::optional<MapDeltaData> &deltaForPose = runtimeMapDeltaData();
@@ -16043,13 +16167,13 @@ IndoorRenderer::InspectHit IndoorRenderer::inspectAtCursor(
                         : std::nullopt;
                 const std::optional<float> itemDistance = pose
                     ? intersectPosedWorldItemPickBox(
-                        m_pItemTable->groundModel(object.containedItemId),
+                        model,
                         WorldItemPose{(*pose)[0], (*pose)[1], (*pose)[2]},
                         {float(object.x), float(object.y), float(object.z)},
                         {rayOrigin.x, rayOrigin.y, rayOrigin.z},
                         {rayDirection.x, rayDirection.y, rayDirection.z})
                     : intersectWorldItemPickBox(
-                        m_pItemTable->groundModel(object.containedItemId),
+                        model,
                         worldItemYawRadians(object.objectKey),
                         {float(object.x), float(object.y), float(object.z)},
                         {rayOrigin.x, rayOrigin.y, rayOrigin.z},

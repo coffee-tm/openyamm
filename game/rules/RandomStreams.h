@@ -6,7 +6,7 @@
 
 namespace OpenYAMM::Game
 {
-// Named, reproducible random streams (devdocs/maw/RANDOMS.md §7.2). A stream is a key built from the save's root
+// Named, reproducible random streams (docs/maw/RANDOMS.md §7.2). A stream is a key built from the save's root
 // seed, a domain and stable ids (map, actor spawn id, chest and slot, house and refresh count); draw n is a mix of the
 // key and n, so only a reused stream needs its counter saved. Combat and cosmetics stay on plain randomness.
 // The values are stored in saves through the keys they produce; never renumber them.
@@ -29,6 +29,9 @@ enum class RandomDomain : uint16_t
     DimensionHigherTier = 21,
     // Austerity's repair and identify rolls: each regeneration tick's, and the one try on an item outside the bags.
     RepairIdentify = 22,
+    // A map visit's seed where the session takes the visits' seeds from the root seed (scenarios only:
+    // GameSession::takeMapVisitSeed); normal play keeps the per-visit seeds.
+    MapVisit = 23,
 };
 
 uint64_t randomStreamKey(uint64_t rootSeed, RandomDomain domain, uint64_t a = 0, uint64_t b = 0, uint64_t c = 0);

@@ -54,7 +54,7 @@
 
 using namespace OpenYAMM::Game;
 
-// The fixes of devdocs/maw/GAPS.md, by gap id.
+// The fixes of docs/maw/GAPS.md, by gap id.
 namespace
 {
 // The item's inspect line with this text, or an empty string: MAW lists an item's special among its inspect lines.
@@ -227,9 +227,9 @@ TEST_CASE("MAW weapon guard reads the weapon's flat damage row, quality included
     // A one-handed top-rung weapon halves the row: (16 + 40) / 2 = 28, x 1.2 = 34.
     REQUIRE(items.get(5) != nullptr);
     CHECK_EQ(itemRules.weaponGuardBase(*items.get(5), fields, 50).value_or(-1), 34);
-    // The power counts up to 100: (16 + 100) x 1.2 = 139.
+    // The power counts up to 200: (16 + 200) x 1.2 = 259.
     fields.itemPower = 255;
-    CHECK_EQ(itemRules.weaponGuardBase(*items.get(83), fields, 50).value_or(-1), 139);
+    CHECK_EQ(itemRules.weaponGuardBase(*items.get(83), fields, 50).value_or(-1), 259);
     // An artifact is a top-rung weapon at the party's level: a fresh game's Volcano (505, two-handed) has the flat 16.
     REQUIRE(items.get(505) != nullptr);
     CHECK_EQ(itemRules.weaponGuardBase(*items.get(505), ItemRulesetFields{}, 50).value_or(-1), 16);
@@ -388,21 +388,21 @@ TEST_CASE("MAW shows a Celestial item at its viewer's level (audit ITM-4)")
     CHECK(hasLine(lines, "+" + std::to_string(int(std::ceil(scaled.standardEnchantPower * 1.5)))));
 }
 
-TEST_CASE("MAW dragons triple their items' Dodging and Unarmed too (audit FITM-2-3)")
+TEST_CASE("MAW dragons triple their items' Unarmed too (audit FITM-2-3)")
 {
     MawRules rules(RulesetOptions{}, MawMapLevels{}, installedItemData());
     const auto bonusOf = [&rules](int raceId)
     {
         Character wearer;
         wearer.raceId = raceId;
-        wearer.skills["Dodging"] = {"Dodging", 20, SkillMastery::Expert};
+        wearer.skills["Unarmed"] = {"Unarmed", 20, SkillMastery::Expert};
         EquippedItemRuntimeState state;
-        state.standardEnchantId = 23;
+        state.standardEnchantId = 24;
         state.standardEnchantPower = 4;
         Character bonuses;
         rules.gameRules().items.applyEquippedEnchantEffects(
             itemDefinition(109, "Helm", "Misc"), state, nullptr, nullptr, wearer, bonuses);
-        return bonuses.itemSkillBonuses["Dodging"];
+        return bonuses.itemSkillBonuses["Unarmed"];
     };
     const int human = bonusOf(0);
     REQUIRE(human > 0);
@@ -448,25 +448,25 @@ TEST_CASE("A MAW dragon's items count three times, in a solo run too")
     {
         Character wearer;
         wearer.raceId = raceId;
-        wearer.skills["Dodging"] = {"Dodging", 40, SkillMastery::Expert};
+        wearer.skills["Unarmed"] = {"Unarmed", 40, SkillMastery::Expert};
         EquippedItemRuntimeState state;
         state.standardEnchantId = 1;   // Might
         state.standardEnchantPower = 10;
         Character bonuses;
         rules.gameRules().items.applyEquippedEnchantEffects(
             itemDefinition(109, "Helm", "Misc"), state, nullptr, nullptr, wearer, bonuses);
-        state.standardEnchantId = 23;  // Dodging
+        state.standardEnchantId = 24;  // Unarmed
         state.standardEnchantPower = 4;
         rules.gameRules().items.applyEquippedEnchantEffects(
             itemDefinition(109, "Helm", "Misc"), state, nullptr, nullptr, wearer, bonuses);
-        return std::pair{bonuses.magicalBonuses.might, bonuses.itemSkillBonuses["Dodging"]};
+        return std::pair{bonuses.magicalBonuses.might, bonuses.itemSkillBonuses["Unarmed"]};
     };
-    const auto [mightHuman, dodgingHuman] = worn(standard, 0);
+    const auto [mightHuman, unarmedHuman] = worn(standard, 0);
     REQUIRE(mightHuman > 0);
-    REQUIRE(dodgingHuman > 0);
+    REQUIRE(unarmedHuman > 0);
     CHECK_EQ(worn(standard, 5).first, 3 * mightHuman);
     CHECK_EQ(worn(solo, 5).first, 3 * mightHuman);
-    CHECK_EQ(worn(solo, 5).second, 3 * dodgingHuman);
+    CHECK_EQ(worn(solo, 5).second, 3 * unarmedHuman);
     CHECK_EQ(worn(solo, 0).first, mightHuman);
 }
 
@@ -880,6 +880,39 @@ TEST_CASE("MAW mercenaries' gear leaves the loot's bad-luck counters alone (audi
     CHECK(rules.state().legendaryPity + rules.state().celestialPity + rules.state().primordialPity > 0);
 }
 
+TEST_CASE("Doomfall upgrades grade six MAW enchantments without raising the item's required level")
+{
+    REQUIRE(OpenYAMM::Tests::regressionGameDataLoaded());
+    const OpenYAMM::Tests::RegressionGameData &data = OpenYAMM::Tests::regressionGameData();
+    const ItemRollTables tables{data.itemTable, data.standardItemEnchantTable, data.specialItemEnchantTable};
+    MawRules rules(RulesetOptions{}, MawMapLevels{}, installedItemData());
+    const auto roll = [&](uint32_t seed, uint8_t difficulty)
+    {
+        std::mt19937 rng(seed);
+        ItemGenerationRequest request{.treasureLevel = 6, .mode = ItemGenerationMode::MonsterLoot,
+            .allowRareItems = false, .dropLevel = 60, .sparesLuck = true};
+        request.rollMonsterLootUpgrade({difficulty}, rng);
+        InventoryItem helm;
+        helm.objectDescriptionId = 109;
+        rules.gameRules().items.rollEnchantments(helm, *data.itemTable.get(109), tables, request, nullptr, rng);
+        return helm;
+    };
+
+    int stronger = 0;
+    for (uint32_t seed = 0; seed < 100; ++seed)
+    {
+        const InventoryItem normal = roll(seed, 2);
+        const InventoryItem doom = roll(seed, 6);
+        CHECK(doom.rulesetFields.dropLevel == 60);
+        if (normal.standardEnchantId == doom.standardEnchantId
+            && normal.standardEnchantPower < doom.standardEnchantPower)
+        {
+            ++stronger;
+        }
+    }
+    CHECK(stronger > 0);
+}
+
 TEST_CASE("MAW stores an item's drop level floored (audit ITM-6)")
 {
     REQUIRE(OpenYAMM::Tests::regressionGameDataLoaded());
@@ -1073,6 +1106,36 @@ TEST_CASE("MAW's Endless Arena: wave corpses carry no gold or item, the wave bos
     const CorpseLoot boss = monsters.corpseLoot(context);
     CHECK_GT(boss.loot.goldDiceRolls, 0);
     CHECK_EQ(boss.loot.itemChance, 100);
+}
+
+TEST_CASE("MAW Endless Arena earns one enchant tier per three cleared levels up to twenty")
+{
+    REQUIRE(OpenYAMM::Tests::regressionGameDataLoaded());
+    const OpenYAMM::Tests::RegressionGameData &data = OpenYAMM::Tests::regressionGameData();
+    const ItemRollTables tables{data.itemTable, data.standardItemEnchantTable, data.specialItemEnchantTable};
+    MawRules rules(RulesetOptions{}, MawMapLevels{}, installedItemData());
+    // Omnipotent fixes the rarity and strength roll. Grade 3, level 15, boss and Omnipotent give tier 6.
+    const ItemGenerationRequest request{.treasureLevel = 3, .mode = ItemGenerationMode::MonsterLoot,
+        .allowRareItems = false, .dropLevel = 15, .boss = true, .omnipotent = true};
+    const auto checkTier = [&](int level, int tier)
+    {
+        rules.setArenaLevel(level);
+        std::mt19937 rng(11);
+        InventoryItem sword;
+        sword.objectDescriptionId = 1;
+        rules.gameRules().items.rollEnchantments(sword, *data.itemTable.get(1), tables, request, nullptr, rng);
+        CHECK_EQ(sword.rulesetFields.secondStandardEnchantPower,
+            mawEnchantStrength(tier, MawRarity::Celestial, 25, rules.lootConfig()));
+    };
+
+    rules.setCurrentMap("d42.blv");
+    checkTier(1, 6);
+    checkTier(3, 6);
+    checkTier(4, 7);
+    checkTier(61, 26);
+    checkTier(100, 26);
+    rules.setCurrentMap("out02.odm");
+    checkTier(100, 6);
 }
 
 TEST_CASE("MAW Omnipotent bosses' corpses roll a Celestial item, other bosses' do not")
@@ -2087,7 +2150,53 @@ TEST_CASE("MAW Legendary 17 on missiles and spells, 18 and 22 against hits (L4.1
     CHECK(taken(crowd) == doctest::Approx(base * std::pow(0.97, 5)).epsilon(0.03));
 }
 
-TEST_CASE("Carnage bows shoot exploding fire arrows; MAW's deal 40 % (D.5)")
+TEST_CASE("MAW honours item_effects physical_damage_taken_pct and the immunity flags (Xeen's Dominion, D-255)")
+{
+    MawRules rules(RulesetOptions{}, MawMapLevels{}, installedItemData());
+    const CombatRules &combat = rules.gameRules().combat;
+    Character member;
+    member.level = 20;
+    member.maxHealth = 500;
+    member.health = 500;
+    const auto taken = [&](const Character &target, CombatDamageType type)
+    {
+        CharacterDamageHit hit;
+        hit.amount = 100;
+        hit.type = type;
+        hit.pCharacter = &target;
+        hit.monsterAttack = true;
+        hit.attackerLevel = 20;
+        hit.attackerFacts.level = 20;
+        hit.attackerFacts.familyLevel = 20;
+        hit.attackerFacts.tier = 2;
+        hit.attackerFacts.attack1Damage = 100;
+        std::mt19937 rng(9);
+        hit.pRng = &rng;
+        return combat.damageToCharacter(hit);
+    };
+    const int base = taken(member, CombatDamageType::Physical);
+    REQUIRE(base > 20);
+
+    ItemContentEffect dominion;
+    dominion.physicalDamageTakenPercent = -25;
+    dominion.flags = {"CurseImmunity", "DeathImmunity", "EradicationImmunity"};
+    Character warded = member;
+    ItemEnchantRuntime::applyContentEffect(dominion, warded, WeaponDamageScope::AllAttacks);
+    CHECK(taken(warded, CombatDamageType::Physical) == doctest::Approx(base * 0.75).epsilon(0.03));
+    CHECK_EQ(taken(warded, CombatDamageType::Fire), taken(member, CombatDamageType::Fire));
+    CHECK(warded.magicalConditionImmunities.test(size_t(CharacterCondition::Cursed)));
+    CHECK(warded.magicalConditionImmunities.test(size_t(CharacterCondition::Dead)));
+    CHECK(warded.magicalConditionImmunities.test(size_t(CharacterCondition::Eradicated)));
+
+    // MM9's PhysicalDamageReduction3Percent goes through the same multiplier, so it now acts under MAW too.
+    ItemContentEffect mm9;
+    mm9.flags = {"PhysicalDamageReduction3Percent"};
+    Character mm9Wearer = member;
+    ItemEnchantRuntime::applyContentEffect(mm9, mm9Wearer, WeaponDamageScope::AllAttacks);
+    CHECK(taken(mm9Wearer, CombatDamageType::Physical) == doctest::Approx(base * 0.97).epsilon(0.02));
+}
+
+TEST_CASE("Carnage bows shoot exploding fire arrows; MAW's share their damage where they strike (D.5)")
 {
     REQUIRE_MESSAGE(OpenYAMM::Tests::regressionGameDataLoaded(), OpenYAMM::Tests::regressionGameDataFailure().c_str());
     const ItemTable &items = OpenYAMM::Tests::regressionGameData().itemTable;
@@ -2119,9 +2228,23 @@ TEST_CASE("Carnage bows shoot exploding fire arrows; MAW's deal 40 % (D.5)")
     const CharacterAttackResult plain = shoot(false);
     const CharacterAttackResult carnage = shoot(true);
     REQUIRE(plain.maximumDamage > 40);
-    // 40 % of the shot since MAW ed2e57cd (a quarter before).
-    CHECK(carnage.maximumDamage == doctest::Approx(plain.maximumDamage * 0.4).epsilon(0.05));
-    CHECK(carnage.minimumDamage == doctest::Approx(plain.minimumDamage * 0.4).epsilon(0.1));
+    // The shot stays whole since MAW 96daa328 (40 % of it from ed2e57cd, a quarter before): each monster the explosion
+    // reaches takes max(0.4, 1 / n) of it where it strikes (MonsterDamageHit::carnageTargets; MawSync37601b87
+    // CombatTests).
+    CHECK_EQ(carnage.maximumDamage, plain.maximumDamage);
+    CHECK_EQ(carnage.minimumDamage, plain.minimumDamage);
+    MonsterDamageHit alone;
+    alone.amount = 1000;
+    alone.pMissileAttacker = &archer;
+    alone.pItemTable = &items;
+    alone.carnageArrow = true;
+    alone.carnageTargets = 1;
+    std::mt19937 rng(4);
+    alone.pRng = &rng;
+    MonsterDamageHit crowd = alone;
+    crowd.carnageTargets = 5;
+    CHECK(rules.gameRules().combat.damageToMonster(crowd)
+        == doctest::Approx(rules.gameRules().combat.damageToMonster(alone) * 0.4).epsilon(0.01));
 }
 
 TEST_CASE("MAW artifacts: on-hit spells, Ethric's Staff, Cycle of Life, the Horn of Ros, Excalibur (L4.3)")
@@ -2280,8 +2403,11 @@ TEST_CASE("MAW legendary affixes on kills, lethal hits, skills and damage stacks
     REQUIRE(party.applyDamageToMember(0, 5000, ""));
     CHECK(killer.health < 0);
 
-    // 25 and 33: Ascension and the melee skills +10, from the item that carries them.
+    // 25 and 33 grant up to 10 ranks, capped at the trained skill.
     Character wearer;
+    wearer.skills["Learning"] = {"Learning", 10, SkillMastery::Normal};
+    wearer.skills["Sword"] = {"Sword", 4, SkillMastery::Normal};
+    wearer.skills["Mace"] = {"Mace", 15, SkillMastery::Normal};
     wearer.equipment.amulet = 1;
     wearer.equipmentRuntime.amulet.rulesetFields.legendaryAffixId = 25;
     Character bonuses;
@@ -2292,7 +2418,7 @@ TEST_CASE("MAW legendary affixes on kills, lethal hits, skills and damage stacks
     Character melee;
     rules.gameRules().items.applyEquippedEnchantEffects(itemDefinition(1, "Amulet", "Misc"),
         wearer.equipmentRuntime.amulet, nullptr, nullptr, wearer, melee);
-    CHECK_EQ(melee.itemSkillBonuses["Sword"], 10);
+    CHECK_EQ(melee.itemSkillBonuses["Sword"], 4);
     CHECK_EQ(melee.itemSkillBonuses["Mace"], 10);
 
     // 29: each attack, this one included, adds 1 % to every later hit; a missile's too.
@@ -2338,13 +2464,13 @@ TEST_CASE("MAW legendaries 15, 18/22, 24, 27 and 30 in MAW's order and on MAW's 
     CHECK(absorbed < 100);
     CHECK(mage.rulesetState.legendaryProtectionReadyGameMinutes == doctest::Approx(0));
 
-    // L4: legendary 18 cuts before the flat class reduction: 100 x 0.9 - 50 = 40.
+    // L4: legendary 18 cuts before the flat class reduction: 100 x 0.9, then at most half off.
     MawMitigationInputs inputs;
     inputs.damage = 100;
     inputs.type = CombatDamageType::Physical;
     inputs.flatReduction = 50;
     inputs.legendaryMultiplier = 0.9;
-    CHECK_EQ(int(mawMitigatedDamage(inputs)), 40);
+    CHECK_EQ(int(mawMitigatedDamage(inputs)), 45);
 
     // L7: legendary 30's death threshold is the higher bar times the Mana Shield efficiency: 1000 x 2.95 here, so
     // -2500 HP does not eradicate in Nightmare (it would at 1000: below -2 x 1000).
@@ -2552,14 +2678,6 @@ TEST_CASE("MAW traps hit at the map's own monsters' level where it is above the 
         party.setRules(&rules.gameRules());
         return rules.gameRules().combat.environmentDamage(party, 0, 7, CombatDamageType::Fire, true);
     };
-    // A map-less game whose party is at that level.
-    const auto trapAtPartyLevel = [&trap](double level)
-    {
-        MawRules rules(RulesetOptions{}, MawMapLevels{}, installedItemData());
-        rules.state().continentLevels = {level, 0, 0, 0};
-        return trap(rules);
-    };
-
     const MercenaryMap mercenaries;
     MawRules rules(RulesetOptions{}, mercenaries.mapLevels, installedItemData());
     rules.state().continentLevels = {5, 0, 0, 0};
@@ -2572,17 +2690,17 @@ TEST_CASE("MAW traps hit at the map's own monsters' level where it is above the 
     CHECK(rules.mapMeanMonsterLevel().value_or(0) == doctest::Approx(mapLevel));
 
     // Ahead of its level the party meets the map's traps, not its own.
-    CHECK_EQ(trap(rules), trapAtPartyLevel(mapLevel));
+    const int mapDamage = trap(rules);
     CHECK_GT(trap(rules), lowParty);
 
-    // A party above the map keeps its own level.
+    // A party above the map now takes damage capped at the map drop level.
     rules.state().continentLevels = {mapLevel + 100.0, 0, 0, 0};
-    CHECK_EQ(trap(rules), trapAtPartyLevel(mapLevel + 100.0));
+    CHECK_EQ(trap(rules), mapDamage);
 
     // Another map's levels do not count.
     rules.state().continentLevels = {5, 0, 0, 0};
     rules.setCurrentMap("d01.blv");
-    CHECK_EQ(trap(rules), lowParty);
+    CHECK_LT(trap(rules), mapDamage);
 }
 
 namespace
@@ -3124,7 +3242,7 @@ TEST_CASE("MAW bosses are drawn larger and fast monsters keep their speed bonus 
     CHECK(monsters.actorDrawScale(facts, false) == doctest::Approx(2.0f));
     facts.bossAffix = uint8_t(MawBossAffix::Omnipotent);
     CHECK(monsters.actorDrawScale(facts, false) == doctest::Approx(2.5f));
-    CHECK(standardGameRules().monsters.actorDrawScale(facts, false) == doctest::Approx(1.0f));
+    CHECK(standardGameRules().monsters.actorDrawScale(facts, false) == doctest::Approx(2.5f));
 
     // A fast melee monster: the bonus speed for a fight, its own while calm.
     std::vector<std::string> row = monsterRow(193, "Human Mercenary A", 10);
@@ -3188,12 +3306,17 @@ TEST_CASE("MAW map completion: the Arena never, mdt15 one fewer, hidden hostiles
     progress.slainMonsters = 9;
     CHECK(mawMapCompletion(progress, false).complete);
 
-    // Nothing left but hidden hostiles: cleared; nothing at all: no share.
+    // Nothing left but the slain and hidden hostiles: cleared. Hidden hostiles alone (Wromthrax before his quest) or
+    // nothing at all: no share, never cleared.
     progress.mapFileName = "d24.blv";
-    progress.countedMonsters = 0;
-    progress.slainMonsters = 0;
+    progress.countedMonsters = 4;
+    progress.slainMonsters = 4;
     progress.hiddenMonsters = 3;
     CHECK(mawMapCompletion(progress, false).complete);
+    progress.countedMonsters = 0;
+    progress.slainMonsters = 0;
+    CHECK_FALSE(mawMapCompletion(progress, false).counts);
+    CHECK_FALSE(mawMapCompletion(progress, false).complete);
     progress.hiddenMonsters = 0;
     CHECK_FALSE(mawMapCompletion(progress, false).counts);
 }
@@ -3374,6 +3497,59 @@ TEST_CASE("MAW skill tooltips show live numbers: Mace paralysis, Retaliation, th
     CHECK(skills.skillTooltip(party, knight, "Armsmaster", {}).description.find("20") != std::string::npos);
 }
 
+TEST_CASE("MAW Seraphim Mind shows the extra melee damage and Body heals with fractional Personality scaling")
+{
+    REQUIRE_MESSAGE(OpenYAMM::Tests::regressionGameDataLoaded(), OpenYAMM::Tests::regressionGameDataFailure().c_str());
+    const ItemTable &items = OpenYAMM::Tests::regressionGameData().itemTable;
+    std::string error;
+    MawTextData texts;
+    REQUIRE_MESSAGE(texts.loadFromYaml(readSource("assets_dev/engine/rulesets/maw/data/texts.yml"), error), error);
+    MawRules rules(RulesetOptions{}, MawMapLevels{}, installedItemData(), {}, {}, texts);
+    rules.setItemTable(&items);
+    PartySeed seed;
+    Character &seraph = seed.members.emplace_back();
+    seraph.className = "Seraphim";
+    seraph.level = 50;
+    seraph.maxHealth = 2000;
+    seraph.might = seraph.personality = seraph.speed = 100;
+    seraph.equipment.mainHand = 6;
+    seraph.skills["Sword"] = {"Sword", 10, SkillMastery::Expert};
+    seraph.skills["MindMagic"] = {"MindMagic", 15, SkillMastery::Expert};
+    seraph.skills["BodyMagic"] = {"BodyMagic", 20, SkillMastery::Master};
+    Party party;
+    party.seed(seed);
+    party.setItemTable(&items);
+    party.setRules(&rules.gameRules());
+    Character &member = *party.member(0);
+    const auto shows = [&](const char *pSkill, int value)
+    {
+        const SkillTooltipText text = rules.gameRules().skills.skillTooltip(party, member, pSkill, {});
+        return text.description.find("\f02016" + std::to_string(value) + "\f00000") != std::string::npos;
+    };
+
+    // At 100 and 500 Might the sword gains 84 and 116 damage before its 67/83 speed multiplier.
+    CHECK(shows("MindMagic", 68));
+    member.magicalBonuses.might = 400;
+    CHECK(shows("MindMagic", 94));
+    member.equipmentRuntime.mainHand.broken = true;
+    CHECK(shows("MindMagic", 0));
+    member.equipmentRuntime.mainHand.broken = false;
+
+    const ActorRulesetFacts target;
+    PartyHitOnMonster hit;
+    hit.pTarget = &target;
+    hit.melee = true;
+    hit.damage = 100;
+    for (const auto [personality, heal] : {std::pair{100, 262}, {500, 357}, {1000, 476}})
+    {
+        member.permanentBonuses.personality = personality - 100;
+        member.health = 100;
+        CHECK(shows("BodyMagic", heal));
+        rules.gameRules().combat.applyPartyHitEffects(party, hit);
+        CHECK_EQ(member.health, 100 + heal);
+    }
+}
+
 TEST_CASE("A dragon's Regeneration popup shows its bite leech (L5.4)")
 {
     REQUIRE_MESSAGE(OpenYAMM::Tests::regressionGameDataLoaded(), OpenYAMM::Tests::regressionGameDataFailure().c_str());
@@ -3425,7 +3601,7 @@ TEST_CASE("Dragon Ability and an Elementalist's schools have MAW's own popups")
     member.raceId = 5;
     member.skills["DragonAbility"] = {"DragonAbility", 5, SkillMastery::Expert};
     const std::string dragon = skills.skillTooltip(party, member, "DragonAbility", {}).description;
-    CHECK(dragon.find("Breath damage is 20 + 2 per level (up to level 600)") != std::string::npos);
+    CHECK(dragon.find("Breath damage is 5 + 1 per level (up to level 600)") != std::string::npos);
     CHECK(dragon.find('{') == std::string::npos);
 
     // A new Elementalist knows the first two tiers; the third (Fire Resistance, Air Resistance) comes next.
@@ -3442,6 +3618,74 @@ TEST_CASE("Dragon Ability and an Elementalist's schools have MAW's own popups")
     member.skills["EarthMagic"] = {"EarthMagic", 5, SkillMastery::Normal};
     CHECK(skills.skillTooltip(party, member, "EarthMagic", {}).description.find("taught every spell")
         != std::string::npos);
+
+    // Learning and its progress come first, the stacks and the rotation each in a paragraph of their own.
+    const size_t progressAt = fire.find("Progress toward learning");
+    const size_t stacksAt = fire.find("\n\nElemental stacks build");
+    const size_t rotationAt = fire.find("\n\nRotation turns");
+    REQUIRE(stacksAt != std::string::npos);
+    REQUIRE(rotationAt != std::string::npos);
+    CHECK_LT(progressAt, stacksAt);
+    CHECK_LT(stacksAt, rotationAt);
+    CHECK(fire.find("Practised enough") == std::string::npos);
+
+    // Practice past the mastery: the popup names the spells the next missing mastery would open.
+    member.rulesetState.elementalProgress = {12000, 100000, 0, 0};
+    const std::string waiting = skills.skillTooltip(party, member, "FireMagic", {}).description;
+    CHECK(waiting.find("Practised enough, needs Expert: ") != std::string::npos);
+    CHECK(waiting.find(gameData.spellTable.findById(5)->name) != std::string::npos);
+    CHECK(waiting.find(gameData.spellTable.findById(6)->name) != std::string::npos);
+    member.skills["AirMagic"].mastery = SkillMastery::Expert;
+    CHECK(skills.skillTooltip(party, member, "AirMagic", {}).description.find("Practised enough, needs Master: ")
+        != std::string::npos);
+    member.skills["FireMagic"].mastery = SkillMastery::Grandmaster;
+    CHECK(skills.skillTooltip(party, member, "FireMagic", {}).description.find("Practised enough")
+        == std::string::npos);
+}
+
+TEST_CASE("A spell an Elementalist learns by practice is announced once, the starting spells are not")
+{
+    REQUIRE_MESSAGE(OpenYAMM::Tests::regressionGameDataLoaded(), OpenYAMM::Tests::regressionGameDataFailure().c_str());
+    const OpenYAMM::Tests::RegressionGameData &gameData = OpenYAMM::Tests::regressionGameData();
+    MawRules rules(RulesetOptions{}, MawMapLevels{});
+    rules.setSpellTable(&gameData.spellTable);
+    Party party = OpenYAMM::Tests::makeSpellRegressionParty(gameData);
+    party.setRules(&rules.gameRules());
+    OpenYAMM::Tests::PartySpellTestWorldRuntime world;
+    world.bindParty(&party);
+    Character &member = *party.member(0);
+    member.className = "Elementalist";
+    member.raceId = 0;
+    member.knownSpellIds.clear();
+    member.skills["FireMagic"] = {"FireMagic", 5, SkillMastery::Normal};
+    member.rulesetState.elementalProgress = {};
+    const auto announced = [&]()
+    {
+        const std::vector<std::string> &messages = world.eventRuntimeState()->statusMessages;
+        return std::count_if(messages.begin(), messages.end(),
+            [](const std::string &message) { return message.find(" learns ") != std::string::npos; });
+    };
+
+    rules.gameRules().classes.update(party, world, 0.5f);
+    CHECK(member.knownSpellIds.contains(2));
+    CHECK_EQ(announced(), 0);
+
+    member.rulesetState.elementalProgress[0] = 500;
+    rules.gameRules().classes.update(party, world, 0.5f);
+    CHECK(member.knownSpellIds.contains(3));
+    REQUIRE_EQ(announced(), 1);
+    CHECK(world.eventRuntimeState()->statusMessages.back().find(gameData.spellTable.findById(3)->name)
+        != std::string::npos);
+    rules.gameRules().classes.update(party, world, 0.5f);
+    CHECK_EQ(announced(), 1);
+
+    // Practice without the mastery teaches nothing yet; the mastery then brings the spell.
+    member.rulesetState.elementalProgress[0] = 5000;
+    rules.gameRules().classes.update(party, world, 0.5f);
+    CHECK_FALSE(member.knownSpellIds.contains(5));
+    member.skills["FireMagic"].mastery = SkillMastery::Expert;
+    rules.gameRules().classes.update(party, world, 0.5f);
+    CHECK(member.knownSpellIds.contains(5));
 }
 
 TEST_CASE("The armour skills' popups show the worn armour's numbers (L5.4)")
@@ -3505,7 +3749,7 @@ TEST_CASE("MAW's id ranges are declared and clash with no mounted world (E.3)")
     const std::optional<RulesetDefinition> maw =
         parseRulesetDefinition(readSource("assets_dev/engine/rulesets/maw/ruleset.yml"), "maw", error);
     REQUIRE_MESSAGE(maw.has_value(), error);
-    REQUIRE_EQ(maw->idRanges.size(), 4);
+    REQUIRE_EQ(maw->idRanges.size(), 5);
 
     for (const char *pWorld : {"mm6", "mm7", "mm8", "mm9"})
     {
@@ -3757,11 +4001,43 @@ TEST_CASE("MAW readiness fixes: utility auras need their full cost free, falls s
     CHECK_EQ(mawAttackDelay(inputs).delay, int(mawRound(84.5 / 1.3)));
 }
 
-TEST_CASE("Only MAW outlines items in their rarity colour; Standard MMerge has no rarity glow")
+TEST_CASE("Standard and MAW colour enchanted names alike and Standard keeps flat resistance bonuses")
 {
     MawRules rules(RulesetOptions{}, MawMapLevels{});
-    CHECK_FALSE(standardGameRules().items.glowsItemRarity());
-    CHECK(rules.gameRules().items.glowsItemRarity());
+    const ItemRules &standard = standardGameRules().items;
+    const ItemRules &maw = rules.gameRules().items;
+    InventoryItem ring;
+    ring.objectDescriptionId = 135;
+    CHECK_FALSE(standard.nameColor(ring));
+    ring.specialEnchantId = 1;
+    CHECK_EQ(standard.nameColor(ring), maw.nameColor(ring));
+    ring.standardEnchantId = 1;
+    CHECK_EQ(standard.nameColor(ring), maw.nameColor(ring));
+    ring.specialEnchantId = 0;
+    CHECK_EQ(standard.nameColor(ring), maw.nameColor(ring));
+
+    StandardItemEnchantTable enchants;
+    REQUIRE(enchants.load({{"Fire Resistance", "of Fire Resistance"}}));
+    ring.standardEnchantPower = 12;
+    ItemDefinition definition;
+    definition.itemId = ring.objectDescriptionId;
+    definition.name = "Gold Ring";
+    definition.unidentifiedName = "Ring";
+    definition.identifyRepairDifficulty = 1;
+    const auto inspect = [&]()
+    {
+        return standard.inspectLines(ring, definition, &enchants, nullptr, nullptr, false);
+    };
+    const std::vector<ItemInspectLine> lines = inspect();
+    REQUIRE_EQ(lines.size(), 1);
+    CHECK_EQ(lines[0].text, "Fire Resistance +12");
+    CHECK_EQ(lines[0].text.substr(lines[0].accentBegin, lines[0].accentLength), "Fire Resistance");
+    CHECK_EQ(lines[0].accentColor, 0xff4646u);
+    ring.identified = false;
+    CHECK(inspect().empty());
+    ring.identified = true;
+    ring.broken = true;
+    CHECK(inspect().empty());
 }
 
 TEST_CASE("A solo run's experience surcharge sets what its character trains by; banks and other games keep MAW's")
@@ -3875,4 +4151,19 @@ TEST_CASE("A solo run's early monster cut divides monsters' hits and multiplies 
     solo.setSoloMonsterCut(0.5);
     CHECK_EQ(taken(solo, true), plainTaken);
     CHECK_EQ(dealt(solo, 0), plainDealt);
+}
+
+TEST_CASE("MAW Scholar's Cap fixes health at one and Cloak of the Sheep grants status immunity")
+{
+    MawRules rules(RulesetOptions{}, MawMapLevels{}, installedItemData());
+    Character wearer;
+    wearer.maxHealth = 200;
+    wearer.permanentBonuses.maxHealth = 30;
+    wearer.equipment.helm = 1324;
+    rules.gameRules().skills.applyResourceBonuses(wearer);
+    CHECK_EQ(wearer.maxHealth + wearer.permanentBonuses.maxHealth + wearer.magicalBonuses.maxHealth, 1);
+    Character bonuses;
+    rules.gameRules().items.applyEquippedEnchantEffects(
+        itemDefinition(1332, "Cloak", "Misc"), {}, nullptr, nullptr, wearer, bonuses);
+    CHECK(bonuses.magicalConditionImmunities.all());
 }

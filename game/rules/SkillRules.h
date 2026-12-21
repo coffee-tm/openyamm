@@ -31,7 +31,7 @@ struct SkillTooltipText
 };
 
 // A character's attack, damage, armour class and resistance as rules that compute them from items and skills
-// themselves see them (MAW's itemStats, devdocs/maw/COMBAT_SPEC.md §3). Attacks and damage are final; the armour class
+// themselves see them (MAW's itemStats, docs/maw/COMBAT_SPEC.md §3). Attacks and damage are final; the armour class
 // is the items' and skills' part (buffs and enchantments add theirs); resistances add to the items'.
 struct CharacterCombatRows
 {
@@ -43,6 +43,9 @@ struct CharacterCombatRows
     int rangedMaximumDamage = 0;
     // A blaster shot's range when the rules set one (MAW fires blasters with the melee rows); else the engine's.
     std::optional<std::pair<int, int>> blasterDamage;
+    // A blaster shot's attack row when it is not the melee one (MAW's Marksman shoots blasters as bows: the ranged
+    // row); the ranged attack bonuses add to it.
+    std::optional<int> blasterAttack;
     int armorClass = 0;
     CharacterResistanceSet resistances;
     // The share the rules add to the items' own flat resistances (MAW: the body armour skill's resistance percent,
@@ -65,8 +68,6 @@ struct CharacterResistanceCut
     double percent = 0;
     // An item's resistance enchantment raises it (MAW shows the row green).
     bool raisedByItem = false;
-    // The row label's colour as 0xRRGGBB (MAW: the element's); 0 keeps the page's.
-    uint32_t labelRgb = 0;
 };
 
 // The character's actual statistics the rows read.
@@ -87,7 +88,7 @@ struct SkillRaiseCost
     std::vector<std::string> sharedWith;
 };
 
-// How skills are raised and taught (devdocs/maw/HANDOFF.md §3.5): the point cost of a raise, masteries granted without
+// How skills are raised and taught (docs/maw/HANDOFF.md §3.5): the point cost of a raise, masteries granted without
 // a teacher, and a teacher's requirement and price. This class is the Standard MMMerge rules; a ruleset that handles
 // skills differently derives from it.
 class SkillRules
@@ -124,10 +125,12 @@ public:
     // Skills a house teaches besides its own list (MAW: Cover at training halls, Mana Shield and Enlightenment at
     // magic shops). Standard: none.
     virtual std::vector<std::string> extraHouseSkills(const std::string &houseType) const;
-    // Skills that become Expert, Master and Grandmaster at these base levels with no teacher (MAW: Cover, Mana
-    // Shield, Enlightenment and Retaliation), for the journal's trainer finder. Standard: none.
+    // These class skills gain mastery by level and promotion under every ruleset.
+    static constexpr std::array<const char *, 3> AutomaticClassSkills = {"Fury", "Runes", "Summoning"};
+    // The journal's trainer finder also includes any skills the ruleset grants automatically.
     virtual std::vector<std::pair<std::string, std::array<uint32_t, 3>>> teacherlessMasteryLadders() const;
-    // The base skill level a teacher wants for a mastery. Standard: 4, 7 and 10.
+    // The base skill level a teacher wants for a mastery, or the class ability pages reach it at. Standard: 4, 7 and
+    // 10.
     virtual uint32_t masteryRequiredLevel(const std::string &canonicalSkill, SkillMastery mastery) const;
     // The level an implant's per-level shares count (DECISIONS H-91): the Implants level with its item bonuses, at
     // most ImplantEffectLevelCap (50), in every ruleset; 0 without the skill.
@@ -145,7 +148,7 @@ public:
         int standardCost) const;
 
     // The highest mastery the character may reach in the skill, given its class's cap. Standard: the class cap. MAW's
-    // solo run: Lone Discipline lifts Bodybuilding (devdocs/solo_action/TALENT_TREE_V2_BUILD.md).
+    // solo run: Lone Discipline lifts Bodybuilding (docs/solo_action/TALENT_TREE_V2_BUILD.md).
     virtual SkillMastery masteryCap(const Character &character, const std::string &canonicalSkill, SkillMastery classCap) const;
     // The same for what a promotion can reach, given the highest promoted class's cap (the skill popup's
     // "after a promotion"). Standard: that cap.
@@ -225,9 +228,6 @@ public:
     virtual std::array<std::optional<CharacterResistanceCut>, 6> resistanceCuts(
         const Party &party,
         const Character &character) const;
-    // The colour (0xRRGGBB) of a stats page label (Might .. Luck, HitPoints, SpellPoints, ArmorClass); none keeps the
-    // layout's. Standard: none.
-    virtual std::optional<uint32_t> statLabelRgb(const std::string &statName) const;
     // A stats page value as the rules print it (MAW shortens every number of 10000 or more to 3 digits and K/M/B).
     // Standard: the text as it is.
     virtual std::string statValueText(const std::string &text) const;

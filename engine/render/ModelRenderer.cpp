@@ -544,6 +544,7 @@ struct ModelRenderer::Draw
     ModelInstanceHandle instance;
     // Creature hit flash (ModelInstanceSystem::hitFlash), carried in u_modelEdge.y.
     float hitFlash = 0.0f;
+    bool infected = false;
     // Creature emission multiplier (ModelInstanceSystem::emissionMultiplier).
     float emissionMultiplier = 1.0f;
     // The colour the instance's colour regions are turned to (ModelInstanceSystem::regionRecolor), null for none.
@@ -892,7 +893,7 @@ void ModelRenderer::submit(const Draw &draw, uint16_t viewId, const ModelRenderL
         material.specularOcclusionReference};
     bgfx::setUniform(m_edgeUniformHandle, edge);
     bindColorRegions(material, textures);
-    bindBurn(draw.pBurn, material, textures);
+    bindBurn(draw.pBurn, material, textures, false, draw.infected);
     bindEmissiveTexture(material, textures);
     bgfx::setTexture(3, m_environmentSamplerHandle, m_environmentTextureHandle);
     bgfx::setTexture(4, m_environmentBrdfSamplerHandle, m_environmentBrdfTextureHandle);
@@ -1292,6 +1293,32 @@ void ModelRenderer::submitInstancedSkinned(const std::vector<SkinnedRun> &runs, 
     m_lastSubmit = {};
 }
 
+bool ModelRenderer::motionVisible(const ModelInstanceSystem &instances, ModelInstanceHandle handle,
+    const std::function<bool(const ModelBounds &)> &visibleBounds) const
+{
+    const ModelBounds *pMotion = instances.motionBounds(handle);
+    if (!pMotion || !pMotion->valid || !visibleBounds)
+    {
+        return true;
+    }
+    if (instances.attachments(handle).empty())
+    {
+        return visibleBounds(*pMotion);
+    }
+    const auto reach = m_attachmentReach.find(handle.index);
+    if (reach == m_attachmentReach.end() || reach->second.generation != handle.generation)
+    {
+        return true;
+    }
+    ModelBounds padded = *pMotion;
+    for (size_t axis = 0; axis < 3; ++axis)
+    {
+        padded.min[axis] -= reach->second.reach;
+        padded.max[axis] += reach->second.reach;
+    }
+    return visibleBounds(padded);
+}
+
 void ModelRenderer::collectAttachments(const ModelInstanceSystem &instances,
     const std::function<bool(const ModelBounds &)> &visibleBounds)
 {
@@ -1367,21 +1394,9 @@ void ModelRenderer::collectAttachments(const ModelInstanceSystem &instances,
         {
             continue;
         }
-        const auto reach = m_attachmentReach.find(handle.index);
-        const ModelBounds *pMotion = instances.motionBounds(handle);
-        if (visibleBounds && reach != m_attachmentReach.end() && reach->second.generation == handle.generation
-            && pMotion != nullptr && pMotion->valid)
+        if (visibleBounds && !motionVisible(instances, handle, visibleBounds))
         {
-            ModelBounds padded = *pMotion;
-            for (size_t axis = 0; axis < 3; ++axis)
-            {
-                padded.min[axis] -= reach->second.reach;
-                padded.max[axis] += reach->second.reach;
-            }
-            if (!visibleBounds(padded))
-            {
-                continue;
-            }
+            continue;
         }
         float carrierReach = 0.0f;
         for (const ModelAttachment &attachment : attachments)
@@ -1692,7 +1707,7 @@ void ModelRenderer::bindColorRegions(
 }
 
 void ModelRenderer::bindBurn(const ModelBurn *pBurn, const ModelMaterial &material,
-    const AssetResources::MaterialTextures &textures, bool fire) const
+    const AssetResources::MaterialTextures &textures, bool fire, bool infected) const
 {
     // Rows: front, char, edge and fire widths (burn-map units); emission colour and clock; pass (0 none, 1 the
     // burning surface, 2 the fire over its burnt part). A material without a burn map burns with the last texels.
@@ -1703,6 +1718,8 @@ void ModelRenderer::bindBurn(const ModelBurn *pBurn, const ModelMaterial &materi
             pBurn->color[0], pBurn->color[1], pBurn->color[2], pBurn->seconds, fire ? 2.0f : 1.0f, 0, 0, 0};
         std::copy(std::begin(burn), std::end(burn), std::begin(values));
     }
+    // The second channel of the pass row carries the infection overlay independently of burning.
+    values[9] = infected ? 1.0f : 0.0f;
     bgfx::setUniform(m_burnUniformHandle, values, 3);
     bgfx::setTexture(10, m_burnSamplerHandle,
         pBurn != nullptr && bgfx::isValid(textures.burnMap) ? textures.burnMap : m_whiteTextureHandle,
@@ -2711,7 +2728,7 @@ void ModelRenderer::renderSunShadows(const ModelInstanceSystem &instances, uint1
                 bgfx::isValid(textures.base) ? textures.base : m_whiteTextureHandle,
                 samplerFlags(material.baseSampler));
             bgfx::setUniform(m_materialUniformHandle, mask, 2);
-            bindBurn(draw.pBurn, material, textures);
+            bindBurn(draw.pBurn, material, textures, false, draw.infected);
             bgfx::setState((OpaqueState & ~BGFX_STATE_MSAA) | cullState(material, *draw.pCullMatrix));
             bgfx::submit(viewId, m_shadowProgramHandle);
         }
@@ -2923,12 +2940,14 @@ std::vector<ModelRenderer::Draw> ModelRenderer::collectDraws(const ModelInstance
             appendMeshDraws(draws, *asset, *pResources, *pPose, nodeIndex, meshIndex, variant,
                 instances.outlineColor(handle), handle);
             const float hitFlash = instances.hitFlash(handle);
+            const bool infected = !shadow && instances.infected(handle);
             const float emissionMultiplier = instances.emissionMultiplier(handle);
             const std::array<float, 3> *pRegionRecolor = shadow ? nullptr : instances.regionRecolor(handle);
             const ModelShieldShell *pShield = shadow ? nullptr : instances.shieldShell(handle);
             for (size_t drawIndex = firstDraw; drawIndex < draws.size(); ++drawIndex)
             {
                 draws[drawIndex].hitFlash = hitFlash;
+                draws[drawIndex].infected = infected;
                 draws[drawIndex].emissionMultiplier = emissionMultiplier;
                 draws[drawIndex].pRegionRecolor = pRegionRecolor;
                 draws[drawIndex].pBurn = pBurn;
@@ -3084,7 +3103,7 @@ void ModelRenderer::render(
         for (const Draw &draw : opaqueDraws)
         {
             const bool eligible = draw.pSkin != nullptr && draw.outlineColorAbgr == 0 && draw.hitFlash <= 0.0f
-                && draw.emissionMultiplier == 1.0f && draw.pRegionRecolor == nullptr
+                && !draw.infected && draw.emissionMultiplier == 1.0f && draw.pRegionRecolor == nullptr
                 && draw.pBurn == nullptr && draw.pLighting->pointCount == 0
                 && (instanced.empty() || sameSharedLighting(*instanced.front().pLighting, *draw.pLighting));
             (eligible ? instanced : single).push_back(draw);
@@ -3232,11 +3251,13 @@ void ModelRenderer::render(
 }
 
 void ModelRenderer::renderPortrait(const ModelInstanceSystem &instances, ModelInstanceHandle handle, uint16_t viewId,
-    const std::array<float, 3> &cameraPosition, const ModelRenderLighting &lighting)
+    const std::array<float, 3> &cameraPosition, const ModelRenderLighting &lighting, bool singleVariant)
 {
     const std::shared_ptr<const ModelAsset> asset = instances.sharedAsset(handle);
     const ModelPose *pPose = instances.pose(handle, false);
-    const AssetResources *pResources = bgfx::isValid(m_programHandle) ? prepare(asset) : nullptr;
+    const uint32_t variant = instances.materialVariant(handle);
+    const AssetResources *pResources = bgfx::isValid(m_programHandle)
+        ? prepare(asset, nullptr, singleVariant ? std::optional(variant) : std::nullopt) : nullptr;
     if (asset == nullptr || pPose == nullptr || pResources == nullptr)
     {
         return;
@@ -3264,7 +3285,6 @@ void ModelRenderer::renderPortrait(const ModelInstanceSystem &instances, ModelIn
     bgfx::setUniform(m_glowUniformHandle, noGlow);
 
     std::vector<Draw> draws;
-    const uint32_t variant = instances.materialVariant(handle);
     for (size_t nodeIndex = 0; nodeIndex < asset->nodes.size(); ++nodeIndex)
     {
         const int meshIndex = asset->nodes[nodeIndex].meshIndex;
@@ -3464,7 +3484,7 @@ ModelRenderer::PreparedTextures ModelRenderer::prepareTextures(
 }
 
 const ModelRenderer::AssetResources *ModelRenderer::prepare(std::shared_ptr<const ModelAsset> asset,
-    PreparedTextures *pPrepared)
+    PreparedTextures *pPrepared, std::optional<uint32_t> onlyVariant)
 {
     if (asset == nullptr)
     {
@@ -3473,11 +3493,17 @@ const ModelRenderer::AssetResources *ModelRenderer::prepare(std::shared_ptr<cons
     const auto existing = m_assets.find(asset.get());
     if (existing != m_assets.end())
     {
-        return &existing->second;
+        if (!existing->second.onlyVariant || existing->second.onlyVariant == onlyVariant)
+        {
+            return &existing->second;
+        }
+        destroy(existing->second);
+        m_assets.erase(existing);
     }
 
     AssetResources resources;
     resources.asset = asset;
+    resources.onlyVariant = onlyVariant;
     resources.textures.reserve(asset->materials.size() * 3);
     resources.materialTextures.reserve(asset->materials.size());
     const auto textureFor = [&](const MaterialImageUse &use)
@@ -3519,8 +3545,29 @@ const ModelRenderer::AssetResources *ModelRenderer::prepare(std::shared_ptr<cons
     };
     try
     {
+        std::vector<bool> used;
+        if (onlyVariant)
+        {
+            used.resize(asset->materials.size());
+            for (const ModelMesh &mesh : asset->meshes)
+            {
+                for (const ModelPrimitive &primitive : mesh.primitives)
+                {
+                    const int index = primitive.materialIndices[*onlyVariant];
+                    if (index >= 0)
+                    {
+                        used[index] = true;
+                    }
+                }
+            }
+        }
         for (const ModelMaterial &material : asset->materials)
         {
+            if (onlyVariant && !used[resources.materialTextures.size()])
+            {
+                resources.materialTextures.emplace_back();
+                continue;
+            }
             const auto uses = materialImageUses(material);
             resources.materialTextures.push_back({
                 textureFor(uses[0]),

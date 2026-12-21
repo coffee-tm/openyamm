@@ -108,10 +108,24 @@ inline Rect commandStud(size_t index)
     return onRim(-50.0f + 15.2f * float(index), 66.0f, StudDiameter);
 }
 
+// The hive mind's stud (game/ui/GameplayHiveMind.h), only in a game that has one: under the five, a little larger,
+// clear of the "+" zoom button.
+inline Rect hiveMindStud()
+{
+    return onRim(27.0f, 68.0f, 18.0f);
+}
+
 inline Rect commandIcon(size_t index)
 {
     const Rect stud = commandStud(index);
     return {stud.centerX() - StudIconSize * 0.5f, stud.centerY() - StudIconSize * 0.5f, StudIconSize, StudIconSize};
+}
+
+// Followers, formation and combat log, right to left between the zoom buttons. Centre the visible set at six o'clock.
+inline Rect lowerButton(size_t slot, size_t count, float diameter)
+{
+    const float angle = 90.0f + 30.0f * (float(slot) - (float(count) - 1.0f) * 0.5f);
+    return onRim(angle, MapRadius + diameter * 0.5f + 1.0f, diameter);
 }
 
 // Today's skull and armour-doll panels, each in a 33-unit brass medallion on the left rim (the user asked for bigger
@@ -139,8 +153,7 @@ inline Rect medallionTag(const Rect &medallion)
     return {medallion.centerX() - 11.0f, medallion.centerY() + MedallionDiameter * 0.5f - 3.0f, 22.0f, 7.5f};
 }
 
-// Fly, Levitate, Water Walk, Fleet Foot and Lava Walk: 20-unit icons right-aligned 3 units left of the plate, centred
-// on it; slot 0 is the rightmost.
+// The indicator row starts 3 units left of the plate. Slot 0 is the rightmost.
 inline constexpr float MovementIconSize = 20.0f;
 
 inline Rect movementIndicator(size_t slot)

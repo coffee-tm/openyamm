@@ -1,5 +1,5 @@
-"""MAW's pack reserves, the part every world shares (devdocs/maw/MM9_BALANCE_DESIGN.md section 4,
-devdocs/maw/XEEN_SUPPORT.md section 4).
+"""MAW's pack reserves, the part every world shares (docs/maw/MM9_BALANCE_DESIGN.md section 4,
+docs/maw/XEEN_SUPPORT.md section 4).
 
 A world whose dungeons place every monster as a scene actor (no spawn points) cannot grow by MAW's group sizes. Its
 pack reserve is a MAW scene overlay, assets_dev/engine/rulesets/maw/maps/<stem>_zz_maw.scene.yml,
@@ -188,7 +188,10 @@ def write(stem: str, pack_reserve: dict, header: list[str]) -> Path:
         "    actors:",
     ]
     lines += [f"      - {json.dumps(entry, separators=(',', ':'))}" for entry in pack_reserve["actors"]]
-    path.write_text("\n".join(lines) + "\n")
+    # a new file, never in place: assets_dev files are hard-linked into play roots and backups
+    fresh = path.with_name(path.name + ".tmp")
+    fresh.write_text("\n".join(lines) + "\n")
+    fresh.replace(path)
     return path
 
 

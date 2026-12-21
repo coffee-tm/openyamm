@@ -1,3 +1,5 @@
+#include "engine/AssetFileSystem.h"
+#include "engine/AssetScaleTier.h"
 #include "game/gameplay/GameMechanics.h"
 #include "game/party/Party.h"
 #include "game/render/FirstPersonViewModel.h"
@@ -289,7 +291,7 @@ TEST_CASE("held weapon tiers: kinds with a template of their own, clubs capped a
         "t", bad, error));
 
     // The engine's table: every new template and its skins up to its max_tier (all four without one) are installed
-    // (devdocs/solo_action/WEAPONS.md "New templates (2026-11-14)").
+    // (docs/solo_action/WEAPONS.md "New templates (2026-11-14)").
     std::ifstream file(std::filesystem::path(OPENYAMM_SOURCE_DIR) / "assets_dev/engine/world_items/held_tiers.yml");
     REQUIRE(file);
     std::stringstream text;
@@ -297,7 +299,8 @@ TEST_CASE("held weapon tiers: kinds with a template of their own, clubs capped a
     HeldSkinRules engine;
     REQUIRE_MESSAGE(parseHeldSkinRules(text.str(), "held_tiers.yml", engine, error), error);
     const std::filesystem::path viewModel = std::filesystem::path(OPENYAMM_SOURCE_DIR) / "assets_dev/engine/view_model";
-    for (const char *pKind : {"spear", "trident", "polearm", "poleaxe", "crossbow", "wand", "blaster", "club"})
+    for (const char *pKind : {"spear", "trident", "polearm", "poleaxe", "crossbow", "wand", "blaster", "club",
+             "blaster_rifle", "blaster_shotgun", "blaster_cannon"})
     {
         const HeldKindTemplate *pOwn = heldKindTemplate(engine, pKind);
         REQUIRE_MESSAGE(pOwn != nullptr, pKind);
@@ -423,6 +426,45 @@ TEST_CASE("crossbows: the drawn bow's held kind picks the crossbow set, any othe
     }
 }
 
+TEST_CASE("blasters: the held icon selects the pistol or supported shot and its own template")
+{
+    using ViewModel = FirstPersonViewModel;
+    const auto base = std::filesystem::path(OPENYAMM_SOURCE_DIR) / "assets_dev/engine/world_items";
+    std::ifstream held(base / "held.yml"), tiers(base / "held_tiers.yml");
+    std::stringstream gripsText, tiersText;
+    gripsText << held.rdbuf();
+    tiersText << tiers.rdbuf();
+    HeldWeaponGrips grips;
+    HeldSkinRules rules;
+    std::string error;
+    REQUIRE(parseHeldWeaponGrips(gripsText.str(), "held.yml", grips, error));
+    REQUIRE(parseHeldSkinRules(tiersText.str(), "held_tiers.yml", rules, error));
+    const ViewModel::Kit pistol = ViewModel::kitForHands("Blaster", false, false, "", false);
+    CHECK(pistol.set == ViewModel::WeaponSet::Blaster);
+    CHECK(ViewModel::kitForHeldKind(pistol, "") == pistol);
+    const auto check = [&](const char *icon, const std::string &kind)
+    {
+        const HeldWeaponGrip &grip = grips.at(icon);
+        CHECK(grip.kind == kind);
+        CHECK(grip.mount == HeldWeaponMount::Gun);
+        const ViewModel::Kit kit = ViewModel::kitForHeldKind(pistol, grip.kind);
+        CHECK(kit.set == (kind == "blaster" ? ViewModel::WeaponSet::Blaster : ViewModel::WeaponSet::BlasterRifle));
+        const HeldKindTemplate *model = heldKindTemplate(rules, kind);
+        REQUIRE(model != nullptr);
+        CHECK(model->file == "w_" + kind + ".glb");
+        REQUIRE(model->muzzle.has_value());
+        CHECK((*model->muzzle)[0] > 0.0f);
+        CHECK((*model->muzzle)[1] > 0.0f);
+    };
+    check("7item064", "blaster");
+    check("raygun1", "blaster");
+    check("7item065", "blaster_rifle");
+    check("raygun2", "blaster_rifle");
+    check("blastsg", "blaster_shotgun");
+    check("hh_kl_blaster_shotgun", "blaster_shotgun");
+    check("hh_kl_blaster_cannon", "blaster_cannon");
+}
+
 TEST_CASE("clubs: a one-handed club takes the one-handed set, a two-handed one the two-handed set as a mace does")
 {
     using ViewModel = FirstPersonViewModel;
@@ -498,6 +540,38 @@ TEST_CASE("pole weapons: spears, tridents, polearms and poleaxes get the pole se
         poles += ViewModel::poleKind(grip.kind) ? 1 : 0;
     }
     CHECK(poles >= 40);
+}
+
+TEST_CASE("first-person arms select the race skin on both hands and forearms")
+{
+    const std::filesystem::path root = OPENYAMM_SOURCE_DIR;
+    Engine::AssetFileSystem assets;
+    REQUIRE(assets.initialize(root, root / "assets_dev", Engine::AssetScaleTier::X1));
+    const Engine::ModelLoadResult loaded = Engine::GltfModelLoader().load(assets,
+        FirstPersonViewModel::packagedModelPath({}));
+    REQUIRE_MESSAGE(loaded, loaded.error);
+    const Engine::ModelAsset &arms = *loaded.asset;
+    const std::array<std::string, 13> skins = {
+        "", "vampire", "darkelf", "minotaur", "troll", "", "", "", "goblin", "", "", "goblin", "kreegan"};
+    for (uint32_t race = 0; race < skins.size(); ++race)
+    {
+        CAPTURE(race);
+        const uint32_t variant = FirstPersonViewModel::armVariant(arms, race);
+        if (skins[race].empty())
+        {
+            CHECK(variant == 0);
+            continue;
+        }
+        REQUIRE(variant != 0);
+        CHECK(arms.findMaterialVariant(skins[race]) == variant);
+        for (const Engine::ModelMesh &mesh : arms.meshes)
+        {
+            for (const Engine::ModelPrimitive &primitive : mesh.primitives)
+            {
+                CHECK(primitive.materialIndices.at(variant) != primitive.materialIndices.front());
+            }
+        }
+    }
 }
 
 TEST_CASE("dragon view model: a dragon gets the clawed forelegs, everyone else the arms")

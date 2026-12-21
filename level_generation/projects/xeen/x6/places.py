@@ -103,7 +103,7 @@ def reflector_pieces():
     whose No changed nothing), then with m37.air set lights the column."""
     sys.path.insert(0, os.path.join(ROOT, 'tools/xeen'))
     import kit_pieces as KP
-    folder = os.path.join(ROOT, 'devdocs/xeen/briefs/x6/L4')
+    folder = os.path.join(ROOT, 'docs/xeen/briefs/x6/L4')
     beds = yaml.safe_load(open(os.path.join(ROOT, 'level_generation/projects/xeen/common/beds/x6.yml')))['sounds']
     key = KP.reflector_sound_key(folder, [b['id'] for b in beds] + ['sound:sandfalls'])
     return KP.reflector('air', (26.4, 26.4), folder, hook_lua('m37.reflector_air'), key,
@@ -131,7 +131,7 @@ SEALED = 'The way in is sealed. (Not open yet.)'
 
 
 def sound(name):
-    """AU's sound (devdocs/xeen/AUDIO.md), played where the party stands."""
+    """AU's sound (docs/xeen/AUDIO.md), played where the party stands."""
     return 'evt.PlaySoundName(%s)' % lua_str(name)
 
 
@@ -609,7 +609,8 @@ def camps(S):
     S(deco('thing:arie_pot', '7dec03', (46.4, 45.9)))
     # Saul's hermitage: a stone hut with an awning, the urn (x6.saul_urn)
     S({'id': 'thing:saul_hut', 'kind': 'building', 'at': [28.5, 68.8], 'size': [2.0, 1.5], 'kit': 'plaster',
-       'facing': 'e', 'door': 'none', 'title': "Saul's hermitage", 'textures': dict(OCHRE, roof='hhm2rf'),
+       # D-250 (2026-12-17, town_fit_check buildings.no_door): its kit's door on its front, opening nothing (D-189)
+       'facing': 'e', 'door': {'part': 'hut', 'wall': 'e'}, 'title': "Saul's hermitage", 'textures': dict(OCHRE, roof='hhm2rf'),
        'parts': plain_upper([{'id': 'hut', 'at': [64, 64], 'size': [768, 640], 'wall_height': 288, 'roof': 'flat',
                               'parapet': 48, 'windows': 'alternate',
                               'porches': [{'wall': 'e', 'depth': 192, 'posts': 24, 'height': 224, 'floor': 16}]}],
@@ -739,7 +740,9 @@ def finds(S):
     S(deco('thing:nest_bones', 'dec29', (65.3, 34.1)))
     # the prospector's strongbox in his camp
     px, py = LD.PROSPECTOR
-    S({'id': 'thing:prospector_box', 'kind': 'chest', 'at': [px + 0.2, py + 0.5], 'title': "The prospector's box",
+    # F98 / D-253 (2026-12-17, check_props_support support.slope): beside his tent on the camp's level shelf; at
+    # [px + 0.2, py + 0.5] it stood over the notch's fall (44 across its foot; its pad would have cut 320)
+    S({'id': 'thing:prospector_box', 'kind': 'chest', 'at': [px + 0.35, py - 1.3], 'title': "The prospector's box",
        'chest': {'level': 3, 'random_items': 2},
        'effects': [{'text': 'The fire is long cold. His pick is still in the rock.'}]})
 

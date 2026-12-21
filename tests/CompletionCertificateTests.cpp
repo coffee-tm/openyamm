@@ -3,6 +3,7 @@
 #include "game/content/CompletionCertificates.h"
 #include "game/maps/SaveGame.h"
 #include "game/party/Party.h"
+#include "tests/TestTempPath.h"
 
 #include <doctest/doctest.h>
 
@@ -108,6 +109,7 @@ TEST_CASE("completion certificates come from world manifests and the grand certi
         "    mark: [320, 421, 16]\n");
     writeTextFile(assetRoot / "worlds" / "gamma" / "world.yml", "id: gamma\nname: Gamma\nsourceGame: gamma\n");
     writeTextFile(assetRoot / "engine" / "ui" / "certificates.yml",
+        "scenarios:\n  rise_of_baa: [alpha, grand]\n"
         "grand:\n  worlds: [alpha, beta]\n  art: hud_x2/certificates/grand.png\n  headline: Both Saved\n");
 
     {
@@ -133,6 +135,17 @@ TEST_CASE("completion certificates come from world manifests and the grand certi
         CHECK_EQ(certificates[2].id, GrandCertificateId);
         CHECK_EQ(certificates[2].qbit, 0u);
         CHECK_EQ(certificates[2].worldIds, std::vector<std::string>{"alpha", "beta"});
+
+        Party party = certifiedParty();
+        party.setDoomfall({5, 4, 4, false});
+        for (const CompletionCertificateDefinition &definition : certificates)
+        {
+            CHECK(buildCompletionCertificate(definition, certificates, party).scenarioLine.empty());
+            const CompletionCertificate certificate =
+                buildCompletionCertificate(definition, certificates, party, AdventureScenario::RiseOfBaa);
+            CHECK_EQ(certificate.scenarioLine, (definition.id == "beta" ? "" : "Rise of Baa"));
+            CHECK_EQ(certificate.doomfallLine, "Doomfall Nightmare / Legion / Swarm (full rewards)");
+        }
     }
 
     // A grand certificate naming a world without a completion could never be earned: it is left out.
@@ -219,6 +232,7 @@ TEST_CASE("a completion certificate shows the party, the variant of the path tak
 
     const CompletionCertificate certificate = buildCompletionCertificate(certificates[1], certificates, party);
     CHECK_FALSE(certificate.grand);
+    CHECK(certificate.doomfallLine.empty());
     CHECK_EQ(certificate.headline, "Antagarich Bows to the Dark");
     CHECK_EQ(certificate.text, "The Forge burns.");
     CHECK_EQ(certificate.partyLines, std::vector<std::string>{"Aldric, Level 40 Knight", "Mira, Level 38 Sorcerer"});
@@ -243,6 +257,25 @@ TEST_CASE("an original game's certificate words its lines as the original did")
         std::vector<std::string>{"Aldric the Level 40 Knight", "Mira the Level 38 Sorcerer"});
     CHECK_EQ(certificate.timeLine, "Total Time: 0 Years, 0 Months, 9 Days");
     CHECK_EQ(certificate.scoreLine, "Your score: 100000");
+}
+
+TEST_CASE("Doomfall has its own line on world and grand completion certificates")
+{
+    std::vector<CompletionCertificateDefinition> certificates = threeWorldCertificates();
+    certificates[0].layout.declared = true;
+    Party party = certifiedParty();
+    party.setDoomfall({5, 4, 4, false});
+    for (size_t index : {0u, 3u})
+    {
+        const CompletionCertificate certificate = buildCompletionCertificate(certificates[index], certificates, party);
+        CHECK_EQ(certificate.doomfallLine, "Doomfall Nightmare / Legion / Swarm (full rewards)");
+    }
+
+    party.setDoomfall({6, 0, 0, false});
+    CHECK_EQ(buildCompletionCertificate(certificates[0], certificates, party).doomfallLine,
+        "Doomfall Doom / Normal / Off");
+    party.setDoomfall({2, 0, 0, false});
+    CHECK(buildCompletionCertificate(certificates[0], certificates, party).doomfallLine.empty());
 }
 
 TEST_CASE("a certificate names the rules of a game played by a ruleset")
@@ -279,7 +312,7 @@ TEST_CASE("completion records survive a save round trip")
     saveData.mapFileName = "completion_roundtrip.odm";
     saveData.party = party.snapshot();
     const std::filesystem::path savePath =
-        std::filesystem::temp_directory_path() / "openyamm_completion_roundtrip.oysav";
+        OpenYAMM::Tests::processTempPath("openyamm_completion_roundtrip.oysav");
     std::string error;
     REQUIRE(saveGameDataToPath(savePath, saveData, error));
     const std::optional<GameSaveData> loaded = loadGameDataFromPath(savePath, error);

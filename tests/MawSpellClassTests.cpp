@@ -46,7 +46,7 @@
 
 using namespace OpenYAMM::Game;
 
-// devdocs/maw/GAPS.md §5 (spells and auras) and §6 (classes, races, creation).
+// docs/maw/GAPS.md §5 (spells and auras) and §6 (classes, races, creation).
 namespace
 {
 MawItemData installedItemData()
@@ -199,7 +199,7 @@ TEST_CASE("MAW scroll, pedestal and temple buffs hold fixed auras until the map 
     CHECK_FALSE(standardGameRules().spells.castSourceBuff(party, 3, BuffSource::Scroll));
 }
 
-TEST_CASE("a MAW solo run's scroll auras last a game day on any map")
+TEST_CASE("MAW solo scroll auras last until another outdoor map, even after a day")
 {
     RulesetOptions soloOptions;
     soloOptions.soloRun = true;
@@ -215,26 +215,23 @@ TEST_CASE("a MAW solo run's scroll auras last a game day on any map")
     rules.setCurrentMap("oute3.odm");
     spells.updateAuras(party, 0.5f);
 
-    // The scroll's Fire Resistance shows its own time, not the place's blessing, and survives another outdoor map.
+    // Replacing a timed scroll from an older save also replaces its deadline.
     REQUIRE(spells.castSourceBuff(party, 3, BuffSource::Scroll));
-    const PartyBuffState *pResistance = party.partyBuff(PartyBuffId::FireResistance);
-    REQUIRE(pResistance != nullptr);
-    CHECK(pResistance->remainingSeconds == doctest::Approx(24 * 3600.0f));
+    party.rulesetState().fixedAuraEndMinutes[3] = 1000.0 + 24 * 60;
     CHECK_FALSE(spells.heldBuffText(party, 3).has_value());
-    rules.setCurrentMap("outd3.odm");
+    REQUIRE(spells.castSourceBuff(party, 3, BuffSource::Scroll));
+    CHECK_EQ(spells.heldBuffText(party, 3), std::optional<std::string>("Blessing of this place"));
+    CHECK(party.rulesetState().fixedAuraEndMinutes.empty());
+
+    rules.setCurrentMap("d01.blv");
+    party.setGameMinutes(1000.0f + 24 * 60 + 1);
     spells.updateAuras(party, 0.5f);
     CHECK(party.partyBuff(PartyBuffId::FireResistance) != nullptr);
 
-    // A pedestal's aura keeps MAW's end with the map.
-    REQUIRE(tryApplyEventSpellBuffs(party, 14, 10, 3));
-    CHECK_FALSE(party.rulesetState().fixedAuraEndMinutes.contains(14));
-
-    // A day later the scroll's aura is gone.
-    party.setGameMinutes(1000.0f + 24 * 60 + 1);
+    rules.setCurrentMap("outd3.odm");
     spells.updateAuras(party, 0.5f);
     CHECK(party.partyBuff(PartyBuffId::FireResistance) == nullptr);
     CHECK_FALSE(party.rulesetState().auraHolders.contains(3));
-    CHECK(party.rulesetState().fixedAuraEndMinutes.empty());
 }
 
 TEST_CASE("MAW auras on members reach MM9 hirelings and end with them (OY-559)")
@@ -463,6 +460,15 @@ TEST_CASE("quick-cast heals, cures and revivals pick their member; MAW's healing
     // Heal cures nothing: with nobody wounded it has no target.
     party.member(1)->health = Party::effectiveMaximumHealth(*party.member(1));
     CHECK_FALSE(target(party, SpellId::Heal));
+
+    CHECK_FALSE(target(party, SpellId::Resurrection));
+    party.member(1)->health = 15;
+    party.member(2)->health = 2;
+    CHECK_EQ(target(party, SpellId::Resurrection), std::optional<size_t>(2));
+    party.member(1)->conditions.set(size_t(CharacterCondition::Eradicated));
+    party.member(2)->conditions.set(size_t(CharacterCondition::Dead));
+    party.member(2)->health = -50;
+    CHECK_EQ(target(party, SpellId::Resurrection), std::optional<size_t>(1));
 }
 
 TEST_CASE("MAW auras need no target to quick-cast (A7.4)")
@@ -641,7 +647,7 @@ TEST_CASE("MAW artifact popups give the on-hit damage a blow rolls")
     CHECK(elsenrail->first > 0);
     CHECK(elsenrail->second > elsenrail->first);
     CHECK_FALSE(hitOf(523).has_value());
-    CHECK_FALSE(hitOf(2020).has_value());
+    CHECK(hitOf(2020).has_value());
 }
 
 TEST_CASE("MAW dragon rules follow the portrait's race (A6.1, A6.3)")
@@ -893,6 +899,21 @@ TEST_CASE("MAW Invisibility lasts longer and Resurrection only heals the living 
     CHECK(dead.conditions.test(size_t(CharacterCondition::Dead)));
     CHECK_FALSE(dead.conditions.test(size_t(CharacterCondition::Cursed)));
     CHECK_EQ(dead.health, -50);
+
+    // Quick Resurrection spends Spirit's own cost and heals from 1 HP even after a lethal hit.
+    request.spellId = spellIdValue(SpellId::Resurrection);
+    request.quickCast = true;
+    dead.maxHealth = 5000;
+    caster.recoverySecondsRemaining = 0.0f;
+    const int before = caster.spellPoints;
+    const auto heal = PartySpellSystem::healAmount(party, caster, gameData.spellTable, request.spellId);
+    REQUIRE(heal);
+    const PartySpellCastResult raised = PartySpellSystem::castSpell(party, world, gameData.spellTable, request);
+    REQUIRE(raised.status == PartySpellCastStatus::Succeeded);
+    CHECK_FALSE(dead.conditions.test(size_t(CharacterCondition::Dead)));
+    CHECK_EQ(dead.health, 1 + *heal);
+    CHECK_EQ(raised.manaCost, result.manaCost);
+    CHECK_EQ(before - caster.spellPoints, int(raised.manaCost));
 }
 
 TEST_CASE("MAW solo parties keep their travel scrolls and see by Wizard Eye and torchlight (A7.12)")
@@ -934,8 +955,8 @@ TEST_CASE("MAW Assassins lose their Assassination bonus to a crowd and without e
     Character assassin = assassinWithSword();
     assassin.maxSpellPoints = 100;
     assassin.spellPoints = 100;
-    // Assassination's 10 x (1 + Master) = 40 flat damage at Sword 10's x1.2; bare hands carry none.
-    CHECK(mawAssassinationBonus(rules, assassin, items) == doctest::Approx(48));
+    // Assassination's 10 x 9 flat damage at Sword 10's x1.4; bare hands carry none.
+    CHECK(mawAssassinationBonus(rules, assassin, items) == doctest::Approx(126));
     Character bare = assassin;
     bare.equipment.mainHand = 0;
     CHECK(mawAssassinationBonus(rules, bare, items) == doctest::Approx(0));
@@ -962,9 +983,9 @@ TEST_CASE("MAW Assassins lose their Assassination bonus to a crowd and without e
     // Alone it keeps the bonus; two more monsters take 40 % of it back, five or more 80 %; no energy, all of it.
     const int alone = blow(1, 100);
     CHECK(blow(0, 100) == alone);
-    CHECK(double(blow(3, 100)) == doctest::Approx(alone * (200.0 - 19.2) / 200).epsilon(0.02));
-    CHECK(double(blow(6, 100)) == doctest::Approx(alone * (200.0 - 38.4) / 200).epsilon(0.02));
-    CHECK(double(blow(1, 0)) == doctest::Approx(alone * (200.0 - 48) / 200).epsilon(0.02));
+    CHECK(double(blow(3, 100)) == doctest::Approx(alone * (200.0 - 50.4) / 200).epsilon(0.02));
+    CHECK(double(blow(6, 100)) == doctest::Approx(alone * (200.0 - 100.8) / 200).epsilon(0.02));
+    CHECK(double(blow(1, 0)) == doctest::Approx(alone * (200.0 - 126) / 200).epsilon(0.02));
 }
 
 TEST_CASE("MAW names final classes promoted on two, three or four worlds Elder, Ultimate and Supreme (L6.5)")
@@ -1047,11 +1068,11 @@ TEST_CASE("MAW class spells crit against their target and lose the Assassination
         return total / 4000;
     };
 
-    // Blades is three blows; a crowd of six takes back four fifths of half the 48-point bonus from each: 57.6, at
+    // Blades is three blows; a crowd of six takes back four fifths of half the 126-point bonus from each: 151.2, at
     // the sword's speed multiplier.
     const MawAttackDelay delay = mawCharacterAttackDelay(rules, assassin, items, CharacterAttackMode::Melee, 0);
     const double alone = average(20, 1);
-    CHECK(alone - average(20, 6) == doctest::Approx(57.6 * delay.damageMultiplier).epsilon(0.15));
+    CHECK(alone - average(20, 6) == doctest::Approx(151.2 * delay.damageMultiplier).epsilon(0.15));
     // A target far above the attacker is crit far less often than one far below: at 500 Luck, always against level 1
     // and about a fifth of the time against level 100000.
     assassin.luck = 500;
@@ -1129,7 +1150,8 @@ namespace
 class PushTestWorld : public OpenYAMM::Tests::PartySpellTestWorldRuntime
 {
 public:
-    bool pushActor(size_t actorIndex, float directionX, float directionY, float distance) override
+    bool pushActor(size_t actorIndex, float directionX, float directionY, float distance,
+        ActorPushStagger) override
     {
         pushes.push_back({float(actorIndex), directionX, directionY, distance});
         return true;

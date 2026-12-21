@@ -27,6 +27,7 @@ enum class ScenarioStepKind
     SetPose,
     PressAction,
     Gamepad,
+    PetHudClick,
     PressInteract,
     SpeakNpc,
     SelectTopic,
@@ -101,12 +102,15 @@ struct ScenarioStep
     bool onGuestGame = false;
 };
 
-// A scenario's `mods` (devdocs/NAMED_MODS.md): the named mods it plays with. Other scenarios play none.
+// A scenario's `mods` (docs/NAMED_MODS.md): the named mods it plays with. Other scenarios play none.
 struct ScenarioMods
 {
     // `fixture`: a mods folder beside the scenario, copied into the run's folder, so a `mods enable` or `mods disable`
     // in the run changes only the copy.
     std::filesystem::path fixture;
+    // `extra`: mod folders elsewhere in the repository (paths relative to the scenario, e.g. an example mod), each
+    // copied into the run's folder beside the fixture's own mods under its folder name.
+    std::vector<std::filesystem::path> extraMods;
     // `enabled`: written as the copy's enabled.yml in place of the fixture's.
     std::optional<std::vector<std::string>> enabled;
     // `user_data: true`: the mods folder of the user data (--user-data), as the game reads it.

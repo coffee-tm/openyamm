@@ -315,8 +315,8 @@ for _, family in ipairs(promotionFamilies) do
             if firstTime then
                 evt.SetMessage(Game.NPCText[stage.message])
             else
-                evt.SetMessage("Your party has already completed this quest. Eligible companions are promoted to "
-                    .. GetClassName(stage.to) .. ".")
+                evt.SetMessage(tr("Your party has already completed this quest. Eligible companions are promoted to "
+                    .. "{class}.", {class = evt.GetClassDisplayName(stage.to)}))
             end
 
             for _, player in ipairs(PartyMembers()) do
@@ -337,8 +337,9 @@ for _, family in ipairs(promotionFamilies) do
                 if stage.consumeItem then RemoveItem(stage.item) end
                 if stage.consumeBit ~= nil then ClearQBit(QBit(stage.consumeBit)) end
                 if stage.gold ~= nil then AddValue(Gold, stage.gold) end
-                -- Retain the authored first-completion reputation effects.
-                if stageIndex == 1 then AddValue(131307, 2) else AddValue(327915, 5) end
+                -- Retain the authored first-completion reputation effects: MM6 improves it by 2, then by 5 (the
+                -- engine's reputation is better when lower).
+                SubtractValue(ReputationInCurrentLocation, stageIndex == 1 and 2 or 5)
                 if stage.ceremonyBit ~= nil then
                     SetQBit(QBit(stage.ceremonyBit))
                     evt.SetNPCTopic(stage.ceremonyNpc, 0, 0)
@@ -468,7 +469,7 @@ ReplaceGlobalEvent(1625, nil, function()
         300,
         0,
         "Excellent specimen!",
-        "I am a collector of rare and exotic creatures, and I make a living by selling some of these creatures as pets.\nCurrently, cobras are in great demand, and I don't have many cobras left to sell.\nTherefore, I'm willing to pay handsomely for any cobra eggs you might have.\nRemember, if you find any cobra eggs, I'll give you the best prices.")
+        "I am a collector of rare and exotic creatures, and I make a living by selling some of these creatures as pets.\nCurrently, cobras are in great demand, and I don’t have many cobras left to sell.\nTherefore, I’m willing to pay handsomely for any cobra eggs you might have.\nRemember, if you find any cobra eggs, I’ll give you the best prices.")
 end)
 
 AppendGlobalEvent(1631, function(continueStep)

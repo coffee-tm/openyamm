@@ -1,5 +1,6 @@
 #pragma once
 
+#include "engine/ModTextCatalogs.h"
 #include "game/arcomage/ArcomageTypes.h"
 #include "game/gameplay/TrainerDirectory.h"
 #include "game/items/ItemEnchantTables.h"
@@ -10,6 +11,7 @@
 #include "game/mm9/Mm9HirelingTable.h"
 #include "game/mm9/Mm9SkillTrainer.h"
 #include "game/mm9/Mm9TransportRoute.h"
+#include "game/party/SummonerPets.h"
 #include "game/tables/CharacterDollTable.h"
 #include "game/tables/CharacterInspectTable.h"
 #include "game/tables/AwardTable.h"
@@ -36,6 +38,7 @@
 #include "game/tables/PotionNoteTable.h"
 #include "game/tables/RaceStartingStatsTable.h"
 #include "game/tables/ReadableScrollTable.h"
+#include "game/tables/HiveMindTable.h"
 #include "game/tables/RosterTable.h"
 #include "game/tables/SpellTable.h"
 #include "game/tables/SpellFxTable.h"
@@ -54,11 +57,17 @@ class MawCraftingData;
 class MawDimensionData;
 class MawTextData;
 class MawMapLevels;
+struct ContentModSaveRecord;
+struct ContentModManifest;
 
 class GameDataRepository
 {
 public:
     void clear();
+    // The translation add-ons that are on (NamedModCatalog::translationManifests): their catalogues translate their
+    // targets' texts from the next bind. They are never handed to the loader, so they compose nothing and stay out of
+    // the save's record and fingerprint; a manifest that is no add-on is ignored here.
+    void setContentModTranslations(const std::vector<ContentModManifest> &translations);
     void bind(const GameDataLoader &loader);
     bool isBound() const;
 
@@ -85,6 +94,9 @@ public:
     const Mm9RudeDialogueTable &mm9RudeDialogueTable() const;
     const Mm9SkillTrainerTable &mm9SkillTrainerTable() const;
     const Mm9HirelingTable &mm9HirelingTable() const;
+    // The Summoner layer's pets.yml; null unless the layer is active.
+    const SummonerPetTable *summonerPetTable() const;
+    const HiveMindTable *hiveMindTable() const;
     const Mm9TransportRouteTable &mm9TransportRouteTable() const;
     const Mm9QuestInteractionTable &mm9QuestInteractionTable() const;
     const RosterTable &rosterTable() const;
@@ -122,6 +134,8 @@ public:
     const std::string &rulesetGuideUrl() const;
     // Whether the active ruleset plays in a world (its `worlds`; every world when it names none).
     bool rulesetSupportsWorld(const std::string &worldId) const;
+    // Whether each member's spellbook shows only its class's schools (a layer's `spellbook.class_schools_only`).
+    bool spellbookShowsClassSchoolsOnly() const;
     // Null unless the MAW ruleset is active.
     const MawMapLevels *mawMapLevels() const;
     const MawItemData *mawItemData() const;
@@ -135,8 +149,16 @@ public:
     const MergedRaceSkillTable &mergedRaceSkillTable() const;
     const MergedTeacherAutonoteTable &mergedTeacherAutonoteTable() const;
     const TrainerDirectory &trainerDirectory() const;
+    // What a save made with these tables records of the content mods (GameDataLoader::contentModSaveRecord).
+    const ContentModSaveRecord &contentModSaveRecord() const;
 
 private:
+    // Hands the loader's gameplay mods, the translation add-ons and the owner of each text the mods' tables supplied to
+    // the interface language (Engine::setModTexts), which reads their catalogues.
+    void bindContentModTexts(const GameDataLoader &loader);
+
+    std::vector<Engine::ModTextPackage> m_contentModTranslations;
+
     const MapStats *m_pMapStats = nullptr;
     const MonsterTable *m_pMonsterTable = nullptr;
     const MonsterProjectileTable *m_pMonsterProjectileTable = nullptr;
@@ -159,6 +181,8 @@ private:
     const Mm9RudeDialogueTable *m_pMm9RudeDialogueTable = nullptr;
     const Mm9SkillTrainerTable *m_pMm9SkillTrainerTable = nullptr;
     const Mm9HirelingTable *m_pMm9HirelingTable = nullptr;
+    const SummonerPetTable *m_pSummonerPetTable = nullptr;
+    const HiveMindTable *m_pHiveMindTable = nullptr;
     const Mm9TransportRouteTable *m_pMm9TransportRouteTable = nullptr;
     const Mm9QuestInteractionTable *m_pMm9QuestInteractionTable = nullptr;
     const RosterTable *m_pRosterTable = nullptr;
@@ -200,11 +224,13 @@ private:
     const MawTextData *m_pMawTextData = nullptr;
     std::string m_rulesetGuideUrl;
     std::vector<std::string> m_rulesetWorlds;
+    bool m_spellbookClassSchoolsOnly = false;
     const MergedReagentSettingTable *m_pMergedReagentSettingTable = nullptr;
     const MergedComplexItemPictureTable *m_pMergedComplexItemPictureTable = nullptr;
     const MergedTeacherTopicTable *m_pMergedTeacherTopicTable = nullptr;
     const MergedRaceSkillTable *m_pMergedRaceSkillTable = nullptr;
     const MergedTeacherAutonoteTable *m_pMergedTeacherAutonoteTable = nullptr;
     const TrainerDirectory *m_pTrainerDirectory = nullptr;
+    const ContentModSaveRecord *m_pContentModSaveRecord = nullptr;
 };
 } // namespace OpenYAMM::Game

@@ -1,6 +1,7 @@
 #include "game/rules/maw/MawExperienceRules.h"
 #include "engine/Localization.h"
 
+#include "game/gameplay/GameMechanics.h"
 #include "game/items/ItemGenerator.h"
 #include "game/party/Party.h"
 #include "game/party/SkillData.h"
@@ -67,6 +68,11 @@ int MawExperienceRules::questGoldBonus(int gold, uint32_t continentId) const
     return gold > 0 ? int(std::floor(gold * partyLevel / 100 + 250 * partyLevel)) : 0;
 }
 
+bool MawExperienceRules::oneHeroChallenge(const Character &member) const
+{
+    return !m_rules.options().soloRun && member.rulesetState.oneHeroChallenge;
+}
+
 int64_t MawExperienceRules::eventExperience(
     Party &party,
     int64_t value,
@@ -84,7 +90,8 @@ int64_t MawExperienceRules::eventExperience(
     const double total = double(value) * (1 + partyLevel / 100) + 500 * partyLevel;
     const double partyCount = double(std::max<size_t>(1, party.members().size()));
     m_rules.state().addBankedExperience(total / partyCount * double(recipientCount), continentId);
-    return int64_t(std::min(std::floor(total * 5 / partyCount), double(std::numeric_limits<int32_t>::max())));
+    const double shares = party.members().size() == 1 && oneHeroChallenge(party.members().front()) ? 5 : partyCount;
+    return int64_t(std::min(std::floor(total * 5 / shares), double(std::numeric_limits<int32_t>::max())));
 }
 
 uint32_t MawExperienceRules::grantKillExperience(Party &party, const MonsterKillReward &kill) const
@@ -100,9 +107,12 @@ uint32_t MawExperienceRules::grantKillExperience(Party &party, const MonsterKill
     {
         MonsterKillReward tableKill = kill;
         tableKill.byPartyAlly = kill.byPartyAlly && !kill.mindControlled;
+        tableKill.byPet = false;
         tableKill.mindControlled = false;
         return ExperienceRules::grantKillExperience(party, tableKill);
     }
+
+    const bool alone = party.members().size() == 1 && oneHeroChallenge(party.members().front());
 
     // A kill by a monster fighting for the party (a wisp, the reanimated) gives each conscious member an equal share
     // of the monster's experience: no toughness ratio, cap or bank (zzMaw-Monsters.lua:4082-4095). A kill by or of a
@@ -117,7 +127,8 @@ uint32_t MawExperienceRules::grantKillExperience(Party &party, const MonsterKill
             return 0;
         }
 
-        const int64_t share = int64_t(std::floor(double(kill.facts.experience) / consciousCount));
+        const double reward = kill.facts.experience * m_rules.options().doomfall.killExperienceFactor();
+        const int64_t share = int64_t(std::floor(reward / (alone ? 5 : consciousCount)));
         uint32_t grantedExperience = 0;
 
         for (size_t memberIndex = 0; memberIndex < members.size(); ++memberIndex)
@@ -147,7 +158,7 @@ uint32_t MawExperienceRules::grantKillExperience(Party &party, const MonsterKill
     const std::vector<Character> &members = party.members();
     const size_t receiverCount = std::max<size_t>(
         1, size_t(std::count_if(members.begin(), members.end(), receivesKillExperience)));
-    const double experience = mawRound(double(kill.facts.experience) / receiverCount);
+    const double experience = mawRound(double(kill.facts.experience) / (alone ? 5 : receiverCount));
     // The kill reads the monster's health without its row's resistance factor (zzzMaw_Experience.lua:193).
     const MonsterTable::MonsterStatsEntry *pKilledStats = m_rules.monsterTable() != nullptr && kill.monsterId > 0
         ? m_rules.monsterTable()->findStatsById(kill.monsterId)
@@ -177,7 +188,7 @@ uint32_t MawExperienceRules::grantKillExperience(Party &party, const MonsterKill
     // The Endless Arena banks no levels (zzzMaw_Experience.lua:213-216).
     if (kill.banksExperience && lowercase(m_rules.currentMap()) != "d42.blv")
     {
-        m_rules.state().addBankedExperience(bankedExperience / 5, kill.continentId);
+        m_rules.state().addBankedExperience(bankedExperience / (alone ? 1 : 5), kill.continentId);
     }
 
     return grantedExperience;
@@ -199,10 +210,11 @@ MawMemberKillExperience mawMemberKillExperience(
     const double memberLevel =
         std::max(1.0, std::min(mawLevelForExperience(member.experience), rules.state().totalLevel()));
     const double healthAffix = rules.mapAffix(MawMapAffix::MonsterHealth).value_or(0);
-    const double healthRatio =
-        monsterMaxHp / (1 + healthAffix / 100) / healthResistanceFactor / model.monsterHealth(memberLevel);
+    const DoomfallOptions &doomfall = rules.options().doomfall;
+    const double healthRatio = monsterMaxHp / doomfall.factors().health / (1 + healthAffix / 100)
+        / healthResistanceFactor / model.monsterHealth(memberLevel);
     MawMemberKillExperience share;
-    share.award = std::min(experience * healthRatio, (member.level + 1) * 1000.0);
+    share.award = std::min(experience * healthRatio, (member.level + 1) * 1000.0) * doomfall.killExperienceFactor();
     return share;
 }
 
@@ -294,7 +306,8 @@ std::string MawExperienceRules::rewardMapProgress(Party &party, const MapKillPro
     state.addBankedExperience(experience, progress.continentId);
     party.addGold(int(gold), GoldReason::Event);
     const size_t memberCount = std::max<size_t>(1, party.members().size());
-    const double memberExperience = mawRound(experience * 5 / double(memberCount) / 1000) * 1000;
+    const size_t shares = party.members().size() == 1 && oneHeroChallenge(party.members().front()) ? 5 : memberCount;
+    const double memberExperience = mawRound(experience * 5 / double(shares) / 1000) * 1000;
 
     for (size_t memberIndex = 0; memberIndex < party.members().size(); ++memberIndex)
     {
@@ -330,11 +343,11 @@ std::string MawExperienceRules::rewardMapProgress(Party &party, const MapKillPro
     const MawCraftingData &crafting = m_rules.craftingData();
     std::vector<uint32_t> rewards = crafting.mapCompletionItems();
     const double gemLevel = clearLevel ? *clearLevel : mapLevel + bolster;
-    const int gemTier = std::min(int(std::ceil(gemLevel / 25 + 0.5)), crafting.gemDropMaxTier());
+    const int gemTier = int(std::ceil(crafting.gemLevel(gemLevel) / 25 + 0.5));
 
     for (int gem = 0; gem < crafting.mapCompletionGems(); ++gem)
     {
-        rewards.push_back(crafting.gemItemId(std::max(1, gemTier)));
+        rewards.push_back(crafting.droppedGem(gemLevel, gemTier));
     }
 
     for (uint32_t itemId : rewards)
@@ -358,6 +371,10 @@ std::string MawExperienceRules::completeDimensionRun(Party &party, MawDimensionR
         m_rules.mapTable() != nullptr ? m_rules.mapTable()->findByFileName(m_rules.currentMap()) : nullptr;
     run.completed = true;
     ++state.dimensionRunsCleared;
+    if (run.slain >= 250 && run.affixCount() == 4)
+    {
+        state.highestDimensionLevel = std::max(state.highestDimensionLevel, int(mawRound(m_rules.mapDropLevel())));
+    }
 
     if (quest.mapGiven && !quest.cleared && run.questTier == quest.tierLevel && pMap != nullptr)
     {
@@ -444,6 +461,13 @@ std::optional<std::string> MawExperienceRules::loadWarning() const
 
 void MawExperienceRules::prepareNewParty(Party &party) const
 {
+    if (!m_rules.options().soloRun && party.members().size() == 1)
+    {
+        Character &hero = *party.member(0);
+        hero.rulesetState.oneHeroChallenge = true;
+        GameMechanics::refreshCharacterBaseResources(hero, true, party.classMultiplierTable());
+    }
+
     const RulesetChallengeMode mode = m_rules.options().challengeMode;
 
     if (!rulesetChallengeModeDifficulty(mode))

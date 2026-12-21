@@ -148,7 +148,8 @@ MonsterInspectNumbers mawMonsterInspectNumbers(const MawRules &rules, const Mons
     {
         // A spell deals the monster's damage for its element (zzMaw-Monsters.lua:2037-2046).
         const int partyCount = query.pParty != nullptr ? int(std::max<size_t>(1, query.pParty->members().size())) : 5;
-        const double spellBase = mawMonsterBaseDamage(rules, facts, partyCount, query.spellDamageType);
+        const double spellBase = mawMonsterBaseDamage(rules, facts, partyCount, query.spellDamageType)
+            * rules.options().doomfall.factors().spell;
         numbers.spellDamage = damageRange(
             rules, query, spellBase * mapDamage * mawMonsterSpellMultiplier(query.spellId), query.spellDamageType);
     }
@@ -178,8 +179,9 @@ MonsterInspectNumbers mawMonsterInspectNumbers(const MawRules &rules, const Mons
     if (pViewer != nullptr && query.maxHp > 0)
     {
         const int partySize = int(std::max<size_t>(1, query.pParty->members().size()));
+        const int shares = rules.gameRules().experience.oneHeroChallenge(*pViewer) ? 5 : partySize;
         const MawMemberKillExperience share = mawMemberKillExperience(rules, *pViewer, partySize,
-            double(facts.experience) / partySize, query.maxHp, mawMonsterResistanceHealthFactor(stats));
+            mawRound(double(facts.experience) / shares), query.maxHp, mawMonsterResistanceHealthFactor(stats));
         numbers.effectLines.push_back(
             Engine::tr("Experience: {experience}", {{"experience", int64_t(mawRound(share.award))}}));
     }

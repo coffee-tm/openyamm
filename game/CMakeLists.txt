@@ -67,6 +67,7 @@ add_library(openyamm_game STATIC
     events/ScriptedEventTimer.cpp
     tables/FaceAnimationTable.cpp
     fx/ParticleRecipes.cpp
+    fx/SpellGeometry.cpp
     fx/TimeStopScreenEffect.cpp
     fx/ProjectileEffectBindings.cpp
     fx/ProjectileModelBindings.cpp
@@ -110,6 +111,12 @@ add_library(openyamm_game STATIC
     gameplay/ActorAiTrace.cpp
     gameplay/GameplayActorAiSystem.cpp
     gameplay/ScriptedActorMoves.cpp
+    gameplay/SummonerPetRules.cpp
+    gameplay/SummonerPetRuntime.cpp
+    gameplay/SummoningSpellCasts.cpp
+    gameplay/ClassAbilityCasts.cpp
+    gameplay/ClassAbilityLooks.cpp
+    gameplay/SummonerPetLooks.cpp
     gameplay/Mm9ActorRules.cpp
     gameplay/Mm9DialogueSpeaker.cpp
     gameplay/GameplayActorHitFeedback.cpp
@@ -159,7 +166,11 @@ add_library(openyamm_game STATIC
     audio/HouseVideoPlayer.cpp
     content/CompletionCertificates.cpp
     content/ContentManifest.cpp
-    content/ContentTableComposer.cpp
+    content/ContentModArchive.cpp
+    content/ModsFolderState.cpp
+    mods/ModRegistry.cpp
+    mods/ModRegistryClient.cpp
+    mods/ModRegistryConsole.cpp
     content/NamedMods.cpp
     content/WorldDecorations.cpp
     content/RulesetDefinition.cpp
@@ -209,6 +220,9 @@ add_library(openyamm_game STATIC
     indoor/IndoorPortalDebugView.cpp
     indoor/IndoorRendererPortalDebug.cpp
     indoor/IndoorWorldRuntime.cpp
+    maps/BackFaceCulling.cpp
+    maps/MapBackFaceCulling.cpp
+    maps/BackFaceCullingExport.cpp
     maps/MapAssetLoader.cpp
     maps/DecorationModelPlacement.cpp
     maps/ActorModelManifest.cpp
@@ -219,6 +233,7 @@ add_library(openyamm_game STATIC
     maps/MapStateCarryOver.cpp
     tables/MapStats.cpp
     gameplay/MasteryTeacherDialog.cpp
+    gameplay/HiveMindServices.cpp
     gameplay/TrainerDirectory.cpp
     gameplay/HouseDoors.cpp
     gameplay/QuestHandInMarkers.cpp
@@ -229,9 +244,15 @@ add_library(openyamm_game STATIC
     tables/MonsterRelationAddOns.cpp
     tables/MergedBaseTables.cpp
     tables/WebOfWorldsTable.cpp
+    tables/HiveMindTable.cpp
     tables/MapEntranceTable.cpp
     tables/PotionEffectTable.cpp
+    rules/BossAffixes.cpp
+    rules/BossRuntime.cpp
+    rules/DoomfallAffixes.cpp
+    rules/DoomfallBossRuntime.cpp
     rules/CombatRules.cpp
+    rules/SummoningSpellRules.cpp
     rules/ArcaneSpellRules.cpp
     rules/CrowdControlDiminishing.cpp
     rules/ExperienceRules.cpp
@@ -274,6 +295,10 @@ add_library(openyamm_game STATIC
     rules/maw/MawTexts.cpp
     rules/maw/MawTrainerHints.cpp
     rules/RandomStreams.cpp
+    rules/ClassResources.cpp
+    rules/ClassAbilities.cpp
+    rules/ClassWeapons.cpp
+    rules/ClassTraits.cpp
     rules/ClassRules.cpp
     rules/CraftingRules.cpp
     rules/PotionRules.cpp
@@ -308,6 +333,7 @@ add_library(openyamm_game STATIC
     outdoor/TerrainBushSet.cpp
     outdoor/TerrainDecorationData.cpp
     outdoor/TerrainDecorationRenderer.cpp
+    outdoor/OutdoorTerrainFloorCover.cpp
     outdoor/OutdoorTerrainMaterials.cpp
     outdoor/OutdoorRenderer.cpp
     outdoor/OutdoorMeadow.cpp
@@ -319,6 +345,7 @@ add_library(openyamm_game STATIC
     outdoor/WeatherPresentation.cpp
     party/Party.cpp
     party/SpellCooldowns.cpp
+    party/SummonerPets.cpp
     party/CampaignState.cpp
     party/BattleOrders.cpp
     party/EventSpellBuffs.cpp
@@ -373,6 +400,7 @@ add_library(openyamm_game STATIC
     ui/GameplaySoloHud.cpp
     ui/GameplaySoloTalentsPage.cpp
     ui/GameplayMenuRing.cpp
+    ui/GameplayPetHud.cpp
     ui/GameplaySoloBarSelector.cpp
     ui/GameplayCombatLogPanel.cpp
     ui/CalendarText.cpp
@@ -392,7 +420,11 @@ add_library(openyamm_game STATIC
     ui/GameplayModalOverlays.cpp
     ui/GameplayFormationBuilder.cpp
     ui/GameplayWebOfWorlds.cpp
+    ui/GameplayHiveMind.cpp
     ui/GameplayBattleOrders.cpp
+    ui/ClassInfoPanel.cpp
+    ui/GameplayClassInfoView.cpp
+    ui/GameplayClassInfoHeader.cpp
     ui/GameplayCraftingBenchRenderer.cpp
     ui/GameplayCraftingBenchView.cpp
     ui/GameplayJournalAuras.cpp
@@ -421,6 +453,9 @@ add_library(openyamm_game STATIC
     ui/screens/CutsceneVideoScreen.cpp
     ui/screens/CoopMenuScreen.cpp
     ui/screens/LoadGameScreen.cpp
+    ui/screens/ModsScreen.cpp
+    ui/ModsPageText.cpp
+    ui/LoadingProgress.cpp
     ui/screens/LoadingOverlayScreen.cpp
     ui/screens/NewGameScreen.cpp
     ui/screens/NewGameScreenPartySheet.cpp
@@ -434,6 +469,7 @@ add_library(openyamm_game STATIC
     app/GameSettings.cpp
     app/ContentSetup.cpp
     app/GameUpdater.cpp
+    app/GameRestart.cpp
     ${OPENYAMM_IMGUI_SOURCE_DIR}/backends/imgui_impl_sdl3.cpp
 )
 

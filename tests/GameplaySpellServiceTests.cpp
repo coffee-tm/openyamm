@@ -1,16 +1,20 @@
 #include "engine/AssetFileSystem.h"
 #include "game/app/GameSession.h"
+#include "game/coop/ReplicaWorldCalls.h"
 #include "game/data/GameDataLoader.h"
 #include "game/gameplay/GameMechanics.h"
 #include "game/gameplay/GameplayActionController.h"
 #include "game/gameplay/GameplayInputController.h"
+#include "game/gameplay/GameplayInteractionController.h"
 #include "game/items/ItemEnchantRuntime.h"
 #include "game/party/SpellIds.h"
+#include "game/party/SummonerPets.h"
 #include "game/rules/GameRules.h"
 #include "game/rules/SpellRules.h"
 #include "game/ui/GameplayOverlayAdapters.h"
 #include "game/ui/GameplaySoloBarSelector.h"
 #include "game/ui/GameplaySoloHud.h"
+#include "game/ui/GameplaySpellTargetingOverlayRenderer.h"
 #include "game/ui/GameplayUiRuntime.h"
 #include "tests/PartySpellTestHarness.h"
 
@@ -21,6 +25,57 @@
 #include <filesystem>
 #include <fstream>
 #include <sstream>
+
+TEST_CASE("solo blaster bolts share the muzzle and keep their heading past the picked point")
+{
+    using namespace OpenYAMM;
+    Tests::PartySpellTestWorldRuntime world;
+    Game::GameSession session;
+    auto &fx = session.gameplayFxService();
+    CHECK_FALSE(fx.blasterSource(world));
+    fx.setBlasterMuzzle(std::array<float, 2>{0.25f, -0.3f});
+    const auto source = fx.blasterSource(world);
+    REQUIRE(source);
+    CHECK(source->x == doctest::Approx(32.0f));
+    CHECK(source->y < 0.0f);
+    CHECK(source->z < world.partyEyeZ());
+    auto &shots = session.gameplayProjectileService().projectiles();
+    using Shot = Game::GameplayProjectileService::ProjectileState;
+    shots.resize(4);
+    for (uint32_t i = 0; i < shots.size(); ++i)
+    {
+        shots[i].sourceKind = i == 3 ? Shot::SourceKind::Actor : Shot::SourceKind::Party;
+        shots[i].projectileId = i + 1;
+        shots[i].firedDistance = 400.0f;
+        shots[i].sourceX = source->x;
+        shots[i].sourceY = source->y;
+        shots[i].sourceZ = source->z;
+        shots[i].x = source->x + 80.0f;
+        shots[i].y = source->y + float(i);
+        shots[i].z = source->z + 60.0f;
+    }
+    fx.noteBlasterShot(world, 2);
+    fx.syncProjectilePresentation();
+    const auto &shown = fx.activeProjectilePresentationStates();
+    REQUIRE(shown.size() == 4);
+    CHECK(shown[0].x == shots[0].x);
+    CHECK(shown[3].x == shots[3].x);
+    CHECK(shown[1].y / shown[1].x == doctest::Approx(source->y / source->x));
+    CHECK(shown[1].y == doctest::Approx(shown[2].y));
+    // The effect adds back the default eight-unit sprite centre.
+    CHECK((shown[1].z + 8.0f - world.partyEyeZ()) / shown[1].x
+        == doctest::Approx((source->z - world.partyEyeZ()) / source->x));
+    fx.setBlasterMuzzle(std::nullopt);
+    fx.syncProjectilePresentation();
+    CHECK(shown[1].y / shown[1].x == doctest::Approx(shots[1].y / shots[1].x));
+    CHECK(shown[1].y < shown[2].y);
+    shots[1].x += 1600.0f;
+    shots[1].z += 1200.0f;
+    fx.syncProjectilePresentation();
+    CHECK(shown[1].x == shots[1].x);
+    CHECK(shown[1].y == shots[1].y);
+    CHECK(shown[1].z + 8.0f == doctest::Approx(shots[1].z));
+}
 
 TEST_CASE("quick Heal goes to the member most in danger, else to the one it helps most (GAPS A7.2)")
 {
@@ -186,6 +241,202 @@ public:
 
     int casts = 0;
 };
+}
+
+TEST_CASE("Summoner Move To immediately marks a safe point and orders both pets without casting")
+{
+    using namespace OpenYAMM;
+    using namespace OpenYAMM::Game;
+    struct PetWorld : Tests::PartySpellTestWorldRuntime
+    {
+        std::optional<bx::Vec3> spellActionGroundTargetPoint(float x, float y) const override
+        {
+            return bx::Vec3{x * 3, y, 80};
+        }
+
+        std::optional<float> walkerFloorHeight(float, float, float) const override
+        {
+            return 12.0f;
+        }
+
+        bool hasClearLineBetween(const GameplayWorldPoint &, const GameplayWorldPoint &to) const override
+        {
+            return to.x > 0;
+        }
+    } world;
+
+    const SummonerPetTable table;
+    Party party;
+    party.seed(Tests::createSpellRegressionPartySeed());
+    world.bindParty(&party);
+    world.setPartyPosition(0, 0, 0);
+    GameDataRepository data;
+    GameSession session;
+    session.bindDataRepository(&data);
+    session.bindActiveWorldRuntime(&world);
+    party.setSummonerPetTable(&table);
+    party.summonedPets().resize(2);
+    party.setPetAttackActorId(42);
+    GameplayScreenRuntime &screen = session.gameplayScreenRuntime();
+    GameSettings settings;
+    screen.bindSettings(&settings);
+    StartingSceneAdapter scene;
+    screen.bindSceneAdapter(&scene);
+    GameplayScreenState &state = session.gameplayScreenState();
+    GameplayInputFrame input = {};
+    input.screenWidth = 1600;
+    input.screenHeight = 900;
+    input.pointerX = 600;
+    input.pointerY = 350;
+    input.actions[keyboardActionIndex(KeyboardAction::PetMove)].pressed = true;
+    GameplayInteractionController::updateWorldInteractionFrame(state, session.overlayInteractionState(),
+        screen, session.gameplaySpellService(), input, {}, false);
+
+    CHECK_FALSE(state.pendingSpellTarget().active);
+    const auto marker = GameplaySpellTargetingOverlayRenderer::resolveAreaMarkerVisualPolicy(state, &party);
+    REQUIRE(marker);
+    REQUIRE(marker->petMovePoint);
+    CHECK_EQ(marker->petMovePoint->x, 1800);
+    CHECK_EQ(marker->petMovePoint->y, 350);
+    CHECK_EQ(marker->petMovePoint->z, 12);
+    state.worldInteractionInputState().petMoveMarkerUntil = 0;
+    CHECK_FALSE(GameplaySpellTargetingOverlayRenderer::resolveAreaMarkerVisualPolicy(state, &party));
+    CHECK_EQ(scene.casts, 0);
+    CHECK_EQ(party.petAttackActorId(), 0u);
+    CHECK_EQ(party.petMode(), PetMode::Defend);
+    for (const SummonedPet &pet : party.summonedPets())
+    {
+        CHECK_FALSE(pet.hasStayPoint);
+        REQUIRE(pet.move);
+        CHECK_EQ(pet.move->x, 1800);
+        CHECK_EQ(pet.move->y, 350);
+        CHECK_EQ(pet.move->z, 12);
+    }
+
+    CHECK_FALSE(ReplicaWorldCalls::execute(world, ReplicaWorldCalls::petMove({-100, 0, 0})));
+    CHECK_FALSE(ReplicaWorldCalls::execute(world, ReplicaWorldCalls::petMove({9000, 0, 0})));
+    SummonedPet &first = party.summonedPets()[0];
+    REQUIRE(first.move);
+    CHECK_EQ(first.move->x, 1800);
+    party.setPetMode(PetMode::Stay);
+    first.hasStayPoint = true;
+    first.stayX = 123;
+    CHECK(ReplicaWorldCalls::execute(world, ReplicaWorldCalls::petMove({700, 0, 12})));
+    REQUIRE(first.move);
+    CHECK_EQ(first.move->x, 700);
+    CHECK_EQ(party.petMode(), PetMode::Stay);
+    CHECK(first.hasStayPoint);
+    CHECK_EQ(first.stayX, 123);
+}
+
+TEST_CASE("solo turn-based bow reserves the turn until the arms release one shot")
+{
+    using namespace OpenYAMM;
+    using namespace OpenYAMM::Game;
+    struct BowWorld : Tests::PartySpellTestWorldRuntime
+    {
+        bool worldInspectModeActive() const override
+        {
+            return true;
+        }
+
+        GameplayPartyAttackFrameInput buildPartyAttackFrameInput(const GameplayWorldPickRequest &) const override
+        {
+            return {.enabled = true, .defaultRangedTarget = {1000, 0, 0}};
+        }
+
+        bool spawnPartyAttackProjectile(const GameplayPartyAttackProjectileRequest &request) override
+        {
+            CHECK(request.turnBasedPendingAction);
+            ++shots;
+            return true;
+        }
+
+        int shots = 0;
+    } world;
+
+    const std::filesystem::path root = OPENYAMM_SOURCE_DIR;
+    Engine::AssetFileSystem assets;
+    REQUIRE(assets.initialize(root, root / "assets_dev", Engine::AssetScaleTier::X1));
+    GameDataLoader loader;
+    REQUIRE(loader.loadForHeadlessGameplay(assets));
+    GameDataRepository data;
+    data.bind(loader);
+    PartySeed seed = Tests::createSpellRegressionPartySeed();
+    seed.members.resize(1);
+    Party party;
+    party.seed(seed);
+    party.setSoloRun(true);
+    Character &hero = *party.member(0);
+    hero.equipment.mainHand = 0;
+    hero.equipment.bow = 56;
+    hero.skills["Bow"] = {"Bow", 1, SkillMastery::Normal};
+    world.bindParty(&party);
+    GameSession session;
+    session.bindDataRepository(&data);
+    session.bindActiveWorldRuntime(&world);
+    RulesetSelection rules;
+    rules.options.soloRun = true;
+    session.setRuleset(rules);
+    GameplayScreenRuntime &screen = session.gameplayScreenRuntime();
+    GameSettings settings;
+    screen.bindSettings(&settings);
+    StartingSceneAdapter scene;
+    screen.bindSceneAdapter(&scene);
+    TurnBasedCombatRuntime &turns = session.turnBasedCombatRuntime();
+    REQUIRE(turns.begin(party, nullptr));
+    turns.update(&party, nullptr, 0.6f);
+    REQUIRE(turns.canBeginPlayerAction(party));
+    GameplayScreenRuntime::ViewModelLink &arms = screen.viewModelLink();
+    arms.meleeSwings = true;
+    const auto frame = [&](bool attack)
+    {
+        GameplayInputFrame input = {};
+        input.screenWidth = 1600;
+        input.screenHeight = 900;
+        input.actions[keyboardActionIndex(KeyboardAction::Attack)].held = attack;
+        GameplayInteractionController::updateWorldInteractionFrame(session.gameplayScreenState(),
+            session.overlayInteractionState(), screen, session.gameplaySpellService(), input, {}, false);
+    };
+
+    frame(true);
+    CHECK(world.shots == 0);
+    REQUIRE(arms.swingWaiting);
+    CHECK_FALSE(screen.passTurnBasedTurn());
+    CHECK_FALSE(turns.canToggleOff(party));
+    CHECK_FALSE(turns.canBeginPlayerAction(party));
+    frame(false);
+    frame(true);
+    CHECK(world.shots == 0);
+    SUBCASE("the animation reaches Release")
+    {
+        arms.swingWaitSeconds = 1.1f;
+        arms.blowReleased = true;
+    }
+    SUBCASE("a missing animation signal cannot stall the turn")
+    {
+        arms.swingWaitSeconds = 2.1f;
+    }
+    SUBCASE("a discarded turn cannot fire in the new scene")
+    {
+        turns.leaveMap();
+        arms.blowReleased = true;
+        frame(false);
+        CHECK_FALSE(arms.swingWaiting);
+        CHECK(world.shots == 0);
+        return;
+    }
+    frame(false);
+    CHECK_FALSE(arms.swingWaiting);
+    CHECK_FALSE(turns.hasPendingActions());
+    // The full 100-tick bow recovery spends the 98 initiative left after the hero's opening 2 ticks.
+    REQUIRE(turns.stage() == TurnBasedCombatStage::Movement);
+    REQUIRE(turns.queue().size() == 1);
+    CHECK(turns.queue().front().initiative == 2);
+    frame(true);
+    CHECK_FALSE(arms.swingWaiting);
+    frame(false);
+    CHECK(world.shots == 1);
 }
 
 TEST_CASE("quick cast attacks instead when the quick spell lacks mana or a target")
@@ -960,7 +1211,7 @@ TEST_CASE("upkeep: a press casts the first due spell of a ready member's list")
         CHECK_FALSE(party.hasPartyBuff(Game::PartyBuffId::TorchLight));
     }
 
-    // Potions (devdocs/BATTLE_ORDERS.md "Potions"): Haste, a timed buff in the Standard rules.
+    // Potions (docs/BATTLE_ORDERS.md "Potions"): Haste, a timed buff in the Standard rules.
     constexpr uint32_t HasteItemId = 228;
     const auto carry = [&party, &loader](size_t memberIndex, uint32_t itemId, uint16_t power)
     {

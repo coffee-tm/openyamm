@@ -1,4 +1,4 @@
-# M34 Slick's Carnival (QUESTS M34; Act V, the Cloudside half). Owner: A3. Format: devdocs/xeen/formats/QUESTS_FORMAT.md.
+# M34 Slick's Carnival (QUESTS M34; Act V, the Cloudside half). Owner: A3. Format: docs/xeen/formats/QUESTS_FORMAT.md.
 # On the Clouds of Xeen (X9, reached by XD-12's cloud stair after M21) Slick the Gamemaster runs four booths before
 # Castle Xeen's gate; the gate takes no one without a cupie doll. Each booth is a map event (A5) that calls its hook:
 # the clicking member pays and plays against his or her current statistic (the source's Might, Speed, Endurance and
@@ -148,7 +148,7 @@ hooks:
     where: "the fourth rhyme statue, east wing (8064, -18048) (xeen/aaze0027:5): only a Linguist reads it (xd07.linguist, the Book of Languages in Castle Burlock); otherwise the source's runes line"
     requires: {qbit: xd07.linguist}
     fail_text: "You are unable to understand the strange runes."
-    text: "A message at the base of the statue reads: Only the sword Xeen's life can take / All his plans of war unmake."
+    text: "A message at the base of the statue reads: One sword stroke his ward shall break / Then any hand his life may take."
 
 rewards: {xp: 10000, gold: 0, items: "Lord Xeen doll (the games cost at least 1,100 gold and 15 gems)"}
 playthrough: "XD-12's cloud stair to X9. X9: the four booths (a member with 60 in each statistic; retry on a loss); the prize stand; the gate."

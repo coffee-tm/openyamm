@@ -901,6 +901,18 @@ std::string fastModeSpeedValue(float speed)
     return speedStepValue(FastModeSpeeds, speed);
 }
 
+float frameLimitedGameSpeed(float speed, float frameSeconds)
+{
+    constexpr float MaxFullSpeedFrameSeconds = 1.0f / 30.0f;
+
+    if (speed <= 1.0f || frameSeconds <= MaxFullSpeedFrameSeconds)
+    {
+        return speed;
+    }
+
+    return std::max(1.0f, MaxFullSpeedFrameSeconds * speed / frameSeconds);
+}
+
 float nextFastModeSpeed(float speed)
 {
     for (const auto &[text, factor] : FastModeSpeeds)
@@ -1203,7 +1215,7 @@ std::optional<GameSettings> parseGameSettingsDocument(const IniDocument &documen
 
     if (const std::optional<std::string> value = getIniValue(document, "gameplay", "craft_preview"))
     {
-        if (validRarityGlowValue(*value))
+        if (validHoldMode(*value))
         {
             settings.craftPreview = *value;
         }
@@ -1227,6 +1239,11 @@ std::optional<GameSettings> parseGameSettingsDocument(const IniDocument &documen
         {
             settings.combatText = parsed;
         }
+    }
+
+    if (const std::optional<std::string> value = getIniValue(document, "gameplay", "pet_combat_text"))
+    {
+        parseBoolValue(*value, settings.petCombatText);
     }
 
     for (const auto &[key, pSpeed] : {std::pair{"turn_based_monster_speed", &settings.turnBasedMonsterSpeed},
@@ -1377,6 +1394,11 @@ std::optional<GameSettings> parseGameSettingsDocument(const IniDocument &documen
         }
     }
 
+    if (const std::optional<std::string> value = getIniValue(document, "gameplay", "entrance_markers"))
+    {
+        parseBoolValue(*value, settings.entranceMarkers);
+    }
+
     if (const std::optional<std::string> value = getIniValue(document, "gameplay", "map_style"))
     {
         if (*value == "painted" || *value == "lines")
@@ -1436,6 +1458,14 @@ std::optional<GameSettings> parseGameSettingsDocument(const IniDocument &documen
         parseBoolValue(*value, settings.basebarItemButtons);
     }
 
+    if (const std::optional<std::string> value = getIniValue(document, "gameplay", "pet_bar_style"))
+    {
+        if (const std::optional<PetHud::BarStyle> style = PetHud::parseBarStyle(*value))
+        {
+            settings.petBarStyle = *style;
+        }
+    }
+
     if (const std::optional<std::string> value = getIniValue(document, "gameplay", "follower_panel"))
     {
         parseBoolValue(*value, settings.followerPanel);
@@ -1491,6 +1521,15 @@ std::optional<GameSettings> parseGameSettingsDocument(const IniDocument &documen
         }
     }
 
+    if (const std::optional<std::string> value = getIniValue(document, "gameplay", "solo_weapon_scale"))
+    {
+        int parsed = settings.soloWeaponScale;
+        if (parseIntValue(*value, parsed))
+        {
+            settings.soloWeaponScale = std::clamp(parsed, MinSoloWeaponScale, MaxSoloWeaponScale);
+        }
+    }
+
     if (const std::optional<std::string> value = getIniValue(document, "gameplay", "weapon_trails"))
     {
         bool parsed = settings.weaponTrails;
@@ -1508,6 +1547,16 @@ std::optional<GameSettings> parseGameSettingsDocument(const IniDocument &documen
         if (parseBoolValue(*value, parsed))
         {
             settings.meleeCameraKick = parsed;
+        }
+    }
+
+    if (const std::optional<std::string> value = getIniValue(document, "gameplay", "critical_hit_sound"))
+    {
+        bool parsed = settings.criticalHitSound;
+
+        if (parseBoolValue(*value, parsed))
+        {
+            settings.criticalHitSound = parsed;
         }
     }
 
@@ -1531,6 +1580,11 @@ std::optional<GameSettings> parseGameSettingsDocument(const IniDocument &documen
         }
     }
 
+    if (const std::optional<std::string> value = getIniValue(document, "gameplay", "hide_helmets"))
+    {
+        parseBoolValue(*value, settings.hideHelmets);
+    }
+
     if (const std::optional<std::string> value = getIniValue(document, "gameplay", "shop_list_view"))
     {
         bool parsed = settings.shopListView;
@@ -1548,6 +1602,16 @@ std::optional<GameSettings> parseGameSettingsDocument(const IniDocument &documen
         if (parseBoolValue(*value, parsed))
         {
             settings.lootSparkle = parsed;
+        }
+    }
+
+    if (const std::optional<std::string> value = getIniValue(document, "gameplay", "map_progress_bar"))
+    {
+        bool parsed = settings.mapProgressBar;
+
+        if (parseBoolValue(*value, parsed))
+        {
+            settings.mapProgressBar = parsed;
         }
     }
 
@@ -2510,6 +2574,16 @@ std::optional<GameSettings> parseGameSettingsDocument(const IniDocument &documen
         }
     }
 
+    if (const std::optional<std::string> value = getIniValue(document, "debug", "quick_god_lich"))
+    {
+        bool parsed = settings.quickGodLich;
+
+        if (parseBoolValue(*value, parsed))
+        {
+            settings.quickGodLich = parsed;
+        }
+    }
+
     if (const std::optional<std::string> value = getIniValue(document, "debug", "allow_incomplete_character_creation"))
     {
         bool parsed = settings.allowIncompleteCharacterCreation;
@@ -2576,6 +2650,16 @@ std::optional<GameSettings> parseGameSettingsDocument(const IniDocument &documen
     if (const std::optional<std::string> value = getIniValue(document, "debug", "screenshot_tour_path"))
     {
         settings.screenshotTourPath = trimCopy(*value);
+    }
+
+    if (const std::optional<std::string> value = getIniValue(document, "debug", "back_face_culling"))
+    {
+        settings.debugBackFaceCulling = parseBackFaceCulling(trimCopy(*value));
+        if (!settings.debugBackFaceCulling)
+        {
+            error = "back_face_culling must be original, twins or off.";
+            return std::nullopt;
+        }
     }
 
     if (const std::optional<std::string> value = getIniValue(document, "debug", "startup_console_file"))
@@ -3009,6 +3093,7 @@ std::vector<SettingsEntry> serializeGameSettings(const GameSettings &settings)
     serializer.add("keyboard_interaction_depth", std::clamp(settings.keyboardInteractionDepth, 32, 4096));
     serializer.add("mouse_interaction_depth", std::clamp(settings.mouseInteractionDepth, 32, 4096));
     serializer.add("combat_text", boolValue(settings.combatText));
+    serializer.add("pet_combat_text", boolValue(settings.petCombatText));
     serializer.add("combat_log", combatLogModeValue(settings.combatLog));
     serializer.add("language", settings.language);
     serializer.add("turn_based_monster_speed", turnBasedSpeedValue(settings.turnBasedMonsterSpeed));
@@ -3022,6 +3107,7 @@ std::vector<SettingsEntry> serializeGameSettings(const GameSettings &settings)
     serializer.add("workbench_keep_mixed_potions", boolValue(settings.workbenchKeepMixedPotions));
     serializer.add("upkeep_auto_brew", boolValue(settings.upkeepAutoBrew));
     serializer.add("quest_markers", boolValue(settings.questMarkers));
+    serializer.add("entrance_markers", boolValue(settings.entranceMarkers));
     serializer.add("map_style", settings.paintedMaps ? "painted" : "lines");
     serializer.add("indoor_minimap_arrow", settings.indoorMinimapArrow);
     serializer.add("save_list_order", settings.saveListNewestFirst ? "newest" : "name");
@@ -3041,16 +3127,21 @@ std::vector<SettingsEntry> serializeGameSettings(const GameSettings &settings)
     }
     serializer.add("quick_item_rings", boolValue(settings.quickItemRings));
     serializer.add("item_buttons", boolValue(settings.basebarItemButtons));
+    serializer.add("pet_bar_style", std::string(PetHud::barStyleName(settings.petBarStyle)));
     serializer.add("melee_hit_blood_effects", boolValue(settings.meleeHitBloodEffects));
     serializer.add("melee_hit_feedback", boolValue(settings.meleeHitFeedback));
     serializer.add("melee_hit_effects", boolValue(settings.meleeHitEffects));
     serializer.add("melee_hit_flash", boolValue(settings.meleeHitFlash));
     serializer.add("melee_camera_kick", boolValue(settings.meleeCameraKick));
+    serializer.add("critical_hit_sound", boolValue(settings.criticalHitSound));
     serializer.add("weapon_trails", boolValue(settings.weaponTrails));
+    serializer.add("solo_weapon_scale", std::clamp(settings.soloWeaponScale, MinSoloWeaponScale, MaxSoloWeaponScale));
     serializer.add("fast_attack_repeat", boolValue(settings.fastAttackRepeat));
     serializer.add("formations_everywhere", boolValue(settings.formationsEverywhere));
     serializer.add("shop_list_view", boolValue(settings.shopListView));
+    serializer.add("hide_helmets", boolValue(settings.hideHelmets));
     serializer.add("loot_sparkle", boolValue(settings.lootSparkle));
+    serializer.add("map_progress_bar", boolValue(settings.mapProgressBar));
     serializer.add("context_action_popup", boolValue(settings.contextActionPopup));
     serializer.add("rarity_glow", settings.rarityGlow);
     serializer.add("craft_preview", settings.craftPreview);
@@ -3211,6 +3302,7 @@ std::vector<SettingsEntry> serializeGameSettings(const GameSettings &settings)
     serializer.add("immortal", boolValue(settings.immortal));
     serializer.add("unlimited_mana", boolValue(settings.unlimitedMana));
     serializer.add("new_game_god_lich", boolValue(settings.newGameGodLich));
+    serializer.add("quick_god_lich", boolValue(settings.quickGodLich));
     serializer.add("allow_incomplete_character_creation", boolValue(settings.allowIncompleteCharacterCreation));
     serializer.add("console", boolValue(settings.debugConsole));
     serializer.add("actor_models", boolValue(settings.actorModels));

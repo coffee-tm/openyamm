@@ -15,6 +15,7 @@ namespace OpenYAMM::Game
 {
 class MonsterTable;
 class SpellTable;
+struct EventRuntimeState;
 
 class GameplayActorService
 {
@@ -208,7 +209,8 @@ public:
         int defaultMoveSpeed,
         float slowMoveMultiplier,
         bool darkGraspActive) const;
-    float effectiveRecoveryProgressMultiplier(const GameplayActorSpellEffectState &state) const;
+    float effectiveRecoveryProgressMultiplier(
+        const GameplayActorSpellEffectState &state, float ownerHaste = 1.0f) const;
     int effectiveAttackDamageBonus(
         GameplayActorAttackAbility ability,
         const GameplayActorSpellEffectState &state) const;
@@ -233,6 +235,26 @@ public:
         return 0x8000u | (group & 0x7FFFu);
     }
 
+    // The unused group-zero selector stores a guard group's full enemy group id in the saved relation map.
+    static uint32_t guardEnemyGroupKey(uint32_t guardGroup)
+    {
+        return relationOverrideKey(relationGroupSide(guardGroup), relationGroupSide(0));
+    }
+
+    static uint32_t guardEnemyGroup(
+        const std::unordered_map<uint32_t, int32_t> &relations, uint32_t group)
+    {
+        if (group == 0 || group > 0x7FFF || relations.empty())
+        {
+            return 0;
+        }
+        const auto order = relations.find(guardEnemyGroupKey(group));
+        return order == relations.end() ? 0 : uint32_t(order->second);
+    }
+
+    static int actorAttackLevel(const EventRuntimeState *pEvents, uint32_t group, uint32_t targetGroup,
+        int baseLevel, int resolvedLevel);
+
     bool clearSpellEffects(
         GameplayActorSpellEffectState &state,
         bool defaultHostileToParty) const;
@@ -253,6 +275,10 @@ private:
         const GameplayActorTargetPolicyState &actor,
         const GameplayActorTargetPolicyState &target,
         bool strikesBack) const;
+    // A Summoner's pet on either side: it stands with the party (resolveTargetPolicy).
+    GameplayActorTargetPolicyResult resolvePetTargetPolicy(
+        const GameplayActorTargetPolicyState &actor,
+        const GameplayActorTargetPolicyState &target) const;
     const MonsterTable *m_pMonsterTable = nullptr;
     const SpellTable *m_pSpellTable = nullptr;
     float m_partyEngagementRange = MaximumPartyEngagementRange;

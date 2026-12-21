@@ -18,7 +18,7 @@ monsters are placed first, from the old import's records (../mm9r_isleofashes/st
 bunker and hut doors are this BLV's doors (their clicks are the scripts' Use events), the fort walls the cinema
 breaks are faces carrying their DAT object index as cog, and the book, lectern and boat carry the scripts' events.
 The cinema itself is isleofashes.cinematics.yml (story.py `Story.cinematics`, the shared emitter
-../mm9r_common/cinematics.py; devdocs/mm9_rework/MM9_CUTSCENES.md).
+../mm9r_common/cinematics.py; docs/mm9_rework/MM9_CUTSCENES.md).
 """
 
 from __future__ import annotations
@@ -95,6 +95,8 @@ class IsleOfAshes(outdoor_blv.OutdoorBlvHooks):
             story.actor_by_source[source] = actor["actor_index"]
             story.actors.append(actor)
             out.append(actor)
+        # The island's patrolling sea monster can attack swimmers, so let them fight back.
+        build.source.properties("SeaMonsterMale0")["CanDamage"] = 1
         return out + super().actors(build, sector_of_room)
 
 

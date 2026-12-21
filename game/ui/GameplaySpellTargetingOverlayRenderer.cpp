@@ -1,4 +1,5 @@
 #include "game/ui/GameplaySpellTargetingOverlayRenderer.h"
+#include "engine/Localization.h"
 
 #include "game/gameplay/GameplayScreenRuntime.h"
 #include "game/gameplay/GameplaySpellService.h"
@@ -8,8 +9,11 @@
 #include "game/rules/ArcaneSpellRules.h"
 #include "game/ui/GameplayHudCommon.h"
 
+#include <SDL3/SDL_timer.h>
+
 #include <algorithm>
 #include <cmath>
+#include <cstdio>
 
 namespace OpenYAMM::Game
 {
@@ -113,22 +117,79 @@ void GameplaySpellTargetingOverlayRenderer::renderPendingSpellTargetingOverlay(
     promptRect.height = std::round(24.0f * overlayScale);
     promptRect.scale = overlayScale;
     context.renderLayoutLabel(promptLayout, promptRect, prompt);
+
+    if (isSpellId(pendingSpellCast.spellId, SpellId::FingerOfDeath))
+    {
+        const IGameplayWorldRuntime *pWorld = context.worldRuntime();
+        const Party *pParty = context.partyReadOnly();
+        const std::optional<size_t> actor = pWorld ? pWorld->spellActionHoveredActorIndex() : std::nullopt;
+        if (!pParty || !actor)
+        {
+            return;
+        }
+        const auto preview = PartySpellSystem::fingerOfDeathPreview(
+            *pParty, pendingSpellCast.casterMemberIndex, *pWorld, *actor,
+            spellService.makePendingTargetSelectionRequest());
+        if (!preview)
+        {
+            return;
+        }
+        std::string label;
+        if (preview->fatalChance() > 0)
+        {
+            char percent[16] = {};
+            std::snprintf(percent, sizeof(percent), "%.3g", preview->fatalChance() * 100);
+            label = Engine::tr("{chance}% fatal", {{"chance", percent}});
+        }
+        else
+        {
+            label = preview->woundsOnFailure ? Engine::tr("Wounds") : Engine::tr("Immune");
+        }
+        promptRect.width = std::min(uiViewport.width, 120.0f * overlayScale);
+        promptRect.x = std::clamp(cursorX - promptRect.width * 0.5f, uiViewport.x,
+            uiViewport.x + uiViewport.width - promptRect.width);
+        promptRect.y = cursorY + 18.0f * overlayScale;
+        if (promptRect.y + promptRect.height > uiViewport.y + uiViewport.height)
+        {
+            promptRect.y = cursorY - 18.0f * overlayScale - promptRect.height;
+        }
+        context.renderLayoutLabel(promptLayout, promptRect, label);
+    }
 }
 
 std::optional<GameplaySpellTargetingOverlayRenderer::AreaMarkerVisualPolicy>
 GameplaySpellTargetingOverlayRenderer::resolveAreaMarkerVisualPolicy(
-    const GameplayScreenState::PendingSpellTargetState &pendingSpellCast,
+    const GameplayScreenState &screen,
     const Party *pParty)
 {
-    if (!pendingSpellCast.active || pendingSpellCast.targetKind != PartySpellCastTargetKind::GroundPoint)
+    const GameplayScreenState::PendingSpellTargetState &pendingSpellCast = screen.pendingSpellTarget();
+    AreaMarkerVisualPolicy policy = {};
+    if (!pendingSpellCast.active)
+    {
+        const auto &input = screen.worldInteractionInputState();
+        if (!input.petMoveMarkerUntil || SDL_GetTicksNS() >= input.petMoveMarkerUntil)
+        {
+            return std::nullopt;
+        }
+        policy.petMovePoint = input.petMovePoint;
+        policy.radius = 120.0f;
+        policy.ringColorAbgr = withAlpha(makeAbgr(108, 255, 197), 235);
+        policy.baseColorAbgr = makeAbgr(27, 180, 130);
+        policy.accentColorAbgr = makeAbgr(211, 255, 222);
+        policy.shaderSpeed = 3.2f;
+        policy.shaderFrequency = 2.0f;
+        policy.shaderPrimaryBandWidth = 0.1f;
+        policy.shaderSecondaryBandWidth = 0.06f;
+        return policy;
+    }
+
+    if (pendingSpellCast.targetKind != PartySpellCastTargetKind::GroundPoint)
     {
         return std::nullopt;
     }
 
     const SpellId spellId = spellIdFromValue(pendingSpellCast.spellId);
-    AreaMarkerVisualPolicy policy = {};
     policy.spellId = pendingSpellCast.spellId;
-
     if (spellId == SpellId::MeteorShower)
     {
         policy.radius = MeteorShowerPreviewRadius;

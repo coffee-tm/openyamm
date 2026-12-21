@@ -15,6 +15,8 @@ import numpy as np
 from PIL import Image, ImageDraw
 from scipy import ndimage
 
+import review_root
+
 from .geometry import (SIX, Polygon, VoxelGrid, air_regions, clip, corner_ring, mark, mark_polygons,
                        rectangle_points, sample_polygon)
 
@@ -325,17 +327,27 @@ def _side_room(rooms: NearestRoom, polygon: Polygon, sign: float) -> int:
 # MM9's glass, per face (the user's decision, 2026-11-07: windows exactly as MM9 has them). A face is see-through only
 # where MM9 draws it translucent: its surface has the Translucent flag (0x8) and its texture a graded alpha. MM9 blends
 # it at the texture's alpha (Lichwindow: 43-138 of 255) times its brush's `Alpha` (0.5-1;
-# devdocs/mm9_rework/MM9_VISUAL_PROPERTIES.md "Translucent 0x8", "Brush Alpha"), so a face's opacity is the texture
+# docs/mm9_rework/MM9_VISUAL_PROPERTIES.md "Translucent 0x8", "Brush Alpha"), so a face's opacity is the texture
 # setting (default 1) times its brush Alpha; white tint (the texture is the colour). A window surface without the flag
 # is opaque in MM9, and so in ours: no glass face, no portal, and its texture's alpha is no cut-out (the scene's
 # `opaque_faces`: Bootcamp's stained glass, drangheimcityglass, showed its alpha-0 texels as holes to the sky; the
 # see-through panes of Sturmford City's locked houses showed their empty interiors).
 GLASS_DEFAULTS = {"opacity": 1.0, "tint": [1.0, 1.0, 1.0], "two_sided": False}
+# A pane with reachable air on both sides (glass_portals) or on a door leaf (movers.py) is drawn from both sides,
+# whatever the texture's settings: a one-sided pane is culled from its back, and the view through it from there showed
+# the clear colour or the sky (Boot Camp's church window from the nave, pins 001, 002, 105, 106; 266 one-sided panes
+# there, 14 maps; 2026-12-17). Only panes with air on their front alone (glass_backed) stay one-sided.
 # How far behind a pane with air on its front only the converter looks for a face that it would show (LT).
 GLASS_BACKING_REACH = 1024.0
 GLASS_GRADED_SHARE = 0.2        # texels with alpha in 8-247: alpha meant as translucency, not a cut-out
 LT_TRANSLUCENT = 0x8
 OPAQUE_WORDS = ("window", "glass", "ice", "fleur", "arch", "cloud")   # Glass.opaque: MM9's glass, ice, cloud textures
+# Glass.opaque also takes these by name, whatever their alpha: a timber wall whose window panes are hard alpha-0 texels
+# over near-black colour. Cut out, they were holes into the empty house (Sturmford City, pin 012 of 2026-12-17).
+# The doors and shop signs: MM9 paints the cracks between their boards dark and draws them solid; cut out, slivers of
+# the doorway behind them flashed as the party moved, reported as z-fighting (Guberland City, pins 072-087).
+OPAQUE_TEXTURES = ("sturmhalftimber1.dtx", "storm door.dtx", "broke-door.dtx", "wood shop dr good.dtx",
+                   "arselgaard-door2.dtx", "sign_tavern.dtx", "sign_magic.dtx", "sign_weapons.dtx", "sign_armor.dtx")
 
 
 def graded_textures(source) -> dict:
@@ -429,7 +441,7 @@ class Glass:
         """The settings of a translucent face, else None: MM9's Translucent flag on a graded-alpha texture, on a brush
         whose Alpha is below 1 (the Wizard's Lab super eye's force field, Perception.spr at 0.35), or on a texture
         the map's `glass` names (an animated .spr the DTX check cannot read). The brush Alpha only matters with the
-        flag: MM9 blends only Translucent surfaces (devdocs/mm9_rework/MM9_VISUAL_PROPERTIES.md "Brush Alpha")."""
+        flag: MM9 blends only Translucent surfaces (docs/mm9_rework/MM9_VISUAL_PROPERTIES.md "Brush Alpha")."""
         if not polygon.flags & LT_TRANSLUCENT:
             return None
         texture = polygon.texture.lower()
@@ -448,8 +460,20 @@ class Glass:
         textures with alpha keep their cut-out: bars, grilles, blood splashes, worn trims, awnings, crowd cards."""
         texture = polygon.texture.lower()
         name = texture.replace("\\", "/").split("/")[-1]
-        return not polygon.flags & LT_TRANSLUCENT and texture in self.graded \
-            and any(word in name for word in OPAQUE_WORDS)
+        return not polygon.flags & LT_TRANSLUCENT and (
+            name in OPAQUE_TEXTURES or texture in self.graded and any(word in name for word in OPAQUE_WORDS))
+
+    def take_opaque_variant(self, polygon: Polygon) -> None:
+        """An opaque face takes its texture's opaque variant (`<first seven>OPQ`, ../opaque_textures.py: alpha 255 in
+        every tier, so the x4 and x2 reductions keep the RGB the premultiplied filtering loses at low alpha) when the
+        review root has it."""
+        alias = self.source.aliases[polygon.texture.lower()]
+        name = alias["alias"][:7].upper() + "OPQ"
+        if not (review_root.ASSETS / "worlds/mm9/textures" / f"{name}.bmp").exists():
+            return
+        key = polygon.texture + "#opaque"
+        self.source.aliases.setdefault(key.lower(), dict(alias, alias=name, source_texture=key))
+        polygon.texture = key
 
     def kind(self, polygon: Polygon) -> int | None:
         """The polygon's glass kind (index into kinds), or None."""
@@ -457,10 +481,11 @@ class Glass:
         if settings is None:
             return None
         alpha = self.brush_alpha(polygon)
-        key = (polygon.texture.lower(), round(alpha, 3))
+        two_sided = bool(settings.get("two_sided")) or bool(polygon.notes.get("glass_two_sided"))
+        key = (polygon.texture.lower(), round(alpha, 3), two_sided)
         if key not in self._kind_of:
             self._kind_of[key] = len(self.kinds)
-            self.kinds.append(dict(settings, opacity=round(settings["opacity"] * alpha, 3)))
+            self.kinds.append(dict(settings, opacity=round(settings["opacity"] * alpha, 3), two_sided=two_sided))
         return self._kind_of[key]
 
 
@@ -483,6 +508,7 @@ def glass_portals(rooms: NearestRoom, polygons: list[Polygon], glass: Glass, sta
             continue
         polygon.role = "glass"
         polygon.notes["glass_room"] = front
+        polygon.notes["glass_two_sided"] = True          # air on both sides (GLASS_DEFAULTS)
         if front == back:
             stats["glass_clear"] += 1
             continue

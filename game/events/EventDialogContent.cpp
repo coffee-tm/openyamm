@@ -223,7 +223,9 @@ void appendNpcBtbAction(
     action.id = topicId;
     action.secondaryId = accepts ? successTextId : failTextId;
     action.argument = accepts ? "accepted" : "rejected";
-    action.label = topic && !topic->topic.empty() ? Engine::localize(topic->topic) : Engine::tr("Talk");
+    action.label = topic && !topic->topic.empty()
+        ? Engine::localizeRecord(topic->topic, "npc_topic", topic->id, "title")
+        : Engine::tr("Talk");
     if (topicId == NpcBribeTopicId && cost != 0)
     {
         action.label = Engine::tr("{topic} {cost} Gold", {{"topic", action.label}, {"cost", cost}});
@@ -653,17 +655,19 @@ std::string buildHouseParticipantTitle(const HouseEntry &houseEntry)
 
     if (!houseEntry.proprietorName.empty() && houseEntry.proprietorName != "Placeholder")
     {
-        title = Engine::localize(houseEntry.proprietorName);
+        title = Engine::localizeRecord(houseEntry.proprietorName, "house", houseEntry.id, "proprietor_name");
     }
     else
     {
-        title = Engine::localize(houseEntry.name, "house");
+        title = Engine::localizeRecord(houseEntry.name, "house", houseEntry.id, "name", "house");
     }
 
     if (!houseEntry.proprietorTitle.empty() && houseEntry.proprietorTitle != "Placeholder")
     {
         title = Engine::tr("{name}, {title}",
-                           {{"name", title}, {"title", Engine::localize(houseEntry.proprietorTitle)}});
+                           {{"name", title},
+                            {"title", Engine::localizeRecord(houseEntry.proprietorTitle, "house", houseEntry.id,
+                                                             "proprietor_title")}});
     }
 
     return title;
@@ -795,7 +799,7 @@ void appendHouseResidentActions(
         action.id = residentNpcId;
         action.participantPictureId = resident->pictureId;
         action.participantVisual = EventDialogParticipantVisual::Portrait;
-        action.label = Engine::localize(resident->name);
+        action.label = Engine::localizeRecord(resident->name, "npc", resident->id, "name");
         dialog.actions.push_back(std::move(action));
     }
 }
@@ -906,7 +910,7 @@ std::string formatNpcProfessionText(
     // The table's text and the values put in its codes, in the interface language; a caller that joined texts has
     // translated them already.
     text = localizeProfessionText(text);
-    const std::string memberName = pActiveMember != nullptr ? pActiveMember->name : Engine::tr("traveler");
+    const std::string memberName = pActiveMember != nullptr ? pActiveMember->displayName() : Engine::tr("traveler");
     const std::string className = pActiveMember != nullptr ? Engine::localize(pActiveMember->className, "class")
                                                            : Engine::tr("traveler");
     const uint32_t hour = static_cast<uint32_t>(std::max(0.0f, currentGameMinutes) / 60.0f) % 24u;
@@ -922,7 +926,7 @@ std::string formatNpcProfessionText(
         ? Engine::trc("NPC addressing the active character", "Lady")
         : Engine::trc("NPC addressing the active character", "Lord");
     const std::array<std::pair<std::string, std::string>, 16> replacements = {{
-        {"%01", Engine::localize(npc.name)},
+        {"%01", Engine::localizeRecord(npc.name, "npc", npc.id, "name")},
         {"%02", memberName},
         {"%04", std::to_string(profession.weeklyCost)},
         {"%05", timeOfDay},
@@ -934,7 +938,7 @@ std::string formatNpcProfessionText(
         {"%11", reputationLabel(effectiveReputation)},
         {"%12", reputationLabel(requiredReputation.value_or(effectiveReputation))},
         {"%13", memberName},
-        {"%14", Engine::localize(profession.profession)},
+        {"%14", Engine::localize(profession.profession, "profession")},
         {"%15", memberName},
         {"%16", memberName},
         {"%17", std::to_string(profession.weeklyCost / 100u)},
@@ -1374,7 +1378,8 @@ EventDialogContent buildEventDialogContent(
         else if (pCurrentMap != nullptr && !pCurrentMap->name.empty())
         {
             dialog.lines.push_back(
-                Engine::tr("Do you wish to leave {place}?", {{"place", Engine::localize(pCurrentMap->name)}}));
+                Engine::tr("Do you wish to leave {place}?",
+                           {{"place", Engine::localizeMapName(pCurrentMap->name, pCurrentMap->fileName)}}));
         }
         else
         {
@@ -1416,8 +1421,9 @@ EventDialogContent buildEventDialogContent(
     else if (context.kind == DialogueContextKind::HouseService)
     {
         const HouseEntry *pHouseEntry = pHouseTable != nullptr ? pHouseTable->get(dialog.sourceId) : nullptr;
-        dialog.houseTitle = pHouseEntry != nullptr ? Engine::localize(pHouseEntry->name, "house")
-                                                   : ("House #" + std::to_string(dialog.sourceId));
+        dialog.houseTitle = pHouseEntry != nullptr
+            ? Engine::localizeRecord(pHouseEntry->name, "house", pHouseEntry->id, "name", "house")
+            : ("House #" + std::to_string(dialog.sourceId));
         dialog.title = dialog.houseTitle;
         dialog.participantPictureId = pHouseEntry != nullptr ? pHouseEntry->proprietorPictureId : 0;
         if (dialog.participantPictureId == 0 && pHouseEntry != nullptr && pHouseEntry->extraExit.has_value())
@@ -1869,7 +1875,7 @@ EventDialogContent buildEventDialogContent(
                     }
 
                     action.id = topic.id;
-                    action.label = Engine::localize(topic.topic);
+                    action.label = Engine::localizeRecord(topic.topic, "npc_topic", topic.id, "title");
                     dialog.actions.push_back(std::move(action));
                 }
 
@@ -1971,8 +1977,9 @@ EventDialogContent buildEventDialogContent(
                                 action.id = pProfession->actionTopicId;
                                 action.label = professionTopic && !professionTopic->topic.empty()
                                     ? Engine::localize(professionTopic->topic)
-                                    : (!pProfession->profession.empty() ? Engine::localize(pProfession->profession)
-                                                                        : Engine::tr("Profession"));
+                                    : (!pProfession->profession.empty()
+                                           ? Engine::localize(pProfession->profession, "profession")
+                                           : Engine::tr("Profession"));
                                 dialog.actions.push_back(std::move(action));
                             }
                         }
@@ -2024,8 +2031,9 @@ EventDialogContent buildEventDialogContent(
                         action.secondaryId = pProfessionTopic->newsTextId;
                         action.label = newsTopic && !newsTopic->empty()
                             ? Engine::localize(*newsTopic)
-                            : (!pProfession->profession.empty() ? Engine::localize(pProfession->profession)
-                                                                : Engine::tr("Profession"));
+                            : (!pProfession->profession.empty()
+                                   ? Engine::localize(pProfession->profession, "profession")
+                                   : Engine::tr("Profession"));
                         dialog.actions.push_back(std::move(action));
                     }
                 }

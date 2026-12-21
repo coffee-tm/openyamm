@@ -2,6 +2,7 @@
 
 #include "game/ui/GameplayOverlayTypes.h"
 #include <algorithm>
+#include <array>
 
 namespace OpenYAMM::Game
 {
@@ -66,6 +67,8 @@ std::optional<GameplayHudTextureHandle> healthMeterTexture(const GameplayScreenR
     bool vertical = false);
 // The energy shield meter's fill (horizontal), in the portrait rim's cyan.
 std::optional<GameplayHudTextureHandle> shieldMeterTexture(const GameplayScreenRuntime &context);
+// A Summoner's pet's health bar over its body (horizontal): orange at any health, set apart from the enemies' bands.
+std::optional<GameplayHudTextureHandle> petHealthMeterTexture(const GameplayScreenRuntime &context);
 inline GameplayResolvedHudLayoutElement meterSegment(const GameplayResolvedHudLayoutElement &rect,
     float begin, float end, bool vertical)
 {
@@ -86,8 +89,19 @@ void renderPanel(GameplayScreenRuntime &context, const GameplayResolvedHudLayout
     bool openBottom = false, float borderScale = 1, uint8_t surfaceAlpha = 255);
 void renderArc(GameplayScreenRuntime &context, const GameplayResolvedHudLayoutElement &rect,
     float strokeWidth, float startDegrees, float sweepDegrees, ArcMaterial material, float begin = 0, float end = 1);
-// The share of a portrait gauge held by auras: a dark hatched band from `begin` to the end of the arc (green-tinted
-// on the HP arc, slate on the mana arc).
+// A class bar (game/rules/ClassResources.h: rage, Runic Power), drawn in the SP gauge's place and shape: its fill in
+// its own colours (light, middle, dark; 0xRRGGBB) along an arc, the same as a straight meter's fill texture, and the
+// soft glow that breathes round the gauge while the bar is full (an arc's, a straight meter's).
+void renderColoredArc(GameplayScreenRuntime &context, const GameplayResolvedHudLayoutElement &rect,
+    float strokeWidth, float startDegrees, float sweepDegrees, const std::array<uint32_t, 3> &colors, float begin = 0,
+    float end = 1);
+std::optional<GameplayHudTextureHandle> coloredMeterTexture(const GameplayScreenRuntime &context,
+    const std::array<uint32_t, 3> &colors, bool vertical = false);
+void renderArcGlow(GameplayScreenRuntime &context, const GameplayResolvedHudLayoutElement &rect,
+    float strokeWidth, float startDegrees, float sweepDegrees, uint32_t color);
+void renderMeterGlow(GameplayScreenRuntime &context, const GameplayResolvedHudLayoutElement &rect, uint32_t color);
+// The same hatch marks reserved HP and SP on both the solo meters and the portrait arcs.
+std::optional<GameplayHudTextureHandle> reservedMeterTexture(GameplayScreenRuntime &context, bool health);
 void renderReservedArc(GameplayScreenRuntime &context, const GameplayResolvedHudLayoutElement &rect,
     float strokeWidth, float startDegrees, float sweepDegrees, float begin, bool health);
 // The gold mark across a gauge where its free pool ends, drawn over the fill.
@@ -99,6 +113,8 @@ void renderPartyBasebar(GameplayScreenRuntime &context, const GameplayResolvedHu
 bool partyBasebarHasSockets(GameplayScreenRuntime &context);
 // Where the drawn party frame ends on the left, its end ornament included.
 float partyBasebarLeft(GameplayScreenRuntime &context, const GameplayResolvedHudLayoutElement &rect);
+// How far the widest end ornament, the one with the sockets, reaches past the party bar (units).
+inline constexpr float PartyBasebarOrnamentReach = 39.2f;
 // The round socket of the left (scrolls) or right (potions) socketed ornament, in pixels; the buttons keep this place
 // when the frame is hidden.
 struct PartyBasebarSocket

@@ -9,6 +9,7 @@
 
 #include "engine/AssetFileSystem.h"
 #include "engine/TextTable.h"
+#include "tests/TestTempPath.h"
 
 #include <algorithm>
 #include <cstdlib>
@@ -551,7 +552,7 @@ TEST_CASE("actor behaviour snapshots round-trip through save files")
     save.outdoorWorldStates[save.mapFileName] = save.outdoorWorld;
     save.indoorSceneStates["6d19.blv"].worldRuntime.actorBehaviors.instances.push_back(instance);
 
-    const std::filesystem::path path = std::filesystem::temp_directory_path() / "openyamm_actor_behaviour.oysav";
+    const std::filesystem::path path = OpenYAMM::Tests::processTempPath("openyamm_actor_behaviour.oysav");
     std::string error;
     REQUIRE_MESSAGE(OpenYAMM::Game::saveGameDataToPath(path, save, error), error.c_str());
     const std::optional<OpenYAMM::Game::GameSaveData> restored = OpenYAMM::Game::loadGameDataFromPath(path, error);
@@ -722,6 +723,19 @@ TEST_CASE("actor behaviour catalogue reads the shield_break tactic and rejects u
             std::string("schema: openyamm.actorBehaviors.v1\ntactics:\n  10010: ") + pTactics + "\n", bad, error));
         CHECK(error.find("shield_break") != std::string::npos);
     }
+}
+
+TEST_CASE("background actor eligibility follows tactics additions and catalog resets")
+{
+    ActorBehaviorCatalog catalog;
+    ActorBehaviorRuntime runtime;
+    runtime.bind(&catalog, nullptr);
+    CHECK_FALSE(runtime.needsBackgroundFacts(10067));
+    catalog.setMonsterTactics(10067, {});
+    CHECK(runtime.needsBackgroundFacts(10067));
+    CHECK_FALSE(runtime.needsBackgroundFacts(194));
+    catalog.clear();
+    CHECK_FALSE(runtime.needsBackgroundFacts(10067));
 }
 
 TEST_CASE("actor behaviour runtime applies tactics only to their monster and posts only to immobile placements")

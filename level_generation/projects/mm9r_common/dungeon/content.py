@@ -150,7 +150,7 @@ class Content:
 
     # --- Decorations -----------------------------------------------------------------------------------------------
     def entity(self, anchor: str, decoration: str, position, facing: float, primary: int = 0, secondary: int = 0,
-               light_radius: int = 0) -> dict:
+               light_radius: int = 0, settle: bool = True) -> dict:
         name = decoration.lower()
         if name not in self.ids:
             raise SystemExit(f"decoration {name} has no row in the review root's tables (run the props tables.py)")
@@ -162,6 +162,28 @@ class Content:
         # position, and a base rounded under its floor (Thjorgard's Cabinet3: 449.9 -> 450 under an upper floor at 451)
         # put it in the room below, hidden whenever that room was not drawn (2026-11-01).
         position[2] = np.ceil(position[2] - 0.05)
+        # a base flush with (or within CLEARANCE over) the floor under it stands CLEARANCE over it, as content.props'
+        # props do (F4, prop_pose.move_to_floor): Beethoven's coffin rubble flickered on the crypt floor. Not the
+        # seated (a seat z_offset in their binding: their anchor is the seat, The Arena's spectators), nor what
+        # content.props placed already (`settle=False`: its trees sink into the ground on purpose)
+        from .prop_pose import CLEARANCE
+        lx, ly, lz = self.project.lt_from_native(position + [0, 0, 8])
+        binding = self.binding(name)
+        seated = binding is not None and bool(binding.get("z_offset"))
+        floor = None if seated or not settle else self.floor_at(lx, lz, ly)
+        if floor is not None:
+            floor = float(self.project.native([lx, floor, lz])[2])
+            if -8 <= position[2] - floor < CLEARANCE:
+                position[2] = np.ceil(floor + CLEARANCE - 0.05)
+        # the maps' own entities off the drawn faces they lie on, as content.props' props (prop_clearance.settle;
+        # Lich Lab's cage fires, their flame sheets in the cage walls' plane); `settle=False`: placed already
+        if settle and binding is not None and not seated and getattr(self, "polygons", None):
+            from . import prop_clearance
+            start = prop_clearance.quantize(position, np.zeros(3))
+            position, _ = prop_clearance.settle_one(self, binding, int(round(facing)) % 360, position)
+            if np.abs(position - start).max() > 0:
+                self.report.setdefault("prop_clearance", {"moved": [], "unsettled": []})["moved"].append(
+                    {"anchor": anchor, "decoration": name, "move": (position - start).tolist()})
         self.package.marker(node, position, self.package.marker_material())
         owner = self.owner(self.project.lt_from_native(position + [0, 0, 24]))
         self.package.room_nodes[owner].append(node)
@@ -171,7 +193,7 @@ class Content:
             record["facing"] = int(round(facing)) % 360
         self.package.metadata["entities"].append(record)
         entry = {"anchor": anchor, "decoration": name, "room": owner, "position": [int(round(v)) for v in position],
-                 "event": secondary, "cog": primary}
+                 "facing": int(round(facing)) % 360, "event": secondary, "cog": primary}
         self.report["decorations"].append(entry)
         if light_radius:
             self.decoration_lights.append((position, light_radius))
@@ -267,6 +289,7 @@ class Content:
         events, cogs = dict(events or {}), dict(cogs or {})
         chest_index = {record["source_object_index"]: record["container_id"] for record in self.loot_records}
         placed = []
+        prop_places = dict(self.project.overrides.get("prop_places") or {})
         for entry in json.loads(Path(props_path).read_text()):
             if entry["source_name"] in skip:
                 continue
@@ -307,6 +330,12 @@ class Content:
                         {"anchor": entry["source_name"], "decoration": decoration,
                          "from": [round(float(v), 1) for v in position], "to": [round(v, 1) for v in moved]})
                 position = moved
+            # a prop MM9 itself hung wrong, put right by name (overrides.yml `prop_places`: {name: {at: native, yaw: degrees,
+            # reason}}; Thjorgard City's candle turned back to front, pin 158 of 2026-12-17)
+            fix = prop_places.pop(entry["source_name"], None)
+            if fix is not None:
+                position, yaw = tuple(float(v) for v in fix.get("at", position)), float(fix.get("yaw", yaw))
+                self.report.setdefault("prop_places", []).append(entry["source_name"])
             # MM9's tree models as the regions' MM6-MM8 trees (trees.py), set into the ground as there
             tree = trees.swap(entry, self.project.stem)
             if tree is not None:
@@ -314,7 +343,12 @@ class Content:
                 position = (entry["x"], entry["y"], entry["z"] - tree[1]["sink"])
             placed.append({"entry": entry, "decoration": decoration, "position": position, "yaw": yaw,
                            "primary": primary, "secondary": secondary, "tree": tree is not None})
+        if prop_places:
+            raise SystemExit(f"prop_places: no prop {', '.join(sorted(prop_places))}")
         self.move_to_floor(placed)
+        # off the walls and other drawn faces their backs and feet lie on (F4, prop_clearance.py)
+        from . import prop_clearance
+        prop_clearance.settle(self, placed)
         for item in placed:
             entry, position = item["entry"], item["position"]
             # MM9's pickable props are the scene's world items (pickups.py), not decorations
@@ -331,7 +365,7 @@ class Content:
                                                                         (entry["x"], entry["y"], entry["z"]))
             self.entity(entry["source_name"], item["decoration"], position,
                         item["yaw"], primary=item["primary"], secondary=item["secondary"],
-                        light_radius=entry.get("light_radius", 0))
+                        light_radius=entry.get("light_radius", 0), settle=False)
             if town_portal.is_altar(entry):     # TownPortal.scr's cleansed altar at its place, shown by the script
                 self.entity(town_portal.clean_name(entry["source_name"]), town_portal.CLEAN, position,
                             entry["yaw_degrees"], primary=town_portal.COG_CLEAN, secondary=item["secondary"])
@@ -365,6 +399,8 @@ class Content:
             # MM9 puts their dims box, which ends at the thighs, on the seat, not their feet
             items.append({"key": index, "points": points, "triangles": triangles, "position": item["position"],
                           "move_to_floor": bool(properties.get("MoveToFloor", 0)) and not binding.get("z_offset"),
+                          "settle": not binding.get("z_offset"),
+                          "holds": prop_pose.holds(properties, points),
                           "dat_z": float(self.project.native(np.asarray(properties["Pos"], float))[2])})
 
         # the movers' floors where MM9 authored them too (Dark Passageway's ice statues stand on its bridges)
@@ -384,7 +420,7 @@ class Content:
 
         for key, z in prop_pose.move_to_floor(items, floor_at).items():
             item = placed[key]
-            if abs(z - item["position"][2]) > 0.5:
+            if abs(z - item["position"][2]) > prop_pose.CLEARANCE + 0.5:     # not the clearance lift alone
                 self.report.setdefault("moved_to_floor", []).append(
                     {"anchor": item["entry"]["source_name"], "decoration": item["decoration"],
                      "z_before": round(float(item["position"][2]), 1), "z": round(z, 1)})
@@ -551,7 +587,7 @@ class Content:
         if out["monster_id"] >= bodies.MM9_MONSTER_ID_BASE:
             out["draw_scale"] = bodies.draw_scale(out["monster_id"], p) or 1.0
         if "SightDistance" in p or "HearingDistance" in p:
-            # MM9's AI settings of the placement (devdocs/mm9_rework/monster_ai/PROFILE.md)
+            # MM9's AI settings of the placement (docs/mm9_rework/monster_ai/PROFILE.md)
             out["mm9_ai"] = self.mm9_ai(p, self.mm9_row(o, record["monster_id"]))
             if p.get("ExecuteScript", 1) == 0:
                 # ExecuteScript 0: MM9 does not start the placement's script at load (object.lto's AI ReadProp at

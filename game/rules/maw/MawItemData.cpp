@@ -148,6 +148,30 @@ bool MawItemData::loadWorldBases(const std::string &text, std::string &errorMess
     }
 }
 
+bool MawItemData::addDerivedBase(uint32_t itemId, const MawBaseItem &base)
+{
+    if (m_baseItems.contains(itemId) || m_artifactIndex.contains(itemId))
+    {
+        return false;
+    }
+
+    m_baseItems[itemId] = base;
+    return true;
+}
+
+bool MawItemData::addDerivedArtifact(const MawArtifact &artifact)
+{
+    if (artifact.dropWeight != 0 || m_baseItems.contains(artifact.itemId)
+        || m_artifactIndex.contains(artifact.itemId))
+    {
+        return false;
+    }
+
+    m_artifactIndex[artifact.itemId] = m_artifacts.size();
+    m_artifacts.push_back(artifact);
+    return true;
+}
+
 bool MawItemData::loadFromYaml(const std::string &text, std::string &errorMessage)
 {
     try
@@ -164,7 +188,8 @@ bool MawItemData::loadFromYaml(const std::string &text, std::string &errorMessag
             return false;
         }
 
-        if (!loadArtifacts(root["artifacts"], false, errorMessage))
+        if (!loadArtifacts(root["artifacts"], false, errorMessage)
+            || !loadEmeraldSteps(root["emerald_steps"], errorMessage))
         {
             return false;
         }
@@ -173,6 +198,38 @@ bool MawItemData::loadFromYaml(const std::string &text, std::string &errorMessag
     {
         errorMessage = exception.what();
         return false;
+    }
+
+    return true;
+}
+
+bool MawItemData::loadEmeraldSteps(const YAML::Node &steps, std::string &errorMessage)
+{
+    if (!steps)
+    {
+        return true;
+    }
+
+    for (const YAML::Node &step : steps)
+    {
+        const std::vector<uint32_t> pair = step.as<std::vector<uint32_t>>();
+        const MawBaseItem *pFromBase = pair.size() == 2 ? baseItem(pair[0]) : nullptr;
+        const MawArtifact *pFromArtifact = pair.size() == 2 ? artifact(pair[0]) : nullptr;
+        const MawBaseItem *pTo = pair.size() == 2 ? baseItem(pair[1]) : nullptr;
+        const double fromRung = pFromBase != nullptr ? pFromBase->rung
+            : pFromArtifact != nullptr               ? pFromArtifact->rung
+                                                     : 0;
+
+        // From a base item or an artifact to a base item no lower on the ladder, one step for each item.
+        if (pTo == nullptr || (pFromBase == nullptr && pFromArtifact == nullptr) || pTo->rung < fromRung
+            || m_emeraldSteps.contains(pair[0]))
+        {
+            errorMessage = "emerald step " + std::to_string(pair.empty() ? 0 : pair[0])
+                + " needs [from, to]: a known item, a base item no lower on the ladder, once";
+            return false;
+        }
+
+        m_emeraldSteps[pair[0]] = pair[1];
     }
 
     return true;
@@ -193,6 +250,12 @@ const MawBaseItem *MawItemData::baseItem(uint32_t itemId) const
 {
     const auto it = m_baseItems.find(itemId);
     return it != m_baseItems.end() ? &it->second : nullptr;
+}
+
+uint32_t MawItemData::emeraldStep(uint32_t itemId) const
+{
+    const auto it = m_emeraldSteps.find(itemId);
+    return it != m_emeraldSteps.end() ? it->second : 0;
 }
 
 const std::string &MawItemData::legendaryAffixText(int affixId) const

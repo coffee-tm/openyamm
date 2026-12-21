@@ -6,6 +6,7 @@
 #include "game/gameplay/CinematicLibrary.h"
 #include "game/gameplay/CinematicRuntime.h"
 #include "game/gameplay/GameplayInputFrame.h"
+#include "game/gameplay/GameplayInteractionController.h"
 #include "game/gameplay/GameplayOverlayInputController.h"
 #include "game/gameplay/GameplayScreenController.h"
 #include "game/gameplay/TrainerDirectory.h"
@@ -16,12 +17,14 @@
 #include "game/rules/maw/MawRules.h"
 #include "game/events/EventRuntime.h"
 #include "game/ui/GameplayHudCommon.h"
+#include "game/ui/GameplayHudOverlaySupport.h"
 #include "game/ui/GameplayModalOverlays.h"
 #include "game/ui/GameplaySoloBarSelector.h"
 #include "game/ui/GameplayTransportSchedule.h"
 #include "game/tables/WebOfWorldsTable.h"
 #include "game/ui/GameplayUiRuntime.h"
 
+#include "tests/PartySpellTestHarness.h"
 #include "tests/RegressionGameData.h"
 
 #include <doctest/doctest.h>
@@ -201,7 +204,7 @@ TEST_CASE("dimensional travel shows a portal per continent with a column of the 
         {"Chedian", "bootcamp.blv", 480, 498, 92},
         {nullptr, nullptr, 0, 0, 0},
     }};
-    // devdocs/xeen/lanes/TABLES.md, "Dimension Door".
+    // docs/xeen/lanes/TABLES.md, "Dimension Door".
     const std::array<ExpectedDestination, 5> fiveDoorScreen = {{
         {"Xeen", "xeen_x1.odm", 0, 17, 100},
         {"Enroth", "oute3.odm", 128, 146, 99},
@@ -341,6 +344,40 @@ TEST_CASE("town portal loads every continent's map and starts on the current map
         CHECK_EQ(ui.townPortalDestinations()[0].mapName, "xeen_x1.odm");
         CHECK_EQ(ui.townPortalDestinations()[0].unlockQBitId, 119001u);
     }
+}
+
+TEST_CASE("chest and inventory tints show unidentified items on inspect or Shift and keep broken items red")
+{
+    using namespace OpenYAMM::Game;
+    GameplayInputFrame input;
+    GameSession session;
+    session.bindCurrentGameplayInputFrame(&input);
+    InventoryItem item;
+    item.identified = false;
+    ItemDefinition definition;
+    definition.name = "Fine ring";
+    definition.unidentifiedName = "Ring";
+    definition.identifyRepairDifficulty = 1;
+    const auto tint = [&]()
+    {
+        return GameplayHudOverlaySupport::itemStateTint(&item, &definition,
+            GameplayHudOverlaySupport::showsUnidentifiedItems(session.gameplayScreenRuntime()));
+    };
+
+    CHECK(tint() == 0xffffffffu);
+    input.rightMouseButton.held = true;
+    CHECK(tint() == 0x80ff0000u);
+    input.rightMouseButton.held = false;
+    CHECK(tint() == 0xffffffffu);
+    input.actions[keyboardActionIndex(KeyboardAction::ShowItemStates)].held = true;
+    CHECK(tint() == 0x80ff0000u);
+    item.identified = true;
+    CHECK(tint() == 0xffffffffu);
+    item.identified = false;
+    item.broken = true;
+    CHECK(tint() == 0x800000ffu);
+    input.actions[keyboardActionIndex(KeyboardAction::ShowItemStates)].held = false;
+    CHECK(tint() == 0x800000ffu);
 }
 
 TEST_CASE("the press that opens a chest or dialogue is consumed before the overlay reacts to it")
@@ -635,6 +672,71 @@ TEST_CASE("a cinematic that takes the view draws no first-person arms; an ambien
     REQUIRE(session.cinematicRuntime().active());
     CHECK(screen.firstPersonArmsShown());
     screen.bindSettings(nullptr);
+}
+
+TEST_CASE("Classic left click drops the held item while gamepad Use stows it (issue #132)")
+{
+    using namespace OpenYAMM::Game;
+    struct World : OpenYAMM::Tests::PartySpellTestWorldRuntime
+    {
+        std::optional<GameplayHeldItemDropRequest> buildHeldItemDropRequest() const override
+        {
+            return GameplayHeldItemDropRequest{};
+        }
+
+        bool dropHeldItemToWorld(const GameplayHeldItemDropRequest &request) override
+        {
+            droppedItem = request.item.objectDescriptionId;
+            return true;
+        }
+
+        uint32_t droppedItem = 0;
+    } world;
+    PartySeed seed;
+    seed.members.resize(1);
+    Party party;
+    party.seed(seed);
+    world.bindParty(&party);
+    GameSettings settings;
+    settings.controlScheme = ControlScheme::Classic;
+    settings.keyboard.restoreDefaults(settings.controlScheme);
+    GameDataRepository data;
+    GameSession session;
+    session.bindDataRepository(&data);
+    session.bindActiveWorldRuntime(&world);
+    GameplayScreenRuntime &screen = session.gameplayScreenRuntime();
+    screen.bindSettings(&settings);
+    screen.heldInventoryItem().active = true;
+    screen.heldInventoryItem().item.objectDescriptionId = 1;
+
+    GameplayInputFrame input = {.screenWidth = 640, .screenHeight = 480, .pointerX = 320, .pointerY = 200};
+    const auto frame = [&]()
+    {
+        GameplayInteractionController::updateWorldInteractionFrame(session.gameplayScreenState(),
+            session.overlayInteractionState(), screen, session.gameplaySpellService(), input, {}, false);
+    };
+    const size_t use = keyboardActionIndex(KeyboardAction::Use);
+    input.actions[use] = {.held = true, .pressed = true};
+    SUBCASE("left click also presses Use")
+    {
+        input.leftMouseButton = input.actions[use];
+        frame();
+        REQUIRE(screen.heldInventoryItem().active);
+        input.leftMouseButton = {.released = true};
+        input.actions[use] = input.leftMouseButton;
+        frame();
+        CHECK_EQ(world.droppedItem, 1u);
+        CHECK(party.member(0)->inventory.empty());
+    }
+    SUBCASE("gamepad")
+    {
+        input.gamepadActions[use] = input.actions[use];
+        frame();
+        CHECK_EQ(world.droppedItem, 0u);
+        REQUIRE_EQ(party.member(0)->inventory.size(), 1u);
+        CHECK_EQ(party.member(0)->inventory.front().objectDescriptionId, 1u);
+    }
+    CHECK_FALSE(screen.heldInventoryItem().active);
 }
 
 TEST_CASE("solo run: a Ctrl click off the action bar goes to the world, and the bar waits for Ctrl pressed anew")

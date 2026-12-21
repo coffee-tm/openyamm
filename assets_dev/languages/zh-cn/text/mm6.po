@@ -7,20 +7,40 @@ msgstr ""
 "Language: zh-cn\n"
 "Plural-Forms: nplurals=1; plural=0;\n"
 
-# imported from packs (base v1.21)
 #: assets_dev/worlds/mm6/events/Global_mm6_mmmerge.lua:318
 msgid ""
-"Your party has already completed this quest. Eligible companions are promoted to "
-msgstr "你的队伍已经完成了这个任务。符合条件的随从将晋升为 "
+"Your party has already completed this quest. Eligible companions are promoted to {class}."
+msgstr "你的队伍已经完成了这个任务。符合条件的随从将晋升为{class}。"
 
 # imported from zh-cn-todo-2.po
-#: assets_dev/worlds/mm6/events/Global_mm6_mmmerge.lua:369
+#: assets_dev/worlds/mm6/events/Global_mm6_mmmerge.lua:370
 msgid ""
 "Though your rise to high priest status was almost unseemly quick, I have never seen finer high priests in all my years.\n"
 "I am grateful for all you've done for myself and for Enroth."
 msgstr ""
 "虽然你们晋升高阶祭司的速度快得几乎有失体统，但我这辈子从未见过比你们更出色的高阶祭司。\n"
 "我为你们对我本人以及对恩洛斯所做的一切深表感激。"
+
+# machine translation (Claude), review
+#: assets_dev/worlds/mm6/events/Global_mm6_mmmerge.lua:391
+msgid "Hmm..."
+msgstr "嗯……"
+
+# machine translation (Claude), review
+#: assets_dev/worlds/mm6/events/Global_mm6_mmmerge.lua:432
+msgid ""
+"My favorite wine is the stuff they give you for winning at the circus."
+msgstr "我最爱的酒，就是在马戏团赢了之后给你的那种。"
+
+# machine translation (Claude), review
+#: assets_dev/worlds/mm6/events/Global_mm6_mmmerge.lua:451
+msgid "Hurray!"
+msgstr "太好了！"
+
+# machine translation (Claude), review
+#: assets_dev/worlds/mm6/events/Global_mm6_mmmerge.lua:471
+msgid "Excellent specimen!"
+msgstr "绝佳的标本！"
 
 # imported from terms.mm6.po
 #: assets_dev/worlds/mm6/events/common/mm6_common.lua:348 assets_dev/worlds/mm6/events/maps/outc2.lua:219
@@ -38,50 +58,71 @@ msgstr "石匠和木匠开始重建神庙。"
 msgid "+{amount} {stat} permanent"
 msgstr "{stat}永久+{amount}"
 
-# imported from zh-cn-todo-2.po
-#: assets_dev/worlds/mm6/events/common/mm6_common.lua:464
-msgid "Shrine of {name}"
-msgstr "{name}神殿"
-
+# machine translation (Codex), review
 #: assets_dev/worlds/mm6/events/maps/6d01.lua:156 assets_dev/worlds/mm6/events/maps/6d01.lua:164
 msgid "B"
-msgstr ""
+msgstr "B"
 
+# machine translation (Codex), review
 #: assets_dev/worlds/mm6/events/maps/6d01.lua:166 assets_dev/worlds/mm6/events/maps/6d01.lua:174
 msgid "C"
-msgstr ""
+msgstr "C"
 
+# machine translation (Codex), review
 #: assets_dev/worlds/mm6/events/maps/6d01.lua:176 assets_dev/worlds/mm6/events/maps/6d01.lua:185
 msgid "D"
-msgstr ""
+msgstr "D"
 
+#: assets_dev/worlds/mm6/events/maps/6d01.lua:187 assets_dev/worlds/mm6/events/maps/6d01.lua:196
+msgid "E"
+msgstr "E"
+
+# machine translation (Codex), review
 #: assets_dev/worlds/mm6/events/maps/6d01.lua:198 assets_dev/worlds/mm6/events/maps/6d01.lua:207
 msgid "F"
-msgstr ""
+msgstr "F"
 
+#: assets_dev/worlds/mm6/events/maps/6d01.lua:209 assets_dev/worlds/mm6/events/maps/6d01.lua:215
+msgid "G"
+msgstr "G"
+
+# machine translation (Codex), review
 #: assets_dev/worlds/mm6/events/maps/6d01.lua:217 assets_dev/worlds/mm6/events/maps/6d01.lua:226
 msgid "H"
-msgstr ""
+msgstr "H"
 
+# machine translation (Codex), review
 #: assets_dev/worlds/mm6/events/maps/6d01.lua:239 assets_dev/worlds/mm6/events/maps/6d01.lua:249
 msgid "J"
-msgstr ""
+msgstr "J"
 
+# machine translation (Codex), review
 #: assets_dev/worlds/mm6/events/maps/6d01.lua:251 assets_dev/worlds/mm6/events/maps/6d01.lua:259
 msgid "K"
-msgstr ""
+msgstr "K"
 
+# machine translation (Codex), review
 #: assets_dev/worlds/mm6/events/maps/6d01.lua:261 assets_dev/worlds/mm6/events/maps/6d01.lua:269
 msgid "L"
-msgstr ""
+msgstr "L"
 
+#: assets_dev/worlds/mm6/events/maps/6d01.lua:271 assets_dev/worlds/mm6/events/maps/6d01.lua:273
+msgid "M"
+msgstr "M"
+
+#: assets_dev/worlds/mm6/events/maps/6d01.lua:275 assets_dev/worlds/mm6/events/maps/6d01.lua:285
+msgid "N"
+msgstr "N"
+
+# machine translation (Codex), review
 #: assets_dev/worlds/mm6/events/maps/6d01.lua:287 assets_dev/worlds/mm6/events/maps/6d01.lua:295
 msgid "O"
-msgstr ""
+msgstr "O"
 
+# machine translation (Codex), review
 #: assets_dev/worlds/mm6/events/maps/6d01.lua:297 assets_dev/worlds/mm6/events/maps/6d01.lua:338
 msgid "P"
-msgstr ""
+msgstr "P"
 
 # imported from packs (base v1.21)
 #: assets_dev/worlds/mm6/events/maps/6d01.lua:384 assets_dev/worlds/mm6/events/maps/6d01.lua:386
@@ -444,10 +485,6 @@ msgstr "“你看不见我，听不到我，也摸不到我。我藏在星辰背
 msgid "Answer?  "
 msgstr "答案？（请用英文作答）"
 
-#: assets_dev/worlds/mm6/events/maps/6d08.lua:422
-msgid "dark"
-msgstr ""
-
 # imported from packs (base v1.21)
 #: assets_dev/worlds/mm6/events/maps/6d08.lua:435
 msgid ""
@@ -469,9 +506,10 @@ msgid ""
 "\"What consumes rocks, levels mountains, destroys wood, pushes the clouds across the sky, and can make a young one old?\""
 msgstr "“什么能吞噬岩石、削平山岭、摧毁树木、推动云朵横越天空，还能让少年变成老人？”"
 
+# machine translation (Codex), review
 #: assets_dev/worlds/mm6/events/maps/6d08.lua:450
 msgid "time"
-msgstr ""
+msgstr "时间"
 
 # imported from packs (base v1.21)
 #: assets_dev/worlds/mm6/events/maps/6d08.lua:463
@@ -479,13 +517,15 @@ msgid ""
 "\"Alive without breath, as cold as death, never thirsty ever drinking, all in mail never clinking, ever travelling, never walking, mouth ever moving, never talking.  What am I? \""
 msgstr "“活着却没有呼吸，冷得像死亡；从不口渴，却总在饮水；全身披甲，却悄无声息；永远赶路，却从不迈步；嘴巴总在动，却从不出声。我是什么？”"
 
+# machine translation (Codex), review
 #: assets_dev/worlds/mm6/events/maps/6d08.lua:464
 msgid "a fish"
-msgstr ""
+msgstr "一条鱼"
 
+# machine translation (Codex), review
 #: assets_dev/worlds/mm6/events/maps/6d08.lua:464
 msgid "fish"
-msgstr ""
+msgstr "鱼"
 
 # imported from packs (base v1.21)
 #: assets_dev/worlds/mm6/events/maps/6d08.lua:487
@@ -1325,10 +1365,11 @@ msgstr "好！"
 msgid "Restricted area - Keep out."
 msgstr "禁区——禁止入内。"
 
+# machine translation (Codex), review
 #: assets_dev/worlds/mm6/events/maps/cd1.lua:313 assets_dev/worlds/mm6/events/maps/cd1.lua:320 assets_dev/worlds/mm6/events/maps/cd1.lua:324
 #: assets_dev/worlds/mm6/events/maps/cd1_mmmerge.lua:27
 msgid "JBARD"
-msgstr ""
+msgstr "JBARD"
 
 # imported from packs (base v1.21)
 #: assets_dev/worlds/mm6/events/maps/cd1.lua:313 assets_dev/worlds/mm6/events/maps/cd1.lua:320 assets_dev/worlds/mm6/events/maps/cd1.lua:324
@@ -1336,10 +1377,11 @@ msgstr ""
 msgid "What's the password?"
 msgstr "密码是什么？"
 
+# machine translation (Codex), review
 #: assets_dev/worlds/mm6/events/maps/cd1.lua:313 assets_dev/worlds/mm6/events/maps/cd1.lua:320 assets_dev/worlds/mm6/events/maps/cd1.lua:324
 #: assets_dev/worlds/mm6/events/maps/cd1_mmmerge.lua:27
 msgid "jbard"
-msgstr ""
+msgstr "jbard"
 
 # imported from packs (base v1.21)
 #: assets_dev/worlds/mm6/events/maps/cd2.lua:121 assets_dev/worlds/mm6/events/maps/cd2.lua:123
@@ -1521,14 +1563,14 @@ msgstr "+100,000 经验值"
 msgid "Memory module restored."
 msgstr "记忆模块已恢复。"
 
-# imported from terms.mm6.po
+# imported from PR #153 (jimmyownd-hash)
 #: assets_dev/worlds/mm6/events/maps/outa1.lua:102
 msgid ""
 "The surface of the obelisk is blood warm to the touch.  A message swims into view as you remove your hand:                                                                                                                                                            Itotecthothesaip"
 msgstr ""
 "方尖碑的表面摸上去像血一样温热。你收回手时，一段文字浮现眼前：\n"
 "\n"
-"石运西在"
+"Itotecthothesaip"
 
 # machine translation (Claude, the status message without its full stop), review
 #: assets_dev/worlds/mm6/events/maps/outa1.lua:22
@@ -1579,14 +1621,14 @@ msgstr "基座"
 msgid "+100 Power temporary."
 msgstr "法力临时 +100。"
 
-# imported from terms.mm6.po
+# imported from PR #153 (jimmyownd-hash)
 #: assets_dev/worlds/mm6/events/maps/outa2.lua:182
 msgid ""
 "The surface of the obelisk is blood warm to the touch.  A message swims into view as you remove your hand:                                                                                                                                                            nhrh_aherheatvdi"
 msgstr ""
 "方尖碑的表面摸上去像血一样温热。你收回手时，一段文字浮现眼前：\n"
 "\n"
-"，转下龙"
+"nhrh_aherheatvdi"
 
 # machine translation (Claude, the status message without its full stop), review
 #: assets_dev/worlds/mm6/events/maps/outa2.lua:42
@@ -1598,14 +1640,14 @@ msgstr "法力临时 +100"
 msgid "Rejuvination!"
 msgstr "返老还童！"
 
-# imported from terms.mm6.po
+# imported from PR #153 (jimmyownd-hash)
 #: assets_dev/worlds/mm6/events/maps/outa3.lua:52
 msgid ""
 "The surface of the obelisk is blood warm to the touch.  A message swims into view as you remove your hand:                                                                                                                                                            _etecpe__ersoede"
 msgstr ""
 "方尖碑的表面摸上去像血一样温热。你收回手时，一段文字浮现眼前：\n"
 "\n"
-"你的方的"
+"_etecpe__ersoede"
 
 # imported from terms.mm6.po
 #: assets_dev/worlds/mm6/events/maps/outb1.lua:203
@@ -1637,14 +1679,14 @@ msgstr "防御等级临时 +40。"
 msgid "+5 Elemental resistance permanent."
 msgstr "元素抗性永久 +5。"
 
-# imported from terms.mm6.po
+# imported from PR #153 (jimmyownd-hash)
 #: assets_dev/worlds/mm6/events/maps/outb1.lua:326
 msgid ""
 "The surface of the obelisk is blood warm to the touch.  A message swims into view as you remove your hand:                                                                                                                                                            t_haat_lt__en_lc"
 msgstr ""
 "方尖碑的表面摸上去像血一样温热。你收回手时，一段文字浮现眼前：\n"
 "\n"
-"就太，故"
+"t_haat_lt__en_lc"
 
 # machine translation (Claude, the status message without its full stop), review
 #: assets_dev/worlds/mm6/events/maps/outb1.lua:58
@@ -1731,14 +1773,14 @@ msgstr "魔法抗性临时 +30。"
 msgid "+50 Spell points restored."
 msgstr "+50 法术值已恢复。"
 
-# imported from terms.mm6.po
+# imported from PR #153 (jimmyownd-hash)
 #: assets_dev/worlds/mm6/events/maps/outb2.lua:834
 msgid ""
 "The surface of the obelisk is blood warm to the touch.  A message swims into view as you remove your hand:                                                                                                                                                            hd_scawehSfdewee"
 msgstr ""
 "方尖碑的表面摸上去像血一样温热。你收回手时，一段文字浮现眼前：\n"
 "\n"
-"赢阳船乡"
+"hd_scawehSfdewee"
 
 # imported from terms.engine.po
 #: assets_dev/worlds/mm6/events/maps/outb2.lua:854
@@ -1779,14 +1821,14 @@ msgstr "众神神龛"
 msgid "+20 to all stats permanent."
 msgstr "所有属性永久 +20。"
 
-# imported from terms.mm6.po
+# imported from PR #153 (jimmyownd-hash)
 #: assets_dev/worlds/mm6/events/maps/outb3.lua:245
 msgid ""
 "\"The surface of the obelisk is blood warm to the touch.  A message swims into view as you remove your hand:                                                                                                                                                            erbthieaeuu,_o'd\""
 msgstr ""
 "“方尖碑的表面摸上去像血一样温热。你收回手时，一段文字浮现眼前：\n"
 "\n"
-"erbthieaeuu,_o'd”"
+"erbthieaeuu,_o'd\""
 
 # machine translation (Claude, the status message without its full stop), review
 #: assets_dev/worlds/mm6/events/maps/outb3.lua:44
@@ -1843,14 +1885,14 @@ msgstr "力量永久 +5。"
 msgid "+5 Endurance permanent."
 msgstr "耐力永久 +5。"
 
-# imported from terms.mm6.po
+# imported from PR #153 (jimmyownd-hash)
 #: assets_dev/worlds/mm6/events/maps/outc1.lua:496
 msgid ""
 "\"The surface of the obelisk is blood warm to the touch.  A message swims into view as you remove your hand:                                                                                                                                                            _ay,enis_nn_ans.\""
 msgstr ""
 "“方尖碑的表面摸上去像血一样温热。你收回手时，一段文字浮现眼前：\n"
 "\n"
-"_ay,enis_nn_ans.”"
+"_ay,enis_nn_ans.\""
 
 # machine translation (Claude, the status message without its full stop), review
 #: assets_dev/worlds/mm6/events/maps/outc1.lua:85
@@ -1919,14 +1961,14 @@ msgstr "在饮水槽饮水。"
 msgid "Hic…"
 msgstr "嗝……"
 
-# imported from terms.mm6.po
+# imported from PR #153 (jimmyownd-hash)
 #: assets_dev/worlds/mm6/events/maps/outc2.lua:783
 msgid ""
 "The surface of the obelisk is blood warm to the touch.  A message swims into view as you remove your hand:                                                                                                                                                            lg____gtS_cln;__"
 msgstr ""
 "方尖碑的表面摸上去像血一样温热。你收回手时，一段文字浮现眼前：\n"
 "\n"
-"破而贮部"
+"lg____gtS_cln;__"
 
 # machine translation (Claude, the status message without its full stop), review
 #: assets_dev/worlds/mm6/events/maps/outc3.lua:66
@@ -1938,14 +1980,14 @@ msgstr "耐力永久 +2"
 msgid "+2 Endurance permenant."
 msgstr "耐力永久 +2。"
 
-# imported from terms.mm6.po
+# imported from PR #153 (jimmyownd-hash)
 #: assets_dev/worlds/mm6/events/maps/outc3.lua:763
 msgid ""
 "The surface of the obelisk is blood warm to the touch.  A message swims into view as you remove your hand:                                                                                                                                                            aoflo'h.hbtid_p_"
 msgstr ""
 "方尖碑的表面摸上去像血一样温热。你收回手时，一段文字浮现眼前：\n"
 "\n"
-"解藏藏一"
+"aoflo'h.hbtid_p_"
 
 # machine translation (Claude, the status message without its full stop), review
 #: assets_dev/worlds/mm6/events/maps/outd1.lua:104
@@ -1994,14 +2036,14 @@ msgstr "石阵"
 msgid "The Sword won't budge!"
 msgstr "那把剑纹丝不动！"
 
-# imported from terms.mm6.po
+# imported from PR #153 (jimmyownd-hash)
 #: assets_dev/worlds/mm6/events/maps/outd1.lua:615
 msgid ""
 "The surface of the obelisk is blood warm to the touch.  A message swims into view as you remove your hand:                                                                                                                                                            nnaifnt_ieif_tu_"
 msgstr ""
 "方尖碑的表面摸上去像血一样温热。你收回手时，一段文字浮现眼前：\n"
 "\n"
-"谜。，个"
+"nnaifnt_ieif_tu_"
 
 #: assets_dev/worlds/mm6/events/maps/outd1_1.lua:3
 msgid "Silver Cove guard hostility fixup"
@@ -2058,14 +2100,14 @@ msgstr "饮用魔法之泉"
 msgid "+20 Spell points restored."
 msgstr "+20 法术值已恢复。"
 
-# imported from terms.mm6.po
+# imported from PR #153 (jimmyownd-hash)
 #: assets_dev/worlds/mm6/events/maps/outd2.lua:752
 msgid ""
 "The surface of the obelisk is blood warm to the touch.  A message swims into view as you remove your hand:                                                                                                                                                            d_re_e_Hpfotyhz_"
 msgstr ""
 "方尖碑的表面摸上去像血一样温热。你收回手时，一段文字浮现眼前：\n"
 "\n"
-"题抬为不"
+"d_re_e_Hpfotyhz_"
 
 # imported from terms.mm6.po
 #: assets_dev/worlds/mm6/events/maps/outd3.lua:178 assets_dev/worlds/mm6/events/maps/outd3.lua:197 assets_dev/worlds/mm6/events/maps/outd3.lua:444
@@ -2107,14 +2149,14 @@ msgstr "请勿靠近！"
 msgid "All Hit points restored."
 msgstr "生命值全部恢复。"
 
-# imported from terms.mm6.po
+# imported from PR #153 (jimmyownd-hash)
 #: assets_dev/worlds/mm6/events/maps/outd3.lua:546
 msgid ""
 "The surface of the obelisk is blood warm to the touch.  A message swims into view as you remove your hand:                                                                                                                                                            _t_staoi_on_oiz_"
 msgstr ""
 "方尖碑的表面摸上去像血一样温热。你收回手时，一段文字浮现眼前：\n"
 "\n"
-"之起当起"
+"_t_staoi_on_oiz_"
 
 # machine translation (Claude, the status message without its full stop), review
 #: assets_dev/worlds/mm6/events/maps/outd3.lua:82
@@ -2158,14 +2200,14 @@ msgstr "神清气爽"
 msgid "+20 Magic resistance temporary."
 msgstr "魔法抗性临时 +20。"
 
-# imported from terms.mm6.po
+# imported from PR #153 (jimmyownd-hash)
 #: assets_dev/worlds/mm6/events/maps/oute1.lua:163
 msgid ""
 "The surface of the obelisk is blood warm to the touch.  A message swims into view as you remove your hand:                                                                                                                                                            oon_htfdorstusl_"
 msgstr ""
 "方尖碑的表面摸上去像血一样温热。你收回手时，一段文字浮现眼前：\n"
 "\n"
-"荣那时眼"
+"oon_htfdorstusl_"
 
 # machine translation (Claude, the status message without its full stop), review
 #: assets_dev/worlds/mm6/events/maps/oute1.lua:36
@@ -2204,14 +2246,14 @@ msgstr "元素抗性临时 +5。"
 msgid "+20 Luck temporary."
 msgstr "幸运临时 +20。"
 
-# imported from terms.mm6.po
+# imported from PR #153 (jimmyownd-hash)
 #: assets_dev/worlds/mm6/events/maps/oute2.lua:439
 msgid ""
 "The surface of the obelisk is blood warm to the touch.  A message swims into view as you remove your hand:                                                                                                                                                            f_oteh__fe_h__e_"
 msgstr ""
 "方尖碑的表面摸上去像血一样温热。你收回手时，一段文字浮现眼前：\n"
 "\n"
-"光块尚的"
+"f_oteh__fe_h__e_"
 
 # machine translation (Claude, the status message without its full stop), review
 #: assets_dev/worlds/mm6/events/maps/oute2.lua:71
@@ -2290,14 +2332,14 @@ msgid ""
 "Your purse feels much lighter as you foolishly throw your money into the well."
 msgstr "你把钱傻乎乎地扔进井里，钱包顿时轻了不少。"
 
-# imported from terms.mm6.po
+# imported from PR #153 (jimmyownd-hash)
 #: assets_dev/worlds/mm6/events/maps/oute3.lua:719
 msgid ""
 "The surface of the obelisk is blood warm to the touch.  A message swims into view as you remove your hand:                                                                                                                                                            _nrh__tf__cehr__"
 msgstr ""
 "方尖碑的表面摸上去像血一样温热。你收回手时，一段文字浮现眼前：\n"
 "\n"
-"。大在东"
+"_nrh__tf__cehr__"
 
 # imported from packs (base v1.21)
 #: assets_dev/worlds/mm6/events/maps/oute3_1.lua:3
@@ -2305,7 +2347,7 @@ msgid "New Sorpigal guard hostility fixup"
 msgstr "新索匹格卫兵敌对状态修正"
 
 # imported from packs (base v1.21)
-#: assets_dev/worlds/mm6/events/maps/oute3_mmmerge.lua:41 assets_dev/worlds/mm6/events/maps/oute3_mmmerge.lua:43
+#: assets_dev/worlds/mm6/events/maps/oute3_mmmerge.lua:35 assets_dev/worlds/mm6/events/maps/oute3_mmmerge.lua:37
 msgid "Dimensional Travel"
 msgstr "次元旅行"
 
@@ -3111,10 +3153,19 @@ msgid "Desk"
 msgstr "书桌"
 
 # imported from packs (base v1.21)
-#: assets_dev/worlds/mm6/world.yml:25
+#: assets_dev/worlds/mm6/world.yml:41
 msgid ""
 "The Kreegan Hive lies in ruins and the demons who preyed on Enroth are broken. The kingdom of the Ironfists can heal at last, and its people will long remember the heroes who walked into the heart of the Hive and returned."
 msgstr "克里根巢穴化为废墟，祸害恩洛斯的恶魔也已被击溃。艾恩法斯特王国终于可以疗伤复原，人民将长久铭记那些深入巢穴核心、又平安归来的英雄。"
+
+# imported from zh-cn-todo-2.po
+#~ msgid "Shrine of {name}"
+#~ msgstr "{name}神殿"
+
+# imported from packs (base v1.21)
+#~ msgid ""
+#~ "Your party has already completed this quest. Eligible companions are promoted to "
+#~ msgstr "你的队伍已经完成了这个任务。符合条件的随从将晋升为 "
 
 # imported from packs (base v1.21)
 #~ msgid "Though your rise to high priest status was almost unseemly quick, "

@@ -12,6 +12,7 @@
 #include "game/tables/ClassMultiplierTable.h"
 #include "game/tables/ClassSkillTable.h"
 #include "game/tables/ItemTable.h"
+#include "game/tables/RosterTable.h"
 #include "game/tables/MergedBaseTables.h"
 #include "game/tables/SpellTable.h"
 #include "game/ui/SpellbookUiLayout.h"
@@ -20,12 +21,13 @@
 #include <cmath>
 #include <filesystem>
 #include <optional>
+#include <random>
 #include <string>
 #include <vector>
 
 using namespace OpenYAMM::Game;
 
-// The class and race rules of devdocs/maw/CLASSES_SPELLS_SPEC.md §5-6.
+// The class and race rules of docs/maw/CLASSES_SPELLS_SPEC.md §5-6.
 namespace
 {
 Character member(const std::string &className, uint32_t level, uint32_t raceId = 0)
@@ -182,23 +184,23 @@ TEST_CASE("MAW class perks feed the combat numbers")
 {
     MawRules rules(RulesetOptions{}, MawMapLevels{});
 
-    // Death Knight Frost and Unholy ramp {0.5, 0.75, 1, 1} per point between the mastery thresholds (§5.3).
+    // Death Knight Frost and Unholy ramp {1.5, 2, 2.5, 3} per point between the mastery thresholds (§5.3).
     const auto deathKnightFlat = [&rules](uint32_t level, SkillMastery mastery)
     {
         Character character = member("DeathKnight", 20);
         character.skills["WaterMagic"] = {"WaterMagic", level, mastery};
         return mawClassMeleeFlatDamage(rules, character);
     };
-    CHECK(deathKnightFlat(3, SkillMastery::Normal) == doctest::Approx(1.1).epsilon(0.03));
-    CHECK(deathKnightFlat(5, SkillMastery::Expert) == doctest::Approx(2.9).epsilon(0.02));
-    CHECK(deathKnightFlat(8, SkillMastery::Master) == doctest::Approx(6.7).epsilon(0.01));
-    CHECK(deathKnightFlat(10, SkillMastery::Grandmaster) == doctest::Approx(10));
-    CHECK(deathKnightFlat(50, SkillMastery::Grandmaster) == doctest::Approx(50));
+    CHECK(deathKnightFlat(3, SkillMastery::Normal) == doctest::Approx(3.375).epsilon(0.03));
+    CHECK(deathKnightFlat(5, SkillMastery::Expert) == doctest::Approx(8.33333).epsilon(0.02));
+    CHECK(deathKnightFlat(8, SkillMastery::Master) == doctest::Approx(17.33333).epsilon(0.01));
+    CHECK(deathKnightFlat(10, SkillMastery::Grandmaster) == doctest::Approx(25));
+    CHECK(deathKnightFlat(50, SkillMastery::Grandmaster) == doctest::Approx(150));
 
     Character seraphim = member("Seraphim", 20);
     seraphim.skills["MindMagic"] = {"MindMagic", 10, SkillMastery::Expert};
     seraphim.skills["LightMagic"] = {"LightMagic", 8, SkillMastery::Master};
-    CHECK(mawClassMeleeFlatDamage(rules, seraphim) == doctest::Approx(15));
+    CHECK(mawClassMeleeFlatDamage(rules, seraphim) == doctest::Approx(40));
     CHECK(mawClassAttackSpeedPercent(seraphim) == doctest::Approx(12));
 
     Character shaman = member("Shaman", 20);
@@ -208,34 +210,31 @@ TEST_CASE("MAW class perks feed the combat numbers")
     CHECK(mawClassMeleeMultiplier(shaman) == doctest::Approx(1.2));
     CHECK(mawClassDefense(rules, shaman, 1).physicalCutSkill == doctest::Approx(30));
     CHECK(mawShamanSchoolSum(shaman) == doctest::Approx(60));
-    const MawAscension shamanCost = mawAscension(shaman, MawAscensionUse::Cost);
+    const MawAscension shamanCost = mawAscension(rules, shaman, MawAscensionUse::Cost);
     CHECK(shamanCost.skill == doctest::Approx(60.0 / 7));
     CHECK_EQ(shamanCost.mastery, SkillMastery::Grandmaster);
-    CHECK(mawAscension(shaman, MawAscensionUse::Damage).skill == doctest::Approx(60.0 / 7));
-    CHECK(mawAscension(shaman, MawAscensionUse::CastTime).skill == doctest::Approx(0));
-    CHECK(mawAscension(shaman, MawAscensionUse::CrowdControl).skill == doctest::Approx(0));
+    CHECK(mawAscension(rules, shaman, MawAscensionUse::Damage).skill == doctest::Approx(shamanCost.skill));
+    CHECK(mawAscension(rules, shaman, MawAscensionUse::CastTime).skill == doctest::Approx(shamanCost.skill));
+    CHECK(mawAscension(rules, shaman, MawAscensionUse::CrowdControl).skill == doctest::Approx(shamanCost.skill));
 
-    // The spell book and the roll read the same dice: a Shaman's grow with the seven schools (DEVIATIONS 199).
     SpellEntry fireBolt;
     fireBolt.id = 2;
     fireBolt.damageDiceMin = 1;
-    fireBolt.damageDiceSides = 30;
-    fireBolt.damageBase = 100;
-    const std::optional<MawSpellDice> shamanDice = mawCasterSpellDice(rules, shaman, fireBolt);
+    fireBolt.normalRecoveryTicks = 100;
+    fireBolt.expertManaCost = 2;
+    const auto shamanDice = mawCasterSpellDice(rules, shaman, fireBolt, SkillMastery::Expert);
     REQUIRE(shamanDice);
-    const MawSpellDice ascended = mawAscendedSpellDice({1, 30, 100}, 60.0 / 7);
-    const MawSpellDice plain = mawAscendedSpellDice({1, 30, 100}, 0);
-    CHECK_EQ(shamanDice->diceMax, ascended.diceMax);
-    CHECK_EQ(shamanDice->add, ascended.add);
-    CHECK_GT(shamanDice->diceMax, plain.diceMax);
-    CHECK_GT(shamanDice->add, plain.add);
+    const auto plain = mawCasterSpellDice(rules, member("Sorcerer", 20), fireBolt, SkillMastery::Expert);
+    REQUIRE(plain);
+    CHECK_EQ(shamanDice->diceMax, plain->diceMax); // Both round to 1 at this spell cost.
+    CHECK_GT(shamanDice->add, plain->add);
 
     Character elementalist = member("Elementalist", 20);
     elementalist.skills["FireMagic"] = {"FireMagic", 9, SkillMastery::Expert};
     elementalist.skills["AirMagic"] = {"AirMagic", 4, SkillMastery::Normal};
-    CHECK(mawAscension(elementalist, MawAscensionUse::Damage).skill == doctest::Approx(3.25));
-    CHECK(mawAscension(elementalist, MawAscensionUse::CastTime).skill == doctest::Approx(3));
-    CHECK(mawAscension(member("DeathKnight", 5), MawAscensionUse::Cost).skill == doctest::Approx(0));
+    CHECK(mawAscension(rules, elementalist, MawAscensionUse::Damage).skill == doctest::Approx(3.25));
+    CHECK(mawAscension(rules, elementalist, MawAscensionUse::CastTime).skill == doctest::Approx(3));
+    CHECK(mawAscension(rules, member("DeathKnight", 5), MawAscensionUse::Cost).skill == doctest::Approx(0));
 
     // Leech: the Vampire race, doubled for the Vampire classes; Death Knights' Blood.
     Character nosferatu = member("Nosferatu", 20, 1);
@@ -647,6 +646,19 @@ TEST_CASE("MAW Death Knights and Assassins have their own spellbook pages and no
     CHECK(tabs[0].rect.y == doctest::Approx(2));
     CHECK(tabs[2].rect.y == doctest::Approx(80));
     CHECK(tabs[2].rect.x == doctest::Approx(592));
+
+    // A school of the left column (Arcane) goes to the class book's left strip, as on the standard book.
+    const std::vector<SpellbookSkinTab> arcaneTabs = spellbookSkinTabs(deathKnightBook, [](SpellbookSchool school)
+        {
+            return school == SpellbookSchool::Dark || school == SpellbookSchool::Arcane;
+        });
+    REQUIRE_EQ(arcaneTabs.size(), 2);
+    CHECK(arcaneTabs[0].school == SpellbookSchool::Dark);
+    CHECK(arcaneTabs[0].rect.x == doctest::Approx(592));
+    CHECK(arcaneTabs[1].school == SpellbookSchool::Arcane);
+    CHECK(arcaneTabs[1].pPage == nullptr);
+    CHECK(arcaneTabs[1].rect.x == doctest::Approx(0));
+    CHECK(arcaneTabs[1].rect.y == doctest::Approx(2));
 }
 
 TEST_CASE("MAW's Vampiric Aura and Fire Aura show on every member while held")
@@ -772,7 +784,12 @@ TEST_CASE("MAW Elementalists learn the elements by casting them")
     CHECK_EQ(mawElementalistKnownSpells(elementalist, false), std::vector<uint32_t>{2, 15, 24, 37, 1});
     elementalist.rulesetState.elementalProgress[0] = 5000;
     // Tiers 3 to 5 come with the progress; tier 6 wants more and tier 8 a Master.
-    CHECK_EQ(mawElementalistKnownSpells(elementalist, false), std::vector<uint32_t>{2, 15, 24, 37, 1, 3, 4, 5});
+    CHECK_EQ(mawElementalistKnownSpells(elementalist, false), std::vector<uint32_t>{2, 15, 24, 37, 1, 3, 4, 5, 163});
+    elementalist.rulesetState.elementalProgress[0] = 20000;
+    CHECK_EQ(mawElementalistKnownSpells(elementalist, false),
+        std::vector<uint32_t>{2, 15, 24, 37, 1, 3, 4, 5, 6, 7, 163, 164});
+    CHECK(mawElementalistProgress(163, 25, 4, true) == doctest::Approx(std::pow(5, 1.5) * 5 / 3));
+    CHECK(mawElementalistProgress(164, 25, 4, true) == doctest::Approx(std::pow(7, 1.5) * 5));
     CHECK(mawElementalistOffensiveSpell(11));
     CHECK_FALSE(mawElementalistOffensiveSpell(5));
 }
@@ -792,16 +809,16 @@ TEST_CASE("MAW dragons fight with fangs, breath and scales")
     dragon.skills["DragonAbility"] = {"DragonAbility", 10, SkillMastery::Expert};
     ItemTable items;
     const CharacterCombatRows rows = mawCombatRows(rules, dragon, items, {13, 0, 0});
-    CHECK_EQ(rows.meleeMinimumDamage, 84);
-    CHECK_EQ(rows.meleeMaximumDamage, 141);
+    CHECK_EQ(rows.meleeMinimumDamage, 68);
+    CHECK_EQ(rows.meleeMaximumDamage, 114);
     CHECK_EQ(rows.meleeAttack, mawStatEffect(0) + 40);
-    CHECK_EQ(rows.rangedMinimumDamage, 63);
-    CHECK_EQ(rows.rangedMaximumDamage, 105);
+    CHECK_EQ(rows.rangedMinimumDamage, 28);
+    CHECK_EQ(rows.rangedMaximumDamage, 46);
 
     // Far above the party, a dragon fights at half its level or the party's plus one, whichever is lower.
     Character elder = dragon;
     elder.level = 60;
-    CHECK_EQ(mawCombatRows(rules, elder, items, {13, 0, 0}).meleeMinimumDamage, 84);
+    CHECK_EQ(mawCombatRows(rules, elder, items, {13, 0, 0}).meleeMinimumDamage, 68);
 }
 
 TEST_CASE("low stats of a fresh MAW character lower its HP and SP but never wrap them to zero")
@@ -891,20 +908,33 @@ TEST_CASE("MAW Enlightenment grows a Shaman's small pool by its share, floored (
     CHECK_EQ(enlightened(12, SkillMastery::Master), 6);
 }
 
-TEST_CASE("MAW Shaman spell damage counts the items' Ascension on top of the schools (Discord, 2026-11-23)")
+TEST_CASE("MAW Shaman promotions use only the seven trained schools for internal Ascension")
 {
-    // MAW's damage roll reads Learning with its item bonuses (zzMaw-Spells.lua:1978-1993); a Shaman has Learning only
-    // from items (Legendary 25: +10). Costs and heals keep the schools' share alone, as MAW's ascension() does.
-    Character shaman = member("Shaman", 20);
-    shaman.skills["FireMagic"] = {"FireMagic", 14, SkillMastery::Expert};
-    shaman.skills["BodyMagic"] = {"BodyMagic", 7, SkillMastery::Expert};
-    CHECK(mawAscension(shaman, MawAscensionUse::Damage).skill == doctest::Approx(3));
+    MawRules rules(RulesetOptions{}, MawMapLevels{});
+    for (const char *pClass : {"Shaman", "Sekhem", "Marabou"})
+    {
+        Character shaman = member(pClass, 20);
+        for (const char *pSchool : {"FireMagic", "AirMagic", "EarthMagic", "WaterMagic"})
+        {
+            shaman.skills[pSchool] = {pSchool, 10, SkillMastery::Expert};
+        }
+        shaman.skills["WaterMagic"].level = 15;
+        CHECK_EQ(rules.gameRules().skills.masteryCap(shaman, "Learning", SkillMastery::Grandmaster),
+            SkillMastery::None);
+        CHECK_FALSE(shaman.hasSkill("Learning"));
+        CHECK_EQ(mawAscension(rules, shaman, MawAscensionUse::Damage).skill, doctest::Approx(45.0 / 7));
 
-    shaman.itemSkillBonuses["Learning"] = 10;
-    CHECK(mawAscension(shaman, MawAscensionUse::Damage).skill == doctest::Approx(13));
-    CHECK(mawAscension(shaman, MawAscensionUse::Cost).skill == doctest::Approx(3));
-    CHECK(mawAscension(shaman, MawAscensionUse::Heal).skill == doctest::Approx(3));
-    CHECK(mawAscension(shaman, MawAscensionUse::CastTime).skill == doctest::Approx(10));
+        shaman.skills["Learning"] = {"Learning", 5, SkillMastery::Normal};
+        shaman.itemSkillBonuses["Learning"] = 10;
+        shaman.itemSkillBonuses["FireMagic"] = 7;
+        for (MawAscensionUse use : {MawAscensionUse::Damage, MawAscensionUse::Heal, MawAscensionUse::Cost,
+                 MawAscensionUse::CastTime, MawAscensionUse::CrowdControl, MawAscensionUse::LegendaryEffect})
+        {
+            const MawAscension rank = mawAscension(rules, shaman, use);
+            CHECK_EQ(rank.skill, doctest::Approx(45.0 / 7));
+            CHECK_EQ(rank.mastery, SkillMastery::Grandmaster);
+        }
+    }
 }
 
 TEST_CASE("MAW Enlightenment raised on the skills page grows the spell points at once (Discord, 2026-11-24)")
@@ -935,14 +965,151 @@ TEST_CASE("MAW Enlightenment raised on the skills page grows the spell points at
         return GameMechanics::calculateEffectiveCharacterMaxSpellPoints(party.members()[0], &multipliers);
     };
 
-    // 10 + 1 x (100 + 2 x 20) = 150 SP; Expert 9: 150 x 9 % = 13.5 -> 13.
-    REQUIRE_EQ(maximum(), 163);
+    // This existing hero gets the ordinary 9% Enlightenment bonus on 150 SP.
+    CHECK_EQ(maximum(), 163);
     const int current = party.members()[0].spellPoints;
-
-    // Expert 10: 150 x 10 % = 15, shown at once; the current spell points stay as they were, as in MAW.
-    REQUIRE(party.increaseActiveMemberSkillLevel("Enlightenment"));
+    CHECK(party.increaseActiveMemberSkillLevel("Enlightenment"));
     CHECK_EQ(party.members()[0].findSkill("Enlightenment")->level, 10u);
     CHECK_EQ(maximum(), 165);
     CHECK_EQ(party.members()[0].spellPoints, current);
     bindGameRules(nullptr);
+}
+
+TEST_CASE("MAW solo recovery stacks with Onslaught once for real attacks, previews and spells")
+{
+    RulesetOptions options;
+    options.soloRun = true;
+    MawRules rules(options, MawMapLevels{});
+    const GameRules &game = rules.gameRules();
+    ItemTable items;
+    Character hero = member("DeathKnight", 75);
+    hero.speed = 13;
+    std::mt19937 rng(75);
+    CharacterAttackOnMonster context;
+    context.pCharacter = &hero;
+    context.pItemTable = &items;
+    context.pRng = &rng;
+    SpellEntry spell;
+    spell.id = 23;
+    CharacterSpellCast cast;
+    cast.pCaster = &hero;
+    cast.pItemTable = &items;
+    cast.pSpell = &spell;
+    cast.mastery = SkillMastery::Normal;
+
+    const auto check = [&](int expected)
+    {
+        CharacterAttackResult attack;
+        attack.mode = CharacterAttackMode::Melee;
+        attack.canAttack = true;
+        game.combat.resolveCharacterAttack(attack, context);
+        CHECK(attack.recoverySeconds == doctest::Approx(expected / 60.0));
+        CHECK_EQ(game.combat.characterAttackRecoveryTicks(hero, attack.mode, items, nullptr, nullptr).value(), expected);
+        // A Death Knight's cast takes the melee delay, regardless of the spell's table recovery.
+        CHECK_EQ(game.spells.recoveryTicks(cast, 200), expected);
+    };
+    check(85);
+    CHECK_EQ(game.combat.characterAttackRecoveryTicks(hero, CharacterAttackMode::Blaster, items, nullptr, nullptr),
+        std::optional<int>(34));
+    hero.talentState.onslaughtStacks = 30;
+    hero.talentState.onslaughtSeconds = 60;
+    check(65);
+    hero.className = "Sorcerer";
+    spell.id = 2;
+    CHECK_EQ(game.spells.recoveryTicks(cast, 100), 65);
+}
+
+TEST_CASE("MAW one-hero challenge locks new parties only and leaves dedicated solo runs alone")
+{
+    ClassMultiplierEntry entry;
+    entry.className = "Sorcerer";
+    entry.baseHealth = 25;
+    entry.baseMana = 10;
+    entry.manaPerLevel = 2;
+    SpellEntry bolt;
+    bolt.id = 2;
+    ItemTable items;
+    for (const bool soloRun : {false, true})
+    {
+        CAPTURE(soloRun);
+        RulesetOptions options;
+        options.soloRun = soloRun;
+        MawRules rules(options, MawMapLevels{});
+        const GameRules &game = rules.gameRules();
+        PartySeed seed;
+        seed.members = {member("Sorcerer", 1)};
+        Party party;
+        party.seed(seed);
+        party.setRules(&game);
+        const auto check = [&](bool alone)
+        {
+            const Character &hero = party.members().front();
+            CHECK_EQ(game.classes.baseMaxHealth(hero, entry).value(), alone ? 50 : 25);
+            const int base = game.classes.baseMaxSpellPoints(seed.members.front(), entry).value();
+            CHECK_EQ(game.classes.baseMaxSpellPoints(hero, entry).value(), base + (alone ? 10 : 0));
+            CHECK_EQ(game.experience.trainingPoints(hero), alone ? 10 : 5);
+            CharacterSpellCast cast;
+            cast.pCaster = &hero;
+            cast.pSpell = &bolt;
+            cast.mastery = SkillMastery::Normal;
+            const double multiplier = rules.options().soloRun ? 0.85 : (alone ? 0.7 : 1.0);
+            CHECK_EQ(game.spells.recoveryTicks(cast, 100), int(std::lround(100 * multiplier)));
+            // MAW rounds 90 x 1.105 x 0.7 once, to 70. Rounding the 99.45 ticks first would give 69.
+            Character ascended = hero;
+            ascended.skills["Learning"] = {"Learning", 7, SkillMastery::Expert};
+            cast.pCaster = &ascended;
+            CHECK_EQ(game.spells.recoveryTicks(cast, 90), int(std::lround(99.45 * multiplier)));
+            const int ticks = mawCharacterAttackDelay(rules, hero, items, CharacterAttackMode::Melee, 13).delay;
+            CHECK_EQ(ticks, int(std::lround(100 * multiplier)));
+        };
+        // A pre-existing party of one stays recruitable.
+        check(false);
+        CHECK_FALSE(party.isFull());
+        game.experience.prepareNewParty(party);
+        check(!soloRun);
+        CHECK_EQ(game.experience.eventExperience(party, 1000, 1, 1), soloRun ? 5000 : 1000);
+        if (!soloRun)
+        {
+            CHECK(party.isFull());
+            CHECK_FALSE(party.recruitCharacter(member("Knight", 1)));
+            CHECK_FALSE(party.recruitRosterMember(RosterEntry{}));
+            Character companion = member("Knight", 1);
+            companion.inventory.emplace_back().objectDescriptionId = 1;
+            companion.equipment.ring6 = 2;
+            companion.equipmentRuntime.ring6.hardened = true;
+            REQUIRE(party.addAdventurersInnMember(companion, 0));
+            CHECK_FALSE(party.hireAdventurersInnMember(0));
+            REQUIRE(party.takeAdventurersInnItem(0, 0, 0));
+            CHECK_EQ(party.inventoryItemCount(2), 0);
+            REQUIRE(party.takeAdventurersInnItem(0, EquipmentSlot::Ring6));
+            CHECK_FALSE(party.takeAdventurersInnItem(0, EquipmentSlot::Ring6));
+            CHECK_EQ(party.inventoryItemCount(1), 1);
+            CHECK_EQ(party.inventoryItemCount(2), 1);
+            CHECK(party.members().front().inventory.back().hardened);
+            CHECK(party.isFull());
+            check(true);
+
+            options.soloRun = true;
+            rules.setOptions(options);
+            party.setSoloRun(true);
+            makeSoloRunParty(party);
+            CHECK_FALSE(party.members().front().rulesetState.oneHeroChallenge);
+            check(false);
+
+            options.soloRun = false;
+            rules.setOptions(options);
+            party.setSoloRun(false);
+            seed.members.push_back(member("Knight", 1));
+            seed.members.back().inventory.emplace_back().objectDescriptionId = 1;
+            party.seed(seed);
+            party.setRules(&game);
+            game.experience.prepareNewParty(party);
+            REQUIRE(party.dismissMemberToAdventurersInn(1));
+            check(false);
+            REQUIRE(party.takeAdventurersInnItem(0, 0, 0));
+            REQUIRE(party.hireAdventurersInnMember(0));
+            CHECK_EQ(party.inventoryItemCount(1), 1);
+            check(false);
+        }
+    }
 }

@@ -51,6 +51,33 @@ double CrowdControlDiminishingReturns::apply(
     return seconds * (boss ? 0.5 : 1);
 }
 
+bool CrowdControlDiminishingReturns::applyWhole(uint64_t targetKey, int group, double nowSeconds, double seconds)
+{
+    constexpr double WindowSeconds = 20.0;
+
+    if (group < ControlGroup || group > ParalyzeGroup)
+    {
+        return true;
+    }
+
+    std::vector<std::pair<double, double>> &history = m_history[targetKey][size_t(group - ControlGroup)];
+    const double windowStart = nowSeconds - WindowSeconds;
+    double recent = 0;
+
+    for (const auto &[start, end] : history)
+    {
+        recent += std::max(0.0, std::min(end, nowSeconds) - std::max(start, windowStart));
+    }
+
+    if (mawDiminishingReturnsMultiplier(recent / WindowSeconds) < 1.0)
+    {
+        return false;
+    }
+
+    history.emplace_back(nowSeconds, nowSeconds + seconds);
+    return true;
+}
+
 void CrowdControlDiminishingReturns::clear()
 {
     m_history.clear();
@@ -95,7 +122,7 @@ std::optional<float> bossCrowdControlSeconds(const CrowdControlCast &cast, std::
 
     // A game minute is two real seconds.
     const double minutes =
-        mawCrowdControlMinutes(*pSpell, cast.mastery, 0.0, 0.0, cast.resistance, cast.partySize <= 1);
+        mawCrowdControlMinutes(*pSpell, cast.mastery, 0.0, cast.resistance, cast.partySize <= 1);
     return float(history.apply(cast.targetKey, pSpell->group, cast.nowSeconds, minutes * 2, true));
 }
 
@@ -117,7 +144,7 @@ float bossBlowControlSeconds(CrowdControlDiminishingReturns &history, uint64_t t
     }
 
     // A game minute is two real seconds.
-    const double minutes = mawCrowdControlMinutes(*pSpell, mastery, 0.0, 0.0, 0, false);
+    const double minutes = mawCrowdControlMinutes(*pSpell, mastery, 0.0, 0, false);
     return float(history.apply(targetKey, pSpell->group, nowSeconds, minutes * 2, true));
 }
 }

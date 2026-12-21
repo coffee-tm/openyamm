@@ -205,7 +205,7 @@ ladders:
   Ladder3: {facing_lt: [0, 1], surface_lt: -556, top_exit_lt: [-400, -158, -584]}
   Ladder5: {facing_lt: [-1, 0], surface_lt: -216, top_exit_lt: [-232, -614, 82]}
 
-# Ground treasure hints (dungeon/treasure.py, devdocs/mm9_rework/GROUND_TREASURE_PLAN.md section 4): DAT
+# Ground treasure hints (dungeon/treasure.py, docs/mm9_rework/GROUND_TREASURE_PLAN.md section 4): DAT
 # objects whose surroundings count as secrets or bosses (bonus markers), rewarding set dressing, and places
 # to keep clear.
 treasure:
@@ -214,3 +214,7 @@ treasure:
   avoid_near:
     - {name: Interrogator, radius: 600}
     - {name: CookMarker, radius: 800}
+# MM9 monster routes our walkers cannot join, accepted (dungeon/audit.py rail_breaks; rail_check.py 2026-12-17)
+rail_breaks_explained:
+  AITrk363>AITrk362: a crawl duct (ceiling -3482 to -3461 over the floor -3584, 102-123 high) MM9's rails thread; a man-sized walker (128) and the party do not fit
+  AITrk363>AITrk364: a crawl duct (ceiling -3482 to -3461 over the floor -3584, 102-123 high) MM9's rails thread; a man-sized walker (128) and the party do not fit

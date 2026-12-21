@@ -306,7 +306,7 @@ def round_trip(cell, target, note, thing, exit_event, arrival, away):
     add({'walk_to': {'x': away[0], 'y': away[1], 'z': ground(*away), 'z_tolerance': 600, 'radius': 160,
                      'timeout_seconds': 30, 'clear_hostiles': 3000, 'close_dialogs': True}})
 
-XD05_LOCK = yaml.safe_load(open('devdocs/xeen/briefs/xd05/L4/ids.lock.yml'))
+XD05_LOCK = yaml.safe_load(open('docs/xeen/briefs/xd05/L4/ids.lock.yml'))
 round_trip((82, 30.4), 'xeen_xd05.blv', 'XD-05 Orc Caves: along the orc lane to the skull-hung mouth, in and out again',
            'thing:orc_cave_mouth', XD05_LOCK['events']['evt:exit_x1'], (9216, 16384), (9216, 15872))
 # South: back through town, down the south road to Toad Meadow
@@ -358,7 +358,7 @@ else:
 # D-89 (A5 s29): the Witch Tower is open; Valia gives no Crystal Key any more (12031 retired)
 walk(*W(80, 76.5), 'Back to the tower with the key', timeout=60)
 walk(*W(86, 79), timeout=90)
-enter((88, 82.4), 'xeen_xd04.blv', 'XD-04 Witch Tower: the Crystal Key opens it', stand=TOWER_STAND, yaw=-math.pi / 2,
+enter((88, 82.62), 'xeen_xd04.blv', 'XD-04 Witch Tower: the Crystal Key opens it', stand=TOWER_STAND, yaw=-math.pi / 2,
       thing='thing:witch_tower_door')
 house('building:myra_hut', 1125)
 # West: the west road's travel prompt (X3; Erathia as the stand-in), declined

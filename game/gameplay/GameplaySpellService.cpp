@@ -4,6 +4,8 @@
 
 #include "game/app/GameSession.h"
 #include "game/audio/GameAudioSystem.h"
+#include "game/gameplay/ClassAbilityLooks.h"
+#include "game/gameplay/CinematicRuntime.h"
 #include "game/gameplay/CombatLog.h"
 #include "game/gameplay/GameMechanics.h"
 #include "game/gameplay/GameplayHeldItemController.h"
@@ -14,6 +16,7 @@
 #include "game/party/LloydsBeaconRuntime.h"
 #include "game/party/Party.h"
 #include "game/party/SpellIds.h"
+#include "game/party/SpellSchool.h"
 #include "game/rules/GameRules.h"
 #include "game/rules/SpellRules.h"
 #include "game/tables/SpellTable.h"
@@ -187,6 +190,15 @@ GameplaySpellService::MemberSpellCastResolution GameplaySpellService::castSpellF
     request.casterMemberIndex = casterMemberIndex;
     request.spellId = spellId;
 
+    // Swap and Sacrifice Ally take the pet under the crosshair, else the caster's nearest (SummoningSpellCasts.h).
+    const SpellId summoningSpell = spellIdFromValue(spellId);
+
+    if ((summoningSpell == SpellId::SummonSwap || summoningSpell == SpellId::SummonSacrificeAlly)
+        && runtime.worldRuntime() != nullptr)
+    {
+        request.targetActorIndex = runtime.worldRuntime()->spellActionHoveredActorIndex();
+    }
+
     if (quickCast
         && pTargetQueries != nullptr
         && !tryPrepareQuickCastRequest(runtime, request, spellName, *pTargetQueries))
@@ -240,7 +252,7 @@ bool GameplaySpellService::tryPrepareQuickCastRequest(
         return true;
     }
 
-    if (spellIdFromValue(request.spellId) == SpellId::Fear)
+    if (spellIdFromValue(castsAsSpellId(request.spellId)) == SpellId::Fear)
     {
         request.quickCast = true;
 
@@ -286,7 +298,7 @@ bool GameplaySpellService::tryPrepareQuickCastRequest(
 namespace
 {
 // Whether what this game knows of another player's character says the spell would help it.
-bool otherPlayerNeedsSpell(uint32_t spellId, const CoopAidPlayer::Member &other)
+bool otherPlayerNeedsSpell(uint32_t spellId, const CoopAidPlayer::Member &other, bool heals)
 {
     using enum CharacterCondition;
     const std::optional<CharacterCondition> condition = other.conditionCode != 0
@@ -296,7 +308,14 @@ bool otherPlayerNeedsSpell(uint32_t spellId, const CoopAidPlayer::Member &other)
         return condition && std::find(conditions.begin(), conditions.end(), *condition) != conditions.end();
     };
 
-    switch (spellIdFromValue(spellId))
+    // MAW's Remove Curse and Greater Heal also help a wounded character without the ailment.
+    const bool wounded = other.health < other.maxHealth && !ails({Dead, Eradicated, Petrified});
+    if (heals && wounded)
+    {
+        return true;
+    }
+
+    switch (spellIdFromValue(castsAsSpellId(spellId)))
     {
         case SpellId::RaiseDead: return ails({Dead});
         case SpellId::Resurrection: return ails({Dead, Eradicated});
@@ -312,7 +331,7 @@ bool otherPlayerNeedsSpell(uint32_t spellId, const CoopAidPlayer::Member &other)
     }
 
     // A heal: the wounded, the unconscious too; not those a heal cannot reach.
-    return other.health < other.maxHealth && !ails({Dead, Eradicated, Petrified});
+    return wounded;
 }
 
 float healthShare(int32_t health, int32_t maximum)
@@ -339,6 +358,10 @@ std::optional<GameplaySpellService::CoopCharacterTarget> GameplaySpellService::c
     // A player with one character has nobody else of its own to choose; one with a party chooses among its members
     // as ever, unless it points at another player.
     const bool oneCharacter = pParty->combatantCount() == 1;
+    const Character *pCaster = pParty->member(casterMemberIndex);
+    const SpellTable *pSpells = runtime.spellTable();
+    const bool heals = pCaster && pSpells
+        && PartySpellSystem::healAmount(*pParty, *pCaster, *pSpells, spellId).value_or(0) > 0;
 
     const float x = pWorldRuntime->partyX();
     const float y = pWorldRuntime->partyY();
@@ -406,7 +429,7 @@ std::optional<GameplaySpellService::CoopCharacterTarget> GameplaySpellService::c
                     const float share = healthShare(other.members[index].health, other.members[index].maxHealth);
 
                     if (PartySpellSystem::hasQuickCastCharacterTarget(spellId)
-                        && otherPlayerNeedsSpell(spellId, other.members[index]) && (!lowest || share < *lowest))
+                        && otherPlayerNeedsSpell(spellId, other.members[index], heals) && (!lowest || share < *lowest))
                     {
                         member = index;
                         lowest = share;
@@ -443,7 +466,7 @@ std::optional<GameplaySpellService::CoopCharacterTarget> GameplaySpellService::c
             {
                 const float share = healthShare(other.members[index].health, other.members[index].maxHealth);
 
-                if (otherPlayerNeedsSpell(spellId, other.members[index]) && (!best || share < bestShare))
+                if (otherPlayerNeedsSpell(spellId, other.members[index], heals) && (!best || share < bestShare))
                 {
                     best = CoopCharacterTarget{index, other.player};
                     bestShare = share;
@@ -540,6 +563,10 @@ bool GameplaySpellService::tryResolveQuickCastRequest(
                 return actorIndex && PartySpellSystem::isUsableSpellActorTarget(*pWorldRuntime, *actorIndex, true);
             };
             request.targetActorIndex = targetQueries.preferredActorIndex;
+            if (request.targetActorIndex && isSpellId(castsAsSpellId(request.spellId), SpellId::FingerOfDeath))
+            {
+                return usable(request.targetActorIndex);
+            }
 
             if (!usable(request.targetActorIndex))
             {
@@ -547,7 +574,7 @@ bool GameplaySpellService::tryResolveQuickCastRequest(
             }
 
             // A missile spell with no actor under the crosshair flies at a standing destructible there rather than
-            // at the game's pick (devdocs/INDOOR_DESTRUCTIBLES.md "Aiming").
+            // at the game's pick (docs/INDOOR_DESTRUCTIBLES.md "Aiming").
             if (!usable(request.targetActorIndex) && descriptor.effectKind == PartySpellCastEffectKind::Projectile)
             {
                 if (const std::optional<bx::Vec3> point = resolveCursorDestructiblePoint(targetQueries, *pWorldRuntime))
@@ -752,7 +779,7 @@ GameplaySpellService::SpellRequestResolution GameplaySpellService::resolveSpellR
 
     if (requiresTargetSelection(resolution.castResult))
     {
-        if (isSpellId(request.spellId, SpellId::Telekinesis)
+        if (isSpellId(castsAsSpellId(request.spellId), SpellId::Telekinesis)
             && !GameplayHeldItemController::tryDisplaceHeldInventoryItem(runtime))
         {
             runtime.setStatusBarEvent(Engine::tr("Finish current action"));
@@ -1013,10 +1040,15 @@ PartySpellCastResult GameplaySpellService::castSpell(
         const std::string spellName = pSpell != nullptr && !pSpell->name.empty()
             ? Engine::localize(pSpell->name, "spell")
             : Engine::tr("a spell");
-        logHeals(*pParty, healthBefore, pCaster != nullptr ? pCaster->name : std::string(), spellName);
+        logHeals(*pParty, healthBefore, pCaster != nullptr ? pCaster->displayName() : std::string(), spellName);
     }
 
-    if (turnBasedRecovery
+    // Whirlwind's spins are its turn-based action (GameplayInteractionController strikes them all at once, then the
+    // turn passes with the member's melee recovery).
+    const bool spinsAreTheAction =
+        result.succeeded() && isSpellId(castsAsSpellId(request.spellId), SpellId::FuryWhirlwind);
+
+    if (turnBasedRecovery && !spinsAreTheAction
         && (result.recoverySeconds > 0.0f || result.status == PartySpellCastStatus::NotEnoughSpellPoints))
     {
         turnBasedCombatRuntime.storeMemberTurnRecovery(request.casterMemberIndex, result.recoverySeconds);
@@ -1065,10 +1097,10 @@ bool GameplaySpellService::isQuickCastable(const PartySpellDescriptor &descripto
 
 bool GameplaySpellService::usesGroundTargetMarker(uint32_t spellId)
 {
-    return isSpellId(spellId, SpellId::MeteorShower)
-        || isSpellId(spellId, SpellId::Starburst)
-        || isSpellId(spellId, SpellId::ArcaneCage)
-        || isSpellId(spellId, SpellId::ArcaneWardingRune);
+    return isSpellId(castsAsSpellId(spellId), SpellId::MeteorShower)
+        || isSpellId(castsAsSpellId(spellId), SpellId::Starburst)
+        || isSpellId(castsAsSpellId(spellId), SpellId::ArcaneCage)
+        || isSpellId(castsAsSpellId(spellId), SpellId::ArcaneWardingRune);
 }
 
 bool GameplaySpellService::requiresTargetSelection(const PartySpellCastResult &result)
@@ -1113,7 +1145,7 @@ bool GameplaySpellService::tryOpenSelectionUi(
 
     runtime.closeSpellbookOverlay();
 
-    if (isSpellId(request.spellId, SpellId::TownPortal))
+    if (isSpellId(castsAsSpellId(request.spellId), SpellId::TownPortal))
     {
         if (!runtime.ensureTownPortalDestinationsLoaded())
         {
@@ -1130,7 +1162,7 @@ bool GameplaySpellService::tryOpenSelectionUi(
         return true;
     }
 
-    if (isSpellId(request.spellId, SpellId::LloydsBeacon))
+    if (isSpellId(castsAsSpellId(request.spellId), SpellId::LloydsBeacon))
     {
         const Party *pParty = runtime.partyReadOnly();
         const Character *pCaster = pParty != nullptr ? pParty->member(request.casterMemberIndex) : nullptr;
@@ -1159,16 +1191,23 @@ void GameplaySpellService::applySuccessFeedback(
         runtime.closeUtilitySpellOverlayAfterSpellResolution(request.spellId);
     }
 
+    // The host checks the food cap and today's use again and returns its own gain, chime and status.
+    if (m_session.coopReplica() && isSpellId(castsAsSpellId(request.spellId), SpellId::CreateFood))
+    {
+        return;
+    }
+
     runtime.triggerPortraitFaceAnimation(request.casterMemberIndex, FaceAnimationId::CastSpell);
     runtime.playSpeechReaction(request.casterMemberIndex, SpeechId::CastSpell, false);
     runtime.noteSpellCast();
 
-    if (isSpellId(request.spellId, SpellId::Awaken) && !result.affectedCharacterIndices.empty())
+    if (isSpellId(castsAsSpellId(request.spellId), SpellId::Awaken) && !result.affectedCharacterIndices.empty())
     {
         runtime.playSpeechReaction(result.affectedCharacterIndices.front(), SpeechId::Awaken, true);
     }
 
     m_session.gameplayFxService().triggerPortraitSpellFx(result);
+    m_session.gameplayFxService().triggerSpellHud(request.spellId, result.affectedCharacterIndices);
     if (result.screenOverlayRequest.has_value())
     {
         m_session.gameplayFxService().triggerGameplayScreenOverlay(*result.screenOverlayRequest);
@@ -1192,6 +1231,13 @@ void GameplaySpellService::applySuccessFeedback(
                 pSpellEntry->effectSoundId,
                 GameAudioSystem::PlaybackGroup::Ui);
         }
+    }
+
+    // Terrify's roar shakes the caster's view briefly.
+    if (isSpellId(castsAsSpellId(request.spellId), SpellId::FuryTerrify))
+    {
+        m_session.cinematicRuntime().shake().start(
+            ClassAbilityLooks::TerrifyShakeIntensity, ClassAbilityLooks::TerrifyShakeSeconds);
     }
 
     const std::string statusText = successStatusText(spellName, result);
@@ -1227,6 +1273,12 @@ void GameplaySpellService::applyFailureFeedback(
         runtime.closeUtilitySpellOverlayAfterSpellResolution(request.spellId);
     }
 
+    if (isSpellId(castsAsSpellId(request.spellId), SpellId::CreateFood) && result.status == PartySpellCastStatus::Failed
+        && result.recoverySeconds == 0.0f)
+    {
+        runtime.setStatusBarEvent(result.statusText);
+        return;
+    }
     runtime.triggerSpellFailureFeedback(request.casterMemberIndex, result.statusText);
 }
 }

@@ -5,7 +5,7 @@ are version 5, retaining the original surface/sprite illumination and adding exp
 and direct-only receiver pages for animated mesh shadows. Hesper's three outdoor bakes also have their lamps
 beside them ([Lamps](#lamps-decoration-lights-beside-the-bake)). See [the binary contract](FORMAT.md).
 This retains native geometry, textures, collision,
-events and animated sprites. See [the implementation plan](../../../docs/BAKED_OUTDOOR_LIGHTING_IMPLEMENTATION.md)
+events and animated sprites. See [the implementation plan](../../../docs/local/BAKED_OUTDOOR_LIGHTING_IMPLEMENTATION.md)
 and [validation status](STATUS.md) for completed checks and remaining acceptance work.
 
 **Current focus: desktop New Sorpigal and Ravenshore.** Both installed bakes include the collinear-face fix
@@ -68,7 +68,7 @@ faces are hidden.
 - A hide group is the cogs one straight run of the script's statements hides together (`land_shade.hide_groups`:
   cogs hidden in exactly the same runs, only those whose faces stand at load). Faces hidden at load are not charted
   and never cast.
-- Outdoor destructibles (the scene's `destructibles`, Kore W-9, devdocs/INDOOR_DESTRUCTIBLES.md "Outdoor maps") count
+- Outdoor destructibles (the scene's `destructibles`, Kore W-9, docs/INDOOR_DESTRUCTIBLES.md "Outdoor maps") count
   as runs too: a breakable that is not `thin` hides every face of its models when it breaks, so the cogs of its
   standing faces are one run (`land_shade.destructible_runs`) and its shade leaves with it. Every such face needs a
   cog, and none of its cogs may lie on another model's faces (Map Studio's `destructible` gives each structure its
@@ -189,7 +189,11 @@ python3 -m unittest discover -s tools/lighting -p 'test_bake*.py'
 - Native positions are divided by 128 for Cycles. Native face fans and terrain diagonals are retained.
   Geometry is never subdivided. Scene face attributes and terrain lookup tables are applied.
 - Buildings: 32 world units/texel, a 1024-pixel page limit, four-pixel chart borders and three-pixel dilation.
-  Charts are packed largest-first into deterministic shelves and each page is cropped to its occupied width
+  A face's chart lies along its smallest bounding rectangle (`chart_basis` in `bake_geometry.py`), and a chart no
+  texel centre falls inside grows until one does (`chart_size`): Cycles bakes only the texels whose centres lie on a
+  face. Until 2026-12-17 charts lay along a face's longest fan edge, so thin faces at an angle to it (pin 100, a
+  45° plinth strip in Mystical Mayhem; trims, ledges and roof edges on 30 of the 42 maps) had no texel inside and
+  read black. Charts are packed largest-first into deterministic shelves and each page is cropped to its occupied width
   and height. Very large charts are reduced to fit. Terrain: one 1024² atlas over the full 127-cell domain
   (about 63.5 world units/texel). Every receiver bake sees the entire map's geometry. Version-3 page payloads
   use lossless repeated/literal RGBM texel spans.
@@ -206,6 +210,12 @@ python3 -m unittest discover -s tools/lighting -p 'test_bake*.py'
   share of each floor over them (`floors_on_terrain`); the log warns about any floor more than 5 % black there.
   Bakes made before 2026-11-09 (producer SHA-256 recorded in `<map>.bake.json`) lack this, and `stale_bakes.py`
   does not detect it, because it compares sources, not the producer.
+  Those terrain texels still bake black under the floor (their own rays hit it at zero distance), so the game leaves
+  the covered terrain out of the drawn ground (pin 099, `game/outdoor/OutdoorTerrainFloorCover.h`): the same
+  candidates (horizontal, textured, visible faces facing up, over terrain in their plane), clipped exactly to the
+  floor rather than whole native triangles, most of which a floor covers only in part. The covered pieces come back
+  while their floor is hidden (Escaton's crystal and its plaza after the ending); they are lit right only by the hide
+  group's land-shade state, so out02 shows them black until its next bake writes `out02.landshade`.
 - Probes: 512-unit XY grid, refined to 128 units around building bounds; terrain-relative heights
   96/384/1152. They sample upward-facing diffuse illumination. Four nearest samples are interpolated
   after geometry visibility checks. This approximates shelter; it is not a sharp character shadow map.
@@ -236,7 +246,7 @@ including the sky-only probe fallback. Raw probe caches remain valid when tuning
 these also save the active settings file. File edits are read on launch. Sky strength also scales night fill.
 These controls do not recolor the visible sky texture or fog. Sun direction and changes to occlusion or
 directional environment illumination still require rebaking. See the
-[tavern comparison handoff](../../../docs/TAVERN_LIGHTING_MATCH_IMPLEMENTATION.md) for the experiment.
+[tavern comparison handoff](../../../docs/local/TAVERN_LIGHTING_MATCH_IMPLEMENTATION.md) for the experiment.
 
 Pages use linear byte textures with the existing Lightmap sampler profile, clamped edges and **no mipmaps**.
 Do not generate generic atlas mips: they would mix neighboring charts and incorrectly filter RGBM.
@@ -282,6 +292,31 @@ python3 -m unittest discover -s tools/lighting -p 'test_*.py'
 ./tools/run_game.sh --isolated baked_sorpigal --world mm6 --map oute3.odm
 ./tools/run_game.sh --isolated baked_ravenshore --world mm8 --map out02.odm
 ```
+
+### Black faces open to the sky
+
+A face that sees the sky and still bakes mostly black is a bake fault, not a shadow. The producer checks every
+bake: `report.json` lists such faces (`black_open_faces`: model, face, black share, share of open sky) and the log
+warns (`WARNING BLACK OPEN FACES`). For installed bakes, without Blender:
+
+```sh
+tools/lighting/black_faces.py                       # every installed MM6-MM8 outdoor bake; exits 1 if any is flagged
+tools/lighting/black_faces.py --map mm8/out06.odm --verbose --json /tmp/black.json
+```
+
+A face counts when more than half of it reads darker than 0.01 (sun plus sky, sampled bilinearly as the game does)
+and more than a quarter of 32 rays from its middle into its front go up past every standing BModel face and the
+terrain. Faces textured near-black (MM8's `solid01` doorways) and thin destructibles are left out. Two causes
+are fixed in the producer (2026-12-17):
+
+- Thin faces at an angle to their old chart, with no texel centre inside (see the bake recipe above).
+- A face wholly inside a larger face of its plane and facing (`covering_faces` in `bake_geometry.py`; MM8's boat
+  trims, MM7 duplicates of another texture): Cycles' rays from it hit the larger face at zero distance. It is left
+  out of the bake and reads the larger face's chart; the log counts them (`COVERED FACES READING THEIR COVER'S
+  CHART`). Exact copies with the same texture already shared a chart (OY-231).
+
+Coplanar faces that only partly overlap still darken each other where they overlap (MM7 Tularean Forest's
+`Dock4c_E` floors 57 and 58); those stay in the report.
 
 `review/validation/load_*.yml` contains load/save/clock smoke scenarios. Pass the matching `--world`
 explicitly. MM7 Emerald Island is `7out01.odm`; plain `out01.odm` names MM8 Dagger Wound Island in the

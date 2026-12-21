@@ -19,6 +19,17 @@ struct SpellbookSkin;
 struct SpellEntry;
 class SpellTable;
 
+// Active combat buffs a summon shares with its owner. Flat armour and resistances use the common buff slots.
+struct PetBuffs
+{
+    int meleeDamage = 0;
+    double meleeMultiplier = 1.0;
+    float haste = 1.0f;
+    double regeneration = 0.0;
+    double missileDamageTaken = 1.0;
+    double magicDamageTaken = 1.0;
+};
+
 // A buff spell cast under rules that make buffs auras (MAW).
 enum class AuraCastResult : uint8_t
 {
@@ -77,7 +88,7 @@ struct SpellTooltipText
 };
 
 // What a party member's spell costs and how long its cast takes, and how much a healing spell heals
-// (devdocs/maw/HANDOFF.md §3.5). Damage is the combat rules' (CombatRules::rollSpellDamage). This class is the Standard
+// (docs/maw/HANDOFF.md §3.5). Damage is the combat rules' (CombatRules::rollSpellDamage). This class is the Standard
 // MMMerge rules: the spell table's numbers at the caster's mastery.
 class SpellRules
 {
@@ -115,11 +126,12 @@ public:
     virtual std::optional<AuraCastResult> castAura(Party &party, size_t casterIndex, uint32_t spellId) const;
     // The further monsters a single-target monster spell takes near its target (MAW's Shrinking Ray). Standard: none.
     virtual SpellSplash spellSplash(uint32_t spellId, SkillMastery mastery) const;
-    // Whether no crowd control holds the monster, so a splash passes it over (MAW's Unstoppable bosses). Standard: no.
+    // Crowd control skips Unstoppable bosses under either ruleset, including in a splash.
     virtual bool ignoresCrowdControl(const ActorRulesetFacts &target) const;
     // A buff from a scroll, a map event, a temple or a hireling. True when the rules dealt with it and the engine's
     // buff is not applied (MAW: a fixed aura, or nothing for a hireling's). Standard: false.
     virtual bool castSourceBuff(Party &party, uint32_t spellId, BuffSource source) const;
+    virtual bool immolationRequiresSight() const;
     // One tick of a damaging party aura on a monster (Immolation), before its resistance; nothing keeps the engine's
     // roll from the buff's skill.
     virtual std::optional<int> auraDamage(const Party &party, uint32_t spellId) const;
@@ -170,6 +182,17 @@ public:
     // Standard's resistance roll and durations, except on a boss-modifier monster (CrowdControlCast::pBossHistory),
     // which Standard holds by MAW's durations and diminishing returns.
     virtual std::optional<float> crowdControlSeconds(const CrowdControlCast &cast) const;
+    // A hold a class ability lays (Thunderclap's stun; ClassAbilities.h), `seconds` from its data, in the
+    // diminishing-returns group. Standard: whole, half on a monster that ignores crowd control (none do), no history.
+    // MAW: its diminishing returns, a boss or an Unstoppable monster half.
+    virtual float classAbilityHoldSeconds(const CrowdControlCast &cast, float seconds, int group) const;
+    // Whether a critical blow may interrupt the monster's wind-up (the Jarl's knockback, ClassWeapons.h), and the
+    // game seconds the world then keeps it from another: Standard at most once per `standardCooldownSeconds` per
+    // monster (the world's cooldown); MAW through group 3's diminishing returns, `mawSeconds` recorded whole and
+    // refused once the monster spent any shortening share of the window held (no cooldown of the world's). Nothing:
+    // refused. A boss is never interrupted: the caller asks only for others.
+    virtual std::optional<float> classAbilityInterruptCooldown(
+        const CrowdControlCast &cast, float standardCooldownSeconds, float mawSeconds) const;
     // The spellbook's R key: ends every buff the party holds and returns the status line (MAW: every aura is
     // released). Standard: nothing, the key does nothing.
     virtual std::optional<std::string> removeAllBuffs(Party &party) const;
@@ -200,6 +223,7 @@ public:
     // Whether Protection from Magic's charges also add to every resistance. Standard: yes; MAW: no, its charges are
     // only a count (SPL-3).
     virtual bool protectionFromMagicRaisesResistances() const;
+    virtual PetBuffs petBuffs(const Party &party, size_t memberIndex, int maxHp) const;
     // The most spell points the first Power Draw on a spellcasting monster returns, for a cast of this cost.
     // Standard: 30; MAW: twice the cost (ArcaneSpellRules.h).
     virtual int powerDrawRefundCap(int manaCost) const;

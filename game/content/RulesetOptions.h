@@ -10,11 +10,24 @@
 namespace OpenYAMM::Game
 {
 // The rules a game is played by: the Standard MMerge rules or an optional ruleset package such as MAW
-// (devdocs/maw/HANDOFF.md §3.1). Chosen at new game and carried by the save.
+// (docs/maw/HANDOFF.md §3.1). Chosen at new game and carried by the save.
 inline constexpr const char *StandardRulesetId = "mmerge";
 inline constexpr const char *MawRulesetId = "maw";
+// The layers (docs/GAME_MODES.md): content packages (engine/layers/<id>/layer.yml) every game plays with, under
+// every ruleset (no choice; the user, 2026-12-11). The Summoner class is the first; the Barbarian, the Jarl and the
+// Marksman are the second (docs/plans/ADVANCED_CLASSES_IMPLEMENTATION.md).
+inline constexpr const char *AdvancedClassesLayerId = "advanced_classes";
+inline constexpr const char *SummonerLayerId = "summoner";
 
 // The enum values are stored in saves; never renumber them.
+enum class AdventureScenario : uint8_t
+{
+    Original = 0,
+    RiseOfBaa = 1,
+    // Mandate of the Hive (docs/kreegan/): MM6 played as Kreegans, on Enroth only.
+    Kreegan = 2,
+};
+
 enum class RulesetDifficulty : uint8_t
 {
     Easy = 0,
@@ -153,6 +166,38 @@ struct RulesetPreferences
     bool operator==(const RulesetPreferences &) const = default;
 };
 
+struct DoomfallDifficultyFactors
+{
+    double health;
+    double damage;
+    double speed;
+    double spell;
+    int killXpBonusPercent = 0;
+    int lootUpgradePercent = 0;
+};
+
+// Indices are saved. The default leaves the selected ruleset's encounters and bosses alone.
+struct DoomfallOptions
+{
+    uint8_t difficulty = 2;
+    uint8_t density = 0;
+    uint8_t bosses = 0;
+    bool densityRewards = true;
+
+    bool active() const { return difficulty != 2 || density != 0 || bosses != 0; }
+    DoomfallDifficultyFactors factors() const;
+    double encounterFactor() const;
+    double reserveFactor() const;
+    double rewardFactor() const;
+    double killExperienceFactor() const;
+    std::string optionIds() const;
+    bool operator==(const DoomfallOptions &) const = default;
+};
+
+std::string_view doomfallDifficultyName(uint8_t difficulty);
+std::string_view doomfallDensityName(uint8_t density);
+std::string_view doomfallBossesName(uint8_t bosses);
+
 struct RulesetOptions
 {
     RulesetDifficulty difficulty = RulesetDifficulty::Maw;
@@ -160,31 +205,42 @@ struct RulesetOptions
     // Fixed at new game, like the randomizer.
     RulesetChallengeMode challengeMode = RulesetChallengeMode::None;
     bool randomizer = false;
-    // The augmented solo run (devdocs/solo_action/README.md): a party of one played in first person with the solo HUD
+    // The augmented solo run (docs/solo_action/README.md): a party of one played in first person with the solo HUD
     // and, under MAW, the talents. Chosen at new game, fixed for the adventure. It changes no rule of the ruleset:
-    // presentation and the solo-only additions read it. Standard games keep it too (the options' other fields are
-    // ignored there).
+    // presentation and the solo-only additions read it.
     bool soloRun = false;
     RulesetPreferences preferences;
+    DoomfallOptions doomfall;
+    // Chosen before party creation, fixed for the entire adventure under either ruleset.
+    AdventureScenario scenario = AdventureScenario::Original;
 
     // Nightmare and the Doom modes cannot be left once chosen; Austerity keeps a changeable difficulty.
     bool difficultyLocked() const;
     bool operator==(const RulesetOptions &) const = default;
 };
 
-// The ruleset of one game. Standard games ignore the options.
+// Standard allows attacks on peaceful actors by default. MAW protects them until the player opts in.
+RulesetOptions initialRulesetOptions(std::string_view id);
+
+// The ruleset of one game. Standard games also use friendly fire, soloRun, doomfall and scenario.
 // The key of a ruleset's package among a save's required content packages: "rulesets/<id>".
 inline const std::string RulesetContentPackagePrefix = "rulesets/";
 
 struct RulesetSelection
 {
     std::string id = StandardRulesetId;
-    RulesetOptions options;
+    RulesetOptions options = initialRulesetOptions(id);
 
     bool isStandard() const;
     bool operator==(const RulesetSelection &) const = default;
 };
 
+std::string_view adventureScenarioId(AdventureScenario scenario);
+std::string_view adventureScenarioName(AdventureScenario scenario);
+std::optional<AdventureScenario> parseAdventureScenario(std::string_view id);
+// The one new-game continent (character_selection.yml key) a scenario is played on, or empty when it plays on every
+// continent (Mandate of the Hive: Enroth).
+std::string_view adventureScenarioContinent(AdventureScenario scenario);
 std::string_view rulesetDifficultyId(RulesetDifficulty difficulty);
 std::string_view rulesetDifficultyName(RulesetDifficulty difficulty);
 std::optional<RulesetDifficulty> parseRulesetDifficulty(std::string_view id);
@@ -210,13 +266,18 @@ std::string rulesetLootFilterValue(const RulesetLootFilter &filter);
 // Saves before version 126 stored MAW's own filter, a rarity (0 off, 1 Common .. 6 Primordial) at or below which every
 // drop turned into gold: the nearest preset.
 RulesetLootFilter rulesetLootFilterFromLegacyRarity(uint8_t rarity);
-// Applies colon-separated option ids in any order: difficulties, progressions, challenge modes, "randomizer",
-// "friendlyfire" and "nobow" or "bow" (the preferences) ("hell:horizontal"). False on an unknown id.
+// Every layer, by id in id order: the packages every game loads (GameDataLoader), whatever its ruleset.
+const std::vector<std::string_view> &rulesetLayers();
+bool isRulesetLayer(std::string_view id);
+// The layers of the adventure scenarios but Original (layers/<scenario id>), each loaded only in its scenario's games.
+std::vector<std::string_view> adventureScenarioLayers();
+// Applies colon-separated option ids in any order, including scenarios ("hell:horizontal:rise_of_baa").
+// False on an unknown id.
 bool applyRulesetOptionIds(std::string_view ids, RulesetOptions &options);
 // False when a stored value is outside its enum, as in a damaged save.
 bool rulesetOptionsValid(const RulesetOptions &options);
 
 // The Load-screen badge, such as "MAW · Hell difficulty · Horizontal progression" or
-// "MAW · Nightmare difficulty · Free progression · Doom"; empty for Standard.
+// "MAW · Nightmare difficulty · Free progression · Doom". Both rulesets show solo and Doomfall when active.
 std::string describeRulesetSelection(const RulesetSelection &selection, const std::string &rulesetName);
 }

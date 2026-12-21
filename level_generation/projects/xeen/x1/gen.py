@@ -1,7 +1,7 @@
 #!/usr/bin/env python3
 """X1 Vertigo Meadows: writes the L4 project (project.yml, plan.yml, sketch.yml, atmosphere.yml, playtest.yml).
 
-The design is devdocs/xeen/MAPS.md "X1 Vertigo Meadows" (sheet and layout sketch), WORLD_DESIGN.md 5.1 and
+The design is docs/xeen/MAPS.md "X1 Vertigo Meadows" (sheet and layout sketch), WORLD_DESIGN.md 5.1 and
 QUESTS.md Act I. Every number here is a design value (no original exists). The project files are written by this
 script and are its output: edit here and run ../v.sh, never the files.
 Coordinates: terrain cells [x, y], x east, y south from the north-west corner; world X = (x - 64) * 512,
@@ -16,7 +16,7 @@ sys.path.insert(0, _REPO_ROOT + '/tools/xeen')
 import villagers as V  # noqa: E402  D-96 (A4, F20): each settlement's street villagers, source/towns/villagers.yml
 import yaml
 
-OUT = sys.argv[1] if len(sys.argv) > 1 else 'devdocs/xeen/briefs/x1/L4'
+OUT = sys.argv[1] if len(sys.argv) > 1 else 'docs/xeen/briefs/x1/L4'
 STEM = 'xeen_x1'
 
 def W(x, y):
@@ -27,7 +27,7 @@ def W(x, y):
 # ---------------------------------------------------------------------------------------------------------------
 # The X1 sheet's five families (MAPS X1, MONSTERS_AND_ITEMS 2). Slots: orcs, toads, skeletons; snakes and zombies
 # are placed groups (a map has three slots). The values are the MM7 stand-ins the map is built with until A2's rows
-# exist ("Rows for the map lanes" in devdocs/xeen/lanes/A2.md); swapping a value is the whole change.
+# exist ("Rows for the map lanes" in docs/xeen/lanes/A2.md); swapping a value is the whole change.
 FAMILY = {
     'orcs': 'Goblin',                  # Orcs 5 / 7 / 10 (Orc, Orc Archer, Orc Guard); MM7 Goblin 271-273
     'toads': 'Dragonfly',              # Toads 5 / 8 / 11 (Giant, Bog, Swamp Toad); MM7 Dragonfly 226-228
@@ -38,9 +38,9 @@ FAMILY = {
 # The move into the Xeen world (A5 step 2) is one switch: IN_WORLD = True with `world: xeen`, FAMILY set to A2's rows
 # and the items to A2's numbers. Until then the map is the MM7 stand-in (`world: mm7`): hooks show their texts by a
 # message, doors open MM7 rows. With IN_WORLD every hook calls A3's XeenQuests.hook (events/common/xeen_quests.lua)
-# and every door opens A4's house (devdocs/xeen/lanes/A4.md, "House ids for the map lanes").
+# and every door opens A4's house (docs/xeen/lanes/A4.md, "House ids for the map lanes").
 IN_WORLD = True      # the Xeen world (step 2, 2026-11-20); False rebuilds the MM7 stand-in
-# A2's rows (devdocs/xeen/lanes/A2.md, "Rows for the map lanes"): slot names for the spawn slots, row ids for placed
+# A2's rows (docs/xeen/lanes/A2.md, "Rows for the map lanes"): slot names for the spawn slots, row ids for placed
 # groups; A2's item ids.
 XEEN_SLOT = {'orcs': 'Xeen Orc', 'toads': 'Xeen Toad', 'skeletons': 'Xeen Skeleton'}
 XEEN_ROW = {'orcs': 11030, 'snakes': 11480, 'skeletons': 11240, 'zombies': 11250}
@@ -201,7 +201,7 @@ def d142_enforce(areas):
     sys.path.insert(0, os.path.join(root, 'level_generation', 'projects', 'xeen', 'common'))
     import d142
     sys.path.pop(0)
-    l4 = os.path.join(root, 'devdocs', 'xeen', 'briefs', 'x1', 'L4', 'sketch.yml')
+    l4 = os.path.join(root, 'docs', 'xeen', 'briefs', 'x1', 'L4', 'sketch.yml')
     # hull 3 cells: the studio spreads a small circle's marker up to about 2 cells (spawns 34, 35 at the north bound)
     base = d142.standard_ok(l4, height, keep_off=[[[28, 33], [74, 33], [74, 66], [28, 66]]], hull=3.0)
     vdoors = [d[2] for d in doors_out if not d[0].startswith(('building:myra', 'building:valia', 'building:hamlet',
@@ -475,14 +475,19 @@ TOWN_THINGS = [
     # F79/F80 (2026-11-27): 0.25 north, so its level pad (common/level_pads.py, whole cells round it) ends at row 41 like
     # the terrace: at 40.55 the pad ran to row 42, past the terrace wall's front, and the street climbed 440 up to
     # its foot at the wall's east end (town_fit_check walls.ramp)
-    T.well('thing:well_northeast', (60.7, 40.3), roofed=True),
+    # F99 / X1 p061 (2026-12-17, "looks strange"): 0.4 west, so its level pad (to whole cells round it) ends at
+    # node 61; from 60.7 it reached node 62 under the town wall's batter and raised the land at the wall's foot to
+    # 1,152, a grass hump up the wall's outer face
+    T.well('thing:well_northeast', (60.3, 40.35), roofed=True),
     T.well('thing:well_south', (50.6, 46.9), roofed=True),
     T.well('thing:well_bank', (51.0, 57.4)),
     T.well('thing:well_farm', (31.7, 43.0)),
     T.stall('thing:stall_1', (55.6, 44.8), 90, roof_tex='hhm2rf'),
     T.stall('thing:stall_2', (55.6, 46.05), 90, kit='plaster', roof_tex='7hhr1rf'),
     T.stall('thing:stall_3', (52.7, 48.0), 90, kit='timber'),
-    T.shed('thing:shed_ne', (60.4, 38.95), [1, 0.75], 0, kit='poor', title='Woodshed'),
+    # F99 / X1 p061 (2026-12-17): 0.4 west with the well, onto the terrace's own nodes (60-61); at 60.4 its east end
+    # stood on node 62, which only the well's pad had raised (houses.foot_gap 29 without it)
+    T.shed('thing:shed_ne', (60.0, 38.95), [1, 0.75], 0, kit='poor', title='Woodshed'),
     T.shed('thing:shed_south', (48.2, 48.2), [1, 0.75], 0, kit='timber', open_=True, title='Cart shed'),
     T.shed('thing:shed_west', (33.6, 38.4), [1.5, 1], 0, kit='timber', roof='gable', title='Barn'),
     # pass six: the east barn (69.3, 38.6) dropped with the fringe homes beyond the stables (town spread)
@@ -494,7 +499,7 @@ TOWN_THINGS = [
     T.fence('thing:pen_stables', [[64.4, 48.9], [67.6, 48.9], [67.6, 50.4], [64.4, 50.4]], closed=True),
     T.fence('thing:pen_west', [[37.1, 47.2], [39.6, 47.2], [39.6, 47.9]]),
 ]
-# The user's dressing rule (devdocs/xeen/formats/DRESSING.md, 2026-11-20): barrels in pairs against a wall, nothing
+# The user's dressing rule (docs/xeen/formats/DRESSING.md, 2026-11-20): barrels in pairs against a wall, nothing
 # before a door (tools/dress_check.py). The inn's wood pile moved off its door's front; each lone barrel got its
 # partner; the lone barrel in Joe's yard joined the rain barrel, the pair against the warehouse's south wall (the
 # rain barrel stood out in the yard). Fifth session (D-14's audit): the town hall's, the alchemist's, the west houses'
@@ -504,7 +509,7 @@ for i, (deco, at) in enumerate([('bigbarel', (47.27, 40.3)), ('7dec21', (47.27, 
                                 ('bigbarel', (49.1, 46.0)), ('7dec32', (42.6, 47.6)), ('7dec21', (49.6, 48.4)),
                                 ('haybale2', (65.2, 49.6)), ('haybale2', (66.6, 49.3)), ('7dec21', (63.9, 48.3)),
                                 ('7dec12', (35.5, 42.8)), ('bigbarel', (62.15, 59.65)), ('7dec32', (63.68, 58.0)),
-                                ('7dec21', (58.0, 49.12)), ('7dec11', (60.3, 39.6)),
+                                ('7dec21', (58.0, 49.12)), ('7dec11', (59.75, 39.5)),
                                 ('smlbarel', (49.1, 46.4)), ('bigbarel', (42.6, 47.95)), ('smlbarel', (49.6, 48.75)),
                                 ('smlbarel', (63.9, 48.0)), ('7dec21', (63.68, 58.4)), ('smlbarel', (58.35, 49.12))]):
     TOWN_THINGS.append({'id': 'thing:prop_%d' % (i + 1), 'kind': 'decoration', 'decoration': deco, 'at': list(at)})
@@ -535,6 +540,10 @@ for b, ix, d in spur_report:
 # ---------------------------------------------------------------------------------------------------------------
 # Dungeon entrances and points of interest
 # ---------------------------------------------------------------------------------------------------------------
+# F99 X1 p064 (2026-12-17): the Witch Tower's door housing set against the base drum's north facet (y -9631 in the
+# map): at 82.4 its back stood 114 off the wall, a slit beside the door; 82.62 leaves 2 between the leaf and the facet
+WITCH_DOOR_Y = 82.62
+SHAFT_FLOOR = 1408     # the Clan King's shaft head's floor and its apron (F101, see MOUTH_NODES)
 ENTRANCES = [
     # id, cell, turn (door looks south when 0), title, map, arrival, facing (game units), condition, locked text
     # In the world the warehouse door and the tower door ask A3's hooks (m2.warehouse_door, m4.tower_door): the key,
@@ -548,7 +557,7 @@ ENTRANCES = [
      'entrance:xd02_portal'),
     ('thing:shaft_head', (62, 28.6), 0, "The Clan King's shaft", 'xeen_xd03.blv', [4288, 7168, 1216], 1024,
      {'qbit': 110031}, None, 'entrance:xd03_shaft'),
-    ('thing:witch_tower_door', (88, 82.4), 180, 'Witch Tower', 'xeen_xd04.blv', [0, -2900, 0], 512,
+    ('thing:witch_tower_door', (88, WITCH_DOOR_Y), 180, 'Witch Tower', 'xeen_xd04.blv', [0, -2900, 0], 512,
      {'lua': 'XeenQuests.hook("m4.tower_door")'} if IN_WORLD else
      {'any': [{'item': ITEMS['crystal_key']}, {'lua': 'evt.GetHeldItemId() == %d' % ITEMS['crystal_key']}]}, None,
      'entrance:xd04_tower'),
@@ -643,7 +652,7 @@ def build():
         'items': dict(ITEMS),
         'rules': {'weather': 'world default', 'home_town': 'Vertigo', 'respawn': 'entrance:party_start',
                   'town_portal_anchor': 'entrance:party_start'},
-        'notes': ("X1 Vertigo Meadows, Xeen's starting outdoor map, a new map with no original (devdocs/xeen/MAPS.md). "
+        'notes': ("X1 Vertigo Meadows, Xeen's starting outdoor map, a new map with no original (docs/xeen/MAPS.md). "
                   "Built and played as an MM7 map (world: mm7) until worlds/xeen exists, as XD-01 to XD-05 are. "
                   "Stand-ins: slot 1 Orcs is MM7's Goblin family (Goblin 4), slot 2 Toads the Dragonfly family "
                   "(MM7 has no toad or snake; the placed snakes are Dragonflies too), slot 3 Skeletons the Skeleton "
@@ -863,8 +872,18 @@ def build():
     # D-219 (2026-11-30, door_check.py mouths.choked): the node under each cave mouth behind its front (before the
     # shoulder) at the mouth's floor; the studio keeps the land of a hill there (the shell lies buried in it), so it
     # rose inside the mine's mouth 78 and the orc caves' 87 over the floor
+    # F101 (X1 p082, 2026-12-17): the shaft head's floor 64 lower (1,408, was 1,472), level with the north road graded
+    # past its front (row 30 at 1,344-1,504 under the road's bed): with its apron at the floor the land before the mouth
+    # is level; at 1,472 the road's grading left it 42-58 under the floor (door_check mouths.apron)
     MOUTH_NODES = [{'at': [43, 31], 'unit': 32, 'rows': [[1184 // 32] * 3], 'notes': "D-219: the mine mouth's throat"},
-                   {'at': [81, 30], 'unit': 32, 'rows': [[1376 // 32] * 3], 'notes': "D-219: the orc caves' throat"}]
+                   {'at': [81, 30], 'unit': 32, 'rows': [[1376 // 32] * 3], 'notes': "D-219: the orc caves' throat"},
+                   # F101 (X1 p081/p082, 2026-12-17, door_check.py mouths.apron): an apron at each mouth's floor
+                   # before its front; the orc caves' shell stood on a hump (the land 96 under its front corners) and
+                   # the shaft head's wings on the hill's edge (42 under)
+                   {'at': [81, 31], 'unit': 32, 'rows': [[1376 // 32] * 3, [1376 // 32] * 3],
+                    'notes': "F101: the orc caves' apron"},
+                   {'at': [61, 29], 'unit': 32, 'rows': [[SHAFT_FLOOR // 32] * 3, [SHAFT_FLOOR // 32] * 3],
+                    'notes': "F101: the shaft head's apron"}]
     heights = {
         'grid': {'step': 4, 'unit': 32, 'rows': grid_rows(),
                  'notes': 'Written by gen.py from its height function (design values).'},
@@ -1263,6 +1282,8 @@ def build():
     # Pass four (REVIEW_PASS3 1): the steps climb the whole 512 (`rise`; they climbed the default 256 and stood as a
     # loose block at the slope's foot), through gaps in the retaining wall, whose ends flank the upper flight.
     RISE = T.UPPER_H - 640
+    # F100 (2026-12-17): its head at the town hall's door (41.25), the top tread level with the sill (town_fit_check
+    # stairs.head_gap reads a flight up to a door as reaching its level)
     structures.append({'id': 'thing:town_hall_steps', 'kind': 'stairs', 'line': [[48.75, 43.0], [48.75, 41.3]],
                        'width': 384, 'rise': RISE, 'textures': {'wall': T.RETAIN_TEX},
                        'notes': 'The town hall stands on the upper terrace; a flight of steps down to the main street.'})
@@ -1332,7 +1353,7 @@ def build():
                                  'roughness': 0.7, 'seed': 5},
         # D-219 (2026-11-30): the shaft's arch 384 high (it was 192: an entered mouth is at least 384 x 384), the lid's
         # back 448 over the floor (64 over the arch's crown, as D-170's 256 over 192)
-        'thing:shaft_head': {'kind': 'hatch', 'form': 'wedge', 'at': [62, 28], 'size': [1024, 1024], 'floor': 1472,
+        'thing:shaft_head': {'kind': 'hatch', 'form': 'wedge', 'at': [62, 28], 'size': [1024, 1024], 'floor': SHAFT_FLOOR,
                              'mouth': {'width': 384, 'height': 384, 'depth': 45}, 'height': 448,
                              'textures': {'shell': 'cnb', 'door': '7solid01'}, 'hint': "The Clan King's shaft"},
         # D-170 (2026-11-25): `height` 256 over the mouth's 192, so the lid rises from the arch's crown to its back
@@ -1351,7 +1372,7 @@ def build():
         # round the back); in the tower's own grey stone with a dark door (it was a dirt frame)
         # D-189 (2026-11-26): a built door shows its kit's door picture (the tower's xvtdoor, as X3's tomb), its leaf
         # 128 behind the frame (was a flat black 7solid01 face 384 deep: it read as a texture missing)
-        'thing:witch_tower_door': {'kind': 'doorway', 'at': [88, 82.4], 'turn': 180, 'height': 352, 'width': 192,
+        'thing:witch_tower_door': {'kind': 'doorway', 'at': [88, WITCH_DOOR_Y], 'turn': 180, 'height': 352, 'width': 192,
                                    'depth': 128, 'hood': 128, 'arch': 'pointed',
                                    'textures': {'door': 'xvtdoor', 'wall': 'cnb'}},
     }
@@ -1400,8 +1421,9 @@ def build():
         ('dec19', 81.5, 32.0), ('dec21', 82.7, 32.3), ('dec05', 83.4, 32.2), ('dec29', 80.8, 32.4),
         ('cmpfyr00', 84.4, 32.6), ('dec22', 84.9, 32.0), ('corpse04', 80.2, 32.8), ('7rock08', 79.5, 30.1),
         ('rock12', 84.5, 30.2), ('7rock04', 82.4, 28.5), ('rock26', 79.4, 30.9),
-        # the shaft head (front y 29, hatch x 62)
-        ('7dec16', 60.5, 29.3), ('7dec16', 60.65, 28.8), ('smlbarel', 64.3, 29.1), ('bigbarel', 63.7, 29.6), ('stump5a', 60.6, 28.4),
+        # the shaft head (front y 29, hatch x 62); F101 (2026-12-17): the second crate on its apron (61.25, 29.35), off
+        # the flank the lowered apron left steeper (60.65, 28.8: check_props_support support.overhang)
+        ('7dec16', 60.5, 29.3), ('7dec16', 61.25, 29.35), ('smlbarel', 64.3, 29.1), ('bigbarel', 63.7, 29.6), ('stump5a', 60.6, 28.4),
         ('rock10', 60.7, 27.8), ('rock12', 63.3, 27.4), ('7rock04', 62.0, 26.6)]
     for i, (deco, x, y) in enumerate(DRESS):
         structures.append({'id': 'thing:way_in_dress_%d' % (i + 1), 'kind': 'decoration', 'decoration': deco,
@@ -1431,9 +1453,9 @@ def build():
                        'kit': 'stone', 'door': 'none', 'title': 'The Witch Tower', 'facing': 's',
                        'parts': [
                            {'id': 'base', 'shape': 'round', 'at': [1024, 1024], 'radius': 640, 'sides': 10,
-                            'wall_height': 768, 'roof': 'none', 'windows': 'none'},
+                            'wall_height': 768, 'roof': 'flat', 'windows': 'none'},
                            {'id': 'mid', 'shape': 'round', 'at': [1088, 960], 'radius': 544, 'sides': 10,
-                            'bottom': 768, 'wall_height': 768, 'roof': 'none', 'windows': 'alternate'},
+                            'bottom': 768, 'wall_height': 768, 'roof': 'flat', 'windows': 'alternate'},
                            {'id': 'top', 'shape': 'round', 'at': [1152, 896], 'radius': 480, 'sides': 10,
                             'bottom': 1536, 'wall_height': 640, 'roof': 'cone', 'roof_pitch': 70,
                             'windows': 'none'}],
@@ -1842,7 +1864,7 @@ def build():
     # tools/pois.yml for measure.py (the 6,000 rule: no stretch of road or open land that long without one or a fight).
     POI_REGISTER = [
         ("Joe's warehouse doors", (61, 58)), ('Culvert grate', (61, 54)), ('Red Dwarf Mines', (44, 31)),
-        ("The Clan King's shaft", (62, 28)), ('Witch Tower door', (88, 82.4)), ('Orc Caves', (82, 30)),
+        ("The Clan King's shaft", (62, 28)), ('Witch Tower door', (88, WITCH_DOOR_Y)), ('Orc Caves', (82, 30)),
         ('Travel pyramid', (84, 46)), ('Obelisk', (74, 34)), ('Fountain of Ability', (46, 70)),
         ('Waters of Power', (92, 50)), ('Wishing Well', (94, 92)), ('Shrine of Poison', (26, 82)),
         ('Water Reflector', (102, 96)), ("Orothin's statues", (67.5, 66.5)), ("The Spring Druid's stone", (26, 60)),

@@ -12,7 +12,7 @@
 #include <string>
 #include <vector>
 
-// Table-reading fixes made before a ruleset patches the engine tables (devdocs/maw/HANDOFF.md, phase 2).
+// Table-reading fixes made before a ruleset patches the engine tables (docs/maw/HANDOFF.md, phase 2).
 namespace
 {
 std::vector<std::string> monsterRow(int id, const std::string &experience, const std::string &preference)
@@ -69,9 +69,11 @@ TEST_CASE("special enchantments end before the notes under the table")
     const OpenYAMM::Game::SpecialItemEnchantTable &table =
         OpenYAMM::Tests::regressionGameData().specialItemEnchantTable;
 
-    REQUIRE_EQ(table.entries().size(), 73u);
+    // The MM table ends at 73 (of Sparking); OpenYAMM's school specials follow (74 of Arcane Magic, 75 of Summoning).
+    REQUIRE_EQ(table.entries().size(), 75u);
     CHECK_EQ(table.get(73)->suffix, "of Sparking");
-    CHECK(table.get(74) == nullptr);
+    CHECK_EQ(table.get(75)->suffix, "of Summoning");
+    CHECK(table.get(76) == nullptr);
 }
 
 TEST_CASE("damage pipelines run named stages in order, record them and stop early")
@@ -107,9 +109,9 @@ TEST_CASE("the party carries the Standard rules until a ruleset installs its own
     CHECK_EQ(party.rules().experience.experienceForNextLevel(7), 28000u);
     CHECK_EQ(
         standardGameRules().combat.damageToCharacterStages().stageNames(),
-        std::vector<std::string>{"missile-shield", "physical-taken", "resistance-and-armor"});
+        std::vector<std::string>{"boss-affixes", "missile-shield", "physical-taken", "resistance-and-armor"});
     CHECK_EQ(standardGameRules().combat.damageToMonsterStages().stageNames(),
-        std::vector<std::string>{"resistance", "arcane-mark"});
+        std::vector<std::string>{"boss-wards", "resistance", "arcane-mark", "boss-affixes"});
 
     // A resisted hit on a monster through the Standard stages: immune at 200, untouched when irresistible.
     std::mt19937 rng(7);

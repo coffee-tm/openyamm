@@ -67,9 +67,10 @@ constexpr char TitleFont[] = "Fondamento";
 constexpr float ContentWidth = 518;
 constexpr float CardLeft = 4;
 constexpr float CardTop = 53;
-constexpr float CardWidth = 98;
 constexpr float CardHeight = 66;
 constexpr float CardGap = 5.25f;
+// The members' cards share the width of five, or of six in a party of six.
+constexpr float CardsWidth = 5 * 98 + 4 * CardGap;
 constexpr float ListLeft = 4;
 constexpr float ListRight = 258;
 constexpr float HeaderTop = 133;
@@ -226,7 +227,7 @@ std::string blessingEnd(const AuraReportEntry &entry)
 std::string memberName(const Party &party, std::optional<size_t> memberIndex)
 {
     const Character *pMember = memberIndex ? party.member(*memberIndex) : nullptr;
-    return pMember != nullptr ? pMember->name : Engine::tr("a blessing");
+    return pMember != nullptr ? pMember->displayName() : Engine::tr("a blessing");
 }
 
 // English writes the possessive of a name ending in s without a second s ("Lewis'"); the sentences have both forms.
@@ -706,7 +707,7 @@ void activateJournalAuraTarget(
             // A cast as the new holder, as from the spellbook: they must be ready, and pay its recovery.
             if (!GameMechanics::canTakeGameplayAction(*pMember))
             {
-                context.setStatusBarEvent(Engine::tr("{name} is not ready", {{"name", pMember->name}}));
+                context.setStatusBarEvent(Engine::tr("{name} is not ready", {{"name", pMember->displayName()}}));
                 journal.auraMoveMenuOpen = true;
                 break;
             }
@@ -770,7 +771,11 @@ void renderJournalAuras(
     paint.text(TextFont, TextHeight, Muted, totals, ContentWidth / 2, 37, 1);
 
     // The members' cards.
-    for (size_t memberIndex = 0; memberIndex < pParty->members().size() && memberIndex < 5; ++memberIndex)
+    const size_t cardCount = std::max<size_t>(5, pParty->members().size());
+    const float CardWidth = (CardsWidth - float(cardCount - 1) * CardGap) / float(cardCount);
+
+    for (size_t memberIndex = 0; memberIndex < pParty->members().size() && memberIndex < Party::MaxMembers;
+         ++memberIndex)
     {
         const Character &member = pParty->members()[memberIndex];
         const AuraMemberPool &pool = report->pools[memberIndex];
@@ -779,13 +784,14 @@ void renderJournalAuras(
         paint.fill(card, CardFill);
         paint.frame(card, CardBorder);
         paint.face(member, paint.rect(x + 5.5f, CardTop + 5, 25, 30), !pool.conscious);
-        paint.text(TitleFont, 12, Label, paint.fitted(TitleFont, 12, member.name, CardWidth - 40), x + 36,
+        paint.text(TitleFont, 12, Label, paint.fitted(TitleFont, 12, member.displayName(), CardWidth - 40), x + 36,
             CardTop + 3);
 
         if (pool.conscious)
         {
-            paint.text(TextFont, SmallHeight, Muted, paint.fitted(TextFont, SmallHeight,
-                Engine::localizeKnown(displayClassName(member.className)), CardWidth - 40), x + 36, CardTop + 20);
+            const std::string className = Engine::localizeKnown(displayClassName(member.className), "class");
+            paint.text(TextFont, SmallHeight, Muted, paint.fitted(TextFont, SmallHeight, className, CardWidth - 40),
+                x + 36, CardTop + 20);
         }
         else
         {
@@ -1102,7 +1108,9 @@ void renderJournalAuras(
         y += 3;
         paint.text(TitleFont, 12, Label, Engine::tr("The party"), Left, y);
         y += 16;
-        const float whoPitch = pParty->members().size() > 4 && entry.effects.size() > 4 ? 14 : 16;
+        const size_t whoCount = pParty->members().size();
+        const float whoPitch = whoCount > 5 ? (entry.effects.size() > 4 ? 12 : 14)
+            : whoCount > 4 && entry.effects.size() > 4 ? 14 : 16;
 
         for (size_t memberIndex = 0; memberIndex < pParty->members().size() && memberIndex < entry.members.size();
              ++memberIndex)
@@ -1113,7 +1121,8 @@ void renderJournalAuras(
             paint.face(member, paint.rect(Left + 1, y, faceHeight * 0.84f, faceHeight),
                 !report->pools[memberIndex].conscious);
             const float textY = y + (faceHeight - TextHeight) / 2;
-            paint.text(TextFont, 8.5f, Body, paint.fitted(TextFont, 8.5f, member.name, 50), Left + 17, textY + 0.5f);
+            paint.text(TextFont, 8.5f, Body, paint.fitted(TextFont, 8.5f, member.displayName(), 50), Left + 17,
+                textY + 0.5f);
             constexpr float ValueLeft = Left + 70;
             float x = ValueLeft;
 
@@ -1224,8 +1233,8 @@ void renderJournalAuras(
 
                 paint.face(member, paint.rect(MenuLeft + 7, rowY + 2.5f, 13, 15.5f),
                     !option.knowsSpell || !option.conscious);
-                paint.text(TextFont, 8.5f, option.knowsSpell ? Body : abgr(0x7f8578), member.name, MenuLeft + 26,
-                    rowY + 5.5f);
+                paint.text(TextFont, 8.5f, option.knowsSpell ? Body : abgr(0x7f8578), member.displayName(),
+                    MenuLeft + 26, rowY + 5.5f);
                 std::string what;
                 uint32_t colour = Good;
 

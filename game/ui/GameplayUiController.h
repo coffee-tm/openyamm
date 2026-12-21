@@ -66,7 +66,18 @@ public:
         Vampire,
         Dragon,
         // Appended: a save stores the open page as this enum's index (Character::spellbookSchool).
-        Arcane
+        Arcane,
+        // The Summoner layer's school (spells 144-154).
+        Summoning,
+        // The advanced_classes layer's class ability pages (spells 155-157 and 158-160): the Barbarian's and the
+        // Jarl's.
+        Fury,
+        Runes,
+        // The Kreegan schools of the Mandate of the Hive scenario layer (spells 171-214).
+        Hellfire,
+        Void,
+        Brood,
+        Dominion
     };
 
     enum class ItemInspectSourceType
@@ -195,7 +206,11 @@ public:
     struct CharacterInspectOverlayState
     {
         bool active = false;
+        // The class view of the character instead of a popup (the right button on the page's name and class;
+        // GameplayClassInfoView.h).
+        bool classInfo = false;
         std::string title;
+        std::optional<uint32_t> titleColorAbgr;
         std::string body;
         CharacterInspectMasteryLine normal = {};
         CharacterInspectMasteryLine expert = {};
@@ -237,6 +252,8 @@ public:
         std::string portraitTextureName;
         std::string hitPointsText;
         std::string spellPointsText;
+        // The name on the spell points' row for a class whose bar replaces them (ClassResources.h); empty for SP.
+        std::string spellPointsLabel;
         std::string conditionText;
         std::string quickSpellText;
         // An MM9 hireling's rows (level, HP, AC, condition, attacks, spells, resistances) in place of the member's
@@ -276,6 +293,10 @@ public:
         std::string school;
         int manaCost = 0;
         bool hasManaCost = false;
+        // A class ability (ClassAbilities.h): its bar's name in the cost's label and the cost as costText says;
+        // both empty for a spell.
+        std::string costLabel;
+        std::string costText;
         std::string title;
         std::string body;
         std::string normal;
@@ -546,6 +567,8 @@ public:
         Party,
         // The playthrough statistics (game/ui/GameplayStatisticsScreen.h).
         Statistics,
+        // The Kreegan scenario's hive mind (game/ui/GameplayHiveMind.h).
+        HiveMind,
     };
 
     struct QuickReferenceScreenState
@@ -554,6 +577,16 @@ public:
         QuickReferencePage page = QuickReferencePage::Party;
         // The Statistics page shows the Party tab instead of the Overview.
         bool statisticsPartyTab = false;
+        // The hive mind: its Directives page instead of Links, the clicked mind (an index into the table's minds),
+        // the selected directive, the rail's scroll, the target a press started on, and the last answer.
+        bool hiveMindDirectives = false;
+        size_t hiveMindMind = 0;
+        size_t hiveMindDirective = 0;
+        size_t hiveMindScroll = 0;
+        int hiveMindPressed = -1;
+        // The stud's count of directives to report, kept until the party's state, its quest bits or the hour change.
+        uint64_t hiveMindReportKey = UINT64_MAX;
+        size_t hiveMindReportCount = 0;
     };
 
     enum class AlchemyIngredientFilter : uint8_t
@@ -578,7 +611,7 @@ public:
         Potions
     };
 
-    // The Workbench's Crafting tab (devdocs/maw/CRAFTING_BENCH_DESIGN.md §4.1): an item, a material and their result.
+    // The Workbench's Crafting tab (docs/maw/CRAFTING_BENCH_DESIGN.md §4.1): an item, a material and their result.
     struct CraftingBenchState
     {
         std::optional<CraftItemRef> target;
@@ -703,6 +736,8 @@ public:
         // pointer (an index in the talent table) for the detail card. Not saved.
         bool talentsView = false;
         std::optional<size_t> talentHover;
+        // The path tab shown before the first rank (a TalentTree's number); none: the one that suits the class.
+        std::optional<uint8_t> talentTab;
         size_t adventurersInnScrollOffset = 0;
         AlchemyBenchState alchemyBench = {};
     };

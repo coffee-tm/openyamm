@@ -44,7 +44,7 @@
 
 using namespace OpenYAMM::Game;
 
-// Session C's MAW rows (devdocs/maw/GAPS.md §7-§9): alchemy, the multibag and the monster inspect panel.
+// Session C's MAW rows (docs/maw/GAPS.md §7-§9): alchemy, the multibag and the monster inspect panel.
 namespace
 {
 Party mawParty(const MawRules &rules, size_t memberCount)
@@ -344,6 +344,7 @@ TEST_CASE("MAW's inspect panel: level, 95 % damage ranges after the viewer's def
 {
     MawRules rules(RulesetOptions{}, MawMapLevels{});
     Party party = mawParty(rules, 1);
+    rules.gameRules().experience.prepareNewParty(party);
     MonsterTable::MonsterStatsEntry stats;
     stats.attack1Type = "Phys";
     stats.attack2Type = "Fire";
@@ -379,9 +380,9 @@ TEST_CASE("MAW's inspect panel: level, 95 % damage ranges after the viewer's def
     CHECK_EQ(raw.spellDamage, std::to_string(int(mawRound(fireball - halfWidth))) + "-"
             + std::to_string(int(mawRound(fireball + halfWidth))));
 
-    // Special attack, the viewer's share of the kill (one member: all of it, by HP over a member-level monster's),
+    // Special attack, the viewer's share of the kill (a fifth, by HP over a member-level monster's),
     // and the spear stack.
-    const MawMemberKillExperience share = mawMemberKillExperience(rules, party.members()[0], 1, 1000, 5000);
+    const MawMemberKillExperience share = mawMemberKillExperience(rules, party.members()[0], 1, 200, 5000);
     REQUIRE_GE(raw.effectLines.size(), 3u);
     CHECK_EQ(raw.effectLines[0], "Special: Poison 2");
     CHECK_EQ(raw.effectLines[1], "Experience: " + std::to_string(int64_t(mawRound(share.award))));
@@ -514,6 +515,24 @@ TEST_CASE("MAW's power report and the item popup's Power and Vitality comparison
     REQUIRE_FALSE(lines.empty());
     CHECK(lines.front().text.starts_with("Power: +"));
     CHECK_EQ(lines.front().color, 0x00ff00u);
+
+    // Amulets compare as every other worn piece does (pin 150): one of Might over a plain one adds melee power.
+    const ItemDefinition &amulet = *items.get(147);
+    REQUIRE_EQ(amulet.equipStat, "Amulet");
+    InventoryItem mightAmulet;
+    mightAmulet.objectDescriptionId = 147;
+    mightAmulet.standardEnchantId = 1;
+    mightAmulet.standardEnchantPower = 25;
+    Party enchanted = party;
+    enchanted.setItemEnchantTables(&OpenYAMM::Tests::regressionGameData().standardItemEnchantTable,
+        &OpenYAMM::Tests::regressionGameData().specialItemEnchantTable);
+    InventoryItem plainAmulet;
+    plainAmulet.objectDescriptionId = 147;
+    REQUIRE(enchanted.forceEquippedItem(0, EquipmentSlot::Amulet, plainAmulet));
+    const std::vector<ItemInspectLine> amuletLines =
+        rules.gameRules().items.comparisonLines(enchanted, 0, mightAmulet, amulet);
+    REQUIRE_FALSE(amuletLines.empty());
+    CHECK(amuletLines.front().text.starts_with("Power: +"));
 
     // Standard compares nothing.
     CHECK(standardItemRules().comparisonLines(party, 0, stronger, sword).empty());
@@ -698,7 +717,7 @@ TEST_CASE("MAW gem popups give the tier and the caps by item class (L7.5)")
     REQUIRE_MESSAGE(crafting.loadFromYaml(read("assets_dev/engine/rulesets/maw/data/crafting.yml"), error), error);
     MawRules rules(RulesetOptions{}, MawMapLevels{}, MawItemData{}, MawPromotionData{}, std::move(crafting), texts);
 
-    // Tier 20 on a x1 item reaches the Primordial maximum (125 up to Hell), two-handed weapons twice that.
+    // Tier 20 reaches half of the new cap. Tier 40 reaches the full 250.
     InventoryItem gem;
     gem.objectDescriptionId = 1060;
     const std::optional<std::string> text = rules.gameRules().items.itemDescription(gem, nullptr);
@@ -1727,7 +1746,7 @@ TEST_CASE("MAW prices a world's spellbook as its own book of the same spell")
     // the Arcane Power Draw: the MM8 book (2209) at MAW's price and MM9's (10896).
     REQUIRE(itemTable.load(assetFileSystem,
         {row(408, "40000", "S9"), row(10909, "2000", "S9"), row(10910, "3000", "S10"), row(2209, "12000", "S140"),
-            row(10896, "5000", "S140")},
+            row(10896, "5000", "S140"), row(2250, "400", "S167"), row(10885, "1500", "S167")},
         {}));
 
     RulesetOptions insanityOptions;
@@ -1756,6 +1775,11 @@ TEST_CASE("MAW prices a world's spellbook as its own book of the same spell")
     // An Arcane world book takes the MM8 Arcane book's price, and the multiplier of its place (Power Draw, 8th: x10).
     CHECK_EQ(price(plain, 10896), price(plain, 2209));
     CHECK_EQ(price(insanity, 10896), 10 * price(plain, 2209));
+    // MM9's Create Food uses the MAW price and progression of the restored MM8 book.
+    CHECK_EQ(price(plain, 10885), price(plain, 2250));
+    CHECK_EQ(price(insanity, 10885), price(insanity, 2250));
+    CHECK_EQ(plain.gameRules().items.itemValue(item(10885), *itemTable.get(10885), nullptr, nullptr, 1),
+        plain.gameRules().items.itemValue(item(2250), *itemTable.get(2250), nullptr, nullptr, 1));
     // Without a MAW book of that spell the world's book keeps its own value.
     CHECK_EQ(price(plain, 10910), standardGameRules().items.shopBuyValue(item(10910), *itemTable.get(10910),
         nullptr, nullptr));

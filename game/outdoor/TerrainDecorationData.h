@@ -1,6 +1,7 @@
 #pragma once
 
 #include "engine/AssetFileSystem.h"
+#include "game/outdoor/OutdoorGeometryUtils.h"
 #include "game/outdoor/OutdoorMapData.h"
 
 #include <array>
@@ -196,7 +197,8 @@ struct TerrainDecorationInstance
     std::array<float, 4> positionYaw;
     // w = rank in [0, 1): the instance is drawn while its rank is below terrainDecorationKeep.
     std::array<float, 4> sizeWindRank;
-    std::array<float, 4> color;
+    std::array<float, 3> color;
+    float maxScale; // i_data2.w: only base grass grows to compensate for distance thinning.
     std::array<float, 4> groundNormal; // xyz = surface normal; w = tuft texture layer.
 };
 
@@ -289,13 +291,14 @@ std::vector<uint8_t> encodeTerrainFoliageMap(const std::vector<float> &foliage);
 
 std::optional<TerrainDecorationConfig> loadTerrainDecorationConfig(
     const Engine::AssetFileSystem &assets, const OutdoorMapData &map, std::string &error);
-// The same from a file by its virtual path (an open-air BLV's `terrain: {grass}`, devdocs/INDOOR_OPEN_SKY.md).
+// The same from a file by its virtual path (an open-air BLV's `terrain: {grass}`, docs/INDOOR_OPEN_SKY.md).
 std::optional<TerrainDecorationConfig> loadTerrainDecorationConfigFile(
     const Engine::AssetFileSystem &assets, const std::string &path, std::string &error);
-// terrainSmoothing: the materials terrain's smoothing (0 = native triangles), so plants stand on the drawn ground.
+// terrainSmoothing: the materials terrain's smoothing (0 = native triangles) and propYield where it yields to the
+// props (OutdoorTerrainMaterials::propYield), so plants stand on the drawn ground.
 TerrainDecorationPlacement scatterTerrainDecorations(const OutdoorMapData &map,
     const std::array<std::string, 256> &textures, const TerrainDecorationConfig &config,
-    float terrainSmoothing = 0.0f);
+    float terrainSmoothing = 0.0f, const OutdoorTerrainPropYield &propYield = {});
 
 // One triangle of a terrain surface that is not a heightmap (an open-air BLV's terrain faces), with the ground's
 // smooth normal there (the slope test and the tufts' lean).
@@ -312,7 +315,7 @@ struct TerrainDecorationSurfaceEntity
     std::array<float, 3> position = {0.0f, 0.0f, 0.0f};
 };
 
-// An open-air BLV's ground (devdocs/INDOOR_OPEN_SKY.md "Terrain"), in the outdoor maps' 65 536-unit frame.
+// An open-air BLV's ground (docs/INDOOR_OPEN_SKY.md "Terrain"), in the outdoor maps' 65 536-unit frame.
 struct TerrainDecorationSurface
 {
     std::vector<TerrainDecorationSurfaceTriangle> ground;

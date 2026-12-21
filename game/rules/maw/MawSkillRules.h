@@ -12,7 +12,7 @@ namespace OpenYAMM::Game
 {
 class MawRules;
 
-// MAW's skill economy (devdocs/maw/TRAINERS_SKILLS.md §2, §4): weapons, schools and the racial abilities share their
+// MAW's skill economy (docs/maw/TRAINERS_SKILLS.md §2, §4): weapons, schools and the racial abilities share their
 // raise cost, teachers of the horizontal skills want more skill and charge by mode and by the masteries the character
 // already holds, and masteries a respec took return on their own.
 class MawSkillRules : public SkillRules
@@ -32,7 +32,7 @@ public:
     std::optional<std::string> toggleMasteryHoldBack(Character &character) const override;
     std::vector<std::string> extraHouseSkills(const std::string &houseType) const override;
     std::vector<std::pair<std::string, std::array<uint32_t, 3>>> teacherlessMasteryLadders() const override;
-    // Alchemy 60, Cover 30, Mana Shield and Retaliation 50 (S:300-320).
+    // Alchemy 60, Cover 30, Mana Shield 40 and Retaliation 50 (S:300-320).
     std::optional<uint32_t> skillLevelCap(const std::string &canonicalSkill) const override;
     // In MAW's order (S:348-364): a mastery a respec took returns (Austerity: the auto-mastery instead), Cover at its
     // cap teaches Retaliation, and the four new skills climb their mastery ladders within the class's limit.
@@ -81,8 +81,6 @@ public:
     // Every member regenerates HP by Regeneration and SP by Meditation each frame (MawRegen, COMBAT_SPEC §8.4).
     void updateRegeneration(Party &party, const IGameplayWorldRuntime &world, float deltaSeconds) const override;
     bool followerSkillBonusesStack() const override;
-    // MAW's coloured stats menu (ColouredStats, on by default; zzMaw-Items.lua:1438-1451).
-    std::optional<uint32_t> statLabelRgb(const std::string &statName) const override;
     // Scholar, Teacher and Instructor give Ascension +2/+4/+6, to members who have learned it (NPCFollowersSkills.lua,
     // MAW 1a0a6168, db72a6d5).
     int followerSkillBonus(uint32_t professionId, const std::string &canonicalSkill, int tableBonus) const override;

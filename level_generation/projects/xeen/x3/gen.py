@@ -1,8 +1,8 @@
 #!/usr/bin/env python3
 """X3 Lifeforce Lagoon: writes the L2, L3 and L4 briefs (each a whole project folder) from the approved L1 plan
-(tools/gen_l1.py, run first by ../vw.sh) and the decisions D-11.1, D-11.3, D-11.4 and D-11.6 (devdocs/xeen/DECISIONS.md).
+(tools/gen_l1.py, run first by ../vw.sh) and the decisions D-11.1, D-11.3, D-11.4 and D-11.6 (docs/xeen/DECISIONS.md).
 L2: the plan without a sketch; L3: the plan with the full sketch; L4: L3 and atmosphere (ids.lock.yml is the build's).
-The design: devdocs/xeen/MAPS.md X3, the L1 board (output/studio_cal/x3/mockups/board_x3.png), A4's town file
+The design: docs/xeen/MAPS.md X3, the L1 board (output/studio_cal/x3/mockups/board_x3.png), A4's town file
 (assets_dev/worlds/xeen/source/towns/x3.yml) and A3's hooks (data_tables/quest_hooks.yml, map X3).
 Coordinates: terrain cells [x, y], x east, y south from the north-west corner; X = (x - 64) * 512, Y = (64 - y) * 512.
 Edit here and run ../vw.sh, never the project files.
@@ -23,7 +23,7 @@ import kit as K
 import gen_l1 as G
 
 ROOT = os.path.abspath(os.path.join(HERE, '../../../..'))
-BRIEFS = os.path.join(ROOT, 'devdocs/xeen/briefs/x3')
+BRIEFS = os.path.join(ROOT, 'docs/xeen/briefs/x3')
 STEM = 'xeen_x3'
 
 # A3's hooks on X3 (data_tables/quest_hooks.yml); hook() refuses a name that is not there
@@ -256,7 +256,9 @@ SIGNS = {'building:nightshadow_tavern': '7sgtvrn',
          'building:nightshadow_alchemist': '7sgalch',
          # D-92 (A4, 2026-11-22): every service hangs its kind's sign; a guild its school's
          'building:moon_guild': 'sgdark',
-         'building:treasure_trove': 'sgmagi'}
+         'building:treasure_trove': 'sgmagi',
+         # D-252 (2026-12-17): every temple hangs a sign, MM7's caduceus
+         'building:nightshadow_temple': 'sgtempl', 'building:camp_shrine': 'sgtempl'}
 CAMP_PLOTS = [
     ('building:camp_shrine', None, (88.5, 45), 'n', [1.5, 1.5], 'stone', 'gable_porch', 4102, 'The Camp Shrine', None),
 ]
@@ -278,7 +280,10 @@ def plot_parts(kind, facing, fp, kit, sign_tex):
                   ridge_along=K.ACROSS[facing], roof_pitch=52, wall_height=448,
                   porches=[{'wall': facing, 'depth': 160, 'posts': 32, 'height': 288, 'floor': 16}])
         b['textures'] = dict(roof)
-        t = K.box('tower', facing, fp, int(fp[0] * 256) - 160, int(fp[1] * 512) - 400, 320, 320, roof='hip',
+        if sign_tex:
+            b['signs'] = [{'wall': facing, 'bay': 0, 'texture': sign_tex, 'hang': True, 'size': K.sign_size(sign_tex),
+                           'out': 48, 'bottom': 120}]
+        t = K.box('tower', facing, fp, int(fp[0] * 256) - 160, int(fp[1] * 512) - 448, 320, 320, roof='hip',
                   roof_pitch=64, wall_height=1024, windows='none')
         t['textures'] = dict(roof)
         return [b, t], {'part': 'body', 'wall': facing}
@@ -365,7 +370,7 @@ MIRABETH = (85.6, 81.0)
 MIRABETH_GROUP = 4
 WORKER_GROUP = 51
 SPRING = (74, 93.5)
-WELL_SOUND = 'evt.PlaySoundName("xeen_well_drink")'   # AU's sounds (devdocs/xeen/AUDIO.md), tenth session
+WELL_SOUND = 'evt.PlaySoundName("xeen_well_drink")'   # AU's sounds (docs/xeen/AUDIO.md), tenth session
 SPRING_BIT = 11280           # player bit, once per character (requested of A3's registry)
 MARSH_BIT = 11281
 RANGER_CAMP = (27.5, 34)
@@ -774,7 +779,9 @@ def build():
     yw = K.well('thing:yard_well', (74.3, 37.4), title="Masons' Well")
     yw['effects'] = [{'lua': WELL_SOUND}, {'text': "The masons' well. The water is cold and tastes of stone dust."}]
     S(yw)
-    S({'id': 'thing:yard_chest', 'kind': 'chest', 'at': [76.9, 38.6], 'title': 'Chest',
+    # F98/D-253 (2026-12-17, check_props_support support.slope): off the yard's slope (44 across its foot; a pad there
+    # would cut 288) to the level ground at the slope's foot by the well
+    S({'id': 'thing:yard_chest', 'kind': 'chest', 'at': [74.7, 38.1], 'title': 'Chest',
        'chest': {'level': 2, 'random_items': 2}, 'notes': "Emerson's work yard: the masons' pay chest."})
     # ---- the Tower of High Magic (XD-11, installed) on its islet, the causeway
     S({'id': 'thing:causeway', 'kind': 'bridge', 'line': CAUSEWAY, 'width': 640, 'thickness': 96,
@@ -849,8 +856,10 @@ def build():
     S({'id': 'thing:coffer_chest', 'kind': 'chest', 'at': [76.5, 54.8], 'title': "Ebenezer's coffer",
        'chest': {'level': 2, 'random_items': 3},
        'notes': "The taxman's lost coffer, dropped in the reeds when the toads came."})
+    # D-250 (2026-12-17, town_fit_check buildings.no_door): the hut shows its kit's door to the river (north), opening
+    # nothing (a locked door, D-189)
     S({'id': 'thing:eel_hut', 'kind': 'building', 'at': [22.6, 64.8], 'size': [1.5, 1.5], 'kit': 'poor',
-       'door': 'none', 'title': "Eel-fisher's hut",
+       'door': {'part': 'hut', 'wall': 'n'}, 'title': "Eel-fisher's hut",
        'parts': [{'id': 'hut', 'at': [96, 96], 'size': [576, 576], 'wall_height': 256, 'roof': 'hip',
                   'roof_pitch': 40, 'textures': {'roof': 'hhp2rf'}}]})
     S({'id': 'thing:eel_chest', 'kind': 'chest', 'at': [24.6, 65.6], 'title': 'Chest',
@@ -982,7 +991,7 @@ def build():
         'notes': ("Cloudside's skies by the world's weather. A low swamp mist on the lagoon and the fens everywhere, "
                   "and a thick fog volume over Nightshadow's hollow (the curse). After q-c7.done the sketch's load "
                   "event evt:nightshadow_dawn lifts the whole mist (evt.SetMist(0); the script share is one for all "
-                  "layers, devdocs/MIST.md) and sets the overcast sky (evt.SetOutdoorSky(\"sky15\")), D-11.1."),
+                  "layers, docs/MIST.md) and sets the overcast sky (evt.SetOutdoorSky(\"sky15\")), D-11.1."),
         'mist': {
             'layer': {'color_rgb': [150, 160, 150], 'base_height': 900, 'falloff_height': 130, 'visibility': 5200,
                       'max_opacity': 0.7, 'noise': 0.45, 'noise_size': 2200, 'drift': [12, 5]},

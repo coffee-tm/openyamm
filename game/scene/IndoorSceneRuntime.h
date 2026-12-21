@@ -52,7 +52,8 @@ public:
         // The map's layout this state belongs to (MapAssetInfo::layoutIdentity), stamped by GameSession when it is
         // captured; 0 in saves before version 160. Entering a map of another layout resets its state.
         uint64_t mapLayoutIdentity = 0;
-        // What a reset hands to the rebuilt map (devdocs/SAVED_MAP_STATE_IDENTITY.md), from version 214: the automap
+        DoomfallOptions doomfall;
+        // What a reset hands to the rebuilt map (docs/SAVED_MAP_STATE_IDENTITY.md), from version 214: the automap
         // lines it revealed, by their end points (revealedIndoorOutlineKeys), and how many of its actors the map
         // placed itself (the spawn points' follow), stamped by GameSession with the identity; unknown in older saves.
         static constexpr uint32_t UnknownPlacedActorCount = 0xffffffffu;
@@ -88,7 +89,9 @@ public:
         const MapItemSourceData *pItemSourceData = nullptr,
         const Mm9MapTransitionTable *pMm9MapTransitionTable = nullptr,
         const Mm9TeacherScheduleTable *pMm9TeacherScheduleTable = nullptr,
-        const MergedNpcProfessionTable *pNpcProfessionTable = nullptr
+        const MergedNpcProfessionTable *pNpcProfessionTable = nullptr,
+        std::optional<uint32_t> visitSeed = std::nullopt,
+        const ActorBehaviorCatalog *pBehaviorCatalog = nullptr
     );
     IndoorSceneRuntime(
         const std::string &mapFileName,
@@ -146,8 +149,9 @@ public:
     void prepareTimers();
     // advanceGameTime false (turn-based combat): everything but the clock, its timers and schedules.
     bool advanceSimulation(float deltaMilliseconds, bool advanceGameTime = true);
-    // Doors and lifts only, while a held world (a screenshot tour) keeps game time frozen.
-    bool advanceMechanisms(float deltaMilliseconds);
+    // Doors and lifts only, while a held world (a screenshot tour) keeps game time frozen. advanceGameTime false
+    // (turn-based combat, a held world) pauses the doors' auto-close countdown, which runs on game time.
+    bool advanceMechanisms(float deltaMilliseconds, bool advanceGameTime = false);
     bool activateEvent(
         uint16_t eventId,
         const std::string &sourceKind,
@@ -174,7 +178,7 @@ private:
     void updateMechanismAudio(
         const std::unordered_map<uint32_t, RuntimeMechanismState> &previousMechanisms,
         float deltaMilliseconds);
-    // Rotating movers and MM9 door behaviours (devdocs/INDOOR_ROTATING_MOVERS_AND_LADDERS.md), per mechanism step.
+    // Rotating movers and MM9 door behaviours (docs/INDOOR_ROTATING_MOVERS_AND_LADDERS.md), per mechanism step.
     bool hasPendingMoverWork() const;
     void chooseMoverOpenAwayDirections();
     void advanceMoverAutoClose(float stepMilliseconds);

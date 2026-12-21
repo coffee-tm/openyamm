@@ -323,7 +323,9 @@ IndoorSceneRuntime::IndoorSceneRuntime(
     const MapItemSourceData *pItemSourceData,
     const Mm9MapTransitionTable *pMm9MapTransitionTable,
     const Mm9TeacherScheduleTable *pMm9TeacherScheduleTable,
-    const MergedNpcProfessionTable *pNpcProfessionTable)
+    const MergedNpcProfessionTable *pNpcProfessionTable,
+    std::optional<uint32_t> visitSeed,
+    const ActorBehaviorCatalog *pBehaviorCatalog)
     : m_map(map)
     , m_mapFileName(mapFileName)
     , m_pIndoorMapData(&indoorMapData)
@@ -352,6 +354,8 @@ IndoorSceneRuntime::IndoorSceneRuntime(
 
     m_partyRuntime.setParty(*m_pSessionParty);
     m_partyRuntime.party().setStatistics(m_pSessionParty->statistics());
+    m_worldRuntime.setVisitSeed(visitSeed);
+    m_worldRuntime.actorBehaviorRuntime()->bind(pBehaviorCatalog, &spellTable);
     m_worldRuntime.setBolsterMonstersEnabled(bolsterMonstersEnabled);
     m_worldRuntime.setActorNpcNames({pNpcDialogTable, pNpcProfessionTable});
     m_worldRuntime.initialize(
@@ -702,7 +706,7 @@ bool IndoorSceneRuntime::advanceSimulation(float deltaMilliseconds, bool advance
     if (m_worldRuntime.replica())
     {
         updatePartyFaceTriggers();
-        return advanceMechanisms(deltaMilliseconds);
+        return advanceMechanisms(deltaMilliseconds, true);
     }
 
     // Turn-based combat moves the clock once per completed turn (advanceTurnBasedGameMinutes); the party's steps still
@@ -752,10 +756,10 @@ bool IndoorSceneRuntime::advanceSimulation(float deltaMilliseconds, bool advance
         }
     }
 
-    return advanceMechanisms(deltaMilliseconds) || stateChanged;
+    return advanceMechanisms(deltaMilliseconds, advanceGameTime) || stateChanged;
 }
 
-bool IndoorSceneRuntime::advanceMechanisms(float deltaMilliseconds)
+bool IndoorSceneRuntime::advanceMechanisms(float deltaMilliseconds, bool advanceGameTime)
 {
     if (!m_eventRuntimeState || !m_mapDeltaData || deltaMilliseconds <= 0.0f)
     {
@@ -819,7 +823,13 @@ bool IndoorSceneRuntime::advanceMechanisms(float deltaMilliseconds)
         if (hasMovers)
         {
             advanceMoverSpins(MechanismStepMilliseconds);
-            advanceMoverAutoClose(MechanismStepMilliseconds);
+
+            // An open door's auto-close countdown is game time (MM9's CloseWaitTime): it waits while turn-based
+            // combat or a held world stops the clock, so a door does not shut while a turn is planned.
+            if (advanceGameTime)
+            {
+                advanceMoverAutoClose(MechanismStepMilliseconds);
+            }
             applyMoverBodyRules(previousMechanisms);
             carryPartyOnRotatingMovers(previousMechanisms);
         }

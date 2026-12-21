@@ -331,6 +331,37 @@ GameplayUiViewportRect GameplayHudCommon::computeAnchorRect(
     return computeUiViewportRect(screenWidth, screenHeight);
 }
 
+GameplayHudCommon::PartyBarFit GameplayHudCommon::fitPartyBar(const GameplayResolvedHudLayoutElement &bar,
+    float ornament, float screenWidth, float minimumScale, const GameplayResolvedHudLayoutElement *pLeft,
+    const GameplayResolvedHudLayoutElement *pRight)
+{
+    const float centre = screenWidth * 0.5f;
+    const float left = centre - bar.x + ornament;
+    const float right = bar.x + bar.width + ornament - centre;
+
+    if (left <= 0.0f || right <= 0.0f)
+    {
+        return {};
+    }
+
+    if (pLeft != nullptr && pRight != nullptr)
+    {
+        // Half a pixel of air, so that rounding never counts the bar as touching the buttons.
+        const float beside = std::min({1.0f, (centre - pLeft->x - pLeft->width - 0.5f) / left,
+            (pRight->x - centre - 0.5f) / right});
+
+        if (beside >= minimumScale)
+        {
+            return {beside, 0.0f};
+        }
+    }
+
+    PartyBarFit fit;
+    fit.scale = std::min(1.0f, screenWidth / (left + right));
+    fit.shift = std::max(0.0f, left * fit.scale - centre) - std::max(0.0f, right * fit.scale - centre);
+    return fit;
+}
+
 float GameplayHudCommon::snappedHudFontScale(float scale)
 {
     const float roundedScale = std::round(scale);
@@ -1028,8 +1059,17 @@ bool GameplayHudCommon::loadCookedFaceSet(
     {
         set.pop_back();
     }
-    const std::optional<std::string> manifestPath = Engine::findAssetPathCaseInsensitive(assetFileSystem,
+    std::optional<std::string> manifestPath = Engine::findAssetPathCaseInsensitive(assetFileSystem,
         "Data/icons", "faces_" + set + ".yml", cache.directoryAssetPathsByPath, cache.assetPathByKey);
+    // A set no portrait of the game has may be a content mod's own (tools/cook_mod.py, in its assets/icons_x2/).
+    if (!set.empty() && !manifestPath)
+    {
+        const std::vector<std::string> modPaths = assetFileSystem.privateModIconPaths("faces_" + set + ".yml");
+        if (!modPaths.empty())
+        {
+            manifestPath = modPaths.front();
+        }
+    }
     if (set.empty() || !manifestPath)
     {
         return false;
@@ -1968,6 +2008,23 @@ std::string GameplayHudCommon::clampHudTextToWidth(
     }
 
     return clampedText;
+}
+
+GameplayHudCommon::PopupFit GameplayHudCommon::widenPopupToFit(
+    float availableHeight,
+    float maxExtraWidth,
+    const std::function<float(float)> &heightAt)
+{
+    static constexpr float WidthStep = 20.0f;
+    PopupFit fit = {0.0f, heightAt(0.0f)};
+
+    while (fit.height > availableHeight && fit.extraWidth < maxExtraWidth)
+    {
+        fit.extraWidth = std::min(fit.extraWidth + WidthStep, maxExtraWidth);
+        fit.height = heightAt(fit.extraWidth);
+    }
+
+    return fit;
 }
 
 std::vector<std::string> GameplayHudCommon::wrapHudTextToWidth(

@@ -14,7 +14,7 @@ from pathlib import Path
 from typing import Iterable
 
 import mm9_vendor_balance
-from mm9_spellbooks import ARCANE_SPELLS
+from mm9_spellbooks import spellbook_school
 
 
 SELLING_TYPES = {"Weapon", "Armor", "Magic", "Apothecary", "General Store", "Library"}
@@ -43,7 +43,7 @@ RESTOCK_ROLLS_PER_RANGE = 15
 # 2026-11-06: a shop of more schools stocks more books); a smaller range is widened (spellbook_vendor).
 SPELLBOOK_SPELLS_PER_SCHOOL = 6
 # MM9's Elemental school takes OpenYAMM's Arcane school beside Fire, Air, Water and Earth, as its Elemental trainers
-# teach Arcane Magic (generate_mm9_skill_trainers.ADDED_SKILLS; devdocs/plans/ARCANE_IMPLEMENTATION.md phase 5).
+# teach Arcane Magic (generate_mm9_skill_trainers.ADDED_SKILLS; docs/plans/ARCANE_IMPLEMENTATION.md phase 5).
 SCHOOL_COUNT_BY_MAGIC_SCHOOL = {"All": 10, "Elemental": 5, "Spirit": 3, "Light": 1, "Dark": 1}
 # Spellbook shops that stock every Expert and Master book of these MM6-MM8 schools on each restock, beside their rolls
 # and whatever their ranges (user decision 2026-11-09), by MM9 shop id.
@@ -62,14 +62,15 @@ SPELLBOOK_STOCKED_ONLY = {500}
 # 2: MM9's rolls per restock, both ranges in one list, instead of Standard and Special pages padded to the MM6-MM8
 # shelf sizes.
 # 3: equipment shops stock by their chapter's treasure level with MM6-MM8 enchants (mm9_vendor_balance.py,
-# devdocs/mm9_rework/BALANCE_PLAN.md section 3.5).
+# docs/mm9_rework/BALANCE_PLAN.md section 3.5).
 # 4: shop treasure levels of MM7's shops at the same stage (one lower), and no forced enchant on the special shelf.
 # 5: tier 5 weighs mostly at treasure levels 5 and 6, as MM6-MM8's top pieces (mm9_item_balance.RANDOM_WEIGHTS).
 # 6: spellbook shops sell MM9's own books (mm9_spellbooks.py) instead of MM6's.
 # 7: Frosgard's and Lindisfarne's spellbook shops stock every Expert and Master book of some schools
 # (SPELLBOOK_STOCKED_SCHOOLS).
 # 8: the Elemental and every-school spellbook shops also sell the Arcane books (mm9_spellbooks.ARCANE_SPELLS).
-STOCK_GENERATION_VERSION = 8
+# 9: Fire, Spirit, Light and Dark offerings include the seven restored MM6 spells.
+STOCK_GENERATION_VERSION = 9
 ITEM_LEVEL_WEIGHTS_BY_TREASURE_LEVEL = {
     0: (75, 25, 0, 0, 0),
     1: (50, 40, 10, 0, 0),
@@ -107,7 +108,7 @@ APOTHECARY_STATS = {"Ring", "Amulet", "Belt", "Mscroll", "Misc"}
 GENERAL_STATS = WEAPON_STATS | {"Ring", "Amulet", "Belt", "Gauntlets", "Mscroll", "Misc"}
 QUALITY_OFFSET = {"Normal": 0, "Good": 1, "Excellent": 2}
 # Skills learned at Normal in the MM9 world's venues (user decision 2026-11-06: the MM6-MM8 "Learn Skills" menu in the
-# shops, temples and training halls, so every skill has a Normal source; devdocs/mm9/MM9_RUDE_SCR_INTEGRATION.md
+# shops, temples and training halls, so every skill has a Normal source; docs/mm9/MM9_RUDE_SCR_INTEGRATION.md
 # "Skills And Mastery"). Canonical OpenYAMM skill names; each venue's list goes in its learn_skills column.
 SCHOOL_SKILLS = {
     "Elemental": ("FireMagic", "AirMagic", "WaterMagic", "EarthMagic", "ArcaneMagic"),
@@ -591,12 +592,7 @@ def vendor_learn_skills(vendor: SourceVendor) -> tuple[str, ...]:
 
 def spell_school(item: Item) -> str:
     spell_index = parse_int(item.skill_group[1:] if item.skill_group.startswith("S") else item.skill_group)
-    if spell_index == 0:
-        return ""
-    if spell_index in ARCANE_SPELLS:
-        return "Arcane"
-    school_index = (spell_index - 1) // 11
-    return ("Fire", "Air", "Water", "Earth", "Spirit", "Mind", "Body", "Light", "Dark")[school_index]
+    return spellbook_school(spell_index) if spell_index else ""
 
 
 def profile_accepts_item(vendor: SourceVendor, item: Item) -> bool:

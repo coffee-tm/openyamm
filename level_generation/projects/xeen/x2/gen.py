@@ -2,9 +2,9 @@
 """X2 Rivercity and Lake Darzog: writes the L4 project (project.yml, plan.yml, sketch.yml, atmosphere.yml) and the
 L1, L2 and L3 briefs beside it (each a whole project folder: L1 the plan, L2 the specification, L3 with the sketch).
 
-The design is devdocs/xeen/MAPS.md "X2 Rivercity and Lake Darzog", WORLD_DESIGN.md 3-5, QUESTS.md (M5-M13, Q-C2,
-Q-C3, Q-C12, Q-C13, Q-C17-Q-C19, Q-C23) and devdocs/xeen/ACT2_BUILD.md. Every number is a design value (no original
-exists); measured ranges come from devdocs/map_studio/TOWN_FEEL.md and OUTDOOR_REBUILD_PROCEDURE.md. The project files
+The design is docs/xeen/MAPS.md "X2 Rivercity and Lake Darzog", WORLD_DESIGN.md 3-5, QUESTS.md (M5-M13, Q-C2,
+Q-C3, Q-C12, Q-C13, Q-C17-Q-C19, Q-C23) and docs/xeen/ACT2_BUILD.md. Every number is a design value (no original
+exists); measured ranges come from docs/map_studio/TOWN_FEEL.md and OUTDOOR_REBUILD_PROCEDURE.md. The project files
 are this script's output: edit here and run ../v.sh, never the files.
 Coordinates: terrain cells [x, y], x east, y south from the north-west corner; X = (x - 64) * 512, Y = (64 - y) * 512.
 """
@@ -22,11 +22,11 @@ import yaml
 sys.path.insert(0, os.path.dirname(os.path.realpath(__file__)))
 import kit as K
 
-BRIEFS = sys.argv[1] if len(sys.argv) > 1 else 'devdocs/xeen/briefs/x2'
+BRIEFS = sys.argv[1] if len(sys.argv) > 1 else 'docs/xeen/briefs/x2'
 
 # ---------------------------------------------------------------------------------------------------------------
 # The Xeen world (A5, 2026-11-20): one switch, as X1's. IN_WORLD = True: `world: xeen`, A2's rows and items, A4's
-# houses (devdocs/xeen/lanes/A4.md "House ids for the map lanes"), A3's hooks (XeenQuests.hook); False rebuilds the
+# houses (docs/xeen/lanes/A4.md "House ids for the map lanes"), A3's hooks (XeenQuests.hook); False rebuilds the
 # MM7 stand-in of 2026-11-16.
 IN_WORLD = True
 # The west and north edges (A5, fourth session): True once X3 / X4 are installed in assets_dev/worlds/xeen/maps; each
@@ -170,7 +170,7 @@ def d142_enforce(areas):
     sys.path.insert(0, os.path.join(root, 'level_generation', 'projects', 'xeen', 'common'))
     import d142
     sys.path.pop(0)
-    l4 = os.path.join(root, 'devdocs', 'xeen', 'briefs', 'x2', 'L4', 'sketch.yml')
+    l4 = os.path.join(root, 'docs', 'xeen', 'briefs', 'x2', 'L4', 'sketch.yml')
     keep = [[[46, 30], [87, 30], [87, 70], [46, 70]], [[24, 51], [38, 51], [38, 65], [24, 65]]]
     base = d142.standard_ok(l4, height, keep_off=keep, wet=lambda x, y: in_lake((x, y)))
     town = [d[2] for d in doors_out if K.inside(d[2], TOWN_POLY)]
@@ -386,7 +386,9 @@ NORTH = (
 # the quays: a fisherman's house on the north quay and a ferryman's on the south quay, beside the bridge's ends
 QUAY = [
     ('building:quay_houses', None, None, 65.5, 49.0, 's', [2, 1], 'grey', 'cottage', 0, {'index': 1, 'floor': 640}),
-    ('building:quay_houses', None, None, 60.5, 55.0, 'n', [1.5, 1], 'timber', 'cottage', 0, {'index': 2, 'floor': 640}),
+    # F100 (2026-12-17): its door 60 over the lane at the quay's foot: a stoop (town_fit_check doors.high_sill)
+    ('building:quay_houses', None, None, 60.5, 55.0, 'n', [1.5, 1], 'timber', 'cottage', 0,
+     {'index': 2, 'floor': 640, 'stoop': 64}),
     # 2026-11-16: warehouses against the south quay's wall (a working river front, not a bare strip), a passage of
     # half a cell before them along the water
     ('building:quay_houses', None, None, 53.5, 56.0, 'n', [2, 1], 'grey', 'barn', 0,
@@ -414,7 +416,9 @@ SOUTH = (
         ('gap', 58.5),
         ('building:guild_spirit', 'Guild of Spirit', 153, [2, 2], 'stone', 'gable_porch', {'sign': 'sgspirit'}),
         ('gap', 68),
-        ('building:skill_gym', "Arnold's Gym", 945, [2, 1.5], 'timber', 'barn', {}),
+        # D-250 (X2 p073 "a strange building", 2026-12-17): the barn's lean-to end rose as a bare plaster wall;
+        # the gym's lean-to takes windows (timbered bays) so its tall end reads as a facade
+        ('building:skill_gym', "Arnold's Gym", 945, [2, 1.5], 'timber', 'barn', {'shed_facade': True}),
         ('gap', 70.5),
         ('building:skill_martial', 'Martial Training', 923, [2, 1.5], 'grey', 'jetty', {}),
         ('gap', 73),
@@ -471,7 +475,10 @@ WILD_HOUSES = [
     ('building:barok_hut', "Barok's Hut", None, 43.5, 36.5, 's', [1.5, 1.5], 'poor', 'round_hut', 6, {'barok': True}),
     ('building:medin_hut', "Medin's Hut", None, 48.5, 63, 'n', [1.5, 1], 'poor', 'cottage', 0, {'medin': True,
                                                                                                'roof': TH}),
-    ('building:tito_chapel', "Tito's Chapel", None, 78.5, 74.5, 'w', [2, 2.5], 'stone', 'chapel', 0, {'tito': True}),
+    # F100 (X2 p077 "maybe put a stair here", 2026-12-17): the chapel's door 42 over the land before it, on its bare
+    # foundation course; a stoop slopes from the land up to its sill (town_fit_check doors.high_sill)
+    ('building:tito_chapel', "Tito's Chapel", None, 78.5, 74.5, 'w', [2, 2.5], 'stone', 'chapel', 0,
+     {'tito': True, 'stoop': 48}),
     ('building:farmsteads', None, None, 53, 25.5, 's', [2, 1.5], 'timber', 'barn', 0, {'index': 1, 'plain': True}),
     # P2 F27 (town_fit_check houses.buried_door, agent xeen-rimmap-a 2026-11-23): the cottage faced south into the
     # rising fields, the land before its door 88 over the sill; it faces north, downhill toward the barn
@@ -567,7 +574,7 @@ def add_plot(space, entry, door_to):
         W_, H_ = K.plot_extent(facing, fp)
         plot['parts'] = [{'id': 'nave', 'at': [64, 96], 'size': [W_ - 384, H_ - 192], 'wall_height': 384,
                           'roof': 'gable', 'roof_pitch': 50, 'ridge_along': 'ew', 'windows': 'alternate'},
-                         {'id': 'bell', 'at': [W_ - 288, H_ // 2 - 112], 'size': [224, 224], 'wall_height': 768,
+                         {'id': 'bell', 'at': [W_ - 320, H_ // 2 - 112], 'size': [224, 224], 'wall_height': 768,
                           'roof': 'hip', 'roof_pitch': 60, 'windows': 'none', 'textures': {'roof': '7hhr1rf'}}]
         plot['door'] = {'part': 'nave', 'wall': 'w'}
     else:
@@ -580,6 +587,10 @@ def add_plot(space, entry, door_to):
         if extra.get('big'):
             for p in parts:
                 p['wall_height'] = 384
+        if extra.get('shed_facade'):
+            for p in parts:
+                if p['id'] == 'shed':
+                    p['windows'] = 'alternate'
         if kind == 'round_hut':
             # D-203 item 2 (2026-11-27): the town door is one leaf 128 x 256; a hut 1.5 cells wide has 199 facets,
             # laid by rule as two bays of 100 (Barok's door a 100 leaf), so its door facet's bays are listed: the
@@ -591,6 +602,9 @@ def add_plot(space, entry, door_to):
                 body['walls'] = {'0': [['wall', edge], ['door', 128], ['wall', edge]]}
         plot['parts'] = parts
         plot['door'] = door
+    if extra.get('stoop'):
+        # F100: a stoop from the land `stoop` below the sill up to it (the door's `step`, height 0 with `front`)
+        plot['door'] = dict(plot['door'], step={'depth': 128, 'height': 0, 'front': -extra['stoop'], 'overhang': 32})
     plots_by_space.setdefault(space, []).append(plot)
     pb = plan_buildings.setdefault(space, {})
     if bid not in pb:
@@ -752,7 +766,7 @@ def build():
         'items': XEEN_ITEMS if IN_WORLD else {'skeleton_key': 1461},
         'rules': {'weather': 'world default', 'respawn': 'entrance:party_start',
                   'town_portal_anchor': 'entrance:party_start'},
-        'notes': ("X2 Rivercity and Lake Darzog, the Cloudside hub, a new map with no original (devdocs/xeen/MAPS.md). "
+        'notes': ("X2 Rivercity and Lake Darzog, the Cloudside hub, a new map with no original (docs/xeen/MAPS.md). "
                   "Built and played as an MM7 map (world: mm7) until worlds/xeen exists, as X1 is. Stand-ins: slot 1 "
                   "Killer sprites is MM7's Will o' Wisp family (Dancing Light 15; the dark south end's Wisps 23), "
                   "slot 2 Evil rangers the Archer family (Archer 9, the camps' Bowmen 19), slot 3 Ogres the Ogre "
@@ -1260,17 +1274,23 @@ def build():
     # F19 (the user 2026-11-22, wall pieces meet flush): the faces end 16 inside the bridge's sides (x 63 and 65);
     # at 1.05 they stopped 26 short of it, a slit beside each abutment
     BRIDGE_GAP = (BRIDGE_X - 0.97, BRIDGE_X + 0.97)
-    retaining('north', N_EDGE, [(STAIRS_N[0] - 0.45, STAIRS_N[0] + 0.45), BRIDGE_GAP,
-                                (STAIRS_N[1] - 0.45, STAIRS_N[1] + 0.45)])
-    retaining('south', S_EDGE, [(STAIRS_S[0] - 0.45, STAIRS_S[0] + 0.45), BRIDGE_GAP,
-                                (DEN_X - 0.4, DEN_X + 0.4), (STAIRS_S[1] - 0.45, STAIRS_S[1] + 0.45)], x1=81,
-              toward=-1)
+    # F100 (X2 p069/p071, 2026-12-17, town_fit_check stairs.head_gap): each flight from the quay's level land (the
+    # node row at BANK, 49-50 north and 56-57 south) up to the terrace's first full row (48 north, 58 south), so its top
+    # tread is the terrace: from y 51 / 55.7 its foot stood on the bank's 576 and its top at 960 / 1005 under the
+    # terrace's 1024, the land past its head falling 84-144 into the wall's cut. The wall's gaps the flight's width
+    # (0.375 each side, flush with its cheeks), not 0.45 with the slope showing beside it.
+    WALL_HALF = 192 / 512     # the flights are 384 wide
+    retaining('north', N_EDGE, [(STAIRS_N[0] - WALL_HALF, STAIRS_N[0] + WALL_HALF), BRIDGE_GAP,
+                                (STAIRS_N[1] - WALL_HALF, STAIRS_N[1] + WALL_HALF)])
+    retaining('south', S_EDGE, [(STAIRS_S[0] - WALL_HALF, STAIRS_S[0] + WALL_HALF), BRIDGE_GAP,
+                                (DEN_X - 0.4, DEN_X + 0.4), (STAIRS_S[1] - WALL_HALF, STAIRS_S[1] + WALL_HALF)],
+              x1=81, toward=-1)
     for i, x in enumerate(STAIRS_N):
-        S({'id': 'thing:quay_steps_n%d' % (i + 1), 'kind': 'stairs', 'line': [[x, 51.0], [x, N_EDGE - 0.15]],
-           'width': 384, 'rise': PLATEAU - BANK, 'textures': {'wall': 'cnb'}, 'notes': 'Down to the north quay.'})
+        S({'id': 'thing:quay_steps_n%d' % (i + 1), 'kind': 'stairs', 'line': [[x, 50.0], [x, N_EDGE - 0.5]],
+           'width': 384, 'top': PLATEAU, 'textures': {'wall': 'cnb'}, 'notes': 'Down to the north quay.'})
     for i, x in enumerate(STAIRS_S):
-        S({'id': 'thing:quay_steps_s%d' % (i + 1), 'kind': 'stairs', 'line': [[x, 55.7], [x, S_EDGE + 0.15]],
-           'width': 384, 'rise': PLATEAU - BANK, 'textures': {'wall': 'cnb'}, 'notes': 'Down to the south quay.'})
+        S({'id': 'thing:quay_steps_s%d' % (i + 1), 'kind': 'stairs', 'line': [[x, 56.0], [x, S_EDGE + 0.5]],
+           'width': 384, 'top': PLATEAU, 'textures': {'wall': 'cnb'}, 'notes': 'Down to the south quay.'})
     # the Robbers' Den: a door in the south quay's wall beside the bridge's south abutment; D-189 (2026-11-26): the
     # stone kit's door picture (xvsdoor) 128 behind its frame, not a flat black 7solid01 face 448 deep
     S({'id': 'thing:den_door', 'kind': 'doorway', 'at': [DEN_X, DEN_Y], 'turn': 180, 'height': 320, 'width': 224,
@@ -1457,9 +1477,9 @@ def build():
                   'textures': {'wall': 'cnb', 'door': 'xvtdoorw', 'roof': 'cwb1'}, 'door_height': 384,
                   'walls': {'n': [['wall', 384], ['door', 384], ['wall', 384]]},
                   'porches': [{'wall': 'n', 'depth': 288, 'posts': 64, 'height': 576, 'floor': 48}]},
-                 {'id': 'tower_w', 'at': [96, 384], 'size': [320, 320], 'wall_height': 1088, 'roof': 'hip',
+                 {'id': 'tower_w', 'at': [128, 384], 'size': [320, 320], 'wall_height': 1088, 'roof': 'hip',
                   'roof_pitch': 62, 'windows': 'none', 'textures': {'wall': 'cnb', 'roof': 'cwb1'}},
-                 {'id': 'tower_e', 'at': [1632, 384], 'size': [320, 320], 'wall_height': 1088, 'roof': 'hip',
+                 {'id': 'tower_e', 'at': [1600, 384], 'size': [320, 320], 'wall_height': 1088, 'roof': 'hip',
                   'roof_pitch': 62, 'windows': 'none', 'textures': {'wall': 'cnb', 'roof': 'cwb1'}}],
        'door': {'part': 'front', 'wall': 'n', 'leaves': 2},
        'into': {'map': 'xeen_xd06.blv', 'at': [0, 384, 0], 'facing': 512},
@@ -1489,7 +1509,9 @@ def build():
        'title': "Medin's boat",
        'effects': [{'text': 'Medin rows you back to his jetty.'},
                    {'teleport': {'to': list(MEDIN_LANDING), 'direction': 0}}]})
-    S({'id': 'thing:island_chest', 'kind': 'chest', 'at': [34.4, 61.4], 'title': 'Chest',
+    # F98 (X2 p080 "chest is flying", 2026-12-17): off the island's shore slope (the land fell 48 across its foot to
+    # the water, the drawn land 29 under one side; check_props_support support.drawn_gap) onto the island's level top
+    S({'id': 'thing:island_chest', 'kind': 'chest', 'at': [32.6, 61.6], 'title': 'Chest',
        'chest': {'level': 2, 'random_items': 3}})
     S(deco('thing:crodo_bottle', '7dec41', (40.6, 70.7), title='Bottle',
            **({'effects': hook('m1.crodo_bottle_lake')} if IN_WORLD else {})) if IN_WORLD else

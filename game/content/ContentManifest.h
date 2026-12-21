@@ -1,6 +1,7 @@
 #pragma once
 
 #include "engine/AssetFileSystem.h"
+#include "game/maps/BackFaceCulling.h"
 
 #include <cstddef>
 #include <array>
@@ -91,17 +92,17 @@ struct WorldHumDefinition
     std::unordered_map<std::string, int> mapPercents;
 };
 
-// world.yml music (devdocs/mm9_rework/MM9_AMBIENT_AUDIO_RE.md section 2): how the world's music plays. Undeclared: the
+// world.yml music (docs/mm9_rework/MM9_AMBIENT_AUDIO_RE.md section 2): how the world's music plays. Undeclared: the
 // map's track loops seamlessly and there is no battle music. The map_music setting can override repeat.
 struct WorldMusicDefinition
 {
-    bool repeat = true;                 // false: a map's track plays once per map entry (MM6-MM8, re_mm8/MUSIC.md)
+    bool repeat = true;                 // false: a map's track plays once per map entry (MM6-MM8, docs/reverse_engineering/MUSIC.md)
     float repeatGapSeconds = 0.0f;      // silence between two plays of a map's track (MM9: 10)
     int battleTrack = 0;                // played while hostile monsters that saw the party are near (MM9: Song03)
     float battleFadeSeconds = 2.5f;     // the battle track's fade out, and the map track's fade back in
 };
 
-// world.yml ambientSounds: the rules of the world's placed ambient sounds (devdocs/AMBIENT_SOUNDS.md). Undeclared:
+// world.yml ambientSounds: the rules of the world's placed ambient sounds (docs/AMBIENT_SOUNDS.md). Undeclared:
 // day 06:00-20:00, panned.
 struct WorldAmbientSoundDefinition
 {
@@ -172,6 +173,22 @@ struct TableContributionDefinition
     std::string path;
     size_t sourceIdColumn = 0;
     size_t canonicalIdColumn = 0;
+};
+
+// One layer of a loading page's own progress animation (world.yml loadingAnimations), in the page's 640 x 480 units:
+// an icon drawn on the progress steps firstStep..lastStep (0-20, five percent each) at (x, y), or, with a travel,
+// moved in a straight line from (x, y) on firstStep to (toX, toY) on lastStep. The icon is made at its page's
+// resolution and drawn at the page's scale. MM6's page uses it for its fireball, MM9's for its boat.
+struct WorldLoadingLayer
+{
+    std::string texture;
+    float x = 0.0f;
+    float y = 0.0f;
+    float toX = 0.0f;
+    float toY = 0.0f;
+    bool travels = false;
+    int firstStep = 0;
+    int lastStep = 0;
 };
 
 // world.yml completion: the certificate the party receives the first time it finishes the world's story (the qbit is
@@ -246,6 +263,9 @@ struct WorldManifest
     std::vector<std::string> loadingScreens;
     // A destination map filename can select its own full-screen loading icon.
     std::unordered_map<std::string, std::string> mapLoadingScreens;
+    // world.yml loadingAnimations: {page: [layer, ...]}, a page that shows its progress with its own layers instead of
+    // the engine's loading bar.
+    std::unordered_map<std::string, std::vector<WorldLoadingLayer>> loadingAnimations;
     WorldCompletionDefinition completion;
     // world.yml ambience: {map file: sound name}, a looping bed under the music on that map, at ambienceVolume. A map
     // may instead list story choices, [{sound, qbit, until_qbit}, ...]: the first whose QBits hold when the map loads
@@ -286,6 +306,10 @@ struct WorldManifest
     // world.yml friendlyActorsBlockParty: true makes friendly actors (townsfolk, NPCs, animals) solid to the party as
     // hostile ones are. MM9, whose NPCs block the player; default false, MM6-MM8's walk-through rule.
     bool friendlyActorsBlockParty = false;
+    // world.yml nearActorInspect: true lets the right-click popup take an actor a few pixels beside the pointer when
+    // nothing is right under it (IndoorRenderer::gameplayActorPickNearCursor). MM9, whose skeletons and bone dragons
+    // are thin; attacks, spells, talk and use stay exact. Default false.
+    bool nearActorInspect = false;
     // world.yml npcFollowers: false turns the MM6-MM8 hired NPC followers off in this world (not shown, no share of
     // found gold, no bonuses; the party keeps them for other worlds). MM9, whose own hirelings replace them.
     bool npcFollowers = true;
@@ -303,6 +327,10 @@ struct WorldManifest
     // and draw their glow channel on the ordinary shading (MapCompanionLoadOptions::surfaceGlowWorlds). Xeen; default
     // false, so MM6-MM9 draw no glow with the setting off.
     bool surfaceGlowContent = false;
+    // world.yml backFaceCulling: `original` draws the world's BModel and BLV faces from their front side only, as the
+    // original MM6-MM8 engines did; `twins` culls only the hidden side of back-to-back faces; `off` (default) draws
+    // both sides (game/maps/BackFaceCulling.h, docs/BACK_FACE_CULLING.md).
+    BackFaceCulling backFaceCulling = BackFaceCulling::Off;
     // world.yml chestArtifactsOnly: true gives this world's random artifacts and relics only from level-7 chest slots
     // (no 5% roll on level-6 loot), and a level-7 slot with none left gives gold and a level-6 item instead of
     // nothing. MM9, whose black chests hold them (the user, 2026-11-06); default false.
@@ -315,7 +343,7 @@ struct WorldManifest
     // world.yml baseItemIds: [first, last], this world's own rows of the engine's merged MM6-MM8 item table (MM8 1-802,
     // MM7 803-1602, MM6 1603-2245). With the Gameplay setting "MM6-MM8 loot from its own game only" on, random loot and
     // shops here take the merged base's equipment only from these rows (ItemGenerator::ownGameAllows,
-    // devdocs/LOOT_POOL.md); none (MM9, Xeen): the setting changes nothing.
+    // docs/LOOT_POOL.md); none (MM9, Xeen): the setting changes nothing.
     std::optional<std::pair<uint32_t, uint32_t>> baseItemIds;
     // world.yml openAirMaps: this world's BLV maps that lie open to the sky (lowercase file names). Their spells follow
     // the outdoor rules: Meteor Shower, Starburst, Death Blossom, Sunray and Armageddon work there, Inferno and

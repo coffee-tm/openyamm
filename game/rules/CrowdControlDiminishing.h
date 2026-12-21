@@ -17,7 +17,7 @@ enum class SkillMastery;
 // (paralysis): a duration is shortened by the share of the last 20 seconds the target spent under the group's
 // control, 0 once it is immune, and recorded; a boss holds half of what is recorded. MAW's rules keep one for every
 // monster; under Standard rules each world keeps one for its monsters with the boss modifier (MonsterModifierSet::boss,
-// devdocs/MONSTER_MODIFIERS.md). Runtime only.
+// docs/MONSTER_MODIFIERS.md). Runtime only.
 class CrowdControlDiminishingReturns
 {
 public:
@@ -26,6 +26,9 @@ public:
 
     // The seconds the target is held, recorded under its key; groups other than 2 and 3 pass unchanged.
     double apply(uint64_t targetKey, int group, double nowSeconds, double seconds, bool boss);
+    // A whole hold or none: refused (false, nothing recorded) once the group has held the target for any shortening
+    // share of the window (MAW's 0.15), else `seconds` recorded whole (the Jarl's critical interrupt).
+    bool applyWhole(uint64_t targetKey, int group, double nowSeconds, double seconds);
     void clear();
 
 private:

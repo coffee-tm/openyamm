@@ -13,6 +13,7 @@
 
 #include <array>
 #include <functional>
+#include <map>
 #include <memory>
 #include <optional>
 #include <random>
@@ -57,7 +58,7 @@ public:
 
     using ContinueAction = std::function<void(const std::vector<Character> &, const NewGameOptions &)>;
     // Loads the common data under the chosen ruleset's tables before party creation reads them.
-    using ActivateRulesetAction = std::function<bool(const std::string &rulesetId, std::string &error)>;
+    using ActivateRulesetAction = std::function<bool(const RulesetSelection &selection, std::string &error)>;
     using BackAction = std::function<void()>;
 
     NewGameScreen(
@@ -81,6 +82,8 @@ public:
 
   private:
     friend struct NewGameScreenTestAccess;
+    // Draws the class detail panel (ClassInfoPanel.h) with the sheet's text and art.
+    friend class NewGameScreenClassCanvas;
 
     enum class FlowStage
     {
@@ -141,6 +144,8 @@ public:
     // Whether the continent can start a game: its selection row, its start map (continent_settings.txt death map 1)
     // and that map in its world's package.
     bool continentOffered(const std::string &continentKey) const;
+    // A continent card's start line: the chosen scenario layer's own (LayerDefinition::cardCaptions), else the card's.
+    std::string continentCardCaption(const MergedCharacterSelectionContinent &continent);
     void drawCharacterCreation(float deltaSeconds);
     void drawCreationHeader();
     void drawCreationRoster(bool input);
@@ -161,10 +166,6 @@ public:
     // The veil and frame of a popup over the sheet (mockup pixels); returns false when its Close button or Escape
     // closed it. The content area starts below the title row.
     bool drawPopupFrame(const std::string &title, float x, float y, float width, float height);
-    // A class line's skill table for a race: rows the line learns, columns the class and its promotions; returns its
-    // height in mockup pixels.
-    float drawClassLineTable(float x, float y, float width, uint32_t raceId, const std::string &className,
-                             uint32_t startingClassId);
     // Mockup pixels (1600x900) to screen pixels, and a mockup rect on screen.
     float sheetPx(float browserPixels) const;
     Rect sheetRect(float x, float y, float width, float height) const;
@@ -195,7 +196,10 @@ public:
     CreationPartyMember creationPartyMember(const CreationState &state) const;
     std::vector<CreationPartyMember> creationPartyMembers() const;
     void drawRulesetSwitch();
+    void switchRuleset(const RulesetDefinition &next);
     void drawRulesPanel();
+    void drawAdventureScenarios();
+    void drawDoomfall();
     // One rule setting: name and control on a line, description below; returns the y after it.
     float drawRulesSetting(const std::string &id, const std::string &name, const std::string &description,
                            bool select, const std::string &value, bool enabled, bool last, float y, bool &activated);
@@ -281,9 +285,20 @@ public:
     RulesetSelection m_creationRulesSelection;
     // Standard first, then the installed ruleset packages.
     std::vector<RulesetDefinition> m_rulesets;
+    // The chosen scenario layer's card captions, read when the scenario changes (the screen runs on the tables loaded
+    // before the scenario's layer).
+    AdventureScenario m_cardCaptionsScenario = AdventureScenario::Original;
+    std::map<std::string, std::string> m_scenarioCardCaptions;
     // The options last chosen for each ruleset in this run, so switching rulesets back and forth keeps them.
     std::unordered_map<std::string, RulesetOptions> m_rulesetOptions;
-    bool m_rulesPanelOpen = false;
+    enum class RulesPage
+    {
+        Closed,
+        Ruleset,
+        Scenario,
+        Doomfall,
+    };
+    RulesPage m_rulesPage = RulesPage::Closed;
     RulesetOptions m_rulesDraft;
     // The difficulty and progression chosen before a challenge mode forced others, restored when it no longer does.
     std::optional<RulesetDifficulty> m_unforcedDifficulty;
@@ -329,4 +344,7 @@ public:
     bool m_escapePressed = false;
     bool m_returnPressed = false;
 };
+
+// The debug God Lich as party creation builds it (settings.ini [debug] new_game_god_lich and quick_god_lich).
+Character buildDebugGodLichCharacter(const GameDataRepository &gameData);
 }

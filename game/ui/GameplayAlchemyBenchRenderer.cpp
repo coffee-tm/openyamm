@@ -32,7 +32,7 @@ constexpr uint32_t PowerListFillColor = 0xff1c1812u;
 std::string itemName(const ItemTable &itemTable, uint32_t itemId)
 {
     const ItemDefinition *pDefinition = itemTable.get(itemId);
-    return pDefinition != nullptr ? Engine::localize(pDefinition->name) : "";
+    return pDefinition != nullptr ? Engine::localizeRecord(pDefinition->name, "item", pDefinition->itemId, "name") : "";
 }
 
 std::string statusHeadline(const GameplayAlchemyBenchModel &model)
@@ -631,9 +631,9 @@ void GameplayAlchemyBenchRenderer::render(GameplayScreenRuntime &context, int wi
                         members += (members.empty() ? "" : ", ")
                             + (bestStep >= step
                                 ? Engine::tr("{name} already at step {step}",
-                                    {{"name", member.name}, {"step", bestStep}})
+                                    {{"name", member.displayName()}, {"step", bestStep}})
                                 : Engine::tr("{name} +{count} steps",
-                                    {{"name", member.name}, {"count", step - bestStep}}));
+                                    {{"name", member.displayName()}, {"count", step - bestStep}}));
                     }
 
                     const std::string ladder = members.empty()

@@ -106,9 +106,66 @@ elements:
     z_index: 240
     interactive: true
     notes: Right-thumb context action above Attack/Spell, with four units of clearance above Quick Cast.
+  - id: OutdoorMobileButtonPet
+    anchor: top_left
+    offset_x: 140
+    offset_y: -94
+    width: 80
+    height: 80
+    z_index: 240
+    notes: The Summoner's Pet button (GameplayPetHud, docs/plans/summoner_implementation/PHASE5_HUD.md), over
+      Spell while the party has a pet, drawn by the pet HUD with the mode's picture and a claws pip. A tap sends the
+      pets at the target, a long press opens the orders' ring; the context action's popup rises above it.
   notes: Slightly reduced width scaling keeps this thumb group beside all five portraits
     at 2:1. Wider phones retain full size; narrower screens lift the whole group only
     when it would overlap the party basebar.
+- id: OutdoorMobileStackedPanel
+  anchor_space: screen
+  anchor: bottom_right
+  offset_x: -24
+  offset_y: -16
+  width: 104
+  height: 220
+  z_index: 240
+  scale:
+    min: 0.6
+    max: 8.0
+    reference_width: 1024
+  notes: Where a party of six has the thumb buttons (user, 2026-12-18; level_generation/ui/party_of_six_20261218),
+    Cast above Attack, so that six portraits fit beside them on a phone. GameplayScreenRuntime places
+    OutdoorMobileActionPanel and its buttons here; these elements draw nothing. Pet and the context action stand
+    left of Cast, clear of the flight arrows above it.
+  children:
+  - id: OutdoorMobileStackedAttack
+    anchor: top_left
+    offset_x: 0
+    offset_y: 116
+    width: 104
+    height: 104
+  - id: OutdoorMobileStackedCast
+    anchor: top_left
+    offset_x: 0
+    offset_y: 0
+    width: 104
+    height: 104
+  - id: OutdoorMobileStackedQuickCast
+    anchor: top_left
+    offset_x: -16
+    offset_y: -10
+    width: 56
+    height: 56
+  - id: OutdoorMobileStackedPet
+    anchor: top_left
+    offset_x: -92
+    offset_y: 36
+    width: 80
+    height: 80
+  - id: OutdoorMobileStackedContextAction
+    anchor: top_left
+    offset_x: -242
+    offset_y: -12
+    width: 220
+    height: 42
 - id: OutdoorMobileFlightPanel
   anchor_space: screen
   anchor: top_right
@@ -325,7 +382,7 @@ elements:
   width: 232
   height: 100
   z_index: 200
-  notes: 'Touch override of the solo run''s action bar (gameplay.yml, devdocs/solo_action/HUD.md "Android and touch"):
+  notes: 'Touch override of the solo run''s action bar (gameplay.yml, docs/solo_action/HUD.md "Android and touch"):
     2 x 5 keys of 40 units in the party frame''s place at the bottom centre, where no touch group sits. The desktop
     column down the left edge lay under the Turn Mode / Inventory / Inspect column (keys 4-0 at 2:1). Ends two units
     above the screen edge so it never shrinks; its rect is a HUD touch zone, and the touch groups lift over it as they

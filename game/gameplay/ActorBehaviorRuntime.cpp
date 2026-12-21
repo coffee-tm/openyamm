@@ -1726,7 +1726,8 @@ void ActorBehaviorRuntime::applyFrameResult(IGameplayWorldRuntime &world, const 
                 }
                 else
                 {
-                    world.pushActor(command.targetActorIndex, dx / length, dy / length, command.seconds);
+                    world.pushActor(command.targetActorIndex, dx / length, dy / length, command.seconds,
+                        ActorPushStagger::Force);
                 }
 
                 break;
@@ -2226,6 +2227,11 @@ void ActorBehaviorRuntime::applyMm9AiProfile(ActorAiFacts &actor) const
     }
 }
 
+bool ActorBehaviorRuntime::needsBackgroundFacts(int16_t monsterId) const
+{
+    return !m_instances.empty() || (m_pCatalog && m_pCatalog->hasTacticsOrProfile(monsterId));
+}
+
 const Mm9AiProfile *ActorBehaviorRuntime::mm9LoopProfile(int16_t monsterId, bool standInCivilian) const
 {
     if (m_pCatalog == nullptr || !m_pCatalog->hasMm9AiProfiles())
@@ -2625,11 +2631,7 @@ bool ActorBehaviorRuntime::ensureLua()
 
     // Behaviours only use what the engine hands them: no file or chunk loading, and self:random() for randomness so
     // a fight replays identically from a save.
-    for (const char *pName : {"dofile", "loadfile", "load", "require"})
-    {
-        lua_pushnil(pLuaState);
-        lua_setglobal(pLuaState, pName);
-    }
+    lua.removeCodeLoading();
 
     lua_getglobal(pLuaState, LUA_MATHLIBNAME);
     lua_pushnil(pLuaState);

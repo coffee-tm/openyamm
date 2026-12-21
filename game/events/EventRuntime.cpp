@@ -8,9 +8,11 @@
 #include "game/gameplay/GameMechanics.h"
 #include "game/gameplay/GameplayMonsterSpawn.h"
 #include "game/gameplay/GameplayRuntimeInterfaces.h"
+#include "game/gameplay/HiveMindServices.h"
 #include "game/gameplay/HouseInteraction.h"
 #include "game/gameplay/ReputationRuntime.h"
 #include "game/items/ItemGenerator.h"
+#include "game/items/ItemRuntime.h"
 #include "game/party/PlaythroughStatistics.h"
 #include "game/StringUtils.h"
 #include "game/party/Party.h"
@@ -18,6 +20,7 @@
 #include "game/party/SkillData.h"
 #include "game/events/MechanismAudio.h"
 #include "game/events/MechanismDistance.h"
+#include "game/events/ModLuaSandbox.h"
 #include "game/outdoor/OutdoorMechanismRuntime.h"
 #include "game/items/InventoryBags.h"
 #include "game/rules/GameRules.h"
@@ -352,8 +355,14 @@ bool matchesRandomGiveItemType(const ItemDefinition &itemDefinition, uint32_t tr
                 || equipStat == "Boots"
                 || equipStat == "Amulet";
 
-        case 22: // const.ItemType.Misc
+        case 22: // const.ItemType.Misc: vanilla's skill-Misc pool (MM8 GenerateItem 0x4552ca) less the armour pieces
+                 // Armor_ already gives: rings, wands, scrolls, recipes and books too (an ore smith's "Make Item").
             return equipStat == "Misc"
+                || equipStat == "Ring"
+                || equipStat == "WeaponW"
+                || equipStat == "Sscroll"
+                || equipStat == "Mscroll"
+                || equipStat == "Book"
                 || equipStat == "Bottle"
                 || equipStat == "Reagent"
                 || equipStat == "Gold"
@@ -410,12 +419,15 @@ std::optional<InventoryItem> generateRandomEventItem(
         filter);
 }
 
+// A fixed id ignores the treasure level unless `enchant` asks for the loot enchantment of that level
+// (evt.GiveItem's {enchant = true}): the ruleset's roll a random item of the level takes.
 std::optional<InventoryItem> createGrantedEventItem(
     EventRuntimeState &runtimeState,
     Party *pParty,
     uint32_t treasureLevel,
     uint32_t treasureType,
-    uint32_t itemId)
+    uint32_t itemId,
+    bool enchant = false)
 {
     const ItemTable *pItemTable = pParty != nullptr ? pParty->itemTable() : nullptr;
 
@@ -423,7 +435,23 @@ std::optional<InventoryItem> createGrantedEventItem(
     {
         if (pItemTable != nullptr)
         {
-            return ItemGenerator::makeInventoryItem(itemId, *pItemTable, ItemGenerationMode::Generic);
+            InventoryItem item = ItemGenerator::makeInventoryItem(itemId, *pItemTable, ItemGenerationMode::Generic);
+
+            if (enchant && pParty->standardItemEnchantTable() != nullptr
+                && pParty->specialItemEnchantTable() != nullptr)
+            {
+                // The given item stays itself: no ruleset turns it into an artifact (MAW's 0.5 %).
+                ItemGenerationRequest request = {};
+                request.treasureLevel = std::clamp(static_cast<int>(treasureLevel), 1, 6);
+                request.mode = ItemGenerationMode::Generic;
+                request.allowRareItems = false;
+                request.worldId = runtimeState.mapWorldId;
+                std::mt19937 rng(nextEventRandom(runtimeState));
+                ItemGenerator::rollLootEnchantments(item, *pItemTable, *pParty->standardItemEnchantTable(),
+                    *pParty->specialItemEnchantTable(), request, pParty, rng);
+            }
+
+            return item;
         }
 
         InventoryItem item = {};
@@ -490,7 +518,7 @@ struct PartySelector
 
 PartySelector decodePartySelector(uint32_t selectorValue)
 {
-    if (selectorValue <= static_cast<uint32_t>(EvtPartySelector::Member4))
+    if (selectorValue < Party::MaxMembers)
     {
         PartySelector selector = {};
         selector.kind = PartySelectorKind::Member;
@@ -649,6 +677,22 @@ std::optional<uint32_t> tableBackedClassIdForName(const Party *pParty, const std
     }
 
     return mm8ClassIdForClassName(className);
+}
+
+// The class the scripts see for a member: a layer class as the class of the line it follows (a Conjurer reads as a
+// Wizard), so every world's Sorcerer promotion quests take a Summoner (docs/plans/SUMMONER_IMPLEMENTATION.md).
+std::string scriptClassName(const Party *pParty, const Character &member)
+{
+    const ClassSkillTable *pClassSkillTable = pParty != nullptr ? pParty->classSkillTable() : nullptr;
+    return pClassSkillTable != nullptr ? pClassSkillTable->promotionLineClassName(member.className) : member.className;
+}
+
+// The class a script's class change gives a member (ClassSkillTable::promotionTargetClassName); nullopt refuses it.
+std::optional<std::string> scriptClassChange(const Party *pParty, const Character &member, const std::string &className)
+{
+    const ClassSkillTable *pClassSkillTable = pParty != nullptr ? pParty->classSkillTable() : nullptr;
+    return pClassSkillTable != nullptr ? pClassSkillTable->promotionTargetClassName(member.className, className)
+                                       : std::optional<std::string>(className);
 }
 
 std::optional<std::string> tableBackedClassNameForId(const Party *pParty, uint32_t classId)
@@ -2519,7 +2563,7 @@ int32_t EventRuntime::getVariableValue(
             return 0;
         }
 
-        const std::optional<uint32_t> classId = tableBackedClassIdForName(pParty, pMember->className);
+        const std::optional<uint32_t> classId = tableBackedClassIdForName(pParty, scriptClassName(pParty, *pMember));
         return classId ? static_cast<int32_t>(*classId) : 0;
     }
 
@@ -3094,13 +3138,15 @@ void EventRuntime::setVariableValue(
         for (size_t memberIndex : targetMemberIndices)
         {
             const Character *pMember = pParty->member(memberIndex);
+            const std::optional<std::string> memberClassName =
+                pMember != nullptr ? scriptClassChange(pParty, *pMember, *className) : std::nullopt;
 
-            if (pMember == nullptr || pMember->className == *className)
+            if (!memberClassName || pMember->className == *memberClassName)
             {
                 continue;
             }
 
-            if (pParty->setMemberClassName(memberIndex, *className))
+            if (pParty->setMemberClassName(memberIndex, *memberClassName))
             {
                 changedMemberIndices.push_back(memberIndex);
             }
@@ -4850,6 +4896,7 @@ struct LuaScopeProgram
     std::vector<uint16_t> monsterDamageHookEventIds;
     std::vector<uint16_t> chestOpenHookEventIds;
     std::vector<uint16_t> inventoryOpenHookEventIds;
+    std::vector<uint16_t> dialogueTopicHookEventIds;
 };
 
 struct LuaExecutionContext
@@ -4880,6 +4927,8 @@ struct LuaExecutionContext
 struct LuaSessionCache
 {
     Engine::LuaStateOwner lua;
+    // Content mods' scripts' environments, when a program has any; after `lua`, so it goes before the state closes.
+    std::unique_ptr<ModLuaSandbox> pModSandbox;
     std::optional<std::string> lastError;
     // The last event handler error logged, so a repeating timer that fails each time logs it once.
     std::string lastLoggedError;
@@ -4912,6 +4961,7 @@ void prepareRuntimeStateForEventExecution(
         runtimeState.pendingDialogueContext.reset();
         runtimeState.pendingMapMove.reset();
         runtimeState.pendingMovie.reset();
+        runtimeState.pendingRosterRecruit.reset();
         runtimeState.pendingReturnToMainMenu = false;
         runtimeState.pendingInputPrompt.reset();
     }
@@ -5034,9 +5084,18 @@ const EventRuntimeState *readableRuntimeState(lua_State *pLuaState)
 }
 
 // Text a script shows, in the interface language: the map's own translation first ("map:oute3"), then the world's and
-// the shared one (devdocs/LOCALIZATION.md). English when no language is active.
+// the shared one (docs/LOCALIZATION.md). English when no language is active.
 std::string localizedEventText(lua_State *pLuaState, std::string_view english)
 {
+    // A content mod's handler speaks through the mod's own catalogue, never the game's.
+    if (const ModLuaSandbox *pSandbox = ModLuaSandbox::fromState(pLuaState); pSandbox != nullptr)
+    {
+        if (const std::string_view owner = pSandbox->currentOwner(); !owner.empty())
+        {
+            return Engine::localizeOwned(english, owner, "");
+        }
+    }
+
     const EventRuntimeState *pRuntimeState = readableRuntimeState(pLuaState);
     const std::string context = pRuntimeState != nullptr ? Engine::mapTextContext(pRuntimeState->mapFileName) : "";
     return Engine::localize(english, context);
@@ -5717,8 +5776,11 @@ int luaSetMapActorHp(lua_State *pLuaState)
         : nullptr;
     const lua_Integer actorIndex = luaL_checkinteger(pLuaState, 1);
     const lua_Integer hp = luaL_checkinteger(pLuaState, 2);
+    // Both scene runtimes hold full-width HP and clamp to the actor's current maximum. A legacy 16-bit
+    // ceiling here could turn a scripted heal into damage on a high-level MAW monster.
+    const int value = int(std::clamp<lua_Integer>(hp, 1, std::numeric_limits<int>::max()));
     lua_pushboolean(pLuaState, pSceneEventContext != nullptr && actorIndex >= 0
-        && pSceneEventContext->setMapActorHp(size_t(actorIndex), int(std::clamp<lua_Integer>(hp, 1, 32767))));
+        && pSceneEventContext->setMapActorHp(size_t(actorIndex), value));
     return 1;
 }
 
@@ -5841,6 +5903,42 @@ int luaTurnGroup(lua_State *pLuaState)
 }
 
 // evt.GetMapActorMonsterId(actorIndex): the resolved monster table row, including for a corpse.
+// Living, peaceful villagers. Exclude named and quest actors from population-based encounters.
+int luaGetMapPeasants(lua_State *pLuaState)
+{
+    const auto *pWorld = dynamic_cast<const IGameplayWorldRuntime *>(
+        readonlySceneEventContext(executionContextFromLua(pLuaState)));
+    const MonsterTable *pTable = pWorld != nullptr ? pWorld->monsterTable() : nullptr;
+    lua_newtable(pLuaState);
+    if (pTable == nullptr)
+    {
+        return 1;
+    }
+
+    lua_Integer count = 0;
+    for (size_t index = 0; index < pWorld->mapActorCount(); ++index)
+    {
+        GameplayActorRulesView actor;
+        if (!pWorld->actorRulesView(index, actor) || actor.isDead || actor.isInvisible || actor.currentHp <= 0
+            || actor.hostileToParty || actor.partyAlly)
+        {
+            continue;
+        }
+
+        const MonsterTable::MonsterStatsEntry *pStats = pTable->findStatsById(actor.monsterId);
+        if (pStats != nullptr && pStats->hasKind(MonsterKind::Peasant))
+        {
+            const auto facts = pWorld->partyAttackActorFacts(index, false);
+            if (facts && !facts->protectedFromExecution)
+            {
+                lua_pushinteger(pLuaState, lua_Integer(index));
+                lua_rawseti(pLuaState, -2, ++count);
+            }
+        }
+    }
+    return 1;
+}
+
 int luaGetMapActorMonsterId(lua_State *pLuaState)
 {
     const auto *pWorld = dynamic_cast<const IGameplayWorldRuntime *>(
@@ -5926,7 +6024,7 @@ int luaIsMapActorHostile(lua_State *pLuaState)
 }
 
 // evt.IsMapActorDead(actorIndex): the actor is dead or dying (ISceneEventContext::isMapActorDead); MM9's dead AI
-// takes no script message (devdocs/mm9_rework/scr_audit/README.md "Implicit engine semantics").
+// takes no script message (docs/mm9_rework/scr_audit/README.md "Implicit engine semantics").
 int luaIsMapActorDead(lua_State *pLuaState)
 {
     const LuaExecutionContext *pExecutionContext = executionContextFromLua(pLuaState);
@@ -6434,7 +6532,7 @@ int luaGetPartyMemberName(lua_State *pLuaState)
 
     if (pMember != nullptr)
     {
-        lua_pushstring(pLuaState, pMember->name.c_str());
+        lua_pushstring(pLuaState, pMember->displayName().c_str());
     }
     else
     {
@@ -6823,6 +6921,8 @@ int luaGetHookContext(lua_State *pLuaState)
     lua_setfield(pLuaState, -2, "actorIndex");
     lua_pushinteger(pLuaState, pContext->monsterId);
     lua_setfield(pLuaState, -2, "monsterId");
+    lua_pushinteger(pLuaState, pContext->group);
+    lua_setfield(pLuaState, -2, "group");
     lua_pushinteger(pLuaState, pContext->damage);
     lua_setfield(pLuaState, -2, "damage");
     lua_pushinteger(pLuaState, pContext->damageType);
@@ -6847,6 +6947,8 @@ int luaGetHookContext(lua_State *pLuaState)
     lua_setfield(pLuaState, -2, "boundaryEdge");
     lua_pushinteger(pLuaState, pContext->chestId);
     lua_setfield(pLuaState, -2, "chestId");
+    lua_pushinteger(pLuaState, pContext->topicId);
+    lua_setfield(pLuaState, -2, "topicId");
     lua_pushinteger(pLuaState, pContext->heldItemId);
     lua_setfield(pLuaState, -2, "heldItemId");
     lua_pushinteger(pLuaState, pContext->inventorySource);
@@ -6861,6 +6963,15 @@ int luaGetHookContext(lua_State *pLuaState)
     lua_setfield(pLuaState, -2, "promotion");
     lua_pushinteger(pLuaState, pContext->baseRestFoodCost);
     lua_setfield(pLuaState, -2, "baseRestFoodCost");
+    return 1;
+}
+
+// Why the party is on the map while its load events run: "new_game", "travel" or "load" (the mod API's map_enter
+// payload `cause`).
+int luaGetMapEnterCause(lua_State *pLuaState)
+{
+    const EventRuntimeState *pRuntimeState = readableRuntimeState(pLuaState);
+    lua_pushstring(pLuaState, pRuntimeState != nullptr ? pRuntimeState->mapEnterCause.c_str() : "travel");
     return 1;
 }
 
@@ -7317,7 +7428,8 @@ int luaDamagePlayer(lua_State *pLuaState)
 
     for (size_t memberIndex : targets)
     {
-        const int memberDamage = pParty->rules().combat.environmentDamage(*pParty, memberIndex, damage, type, indoor);
+        const int memberDamage = pParty->rules().combat.environmentDamage(
+            *pParty, memberIndex, damage, type, indoor, selector.kind == PartySelectorKind::All);
         pParty->applyDamageToMember(memberIndex, memberDamage, status, allowUnconscious);
     }
 
@@ -7385,7 +7497,7 @@ int luaSetOutdoorFog(lua_State *pLuaState)
 }
 
 // evt.SetFog(r, g, b, near, far [, seconds [, sky]]): an indoor map's fog from its script (MM9's WeatherMan switching
-// its Fog states, devdocs/INDOOR_FOG.md "Fog from Lua"): colour 0..255, distances in native units from the eye, `sky`
+// its Fog states, docs/INDOOR_FOG.md "Fog from Lua"): colour 0..255, distances in native units from the eye, `sky`
 // 0..1 of an open sky drawn in the fog colour; it fades in from the fog shown over `seconds` (real time).
 // evt.ClearFog([seconds]): back to the scene's fog. Neither is saved: the map's Lua sets it again on load.
 int luaSetFog(lua_State *pLuaState)
@@ -7456,12 +7568,21 @@ int luaSetMist(lua_State *pLuaState)
     return 0;
 }
 
-// evt.OpenDimensionDoor(): opens the four continents' portals (the towns' dimensional travel pedestals and fountains).
+// evt.OpenDimensionDoor(): opens the four continents' portals (the towns' dimensional travel pedestals).
 int luaOpenDimensionDoor(lua_State *pLuaState)
 {
     EventRuntimeState *pRuntimeState = writableRuntimeState(pLuaState);
     pRuntimeState->pendingDimensionDoorOverlay = true;
     pRuntimeState->lastActivationResult = "You feel high magic presence here.";
+    return 0;
+}
+
+// evt.OpenTownPortal(): opens the Town Portal window as a Gate Master casts it (free, Grandmaster, the map's
+// continent first): the town_portal_switch.txt pages the game has (Mandate of the Hive's gate stone, its own page).
+int luaOpenTownPortal(lua_State *pLuaState)
+{
+    EventRuntimeState *pRuntimeState = writableRuntimeState(pLuaState);
+    pRuntimeState->pendingTownPortalOverlay = true;
     return 0;
 }
 
@@ -7498,7 +7619,7 @@ int luaShowMovie(lua_State *pLuaState)
 }
 
 // evt.PlayCinematic(id[, doneEventId]): plays a cinematic of the map's <stem>.cinematics.yml from the next frame
-// (devdocs/mm9_rework/MM9_CUTSCENES.md); doneEventId runs when it ends, played out or skipped. evt.SkipCinematic()
+// (docs/mm9_rework/MM9_CUTSCENES.md); doneEventId runs when it ends, played out or skipped. evt.SkipCinematic()
 // ends the playing one as a skip does.
 int luaPlayCinematic(lua_State *pLuaState)
 {
@@ -7691,7 +7812,7 @@ int luaReturnToMainMenu(lua_State *pLuaState)
 }
 
 // evt.DamageDestructible(id, amount), evt.DestroyDestructible(id), evt.SetDestructibleDamage(id, on) and
-// evt.IsDestructibleDestroyed(id): a scene destructible by its id (devdocs/INDOOR_DESTRUCTIBLES.md). The first three
+// evt.IsDestructibleDestroyed(id): a scene destructible by its id (docs/INDOOR_DESTRUCTIBLES.md). The first three
 // return whether anything changed; a destroyed destructible stays destroyed with the map's state.
 ISceneEventContext *writableSceneEventContext(lua_State *pLuaState)
 {
@@ -7955,6 +8076,16 @@ int luaMoveToMap(lua_State *pLuaState)
     // A move to another map is a transition request, as a house's or a map edge's is (scenarios assert on it).
     if (move.mapName.has_value())
     {
+        // The clicked doorway goes on the journal map as soon as it offers travel, even if the party declines.
+        Party *pParty = writableParty(pLuaState);
+
+        if (pParty != nullptr && pExecutionContext != nullptr && pRuntimeState->activeEventMapNoteSourcePoint)
+        {
+            const EventRuntimeState::MapNoteSourcePoint &point = *pRuntimeState->activeEventMapNoteSourcePoint;
+            pParty->campaign().rememberMapTransition(toLowerCopy(pRuntimeState->mapFileName),
+                pExecutionContext->currentEventId, point.x, point.y, toLowerCopy(*move.mapName));
+        }
+
         EventRuntimeState::MapTransitionTrace trace = {};
         trace.sourceKind = "lua_event";
         trace.eventId = move.traceEventId;
@@ -8956,6 +9087,14 @@ int luaGetClassName(lua_State *pLuaState)
     return 1;
 }
 
+int luaGetClassDisplayName(lua_State *pLuaState)
+{
+    const std::optional<std::string> className = luaClassNameArgument(pLuaState, 1);
+    const std::string name = className ? Engine::localize(displayClassName(*className), "class") : "";
+    lua_pushlstring(pLuaState, name.data(), name.size());
+    return 1;
+}
+
 int luaGetPlayerClass(lua_State *pLuaState)
 {
     const Party *pParty = readableParty(pLuaState);
@@ -8968,7 +9107,7 @@ int luaGetPlayerClass(lua_State *pLuaState)
         return 1;
     }
 
-    const std::optional<uint32_t> classId = tableBackedClassIdForName(pParty, pMember->className);
+    const std::optional<uint32_t> classId = tableBackedClassIdForName(pParty, scriptClassName(pParty, *pMember));
     lua_pushinteger(pLuaState, classId ? static_cast<lua_Integer>(*classId) : -1);
     return 1;
 }
@@ -8978,7 +9117,7 @@ int luaGetPlayerClassName(lua_State *pLuaState)
     const Party *pParty = readableParty(pLuaState);
     const std::optional<size_t> memberIndex = luaMemberIndexArgument(pLuaState, 1);
     const Character *pMember = pParty != nullptr && memberIndex ? pParty->member(*memberIndex) : nullptr;
-    lua_pushstring(pLuaState, pMember != nullptr ? pMember->className.c_str() : "");
+    lua_pushstring(pLuaState, pMember != nullptr ? scriptClassName(pParty, *pMember).c_str() : "");
     return 1;
 }
 
@@ -8988,13 +9127,167 @@ int luaSetPlayerClass(lua_State *pLuaState)
     const std::optional<size_t> memberIndex = luaMemberIndexArgument(pLuaState, 1);
     const std::optional<std::string> className = luaClassNameArgument(pLuaState, 2);
 
-    if (pParty == nullptr || !memberIndex || !className)
+    const Character *pMember = pParty != nullptr && memberIndex ? pParty->member(*memberIndex) : nullptr;
+    const std::optional<std::string> memberClassName =
+        pMember != nullptr && className ? scriptClassChange(pParty, *pMember, *className) : std::nullopt;
+
+    if (!memberClassName)
     {
         lua_pushboolean(pLuaState, 0);
         return 1;
     }
 
-    lua_pushboolean(pLuaState, pParty->setMemberClassName(*memberIndex, *className) ? 1 : 0);
+    lua_pushboolean(pLuaState, pParty->setMemberClassName(*memberIndex, *memberClassName) ? 1 : 0);
+    return 1;
+}
+
+// The hive mind's directives (docs/kreegan/HIVE_MIND.md, the party's HiveMindTable): nothing without one.
+const HiveMindDirective *luaDirectiveArgument(lua_State *pLuaState, int argumentIndex)
+{
+    const Party *pParty = readableParty(pLuaState);
+    const HiveMindTable *pTable = pParty != nullptr ? pParty->hiveMindTable() : nullptr;
+    const char *pId = luaL_checkstring(pLuaState, argumentIndex);
+    return pTable != nullptr && pId != nullptr ? pTable->findDirective(pId) : nullptr;
+}
+
+void pushStringList(lua_State *pLuaState, const std::vector<std::string> &values)
+{
+    lua_createtable(pLuaState, int(values.size()), 0);
+
+    for (size_t index = 0; index < values.size(); ++index)
+    {
+        lua_pushstring(pLuaState, values[index].c_str());
+        lua_rawseti(pLuaState, -2, lua_Integer(index + 1));
+    }
+}
+
+void pushIdList(lua_State *pLuaState, const std::vector<uint32_t> &values)
+{
+    lua_createtable(pLuaState, int(values.size()), 0);
+
+    for (size_t index = 0; index < values.size(); ++index)
+    {
+        lua_pushinteger(pLuaState, lua_Integer(values[index]));
+        lua_rawseti(pLuaState, -2, lua_Integer(index + 1));
+    }
+}
+
+// evt.ReportDirective(id): closes a ready directive (HiveMindServices::reportDirective): returns whether it did, the
+// Queen's or the refusal's line, and the NPC followers handed in, which the caller sends off (evt.RemoveFollowerNpc).
+int luaReportDirective(lua_State *pLuaState)
+{
+    Party *pParty = writableParty(pLuaState);
+    const EventRuntimeState *pRuntimeState = readableRuntimeState(pLuaState);
+    const HiveMindDirective *pDirective = luaDirectiveArgument(pLuaState, 1);
+
+    if (pParty == nullptr || pDirective == nullptr)
+    {
+        lua_pushboolean(pLuaState, 0);
+        lua_pushstring(pLuaState, "");
+        lua_newtable(pLuaState);
+        return 3;
+    }
+
+    const HiveMindServices::DirectiveResult result = HiveMindServices::reportDirective(*pParty,
+        *pParty->hiveMindTable(), *pDirective, pRuntimeState != nullptr ? pRuntimeState->activeHistoryContinentId : 1);
+    lua_pushboolean(pLuaState, result.succeeded ? 1 : 0);
+    lua_pushstring(pLuaState, result.message.c_str());
+    pushIdList(pLuaState, result.followersTaken);
+    return 3;
+}
+
+// evt.DirectiveState(id): "hidden", "open", "ready" or "done" ("hidden" for an unknown id).
+int luaDirectiveState(lua_State *pLuaState)
+{
+    const Party *pParty = readableParty(pLuaState);
+    const HiveMindDirective *pDirective = luaDirectiveArgument(pLuaState, 1);
+    const HiveMindServices::DirectiveState state = pParty != nullptr && pDirective != nullptr
+        ? HiveMindServices::directiveState(*pParty, *pDirective)
+        : HiveMindServices::DirectiveState::Hidden;
+    static constexpr const char *Names[] = {"hidden", "open", "ready", "done"};
+    lua_pushstring(pLuaState, Names[size_t(state)]);
+    return 1;
+}
+
+// evt.ReadyDirectives(): the ids of the Secretary's directives the party can hand in now, in table order.
+int luaReadyDirectives(lua_State *pLuaState)
+{
+    const Party *pParty = readableParty(pLuaState);
+    const HiveMindTable *pTable = pParty != nullptr ? pParty->hiveMindTable() : nullptr;
+    std::vector<std::string> ids;
+
+    if (pTable == nullptr)
+    {
+        pushStringList(pLuaState, ids);
+        return 1;
+    }
+
+    for (const HiveMindDirective &directive : pTable->directives())
+    {
+        if (directive.handIn == HiveMindHandIn::Secretary
+            && HiveMindServices::directiveState(*pParty, directive) == HiveMindServices::DirectiveState::Ready)
+        {
+            ids.push_back(directive.id);
+        }
+    }
+
+    pushStringList(pLuaState, ids);
+    return 1;
+}
+
+// evt.UpdateDirectives(): gives the directives due on this map (HiveMindServices::updateDirectives); returns the
+// Voice's lines.
+int luaUpdateDirectives(lua_State *pLuaState)
+{
+    Party *pParty = writableParty(pLuaState);
+    const EventRuntimeState *pRuntimeState = readableRuntimeState(pLuaState);
+    std::vector<std::string> lines;
+
+    if (pParty != nullptr && pParty->hiveMindTable() != nullptr)
+    {
+        lines = HiveMindServices::updateDirectives(*pParty, *pParty->hiveMindTable(),
+            pRuntimeState != nullptr ? pRuntimeState->mapFileName : std::string());
+    }
+
+    pushStringList(pLuaState, lines);
+    return 1;
+}
+
+// evt.TakeDirectiveMail(mapStem): on the map of that stem (the mailbox's, "outa1"), the reported directives' items
+// now due in the mailbox, marked mailed (the script puts them into the chest with evt.EnsureChestItem); elsewhere
+// none.
+int luaTakeDirectiveMail(lua_State *pLuaState)
+{
+    Party *pParty = writableParty(pLuaState);
+    const EventRuntimeState *pRuntimeState = readableRuntimeState(pLuaState);
+    std::string mapStem = luaL_checkstring(pLuaState, 1);
+    std::string map = pRuntimeState != nullptr ? pRuntimeState->mapFileName : std::string();
+    const auto lower = [](std::string &text)
+    {
+        std::transform(text.begin(), text.end(), text.begin(), [](unsigned char c) { return char(std::tolower(c)); });
+    };
+    lower(mapStem);
+    lower(map);
+    std::vector<uint32_t> items;
+
+    if (pParty != nullptr && pParty->hiveMindTable() != nullptr && map.substr(0, map.rfind('.')) == mapStem)
+    {
+        items = HiveMindServices::takeDueMail(*pParty, *pParty->hiveMindTable());
+    }
+
+    pushIdList(pLuaState, items);
+    return 1;
+}
+
+// evt.ReplaceItem(from, to): the first carried or worn item `from` becomes `to`, keeping its enchantment, charges and
+// identification (a Forge's upgrade).
+int luaReplaceItem(lua_State *pLuaState)
+{
+    Party *pParty = writableParty(pLuaState);
+    const uint32_t fromItemId = static_cast<uint32_t>(luaL_checkinteger(pLuaState, 1));
+    const uint32_t toItemId = static_cast<uint32_t>(luaL_checkinteger(pLuaState, 2));
+    lua_pushboolean(pLuaState,
+        pParty != nullptr && HiveMindServices::replaceItem(*pParty, fromItemId, toItemId) ? 1 : 0);
     return 1;
 }
 
@@ -9552,6 +9845,37 @@ int luaGetNpcTopic(lua_State *pLuaState)
     return 1;
 }
 
+int luaSetGuardEnemyGroup(lua_State *pLuaState)
+{
+    const lua_Integer guard = luaL_checkinteger(pLuaState, 1);
+    const lua_Integer enemy = luaL_checkinteger(pLuaState, 2);
+    luaL_argcheck(pLuaState, guard > 0 && guard <= 0x7FFF, 1, "guard group must be 1-32767");
+    luaL_argcheck(pLuaState, enemy >= 0 && enemy <= std::numeric_limits<int32_t>::max() && enemy != guard,
+        2, "expected a different enemy group or zero to clear");
+
+    if (EventRuntimeState *pState = writableRuntimeState(pLuaState))
+    {
+        const uint32_t key = GameplayActorService::guardEnemyGroupKey(uint32_t(guard));
+        if (enemy == 0)
+        {
+            if (!pState->monsterRelationOverrides.erase(key))
+            {
+                return 0;
+            }
+        }
+        else
+        {
+            pState->monsterRelationOverrides[key] = int32_t(enemy);
+        }
+        LuaExecutionContext *pContext = executionContextFromLua(pLuaState);
+        if (auto *pWorld = dynamic_cast<IGameplayWorldRuntime *>(pContext->pSceneEventContext))
+        {
+            pWorld->refreshRulesetMonsters(uint32_t(guard));
+        }
+    }
+    return 0;
+}
+
 int luaSetMonsterRelation(lua_State *pLuaState)
 {
     EventRuntimeState *pRuntimeState = writableRuntimeState(pLuaState);
@@ -9744,10 +10068,13 @@ bool luaValueToYaml(lua_State *pLuaState, int index, int depth, YAML::Node &node
 }
 
 // evt.SummonMonstersById{monster, x, y, z, count = n | {min, max}, tiers = {A, B, C}, radius, group, name,
-// hpScale, levelBonus, boss, speed, item, hostile, peaceful, loot, seed, yawDegrees, patrol = {{x, y, z}, ...},
-// mm9 = {...}, effect, effectScale}: MAW's pseudoSpawnpoint. hostile = false keeps the row's hostility, as a placed
-// monster's (an aggressive row attacks on sight); peaceful = true: no hostility at all until provoked. patrol and mm9 are a scene actor's patrol and mm9_ai (the MM9
-// placement: its wander path, script and ScriptParams, such as script_params = "1" for a Greater Demon's spawn-in),
+// hpScale, levelBonus, boss, speed, item, hostile, peaceful, loot, transient, seed, yawDegrees, nearActor,
+// patrol = {{x,y,z}, ...}, mm9 = {...}, effect, effectScale}: MAW's pseudoSpawnpoint. nearActor replaces x, y,
+// z and radius with a checked spot beside a map actor. transient = true excludes scripted indoor summons
+// from the original dungeon population even on first fill. hostile = false keeps the row's hostility, as a placed
+// monster's (an aggressive row attacks on sight). peaceful = true suppresses hostility until provoked.
+// patrol and mm9 are a scene actor's patrol and mm9_ai (its wander path, script and ScriptParams,
+// such as script_params = "1" for a Greater Demon's spawn-in),
 // given to every monster. effect is a world effect played where each monster stands as it appears (MM9's
 // DoClientFX on a spawned creature: an Imp gate's blue fire). Returns the count placed and their actor indices.
 int luaSummonMonstersById(lua_State *pLuaState)
@@ -9769,6 +10096,14 @@ int luaSummonMonstersById(lua_State *pLuaState)
     request.y = luaNumberField(pLuaState, 1, "y", 0.0f);
     request.z = luaNumberField(pLuaState, 1, "z", 0.0f);
     request.radius = float(luaIntegerField(pLuaState, 1, "radius", 256));
+    lua_getfield(pLuaState, 1, "nearActor");
+    if (!lua_isnil(pLuaState, -1))
+    {
+        const lua_Integer index = luaL_checkinteger(pLuaState, -1);
+        luaL_argcheck(pLuaState, index >= 0, 1, "nearActor must be a nonnegative map actor index");
+        request.nearActor = size_t(index);
+    }
+    lua_pop(pLuaState, 1);
     request.group = luaUnsignedField(pLuaState, 1, "group", 0);
     request.uniqueNameIndex = luaIntegerField(pLuaState, 1, "name", 0);
     request.levelBonus = luaIntegerField(pLuaState, 1, "levelBonus", 0);
@@ -9776,6 +10111,7 @@ int luaSummonMonstersById(lua_State *pLuaState)
     request.hostile = luaBooleanField(pLuaState, 1, "hostile", true);
     // peaceful: no hostility until provoked, whatever the row's (hostile = false keeps the row's, as a placed monster).
     request.peaceful = luaBooleanField(pLuaState, 1, "peaceful", false);
+    request.transient = luaBooleanField(pLuaState, 1, "transient", false);
     request.hostile = request.hostile && !request.peaceful;
     request.dropsLoot = luaBooleanField(pLuaState, 1, "loot", true);
     request.carriedItemId = luaUnsignedField(pLuaState, 1, "item", 0);
@@ -9959,7 +10295,9 @@ int luaRulesetInfo(lua_State *pLuaState)
     const Party *pParty = readableParty(pLuaState);
     const RulesetScriptInfo info = gameRulesFor(pParty).monsters.scriptInfo(
         pRuntimeState != nullptr ? pRuntimeState->activeHistoryContinentId : 0);
-    lua_createtable(pLuaState, 0, 6);
+    lua_createtable(pLuaState, 0, 7);
+    lua_pushnumber(pLuaState, pParty != nullptr ? pParty->doomfall().encounterFactor() : 1.0);
+    lua_setfield(pLuaState, -2, "encounterDensity");
     lua_pushstring(pLuaState, info.rulesetId.c_str());
     lua_setfield(pLuaState, -2, "id");
     lua_pushinteger(pLuaState, info.difficulty);
@@ -10216,6 +10554,7 @@ std::optional<PartyBuffId> partyBuffByName(const std::string &name)
         {"Immolation", PartyBuffId::Immolation}, {"Glamour", PartyBuffId::Glamour},
         {"Levitate", PartyBuffId::Levitate}, {"FleetFoot", PartyBuffId::FleetFoot},
         {"LavaWalk", PartyBuffId::LavaWalk},
+        {"GuardianAngel", PartyBuffId::GuardianAngel},
     }};
     const auto found = std::find_if(Names.begin(), Names.end(),
         [&name](const std::pair<const char *, PartyBuffId> &entry) { return name == entry.first; });
@@ -10334,8 +10673,10 @@ int luaGiveItem(lua_State *pLuaState)
     }
 
     int argumentCount = lua_gettop(pLuaState);
-    // A trailing options table: {identified = true} grants the item identified.
+    // A trailing options table: {identified = true} grants the item identified; {enchant = true} with a level and an
+    // id rolls the fixed item's loot enchantment at that treasure level, as a random item of the level is enchanted.
     std::optional<bool> identified;
+    bool enchant = false;
 
     if (argumentCount > 0 && lua_istable(pLuaState, argumentCount))
     {
@@ -10346,6 +10687,9 @@ int luaGiveItem(lua_State *pLuaState)
             identified = luaEventBoolean(pLuaState, -1);
         }
 
+        lua_pop(pLuaState, 1);
+        lua_getfield(pLuaState, argumentCount, "enchant");
+        enchant = !lua_isnil(pLuaState, -1) && luaEventBoolean(pLuaState, -1);
         lua_pop(pLuaState, 1);
         --argumentCount;
     }
@@ -10368,7 +10712,7 @@ int luaGiveItem(lua_State *pLuaState)
         const uint32_t treasureType = static_cast<uint32_t>(luaL_checkinteger(pLuaState, 2));
         const uint32_t itemId =
             argumentCount >= 3 ? static_cast<uint32_t>(luaL_checkinteger(pLuaState, 3)) : 0;
-        item = createGrantedEventItem(*pRuntimeState, pParty, treasureLevel, treasureType, itemId);
+        item = createGrantedEventItem(*pRuntimeState, pParty, treasureLevel, treasureType, itemId, enchant);
     }
 
     if (item)
@@ -10382,6 +10726,225 @@ int luaGiveItem(lua_State *pLuaState)
     }
 
     return 0;
+}
+
+// A content mod's hand-in as its generated script passes it (game/content/ContentModHandIns.cpp).
+struct ContentHandInRequest
+{
+    std::vector<uint32_t> requiresQBits;
+    std::vector<uint32_t> forbidsQBits;
+    uint32_t consumeItem = 0;
+    uint32_t consumeCount = 1;
+    uint32_t rewardItem = 0;
+    int32_t rewardGold = 0;
+    int32_t rewardExperience = 0;
+    std::vector<uint32_t> setQBits;
+    std::vector<uint32_t> clearQBits;
+    // The roster adventurer who joins; 0 none.
+    uint32_t recruit = 0;
+};
+
+ContentHandInRequest readContentHandIn(lua_State *pLuaState, int index)
+{
+    luaL_checktype(pLuaState, index, LUA_TTABLE);
+    ContentHandInRequest request;
+    const auto integer = [pLuaState, index](const char *pName)
+    {
+        lua_getfield(pLuaState, index, pName);
+        const lua_Integer value = lua_isnil(pLuaState, -1) ? 0 : luaL_checkinteger(pLuaState, -1);
+        lua_pop(pLuaState, 1);
+        return value;
+    };
+    const auto numbers = [pLuaState, index](const char *pName)
+    {
+        std::vector<uint32_t> values;
+        lua_getfield(pLuaState, index, pName);
+
+        if (lua_istable(pLuaState, -1))
+        {
+            const lua_Integer count = static_cast<lua_Integer>(lua_rawlen(pLuaState, -1));
+
+            for (lua_Integer position = 1; position <= count; ++position)
+            {
+                lua_rawgeti(pLuaState, -1, position);
+                values.push_back(static_cast<uint32_t>(std::max<lua_Integer>(0, luaL_checkinteger(pLuaState, -1))));
+                lua_pop(pLuaState, 1);
+            }
+        }
+
+        lua_pop(pLuaState, 1);
+        return values;
+    };
+    request.requiresQBits = numbers("requires");
+    request.forbidsQBits = numbers("forbids");
+    request.consumeItem = static_cast<uint32_t>(std::max<lua_Integer>(0, integer("consume")));
+    request.consumeCount = static_cast<uint32_t>(std::max<lua_Integer>(1, integer("count")));
+    request.rewardItem = static_cast<uint32_t>(std::max<lua_Integer>(0, integer("item")));
+    request.rewardGold = static_cast<int32_t>(std::max<lua_Integer>(0, integer("gold")));
+    request.rewardExperience = static_cast<int32_t>(std::max<lua_Integer>(0, integer("experience")));
+    request.setQBits = numbers("set");
+    request.clearQBits = numbers("clear");
+    request.recruit = static_cast<uint32_t>(std::max<lua_Integer>(0, integer("recruit")));
+    return request;
+}
+
+// Why the hand-in cannot be made now, as a stable reason, or empty: the QBits first, then (with `includeItems`) the
+// item it takes, counted where Party::planItemTake takes it from (the cursor, bags, pouches once, equipment; never
+// items that wait for room or an event still gives), so the check and the removal cannot disagree. Reward room is not
+// asked: an event's item waits for room (Party::waitingGivenItems).
+std::string contentHandInBlocker(
+    const EventRuntimeState &runtimeState,
+    const Party *pParty,
+    const ContentHandInRequest &request,
+    bool includeItems)
+{
+    if (pParty == nullptr)
+    {
+        return "no_party";
+    }
+
+    const auto isSet = [&runtimeState, pParty](uint32_t qbit)
+    {
+        const uint64_t selector = (static_cast<uint64_t>(qbit) << 16) | static_cast<uint64_t>(EvtVariable::QBits);
+        return EventRuntime::getVariableValue(runtimeState, EventRuntime::decodeVariable(selector), pParty) != 0;
+    };
+
+    if (std::any_of(request.forbidsQBits.begin(), request.forbidsQBits.end(), isSet))
+    {
+        return "already_completed";
+    }
+
+    // An adventurer joins once: not while with the party or waiting at the Adventurer's Inn.
+    if (request.recruit != 0 && pParty->hasRosterMember(request.recruit))
+    {
+        return "already_recruited";
+    }
+
+    if (!std::all_of(request.requiresQBits.begin(), request.requiresQBits.end(), isSet))
+    {
+        return "requirements_unmet";
+    }
+
+    if (includeItems && request.consumeItem != 0 && !pParty->planItemTake(request.consumeItem, request.consumeCount))
+    {
+        return "missing_items";
+    }
+
+    return {};
+}
+
+// The status line of a hand-in that went through: the item it took, else the quest.
+std::string contentHandInStatus(const Party &party, const ContentHandInRequest &request)
+{
+    const ItemTable *pItemTable = party.itemTable();
+    const ItemDefinition *pItem =
+        pItemTable != nullptr && request.consumeItem != 0 ? pItemTable->get(request.consumeItem) : nullptr;
+
+    if (pItem == nullptr)
+    {
+        return Engine::tr("Quest updated");
+    }
+
+    InventoryItem item = {};
+    item.objectDescriptionId = request.consumeItem;
+    item.identified = true;
+    return Engine::tr("{item} handed in", {{"item", ItemRuntime::displayName(item, *pItem)}});
+}
+
+// evt._ContentHandIn(handIn) -> true, or false and a reason: checks the whole hand-in, then takes the item, gives the
+// reward and sets and clears the QBits together. A failure changes nothing; the reward comes only once the item is
+// taken, and the status line and the quest sound only then.
+int luaContentHandIn(lua_State *pLuaState)
+{
+    const ContentHandInRequest request = readContentHandIn(pLuaState, 1);
+    EventRuntimeState *pRuntimeState = writableRuntimeState(pLuaState);
+    Party *pParty = writableParty(pLuaState);
+    std::string blocker =
+        pRuntimeState != nullptr ? contentHandInBlocker(*pRuntimeState, pParty, request, false) : "read_only";
+    std::optional<ItemTakePlan> take;
+
+    if (blocker.empty() && request.consumeItem != 0)
+    {
+        take = pParty->planItemTake(request.consumeItem, request.consumeCount);
+
+        if (!take || !pParty->applyItemTake(*take))
+        {
+            blocker = "missing_items";
+        }
+    }
+
+    if (!blocker.empty())
+    {
+        lua_pushboolean(pLuaState, 0);
+        lua_pushstring(pLuaState, blocker.c_str());
+        return 2;
+    }
+
+    // The cursor's item leaves the cursor with the next frame (GameplayHeldItemController).
+    if (take && take->takesHeldItem())
+    {
+        pRuntimeState->takenHeldItemId = request.consumeItem;
+    }
+
+    const std::vector<size_t> everyone = resolveTargetMemberIndices({PartySelectorKind::All, 0}, pParty);
+
+    if (request.rewardItem != 0)
+    {
+        std::optional<InventoryItem> reward = createGrantedEventItem(*pRuntimeState, pParty, 1, 0, request.rewardItem);
+
+        if (reward)
+        {
+            reward->identified = true;
+            pRuntimeState->grantedItems.push_back(*reward);
+        }
+    }
+
+    if (request.rewardGold > 0 && !everyone.empty())
+    {
+        EventRuntime::addVariableValue(*pRuntimeState,
+            EventRuntime::decodeVariable(static_cast<uint64_t>(EvtVariable::Gold)), request.rewardGold, pParty,
+            {everyone.front()});
+    }
+
+    if (request.rewardExperience > 0)
+    {
+        EventRuntime::addVariableValue(*pRuntimeState,
+            EventRuntime::decodeVariable(static_cast<uint64_t>(EvtVariable::Experience)), request.rewardExperience,
+            pParty, everyone);
+    }
+
+    for (const uint32_t qbit : request.setQBits)
+    {
+        EventRuntime::setQuestBitValue(*pRuntimeState, *pParty, qbit, true);
+    }
+
+    for (const uint32_t qbit : request.clearQBits)
+    {
+        EventRuntime::setQuestBitValue(*pRuntimeState, *pParty, qbit, false);
+    }
+
+    // The adventurer joins through the game's recruit once the topic's event has run (the dialogue takes it).
+    if (request.recruit != 0)
+    {
+        pRuntimeState->pendingRosterRecruit = request.recruit;
+    }
+
+    // One quest sound however many journal QBits changed: requests of one kind merge.
+    queuePortraitFxRequest(*pRuntimeState, PortraitFxEventKind::QuestComplete, pParty, everyone);
+    pRuntimeState->statusMessages.push_back(contentHandInStatus(*pParty, request));
+    lua_pushboolean(pLuaState, 1);
+    return 1;
+}
+
+// evt._ContentHandInReady(handIn, "quest_state" or "eligible") -> whether the topic is offered.
+int luaContentHandInReady(lua_State *pLuaState)
+{
+    const ContentHandInRequest request = readContentHandIn(pLuaState, 1);
+    const std::string show = luaL_checkstring(pLuaState, 2);
+    const EventRuntimeState *pRuntimeState = readableRuntimeState(pLuaState);
+    lua_pushboolean(pLuaState, pRuntimeState != nullptr
+        && contentHandInBlocker(*pRuntimeState, readableParty(pLuaState), request, show == "eligible").empty());
+    return 1;
 }
 
 int luaRemoveItems(lua_State *pLuaState)
@@ -10464,8 +11027,43 @@ int luaSetDoorState(lua_State *pLuaState)
     return 0;
 }
 
+// evt.GetDoorState(door): the door's current state as the world runs it (indoors and outdoors alike), one of
+// MechanismState's Open 0, Closing 1, Closed 2, Opening 3; nil for an id that is no door of the map. It sees what
+// the scripts do not do themselves, such as a door's auto-close (docs/INDOOR_ROTATING_MOVERS_AND_LADDERS.md).
+int luaGetDoorState(lua_State *pLuaState)
+{
+    const LuaExecutionContext *pExecutionContext = executionContextFromLua(pLuaState);
+    const EventRuntimeState *pRuntimeState = readableRuntimeState(pLuaState);
+    const uint32_t mechanismId = static_cast<uint32_t>(luaL_checkinteger(pLuaState, 1));
+
+    if (pRuntimeState != nullptr)
+    {
+        const auto iterator = pRuntimeState->mechanisms.find(mechanismId);
+
+        if (iterator != pRuntimeState->mechanisms.end())
+        {
+            lua_pushinteger(pLuaState, iterator->second.state);
+            return 1;
+        }
+    }
+
+    // Not touched since the map was entered: the state the map delta holds.
+    const ISceneEventContext *pSceneEventContext = readonlySceneEventContext(pExecutionContext);
+    const MapDeltaData *pMapDeltaData = pSceneEventContext != nullptr ? pSceneEventContext->mapDeltaData() : nullptr;
+    const MapDeltaDoor *pDoor = findMechanismDoorById(pMapDeltaData, mechanismId);
+
+    if (pDoor == nullptr)
+    {
+        lua_pushnil(pLuaState);
+        return 1;
+    }
+
+    lua_pushinteger(pLuaState, pDoor->state);
+    return 1;
+}
+
 // evt.SpinMover(door, "on" | "off" | "toggle" | "reverse"): MM9's On/Off/Toggle/Reverse to a RotatingBrush, a door
-// with a scene `mover.spin` (devdocs/INDOOR_ROTATING_MOVERS_AND_LADDERS.md "Continuous spinners"). Its speed ramps by
+// with a scene `mover.spin` (docs/INDOOR_ROTATING_MOVERS_AND_LADDERS.md "Continuous spinners"). Its speed ramps by
 // its spin-up and spin-down times (IndoorSceneRuntime::advanceMoverSpins); "reverse" turns it the other way, at once
 // while it is on and from its next start while it is off.
 int luaSpinMover(lua_State *pLuaState)
@@ -10986,8 +11584,34 @@ int luaQuestion(lua_State *pLuaState)
     return 0;
 }
 
+// _ModText(owner, context, english): a message of a content mod's generated script (its hand-ins, topics and map
+// additions), by the mod that owns it and the record it comes from, translated by that mod's own catalogue
+// (Engine::localizeOwned) when the event runs. The message's sink (evt.SetMessage, StatusText) localizes what it gets
+// once more, as for every script text: under qps that sink marks it, so the English passes through unmarked here.
+int luaModText(lua_State *pLuaState)
+{
+    size_t ownerLength = 0;
+    const char *pOwner = luaL_checklstring(pLuaState, 1, &ownerLength);
+    size_t contextLength = 0;
+    const char *pContext = luaL_checklstring(pLuaState, 2, &contextLength);
+    size_t length = 0;
+    const char *pEnglish = luaL_checklstring(pLuaState, 3, &length);
+    const std::string_view english(pEnglish, length);
+
+    if (Engine::activeLanguageId() == Engine::PseudoLanguageId)
+    {
+        lua_pushlstring(pLuaState, pEnglish, length);
+        return 1;
+    }
+
+    const std::string text = Engine::localizeOwned(english, std::string_view(pOwner, ownerLength),
+                                                   std::string_view(pContext, contextLength));
+    lua_pushlstring(pLuaState, text.data(), text.size());
+    return 1;
+}
+
 // tr(text[, {name = value, ...}]): a sentence a hand-written script builds, in the interface language, with its
-// {name} placeholders filled from the table (devdocs/LOCALIZATION.md). Joining translated pieces with .. cannot be
+// {name} placeholders filled from the table (docs/LOCALIZATION.md). Joining translated pieces with .. cannot be
 // translated; one sentence with placeholders can.
 int luaTranslate(lua_State *pLuaState)
 {
@@ -11048,6 +11672,8 @@ void registerEventBindings(LuaSessionCache &session)
     registerLuaFunction(pLuaState, "Cmp", luaCompare);
     registerLuaFunction(pLuaState, "HasEverOwnedItem", luaHasEverOwnedItem);
     registerLuaFunction(pLuaState, "HasItemAnywhere", luaHasItemAnywhere);
+    registerLuaFunction(pLuaState, "_ContentHandIn", luaContentHandIn);
+    registerLuaFunction(pLuaState, "_ContentHandInReady", luaContentHandInReady);
     registerLuaFunction(pLuaState, "HasQuestBit", luaHasQuestBit);
     registerLuaFunction(pLuaState, "SetQuestBit", luaSetQuestBit);
     registerLuaFunction(pLuaState, "QuestCompleteFeedback", luaQuestCompleteFeedback);
@@ -11075,6 +11701,7 @@ void registerEventBindings(LuaSessionCache &session)
     registerLuaFunction(pLuaState, "SetActorRoutine", luaSetActorRoutine);
     registerLuaFunction(pLuaState, "DetachActorItem", luaDetachActorItem);
     registerLuaFunction(pLuaState, "SetMm9ActorCanReceiveDamage", luaSetMm9ActorCanReceiveDamage);
+    registerLuaFunction(pLuaState, "GetMapPeasants", luaGetMapPeasants);
     registerLuaFunction(pLuaState, "GetMapActorMonsterId", luaGetMapActorMonsterId);
     registerLuaFunction(pLuaState, "GetMapActorPosition", luaGetMapActorPosition);
     registerLuaFunction(pLuaState, "TurnActor", luaTurnActor);
@@ -11126,6 +11753,7 @@ void registerEventBindings(LuaSessionCache &session)
     registerLuaFunction(pLuaState, "CanFitWorkshopMod", luaCanFitWorkshopMod);
     registerLuaFunction(pLuaState, "FitWorkshopMod", luaFitWorkshopMod);
     registerLuaFunction(pLuaState, "GetHookContext", luaGetHookContext);
+    registerLuaFunction(pLuaState, "GetMapEnterCause", luaGetMapEnterCause);
     registerLuaFunction(pLuaState, "SetHookBlocked", luaSetHookBlocked);
     registerLuaFunction(pLuaState, "SetHookDamage", luaSetHookDamage);
     registerLuaFunction(pLuaState, "SetHookRestFoodCost", luaSetHookRestFoodCost);
@@ -11165,6 +11793,7 @@ void registerEventBindings(LuaSessionCache &session)
     registerLuaFunction(pLuaState, "SetOutdoorSky", luaSetOutdoorSky);
     registerLuaFunction(pLuaState, "SetOutdoorFog", luaSetOutdoorFog);
     registerLuaFunction(pLuaState, "OpenDimensionDoor", luaOpenDimensionDoor);
+    registerLuaFunction(pLuaState, "OpenTownPortal", luaOpenTownPortal);
     registerLuaFunction(pLuaState, "SetTexture", luaSetTexture);
     registerLuaFunction(pLuaState, "SetTextureOutdoors", luaSetTexture);
     registerLuaFunction(pLuaState, "SetOutdoorModelFacetTexture", luaSetOutdoorModelFacetTexture);
@@ -11185,6 +11814,7 @@ void registerEventBindings(LuaSessionCache &session)
     registerLuaFunction(pLuaState, "SetDestructibleDamage", luaSetDestructibleDamage);
     registerLuaFunction(pLuaState, "IsDestructibleDestroyed", luaIsDestructibleDestroyed);
     registerLuaFunction(pLuaState, "SetDoorState", luaSetDoorState);
+    registerLuaFunction(pLuaState, "GetDoorState", luaGetDoorState);
     registerLuaFunction(pLuaState, "SpinMover", luaSpinMover);
     registerLuaFunction(pLuaState, "SetFog", luaSetFog);
     registerLuaFunction(pLuaState, "ClearFog", luaClearFog);
@@ -11267,14 +11897,22 @@ void registerEventBindings(LuaSessionCache &session)
     registerLuaFunction(pLuaState, "SetPartyVariable", luaSetPartyVariable);
     registerLuaFunction(pLuaState, "GetClassId", luaGetClassId);
     registerLuaFunction(pLuaState, "GetClassName", luaGetClassName);
+    registerLuaFunction(pLuaState, "GetClassDisplayName", luaGetClassDisplayName);
     registerLuaFunction(pLuaState, "GetPlayerClass", luaGetPlayerClass);
     registerLuaFunction(pLuaState, "GetPlayerClassName", luaGetPlayerClassName);
     registerLuaFunction(pLuaState, "SetPlayerClass", luaSetPlayerClass);
+    registerLuaFunction(pLuaState, "ReportDirective", luaReportDirective);
+    registerLuaFunction(pLuaState, "DirectiveState", luaDirectiveState);
+    registerLuaFunction(pLuaState, "ReadyDirectives", luaReadyDirectives);
+    registerLuaFunction(pLuaState, "UpdateDirectives", luaUpdateDirectives);
+    registerLuaFunction(pLuaState, "TakeDirectiveMail", luaTakeDirectiveMail);
+    registerLuaFunction(pLuaState, "ReplaceItem", luaReplaceItem);
     registerLuaFunction(pLuaState, "GetClassSkillCap", luaGetClassSkillCap);
     registerLuaFunction(pLuaState, "CanClassLearnSkill", luaCanClassLearnSkill);
     registerLuaFunction(pLuaState, "CanPlayerLearnSkill", luaCanPlayerLearnSkill);
     registerLuaFunction(pLuaState, "GetPlayerSkill", luaGetPlayerSkill);
     registerLuaFunction(pLuaState, "SetPlayerSkill", luaSetPlayerSkill);
+    registerLuaFunction(pLuaState, "SetGuardEnemyGroup", luaSetGuardEnemyGroup);
     registerLuaFunction(pLuaState, "SetMonsterRelation", luaSetMonsterRelation);
     registerLuaFunction(pLuaState, "SetLocalMonsterRelation", luaSetMonsterRelation);
     registerLuaFunction(pLuaState, "FaceAnimation", luaFaceAnimation);
@@ -11313,6 +11951,8 @@ void registerEventBindings(LuaSessionCache &session)
     lua_setfield(pLuaState, -2, "Player3");
     lua_pushinteger(pLuaState, static_cast<int>(EvtPartySelector::Member4));
     lua_setfield(pLuaState, -2, "Player4");
+    lua_pushinteger(pLuaState, static_cast<int>(EvtPartySelector::Member5));
+    lua_setfield(pLuaState, -2, "Player5");
     lua_pushinteger(pLuaState, static_cast<int>(EvtPartySelector::All));
     lua_setfield(pLuaState, -2, "All");
     lua_pushinteger(pLuaState, static_cast<int>(EvtPartySelector::Current));
@@ -11336,6 +11976,8 @@ void registerEventBindings(LuaSessionCache &session)
 
     lua_pushcfunction(pLuaState, luaTranslate);
     lua_setglobal(pLuaState, "tr");
+    lua_pushcfunction(pLuaState, luaModText);
+    lua_setglobal(pLuaState, "_ModText");
 }
 
 void releaseScopeProgram(Engine::LuaStateOwner &lua, LuaScopeProgram &scopeProgram)
@@ -11368,6 +12010,7 @@ void releaseScopeProgram(Engine::LuaStateOwner &lua, LuaScopeProgram &scopeProgr
     scopeProgram.monsterDamageHookEventIds.clear();
     scopeProgram.chestOpenHookEventIds.clear();
     scopeProgram.inventoryOpenHookEventIds.clear();
+    scopeProgram.dialogueTopicHookEventIds.clear();
 }
 
 void freezeHandlerTable(
@@ -11457,6 +12100,29 @@ LuaScopeProgram buildScopeProgram(
         return scopeProgram;
     }
 
+    // Content mods' scripts, each in its own environment. They all loaded when the program was read; one that fails
+    // here all the same is logged and left out, and the game's events go on.
+    for (const ModLuaChunk &chunk : program.modChunks())
+    {
+        if (session.pModSandbox == nullptr)
+        {
+            session.pModSandbox = std::make_unique<ModLuaSandbox>(session.lua);
+            LuaSessionCache *pSession = &session;
+            session.pModSandbox->setHandlerEndedCheck(
+                [pSession]()
+                {
+                    return pSession->pExecutionContext != nullptr && pSession->pExecutionContext->handlerEndedByScript;
+                });
+        }
+
+        std::string chunkError;
+
+        if (!session.pModSandbox->runChunk(chunk, program.scope(), chunkError))
+        {
+            std::cerr << "Mod " << chunk.owner->modId << ": " << chunkError << '\n';
+        }
+    }
+
     freezeHandlerTable(session.lua, scopeName == LuaScopeGlobal ? LuaScopeGlobal : LuaScopeMap, scopeProgram.handlers);
 
     if (scopeName == LuaScopeGlobal)
@@ -11480,6 +12146,7 @@ LuaScopeProgram buildScopeProgram(
     scopeProgram.monsterDamageHookEventIds = readMetaEventIdArray(session.lua, scopeName, "monsterDamageHooks");
     scopeProgram.chestOpenHookEventIds = readMetaEventIdArray(session.lua, scopeName, "chestOpenHooks");
     scopeProgram.inventoryOpenHookEventIds = readMetaEventIdArray(session.lua, scopeName, "inventoryOpenHooks");
+    scopeProgram.dialogueTopicHookEventIds = readMetaEventIdArray(session.lua, scopeName, "dialogueTopicHooks");
 
     return scopeProgram;
 }
@@ -11516,7 +12183,7 @@ bool ensureLuaSession(
         return false;
     }
 
-    session->lua.openApprovedLibraries();
+    session->lua.openEventLibraries();
     registerEventBindings(*session);
 
     lua_State *pLuaState = session->lua.state();
@@ -11604,7 +12271,21 @@ bool invokeLuaHandler(
 
     std::optional<std::string> errorMessage;
     executionContext.handlerEndedByScript = false;
+
+    // The game's handler, run from inside a mod's (a kill hook a mod's evt call set off), speaks as the game; a mod's
+    // handler takes its mod's place again inside.
+    if (session.pModSandbox != nullptr)
+    {
+        session.pModSandbox->enterGameCode();
+    }
+
     const bool ok = session.lua.call(continueStep ? 1 : 0, pBooleanResult != nullptr ? 1 : 0, errorMessage);
+
+    if (session.pModSandbox != nullptr)
+    {
+        session.pModSandbox->leaveGameCode();
+    }
+
     session.pExecutionContext = pOuterExecutionContext;
     finishExperienceAward();
 
@@ -11711,6 +12392,7 @@ void clearTransientEventRuntimeState(EventRuntimeState &runtimeState)
     runtimeState.pendingDialogueContext.reset();
     runtimeState.pendingMapMove.reset();
     runtimeState.pendingMovie.reset();
+    runtimeState.pendingRosterRecruit.reset();
     runtimeState.pendingCinematic.reset();
     runtimeState.pendingCinematicSkip = false;
     runtimeState.cameraShakeRequests.clear();
@@ -11750,6 +12432,7 @@ void keepTransientEventRuntimeState(EventRuntimeState &runtimeState, const Event
     runtimeState.pendingDialogueContext = source.pendingDialogueContext;
     runtimeState.pendingMapMove = source.pendingMapMove;
     runtimeState.pendingMovie = source.pendingMovie;
+    runtimeState.pendingRosterRecruit = source.pendingRosterRecruit;
     runtimeState.pendingCinematic = source.pendingCinematic;
     runtimeState.pendingCinematicSkip = source.pendingCinematicSkip;
     runtimeState.cameraShakeRequests = source.cameraShakeRequests;
@@ -11789,6 +12472,7 @@ void swapTransientEventRuntimeState(EventRuntimeState &first, EventRuntimeState 
     std::swap(first.pendingDialogueContext, second.pendingDialogueContext);
     std::swap(first.pendingMapMove, second.pendingMapMove);
     std::swap(first.pendingMovie, second.pendingMovie);
+    std::swap(first.pendingRosterRecruit, second.pendingRosterRecruit);
     std::swap(first.pendingCinematic, second.pendingCinematic);
     std::swap(first.pendingCinematicSkip, second.pendingCinematicSkip);
     std::swap(first.cameraShakeRequests, second.cameraShakeRequests);
@@ -12092,7 +12776,8 @@ bool EventRuntime::executeOnLeaveEvents(
     ISceneEventContext *pSceneEventContext
 ) const
 {
-    if (!localProgram || !ensureLuaSession(*this, localProgram, globalProgram) || m_luaSessionCache == nullptr)
+    if ((!localProgram && !globalProgram) || !ensureLuaSession(*this, localProgram, globalProgram)
+        || m_luaSessionCache == nullptr)
     {
         return false;
     }
@@ -12105,18 +12790,26 @@ bool EventRuntime::executeOnLeaveEvents(
 
     bool executedAny = false;
 
-    for (uint16_t eventId : m_luaSessionCache->localScope.onLeaveEventIds)
+    // The global program's leave events (content mods' map_leave observers in global scripts), then the map's, as
+    // on load.
+    for (const LuaScopeProgram *pScope : {&m_luaSessionCache->globalScope, &m_luaSessionCache->localScope})
     {
-        const auto iterator = m_luaSessionCache->localScope.handlers.find(eventId);
-
-        if (iterator == m_luaSessionCache->localScope.handlers.end())
+        for (uint16_t eventId : pScope->onLeaveEventIds)
         {
-            continue;
-        }
+            const auto iterator = pScope->handlers.find(eventId);
 
-        if (invokeLuaHandler(*this, iterator->second, executionContext))
-        {
-            executedAny = true;
+            if (iterator == pScope->handlers.end())
+            {
+                continue;
+            }
+
+            executionContext.currentEventId = eventId;
+            executionContext.executingGlobalHandler = pScope == &m_luaSessionCache->globalScope;
+
+            if (invokeLuaHandler(*this, iterator->second, executionContext))
+            {
+                executedAny = true;
+            }
         }
     }
 
@@ -12335,6 +13028,12 @@ bool EventRuntime::executeEventById(
     return false;
 }
 
+bool executeHookScope(
+    const EventRuntime &eventRuntime,
+    const LuaScopeProgram &scopeProgram,
+    EventRuntimeHookKind kind,
+    LuaExecutionContext &executionContext);
+
 bool EventRuntime::executeNpcTopicEventById(
     const std::optional<ScriptedEventProgram> &localProgram,
     const std::optional<ScriptedEventProgram> &globalProgram,
@@ -12382,19 +13081,60 @@ bool EventRuntime::executeNpcTopicEventById(
         }
     }
 
+    // Content mods' dialogue_topic observers, once the topic's own event ran from its click (not an answer's step).
+    const auto runTopicObservers =
+        [this, eventId, &runtimeState, &executionContext, continueStep]()
+        {
+            const LuaScopeProgram &globalScope = m_luaSessionCache->globalScope;
+            const LuaScopeProgram &localScope = m_luaSessionCache->localScope;
+
+            if (continueStep || (globalScope.dialogueTopicHookEventIds.empty()
+                                 && localScope.dialogueTopicHookEventIds.empty()))
+            {
+                return;
+            }
+
+            const std::optional<EventRuntimeState::ActiveHookContext> outerContext = runtimeState.activeHookContext;
+            EventRuntimeState::ActiveHookContext hookContext = {};
+            hookContext.kind = EventRuntimeHookKind::DialogueTopic;
+            hookContext.topicId = eventId;
+            runtimeState.activeHookContext = hookContext;
+            executionContext.preservePendingOutputsOnBegin = true;
+            executionContext.preserveRuntimeOutputsOnBegin = true;
+            executionContext.executingGlobalHandler = true;
+            executeHookScope(*this, globalScope, EventRuntimeHookKind::DialogueTopic, executionContext);
+            executionContext.executingGlobalHandler = false;
+            executeHookScope(*this, localScope, EventRuntimeHookKind::DialogueTopic, executionContext);
+            runtimeState.activeHookContext = outerContext;
+        };
+
     const auto globalIterator = m_luaSessionCache->globalScope.handlers.find(eventId);
 
     if (globalIterator != m_luaSessionCache->globalScope.handlers.end())
     {
         executionContext.executingGlobalHandler = true;
-        return invokeLuaHandler(*this, globalIterator->second, executionContext, continueStep);
+        const bool executed = invokeLuaHandler(*this, globalIterator->second, executionContext, continueStep);
+
+        if (executed)
+        {
+            runTopicObservers();
+        }
+
+        return executed;
     }
 
     const auto localIterator = m_luaSessionCache->localScope.handlers.find(eventId);
 
     if (localIterator != m_luaSessionCache->localScope.handlers.end())
     {
-        return invokeLuaHandler(*this, localIterator->second, executionContext, continueStep);
+        const bool executed = invokeLuaHandler(*this, localIterator->second, executionContext, continueStep);
+
+        if (executed)
+        {
+            runTopicObservers();
+        }
+
+        return executed;
     }
 
     if ((globalProgram && globalProgram->isHintOnlyEvent(eventId))
@@ -12482,6 +13222,8 @@ const std::vector<uint16_t> &hookEventIdsForKind(
             return scopeProgram.chestOpenHookEventIds;
         case EventRuntimeHookKind::InventoryOpen:
             return scopeProgram.inventoryOpenHookEventIds;
+        case EventRuntimeHookKind::DialogueTopic:
+            return scopeProgram.dialogueTopicHookEventIds;
     }
 
     return scopeProgram.npcEnterHookEventIds;

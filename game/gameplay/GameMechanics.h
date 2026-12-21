@@ -215,6 +215,10 @@ struct CharacterAttackResult
     bool fireArrow = false;
     // A Carnage bow's arrow: fire, it cannot miss, and it explodes like a fireball where it strikes.
     bool explosiveArrow = false;
+    // The Marksman's Elemental infusion (ClassWeapons::applyShotPassives): this much damage of infusionType joins the
+    // shot at the monster it strikes, resisted by that element.
+    int infusionDamage = 0;
+    CombatDamageType infusionType = CombatDamageType::Physical;
     bool stunTarget = false;
     // How long the stun lasts when the rules set it (MAW's item stuns); otherwise 0.5 s plus 0.35 s per skill level.
     std::optional<float> stunSeconds;
@@ -250,7 +254,7 @@ struct CharacterSheetSummary
     CharacterSheetValue earthResistance = {};
     CharacterSheetValue mindResistance = {};
     CharacterSheetValue bodyResistance = {};
-    std::string ageText;
+    std::optional<CharacterSheetValue> age;
     std::string experienceText;
     bool canTrainToNextLevel = false;
     std::string conditionText;
@@ -365,7 +369,7 @@ public:
         const SpecialItemEnchantTable *pSpecialItemEnchantTable = nullptr,
         CharacterAttackTuning attackTuning = {},
         const ExperienceRules &experienceRules = standardExperienceRules());
-    // A solo run with the bow drawn (devdocs/solo_action/WEAPONS.md "Bow swap"): Attack shoots the bow even in melee
+    // A solo run with the bow drawn (docs/solo_action/WEAPONS.md "Bow swap"): Attack shoots the bow even in melee
     // reach; none without a usable bow or with the eye under water, when the attack falls back to its usual choice.
     static std::optional<CharacterAttackMode> soloBowShotMode(const CharacterAttackProfile &profile, bool eyeUnderWater);
     static CharacterAttackProfile buildCharacterAttackProfile(

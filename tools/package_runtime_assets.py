@@ -88,14 +88,14 @@ def outdoor_lighting_dependencies(path):
 
 def indoor_lighting_dependencies(path):
     """(asset path, FNV-1a 64 content hash) of each source an installed indoor (BLV) .lighting file was baked from,
-    after validating its layout (devdocs/INDOOR_BAKED_LIGHTING.md)."""
+    after validating its layout (docs/INDOOR_BAKED_LIGHTING.md)."""
     data = path.read_bytes()
     if len(data) < 64 or data[:8] != b"OYILIT1\0":
         raise ValueError(f"Invalid indoor lighting header: {path}")
     version, header_size = struct.unpack_from("<II", data, 8)
     (face_count, sector_count, page_count, dependency_count, page_offset, face_offset, sector_offset,
      dependency_offset, pixel_offset, file_size) = struct.unpack_from("<10I", data, 24)
-    # Version 2 pairs each lightmap page with its daylight page (devdocs/INDOOR_BAKED_LIGHTING.md); same sections.
+    # Version 2 pairs each lightmap page with its daylight page (docs/INDOOR_BAKED_LIGHTING.md); same sections.
     if version not in (1, 2) or header_size != 64:
         raise ValueError(f"Unsupported indoor lighting version: {path}")
     if (file_size != len(data) or page_offset != 64 or face_offset != page_offset + page_count * 16
@@ -154,14 +154,15 @@ def sparse_files(root):
 def overlay_model_textures(entries, source, overlay):
     """Replace every packaged cooked model texture (models/textures/*.oytex, view_model/textures/*.oytex), terrain
     material (terrain_materials/<id>/*.oytex), effect atlas (effects/authored/textures/*.oytex), sky texture
-    (rendering/sky/**/*.oytex) and HUD art (icons_x2/obsidian_*.oytex, icons_x2/faces_*.oytex) with the
+    (rendering/sky/**/*.oytex) and HUD art (icons_x2/obsidian_*.oytex, icons_x2/faces_*.oytex, the loading pages
+    icons_x2/loading*.oytex) with the
     profile's own encoding from overlay (assets_cooked/<profile>/<package>); the cooked GLBs, material library,
     sprite descriptors and face set manifests are shared by all profiles. The profile's set must match the cooked textures in source exactly."""
     def profiled(path):
         return ((path.parent.name == "textures" and path.parent.parent.name in ("models", "view_model", "authored"))
                 or path.parent.parent.name == "terrain_materials"
                 or "rendering/sky" in path.parent.as_posix()
-                or (path.parent.name == "icons_x2" and path.name.startswith(("obsidian_", "faces_"))))
+                or (path.parent.name == "icons_x2" and path.name.startswith(("obsidian_", "faces_", "loading"))))
 
     def cooked(root, sparse=frozenset()):
         if not root.is_dir():
@@ -308,6 +309,13 @@ def collect_entries(source, *, sprites=None, profile=None, dependencies=None, mo
         entries["licenses/zstd.txt"] = Path(__file__).resolve().parents[1] / "packaging/licenses/zstd.txt"
     if model_textures is not None:
         overlay_model_textures(entries, source, model_textures)
+    # Party creation reads frame 01 as a PNG. The HUD reads every expression from the face atlas.
+    for manifest in (source / "icons_x2").glob("faces_*.yml"):
+        if f"icons_x2/{manifest.stem}.oytex" not in entries:
+            raise ValueError(f"Missing portrait atlas for {manifest}")
+        for frame in yaml.safe_load(manifest.read_text())["frames"]:
+            if not frame.endswith("01"):
+                entries.pop(f"icons_x2/{frame}.png", None)
     if surface_profile is not None:
         select_surface_textures(entries, surface_profile, surface_overlay)
     for name, path in (dependencies or {}).items():
@@ -318,7 +326,7 @@ def collect_entries(source, *, sprites=None, profile=None, dependencies=None, mo
 
 
 def collect_languages(languages_root, worlds):
-    """The language packs of assets_dev/languages (devdocs/LOCALIZATION.md): ({name in the engine package: source} of
+    """The language packs of assets_dev/languages (docs/LOCALIZATION.md): ({name in the engine package: source} of
     their text, always installed; {language id: {name in the language folder: source}} of their optional fonts, sounds
     and videos). The templates folder is the translators' and ships nowhere, and neither does the text of a world the
     release leaves out (text/mm9.po when a release ships no MM9)."""

@@ -38,7 +38,7 @@ struct FollowerHireRefusal
     std::string message;
 };
 
-// What a character's class gives beyond its tables (devdocs/maw/HANDOFF.md phase 6): maximum HP and SP and the
+// What a character's class gives beyond its tables (docs/maw/HANDOFF.md phase 6): maximum HP and SP and the
 // class's own bonuses. This class is the Standard MMMerge rules; a ruleset with its own classes derives from it.
 class ClassRules
 {
@@ -68,7 +68,7 @@ public:
     // Each frame of play: promotions the rules grant from the party's quest state and the classes' and races' own
     // timed effects (MAW's cross-world promotions, the vampires' night). Standard: none; promotions come from the
     // events.
-    virtual void update(Party &party, const IGameplayWorldRuntime &world, float deltaSeconds) const;
+    virtual void update(Party &party, IGameplayWorldRuntime &world, float deltaSeconds) const;
     // Whether the inns offer generated mercenaries at all. Standard: yes.
     virtual bool offersMercenaries() const;
     // The skill points a generated mercenary of this level spends. Standard: 5 a level after the first.
@@ -97,6 +97,9 @@ public:
     // Why a paid MM9 hireling will not join, or nothing when it does (MAW: as its followers, from Doom up; story
     // companions always join). Standard: it does.
     virtual std::optional<FollowerHireRefusal> paidHirelingRefusal() const;
+    // Whether the run's solo talents are active (a MAW solo run): the class ability pages that repeat a talent path
+    // offer less there (ClassAbilities::offered). Standard: no.
+    virtual bool talentsActive() const;
 };
 
 const ClassRules &standardClassRules();

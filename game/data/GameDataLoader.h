@@ -3,7 +3,12 @@
 #include "engine/AssetFileSystem.h"
 #include "game/arcomage/ArcomageTypes.h"
 #include "game/gameplay/TrainerDirectory.h"
+#include "game/content/ContentModHandIns.h"
+#include "game/content/ContentModMapAdditions.h"
+#include "game/content/ContentModSelection.h"
+#include "game/content/ContentModTables.h"
 #include "game/content/NamedMods.h"
+#include "game/audio/SoundCatalog.h"
 #include "game/content/RulesetDefinition.h"
 #include "game/tables/AwardTable.h"
 #include "game/tables/ChestTable.h"
@@ -20,12 +25,15 @@
 #include "game/items/ItemEnchantTables.h"
 #include "game/tables/ItemTable.h"
 #include "game/maps/MapAssetLoader.h"
+#include "game/maps/BackFaceCulling.h"
 #include "game/maps/MapRegistry.h"
 #include "game/mm9/Mm9MapTransition.h"
 #include "game/mm9/Mm9TeacherSchedule.h"
 #include "game/mm9/Mm9QuestMarkers.h"
 #include "game/mm9/Mm9RudeDialogue.h"
 #include "game/mm9/Mm9HirelingTable.h"
+#include "game/party/SummonerPets.h"
+#include "game/tables/HiveMindTable.h"
 #include "game/mm9/Mm9SkillTrainer.h"
 #include "game/mm9/Mm9TransportRoute.h"
 #include "game/outdoor/WeatherModel.h"
@@ -41,6 +49,10 @@
 #include "game/tables/PortraitFxEventTable.h"
 #include "game/tables/PotionMixingTable.h"
 #include "game/tables/PotionNoteTable.h"
+#include "game/rules/ClassAbilities.h"
+#include "game/rules/ClassResources.h"
+#include "game/rules/ClassTraits.h"
+#include "game/rules/ClassWeapons.h"
 #include "game/rules/SoloTalents.h"
 #include "game/rules/maw/MawCraftingData.h"
 #include "game/rules/maw/MawDimensionMaps.h"
@@ -60,6 +72,7 @@
 #include <functional>
 #include <memory>
 #include <optional>
+#include <map>
 #include <set>
 #include <string>
 #include <unordered_map>
@@ -68,6 +81,9 @@
 
 namespace OpenYAMM::Game
 {
+struct KeyedTableContributionRows;
+struct SkyLibraryModText;
+
 struct LoadedTableSummary
 {
     std::string virtualPath;
@@ -86,11 +102,79 @@ public:
     // world, as the full load does; a world switch calls it after setActiveWorldId and rebinds GameDataRepository.
     bool loadWorldScopedTables(const Engine::AssetFileSystem &assetFileSystem);
     // The ruleset whose table overrides the next load applies; Standard (no overrides) until set.
-    void setActiveRuleset(const RulesetDefinition &ruleset);
+    void setActiveRuleset(
+        const RulesetDefinition &ruleset, AdventureScenario scenario = AdventureScenario::Original);
+    AdventureScenario activeScenario() const;
+    std::string activeScenarioRoot() const;
+    // Whether a loaded layer keeps a defeated party's gold (layer.yml party_death keep_gold; Mandate of the Hive).
+    bool layersKeepGoldOnDefeat() const;
+    // Whether an active layer limits each member's spellbook to its class's schools (`spellbook.class_schools_only`).
+    bool layersShowClassSchoolsOnly() const;
+    // The loaded layers' objective QBits (layer.yml objectives), counted with the world's.
+    std::vector<uint32_t> layerObjectiveQBits() const;
     const RulesetDefinition &activeRuleset() const;
     // The named mods that are on, in their order (mountNamedMods): their table rows apply after the ruleset's on
-    // every load (devdocs/NAMED_MODS.md). None until set.
+    // every load (docs/NAMED_MODS.md). None until set.
     void setNamedMods(std::vector<NamedModManifest> mods);
+    // The content mods that are on (format 2), in their order: each table they contribute to is composed right before
+    // its typed reader, after the ruleset's, the layers' and the worlds' rows (docs/plans/CONTENT_MODS.md). A
+    // contribution that does not apply fails the load: no table is played with half of a mod. None until set.
+    void setContentMods(std::vector<ContentModManifest> mods);
+    // What the content mods added to and changed in a table at the last load (its logical name, as map_stats); null
+    // for a table none of them touched.
+    const ContentModTableProvenance *contentModProvenance(const std::string &table) const;
+    // Why the last load refused the content mods, one line per problem; empty when they applied.
+    const std::vector<std::string> &contentModProblems() const;
+    const std::vector<ContentModManifest> &contentMods() const;
+    // What a save made now records of the content mods: the gameplay mods in their order with their versions,
+    // API, save schema and fingerprint, and the numbers assigned to their records.
+    const ContentModSaveRecord &contentModSaveRecord() const;
+    // The content mods' additions to a map they do not own (ContentModMapAdditions.h); empty for most maps.
+    const std::vector<ContentModMapAdditionSet> &contentMapAdditions(const std::string &mapFileName) const;
+    // The kill_credits rows of the mod that owns a map, each with its event after the additions'; empty for most maps.
+    const std::vector<ContentModKillCredit> &contentKillCredits(const std::string &mapFileName) const;
+    // The content mods' music tracks (their music rows, ContentModMedia.h): the file each number plays from, for the
+    // audio system (musicTrackVirtualPath). Empty without mods.
+    const std::unordered_map<int, std::string> &contentModMusicPaths() const;
+    // The loading pictures a mod gives one of its own new maps (its loading_pictures rows, in order); empty for the
+    // others, which keep their continent's or world's pages.
+    std::vector<std::string> contentModLoadingPictures(const std::string &mapFileName) const;
+    // What the content mods generate for a map's script: the additions' entrances and kill hooks, then the owner's kill
+    // credits. Empty for most maps.
+    std::string contentModMapLua(const std::string &mapFileName) const;
+    // A map's script as the game's code runs it: its own source (`ownSource`, nullopt when it has none) with the
+    // game's overlays, then contentModMapLua. On a map a content mod owns, the own source is not part of it: the
+    // mod's map script runs after this text, in the mod's Lua environment (contentModMapScriptChunks), so the
+    // generated entrances and kill hooks hold their event numbers first. nullopt when there is neither; with no
+    // own source, `resolvedPath` names the script for messages.
+    std::optional<std::string> composeMapLuaSource(
+        const Engine::AssetFileSystem &assetFileSystem,
+        const MapStatsEntry &map,
+        const std::optional<std::string> &ownSource,
+        std::string &resolvedPath) const;
+    // Whether the content mods compose under `ruleset` and `scenario`: every table they contribute to is built by the
+    // function that loads it in play, in a loader of its own that is thrown away. The loaded tables, the session and
+    // the running game are not touched, so a caller can refuse a ruleset change before it clears anything. True at
+    // once without content mods; false with the reasons added to `problems`.
+    bool preflightContentMods(
+        const Engine::AssetFileSystem &assetFileSystem,
+        const RulesetDefinition &ruleset,
+        AdventureScenario scenario,
+        std::vector<std::string> &problems) const;
+    // Puts the mods of `catalog` on as the game's start does, for the game and a scenario's own loader alike: the
+    // named and content mods set, the content mods' preflight under the loader's ruleset, then their sky files
+    // (readContentModSkyTexts). A selection that fails is put aside whole: refused in the catalog with its first
+    // problem (refuseContentModSelection, also in `refusal`), no content mod in the loader and no private mount.
+    // `skyTexts` gets the mods' sky files, none when refused. False only when the private mounts cannot be cleared.
+    bool activateContentMods(
+        Engine::AssetFileSystem &assetFileSystem,
+        NamedModCatalog &catalog,
+        std::vector<SkyLibraryModText> &skyTexts,
+        std::string &refusal);
+    // The content mods' sounds: their sounds rows composed over the engine's and the mounted worlds' sounds, each
+    // checked (contentModSoundProblem), for the sound catalog (GameAudioSystem::initializeMenuAudio). True with none
+    // when no mod has sounds; false with the reasons in contentModProblems.
+    bool loadContentModSounds(const Engine::AssetFileSystem &assetFileSystem, std::vector<ContentModSound> &sounds);
     // The paths of the active ruleset's table contributions the last load applied, so a test can find one that no
     // loader reads (audit DAT-1: map_stats.txt was skipped for weeks).
     const std::set<std::string> &appliedRulesetContributions() const;
@@ -103,8 +187,11 @@ public:
     void setActorModels(bool enabled, const std::string &overrideManifestPath);
     // Whether map loads read the surface material maps of face textures (video.surface_materials).
     void setSurfaceMaterials(bool enabled) { m_surfaceMaterials = enabled; }
+    // Every map's back-face culling instead of its world's ([debug] back_face_culling); none: the world's.
+    void setBackFaceCullingOverride(std::optional<BackFaceCulling> mode) { m_backFaceCullingOverride = mode; }
     // Loads the actor model manifest (every mounted world's actors.yml) when actor models are on; a map load does it.
-    bool ensureActorModelManifest(const Engine::AssetFileSystem &assetFileSystem);
+    bool ensureActorModelManifest(const Engine::AssetFileSystem &assetFileSystem,
+        const MapLoadProgressPump &progressPump = {});
     // Null while actor models are off or before the first map load.
     const std::shared_ptr<const ActorModelManifest> &actorModelManifest() const;
     bool load(const Engine::AssetFileSystem &assetFileSystem);
@@ -112,13 +199,15 @@ public:
     bool loadForGameplay(const Engine::AssetFileSystem &assetFileSystem);
     bool loadForHeadlessGameplay(const Engine::AssetFileSystem &assetFileSystem);
     bool loadMapById(const Engine::AssetFileSystem &assetFileSystem, int mapId);
-    bool loadMapByIdForGameplay(const Engine::AssetFileSystem &assetFileSystem, int mapId);
+    bool loadMapByIdForGameplay(
+        const Engine::AssetFileSystem &assetFileSystem, int mapId, uint8_t doomfallDensity = 0);
     bool loadMapByIdForHeadlessGameplay(const Engine::AssetFileSystem &assetFileSystem, int mapId);
     bool loadMapByFileName(const Engine::AssetFileSystem &assetFileSystem, const std::string &fileName);
     bool loadMapByFileNameForGameplay(
         const Engine::AssetFileSystem &assetFileSystem,
         const std::string &fileName,
-        const MapLoadProgressPump &progressPump = {});
+        const MapLoadProgressPump &progressPump = {},
+        uint8_t doomfallDensity = 0);
     bool loadMapByFileNameForHeadlessGameplay(
         const Engine::AssetFileSystem &assetFileSystem,
         const std::string &fileName
@@ -136,6 +225,7 @@ public:
     uint64_t selectedMapRulesVariant() const;
     size_t lastReleasedMapRenderSourcePixelBytes() const;
     const MapStats &getMapStats() const;
+    const MapRegistry &getMapRegistry() const;
     // The manifests the last load read (every load reads them for its map edges); null before a load.
     const std::vector<WorldManifest> *loadedWorldManifests() const;
     const MonsterTable &getMonsterTable() const;
@@ -161,6 +251,10 @@ public:
     const Mm9SkillTrainerTable &getMm9SkillTrainerTable() const;
     // The MM9 world's hirelings; empty in other worlds.
     const Mm9HirelingTable &getMm9HirelingTable() const;
+    // An active layer's pets.yml (the Summoner's pets); null without one.
+    const SummonerPetTable *getSummonerPetTable() const;
+    // A layer's hive_mind.yml (the Kreegan scenario); null without one.
+    const HiveMindTable *getHiveMindTable() const;
     const Mm9TransportRouteTable &getMm9TransportRouteTable() const;
     const Mm9QuestInteractionTable &getMm9QuestInteractionTable() const;
     const RosterTable &getRosterTable() const;
@@ -195,6 +289,9 @@ public:
     const MawMapLevels *mawMapLevels() const;
     // The MAW ruleset's item data (artifacts, legendary affixes); null unless MAW is the active ruleset.
     const MawItemData *mawItemData() const;
+    // What the last MAW load made of each content mod item and new map, by "item:<id>" and "map:<file>"
+    // (contentModMawItemText, contentModMawMapText; "MAW: explicit" for the mod's own entries).
+    const std::map<std::string, std::string> &contentModMawReport() const;
     const MawPromotionData *mawPromotionData() const;
     const MawCraftingData *mawCraftingData() const;
     const MawDimensionData *mawDimensionData() const;
@@ -241,12 +338,18 @@ private:
         const Engine::AssetFileSystem &assetFileSystem,
         int mapId,
         MapLoadPurpose mapLoadPurpose,
-        const MapLoadProgressPump &progressPump = {});
+        const MapLoadProgressPump &progressPump = {},
+        uint8_t doomfallDensity = 0);
     void applyMergedContinentSettingsToSelectedMap(const Engine::AssetFileSystem &assetFileSystem);
     // An indoor map open to the sky with scene `sky: {weather}` (MM9's outdoor regions as BLVs): its weather profile
     // (weather.yml rules and this map's chances), as an outdoor map's; nothing for every other indoor map.
     void applyOpenSkyWeatherToSelectedMap(const Engine::AssetFileSystem &assetFileSystem);
     const WeatherRules &weatherRules(const Engine::AssetFileSystem &assetFileSystem);
+    // Every layer's package (rulesetLayers), whose tables each load applies after the ruleset's, in id order.
+    bool loadLayers(const Engine::AssetFileSystem &assetFileSystem);
+    // class_extra.txt (with the ruleset's and the layers' rows), registered (registerClasses) before any table that
+    // names classes.
+    bool loadClassRegistry(const Engine::AssetFileSystem &assetFileSystem);
     bool loadMapStats(const Engine::AssetFileSystem &assetFileSystem);
     bool loadMonsterTable(const Engine::AssetFileSystem &assetFileSystem);
     bool loadMonsterProjectileTable(const Engine::AssetFileSystem &assetFileSystem);
@@ -274,6 +377,16 @@ private:
         const Engine::AssetFileSystem &assetFileSystem,
         const Mm9RudeDialogueTable &dialogue);
     bool loadMm9HirelingTable(const Engine::AssetFileSystem &assetFileSystem, const WorldManifest &manifest);
+    bool loadSummonerPetTable(const Engine::AssetFileSystem &assetFileSystem);
+    bool loadHiveMindTable(const Engine::AssetFileSystem &assetFileSystem);
+    // The layers' class bars (class_resources.yml), bound for the rules and the HUD (ClassResources.h).
+    bool loadClassResourceTable(const Engine::AssetFileSystem &assetFileSystem);
+    // Their class ability pages (class_abilities.yml, ClassAbilities.h), bound the same way.
+    bool loadClassAbilityTable(const Engine::AssetFileSystem &assetFileSystem);
+    // Their class weapon rules (class_weapons.yml, ClassWeapons.h), bound the same way.
+    bool loadClassWeaponTable(const Engine::AssetFileSystem &assetFileSystem);
+    // Their classes' traits (layer.yml `traits`, ClassTraits.h): the active ruleset's, every placeholder known.
+    bool loadClassTraitTable();
     bool loadMm9TransportRouteTable(const Engine::AssetFileSystem &assetFileSystem, const WorldManifest &manifest);
     bool loadMm9QuestInteractionTable(const Engine::AssetFileSystem &assetFileSystem);
     bool loadRosterTable(const Engine::AssetFileSystem &assetFileSystem);
@@ -338,6 +451,18 @@ private:
     // The solo run's talents (data_tables/talents.yml), bound for the rules and screens (soloTalentTable()).
     bool loadSoloTalents(const Engine::AssetFileSystem &assetFileSystem);
     bool loadRulesetData(const Engine::AssetFileSystem &assetFileSystem);
+    // MAW's map levels and item data as MAW loads them: its data files, then the mounted worlds' and the scenario's
+    // balance and item bases. False with the reason logged.
+    bool loadMawMapAndItemData(const Engine::AssetFileSystem &assetFileSystem, MawMapLevels &mapLevels,
+        MawItemData &itemData);
+    // The content mods under MAW (ContentModMaw.h), after the runtime tables: each mod's maw_items and maw_balance
+    // files (its own items, maps and monsters only), then the derived entries of its items and new maps that no file
+    // gives (m_contentModMawReport). The problems are added to `problems`; false when there are any.
+    bool applyContentModMaw(const Engine::AssetFileSystem &assetFileSystem, MawMapLevels &mapLevels,
+        MawItemData &itemData, std::vector<std::string> &problems);
+    // Preflight: whether the mods compose under MAW whichever ruleset is active, so a mod MAW refuses is known before
+    // a switch to it. True at once when the MAW load of this loader has applied them already.
+    bool checkContentModMaw(const Engine::AssetFileSystem &assetFileSystem);
     // Every skill teacher from the loaded tables, with trainer_places.txt (and the mounted worlds' own rows), the
     // Ledger of Teachers' teacher_ledger.yml and, when MM9 is mounted, Chedian's actor teachers.
     bool loadTrainerDirectory(const Engine::AssetFileSystem &assetFileSystem);
@@ -352,19 +477,131 @@ private:
         std::vector<std::vector<std::string>> &rows
     ) const;
 
+    // Composes the content mods' records of the descriptor's table into its effective rows. True at once when no
+    // content mod is on or none contributes to the table; false, with the problems logged and kept
+    // (contentModProblems), when a record does not apply.
+    bool applyContentModTable(const ContentModTableDescriptor &descriptor, std::vector<std::vector<std::string>> &rows);
+    // Every table the mods touch whose engine source is sourcePath ("engine/data_tables/npc.txt"), composed into rows
+    // right before its reader; map_stats and the route sections have their own calls.
+    bool applyContentModTables(const std::string &sourcePath, std::vector<std::vector<std::string>> &rows);
+    // The boat_routes and stable_routes attachments, each on its own section of house_rules.txt's rows.
+    bool applyContentModRouteSections(std::vector<std::vector<std::string>> &rows);
+    // Binds each content mod's new maps to the map_stats rows it added (MapStatsEntry::contentOwner); false with the
+    // problems when a row names a map its mod does not ship or a shipped map has no row of its mod. Checks and numbers
+    // the mods' additions to maps they do not own (m_contentMapAdditions).
+    bool bindContentModMaps(const Engine::AssetFileSystem &assetFileSystem);
+    // After the monster table: resolves the monsters of the actors and spawns the mods add to maps (a spawn's family
+    // to its tiers); false with the problems when one is unknown or another mod's the mod does not require.
+    bool checkContentMapActors();
+    // The items chests and item additions place: items of the game, of the mod or of a mod it requires, and an item
+    // that lies on the ground one the object table can draw.
+    bool checkContentMapItems();
+    // With the item table: the content mods' item art. Each mod icon (assets/icons/) is named <mod>_... and no icon
+    // of the game or of another mod has its name; each mod item's picture is an icon of the game, of the mod or of a
+    // mod it requires; the item_models binding (world_items/items.yml) binds the mod's own icons to models through
+    // resolveContentModAssetPath, added to `groundModels`. A mod item drawn by its own icon with no model lies on the
+    // ground as the loot satchel. False with the problems.
+    bool bindContentModItemArt(const Engine::AssetFileSystem &assetFileSystem, ItemModelBindings &groundModels);
+    // After the monster, projectile and item tables: the mods' monsters (monster_stats and monster_descriptors rows
+    // paired, in complete A, B and C families inside the mod's idRanges monsters, missiles that exist, each bound to a
+    // model by the mod's actor_models file), their drops (a monster and an item the mod may name) and the encounters
+    // of the mods' map rows (families with A, B and C); false with the problems.
+    bool checkContentModMonsters(const Engine::AssetFileSystem &assetFileSystem);
+    // Preflight: builds each mod's model bindings as the game builds them when the monster appears (the model loads).
+    bool checkContentModActorModels(const Engine::AssetFileSystem &assetFileSystem);
+    // Composes the mods' hand_ins and checks each against its topic, items and QBits (ContentModHandIns.h).
+    bool loadContentModHandIns();
+    // A bolster_maps row a mod adds is for one of its own new maps, and every new map is on a continent: its row's,
+    // else its world's (m_contentMapWorldContinents).
+    bool checkContentBolsterMaps(const Engine::AssetFileSystem &assetFileSystem);
+    // A house a mod adds whose type takes its service from house_rules.txt names a row of its type's section there.
+    // The mods' portraits and adventurers (contentModCharacterProblems): their doll layers and face frames, a roster
+    // picture's portrait, a hand-in's recruit.
+    bool checkContentModCharacters(const Engine::AssetFileSystem &assetFileSystem);
+    bool checkContentModHouses();
+    // Each number a mod attaches (an NPC's topic, a boat's destination) names a record of the game (its own rows and
+    // the mounted worlds', as the tables hold them), of the mod or of a mod it requires (review R1#5).
+    bool checkContentModAttachments(const Engine::AssetFileSystem &assetFileSystem);
+    // The typed values a mod writes into a record (a topic's text, a transport location's map; a roster adventurer's
+    // picture is checkContentModCharacters'): each, as the composed table holds it, names a record that exists, and
+    // its writer (the mod that patched the field, else the record's adder) reaches the record's mod through its own
+    // `requires` (review 2 S1#9).
+    bool checkContentModReferences();
+    // The mods' kill_credits rows (m_contentKillCredits), each for a new map of its own mod, numbered after the
+    // additions' events on that map; the problems are added to `problems`. False when the rows do not compose (the
+    // composition reports why).
+    bool loadContentKillCredits(std::vector<std::string> &problems);
+    // The mods' music and loading_pictures rows (ContentModMedia.h), each checked: a track's number, name and file, a
+    // picture's map (a new map of its own mod) and icon, and every map's music_track that names a mod's track. Fills
+    // m_contentModMusicPaths and m_contentModLoadingPictures; the problems are added to `problems`. False when the rows
+    // do not compose.
+    bool bindContentModMedia(const Engine::AssetFileSystem &assetFileSystem, std::vector<std::string> &problems);
+    // Every mod item (items, as composed into `itemRows`): its mod's package, NoRandom, and the effect profile of its
+    // item_effects row. The mods' item_effects rows are composed here, each mod's a contribution of its own.
+    bool composeContentModItems(
+        std::vector<std::vector<std::string>> &itemRows,
+        std::vector<KeyedTableContributionRows> &effectContributions);
+    // Preflight: no map's own script has an event the game gives the content mods' entrances and kill hooks there.
+    bool checkContentMapEvents(const Engine::AssetFileSystem &assetFileSystem);
+    // The programs the mods' scripts run in, built as the game builds them: the global program (Global.lua, the mods'
+    // topics and hand-ins, every mod's global script) and each map's a mod adds to or scripts (the map's script, its
+    // generated events, every mod's script for it). A script that loads alone and not beside the others (two mods
+    // registering one event) is a problem: the game would leave it out (review R1#6).
+    void checkContentModPrograms(
+        const Engine::AssetFileSystem &assetFileSystem,
+        const std::optional<std::string> &supportSource,
+        std::vector<std::string> &problems) const;
+    bool contentModsTouch(const std::string &table) const;
+    // Loads the tables the content mods contribute to, and only those (preflightContentMods).
+    bool loadContentModTables(const Engine::AssetFileSystem &assetFileSystem);
+    bool loadPlacedMonsterNames(const Engine::AssetFileSystem &assetFileSystem);
+
     // The decoration rows of the map loads (m_mapAssetLoadSharedCache), with the active ruleset's and the named mods'
     // edits: filled before a map's assets load, so the drawn decorations and the gameplay registry read the same rows.
     bool ensureDecorationRows(const Engine::AssetFileSystem &assetFileSystem);
+    // The rows ensureDecorationRows built (the engine's, the active world's, the ruleset's edits, the content mods'
+    // decorations); empty before.
+    const std::vector<std::vector<std::string>> &decorationRows() const;
+    // The content mods' decorations rows composed into the decoration rows, each checked
+    // (contentModDecorationProblem); false with the problems.
+    bool composeContentModDecorations(
+        const Engine::AssetFileSystem &assetFileSystem,
+        std::vector<std::vector<std::string>> &rows);
+    // Preflight: the mods' decoration_models and indoor_decoration_models files, at their fixed paths, bind only
+    // decorations their mod adds, and each model loads.
+    bool checkContentModDecorationModels(const Engine::AssetFileSystem &assetFileSystem);
 
     std::vector<LoadedTableSummary> m_loadedTables;
     std::string m_activeWorldId = "mm8";
     RulesetDefinition m_activeRuleset = standardRulesetDefinition();
+    AdventureScenario m_activeScenario = AdventureScenario::Original;
+    std::vector<LayerDefinition> m_layers;
     std::optional<std::vector<WorldManifest>> m_mountedWorldManifests;
     std::optional<std::vector<WorldManifest>> m_installedWorldManifests;
+    // The continents of the mods' new maps that have no bolster_maps row of their own: their world's (map id to
+    // continent; checkContentBolsterMaps).
+    std::unordered_map<uint32_t, uint32_t> m_contentMapWorldContinents;
     std::vector<NamedModManifest> m_namedMods;
+    std::vector<ContentModManifest> m_contentMods;
+    std::map<std::string, ContentModTableProvenance> m_contentModProvenance;
+    // The composed roster and character_data rows while the load checks the mods' adventurers; empty otherwise.
+    std::vector<std::vector<std::string>> m_contentRosterRows;
+    std::vector<std::vector<std::string>> m_contentCharacterRows;
+    std::vector<std::string> m_contentModProblems;
+    ContentModSaveRecord m_contentModSaveRecord;
+    // The content mods' additions to maps they do not own, by map file (lower case), in the mods' order.
+    std::map<std::string, std::vector<ContentModMapAdditionSet>> m_contentMapAdditions;
+    // The owners' kill credits for their own maps, by map file (lower case).
+    std::map<std::string, std::vector<ContentModKillCredit>> m_contentKillCredits;
+    // The mods' tracks by number (their files), and their maps' loading pictures by map file (lower case).
+    std::unordered_map<int, std::string> m_contentModMusicPaths;
+    std::unordered_map<std::string, std::vector<std::string>> m_contentModLoadingPictures;
+    std::vector<ContentModHandIn> m_contentHandIns;
+    std::vector<ContentModTopicLine> m_contentTopicLines;
     mutable std::set<std::string> m_appliedRulesetContributions;
     bool m_actorModelsEnabled = false;
     bool m_surfaceMaterials = false;
+    std::optional<BackFaceCulling> m_backFaceCullingOverride;
     std::string m_actorModelManifestOverride;
     std::shared_ptr<const ActorModelManifest> m_pActorModelManifest;
     // The world and asset content m_pActorModelManifest was read for.
@@ -402,6 +639,12 @@ private:
     std::shared_ptr<Mm9RudeDialogueTable> m_pMm9RudeDialogueTable;
     std::shared_ptr<Mm9SkillTrainerTable> m_pMm9SkillTrainerTable;
     std::shared_ptr<Mm9HirelingTable> m_pMm9HirelingTable;
+    std::optional<SummonerPetTable> m_summonerPetTable;
+    std::optional<HiveMindTable> m_hiveMindTable;
+    ClassResourceTable m_classResourceTable;
+    ClassAbilityTable m_classAbilityTable;
+    ClassWeaponTable m_classWeaponTable;
+    ClassTraitTable m_classTraitTable;
     std::shared_ptr<Mm9TransportRouteTable> m_pMm9TransportRouteTable;
     Mm9QuestInteractionTable m_mm9QuestInteractionTable;
     RosterTable m_rosterTable;
@@ -435,6 +678,7 @@ private:
     SoloTalentTable m_soloTalentTable;
     std::optional<MawMapLevels> m_mawMapLevels;
     std::optional<MawItemData> m_mawItemData;
+    std::map<std::string, std::string> m_contentModMawReport;
     std::optional<MawPromotionData> m_mawPromotionData;
     std::optional<MawCraftingData> m_mawCraftingData;
     std::optional<MawDimensionData> m_mawDimensionData;

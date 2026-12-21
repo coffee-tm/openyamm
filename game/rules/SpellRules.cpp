@@ -1,8 +1,10 @@
 #include "game/rules/SpellRules.h"
 
 #include "game/party/Party.h"
+#include "game/party/SpellCooldowns.h"
 #include "game/party/SpellIds.h"
 #include "game/rules/ArcaneSpellRules.h"
+#include "game/rules/BossAffixes.h"
 #include "game/rules/CrowdControlDiminishing.h"
 #include "game/rules/GameRules.h"
 #include "game/tables/SpellTable.h"
@@ -93,12 +95,17 @@ SpellSplash SpellRules::spellSplash(uint32_t, SkillMastery) const
     return {};
 }
 
-bool SpellRules::ignoresCrowdControl(const ActorRulesetFacts &) const
+bool SpellRules::ignoresCrowdControl(const ActorRulesetFacts &target) const
+{
+    return mawIgnoresCrowdControl(target);
+}
+
+bool SpellRules::castSourceBuff(Party &, uint32_t, BuffSource) const
 {
     return false;
 }
 
-bool SpellRules::castSourceBuff(Party &, uint32_t, BuffSource) const
+bool SpellRules::immolationRequiresSight() const
 {
     return false;
 }
@@ -192,6 +199,36 @@ bool SpellRules::protectionFromMagicRaisesResistances() const
     return true;
 }
 
+PetBuffs SpellRules::petBuffs(const Party &party, size_t memberIndex, int) const
+{
+    PetBuffs buffs;
+    if (const PartyBuffState *pBuff = party.partyBuff(PartyBuffId::Heroism))
+    {
+        buffs.meleeDamage += pBuff->power;
+    }
+    for (CharacterBuffId id : {CharacterBuffId::Heroism, CharacterBuffId::Hammerhands})
+    {
+        if (const CharacterBuffState *pBuff = party.characterBuff(memberIndex, id))
+        {
+            buffs.meleeDamage += pBuff->power;
+        }
+    }
+    if (party.partyBuff(PartyBuffId::Haste) || party.characterBuff(memberIndex, CharacterBuffId::Haste))
+    {
+        buffs.haste = 1.5f;
+    }
+    if (party.partyBuff(PartyBuffId::Shield) || party.characterBuff(memberIndex, CharacterBuffId::Shield))
+    {
+        buffs.missileDamageTaken = 0.5;
+    }
+    if (const CharacterBuffState *pBuff = party.characterBuff(memberIndex, CharacterBuffId::Regeneration))
+    {
+        // Spread the owner's five-minute tick across the pet's continuous regeneration.
+        buffs.regeneration = 5.0 * std::max(1, pBuff->power) * GameSecondsPerCooldownSecond / 300.0;
+    }
+    return buffs;
+}
+
 bool SpellRules::fireSpikeReplacesOldest() const
 {
     return false;
@@ -208,6 +245,11 @@ SpellTooltipText SpellRules::spellTooltip(const Party &, const Character &caster
 
 std::optional<float> SpellRules::crowdControlSeconds(const CrowdControlCast &cast) const
 {
+    if (cast.pTargetFacts != nullptr && ignoresCrowdControl(*cast.pTargetFacts))
+    {
+        return 0.0f;
+    }
+
     // A boss-modifier monster: MAW's durations and diminishing returns.
     if (cast.pBossHistory != nullptr)
     {
@@ -225,6 +267,20 @@ std::optional<float> SpellRules::crowdControlSeconds(const CrowdControlCast &cas
     }
 
     return std::nullopt;
+}
+
+float SpellRules::classAbilityHoldSeconds(const CrowdControlCast &cast, float seconds, int group) const
+{
+    (void)group;
+    return cast.pTargetFacts != nullptr && ignoresCrowdControl(*cast.pTargetFacts) ? seconds * 0.5f : seconds;
+}
+
+std::optional<float> SpellRules::classAbilityInterruptCooldown(
+    const CrowdControlCast &cast, float standardCooldownSeconds, float mawSeconds) const
+{
+    (void)cast;
+    (void)mawSeconds;
+    return standardCooldownSeconds;
 }
 
 int SpellRules::powerDrawRefundCap(int manaCost) const

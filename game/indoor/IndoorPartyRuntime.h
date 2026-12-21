@@ -65,12 +65,14 @@ public:
     // The sector the party's eye stands in where it is now, looked up afresh; movementState().eyeSectorId is the one
     // the view is drawn from and must follow it. None outside every room.
     std::optional<int16_t> eyeSectorHere() const;
-    // Fly Up/Fly Down while on a ladder: +1, -1 or 0 (devdocs/INDOOR_ROTATING_MOVERS_AND_LADDERS.md, "Ladders").
+    // Fly Up/Fly Down while on a ladder: +1, -1 or 0 (docs/INDOOR_ROTATING_MOVERS_AND_LADDERS.md, "Ladders").
     void setLadderVerticalInput(int verticalInput);
     bool climbingLadder() const;
     // A special jump (the event Jump, a MAW Puller's hit) waits for its first step or still carries the party.
     bool specialJumpActive() const;
-    // Swimming (scene `water_volumes`, devdocs/mm9_rework/MM9_WATER_SWIMMING_DESIGN.md): the look direction and the
+    // A dash (requestDash) still carries the party.
+    bool dashActive() const;
+    // Swimming (scene `water_volumes`, docs/mm9_rework/MM9_WATER_SWIMMING_DESIGN.md): the look direction and the
     // movement keys for the next update; ignored on a map without water volumes.
     void setSwimInput(const IndoorSwimInput &input);
     IndoorSwimState swimState() const
@@ -112,7 +114,8 @@ public:
     void setMovementSpeedMultiplier(float multiplier);
     // Per face: the speed share while the party stands on it (shallow liquids it wades through); empty: none.
     void setFaceWadeSpeeds(std::vector<float> speeds);
-    // The map lies open to the sky (world.yml openAirMaps): its falls and other movement damage count as outdoors.
+    // The map lies open to the sky (world.yml openAirMaps): its falls and other movement damage count as outdoors, and
+    // a party that leaves it is put back where it last stood (returnIntoMap).
     void setOpenAir(bool openAir);
     void setAlwaysRunEnabled(bool enabled);
     void setCollisionTraceEnabled(bool enabled, std::string mapName);
@@ -149,6 +152,10 @@ private:
     void updateWaterBreath(float deltaSeconds);
     bool burningHere(const IndoorBodyDimensions &body) const;
     void resetWaterState(bool refillBreath);
+    // An open-air map has holes a jump or a steep roof reaches (pins 021, 054 and 110 of 2026-12-17): a party that has
+    // stood on a sky face for OnSkySeconds, or fallen with no floor anywhere below for FloorlessSeconds, goes back to
+    // the last floor it stood on safely, else to the map's start. True when it did.
+    bool returnIntoMap(float deltaSeconds);
     void keepPlacementInWater(float requestedFootZ, const IndoorBodyDimensions &body);
     bool waterActive() const;
     std::optional<IndoorWaterSample> bodyWaterSample(
@@ -177,6 +184,15 @@ private:
     float m_movementSpeedMultiplier = 1.0f;
     std::vector<float> m_faceWadeSpeeds;
     bool m_openAir = false;
+    // Runtime only: where the party last stood inside an open-air map, and how long it has now stood there or been out.
+    struct MapExitWatch
+    {
+        std::optional<std::array<float, 3>> safeFloor;
+        float safeSeconds = 0.0f;
+        float skySeconds = 0.0f;
+        float floorlessSeconds = 0.0f;
+    };
+    MapExitWatch m_mapExitWatch;
     bool m_alwaysRunEnabled = true;
     bool m_runningMovement = false;
     bool m_collisionTraceEnabled = false;

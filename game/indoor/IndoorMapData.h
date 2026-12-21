@@ -59,6 +59,8 @@ struct IndoorFace
     bool isPortal = false;
     // Explicit scene membership in a fixed 3D decoration's physical shell. Its invisible geometry also stops sight and missiles.
     bool decorationCollision = false;
+    // The world's backFaceCulling (game/maps/BackFaceCulling.h) culls this face's back, decided when the map loads.
+    bool backCulled = false;
 };
 
 struct IndoorSector
@@ -171,7 +173,7 @@ struct IndoorSpawn
     uint32_t group = 0;
 };
 
-// A translucent face (devdocs/INDOOR_TRANSLUCENT_FACES.md): drawn after the opaque scene, alpha-blended, its texture
+// A translucent face (docs/INDOOR_TRANSLUCENT_FACES.md): drawn after the opaque scene, alpha-blended, its texture
 // colour times `tint` at the texture's alpha times `opacity`. Opt-in per face through the map's scene file.
 struct IndoorFaceTranslucency
 {
@@ -189,7 +191,7 @@ struct IndoorTranslucentFace
     IndoorFaceTranslucency translucency = {};
 };
 
-// A door's rotating and MM9 behaviours (devdocs/INDOOR_ROTATING_MOVERS_AND_LADDERS.md), opt-in per door through the
+// A door's rotating and MM9 behaviours (docs/INDOOR_ROTATING_MOVERS_AND_LADDERS.md), opt-in per door through the
 // scene's door `mover` block; no MM6-MM8 door has one.
 enum class IndoorMoverEasing : uint8_t
 {
@@ -219,7 +221,7 @@ struct IndoorMoverRotation
 
 // A continuous spin (scene `mover.spin`, MM9's RotatingBrush: gears, saws, wheels): the door's faces turn about the axis
 // through the pivot while it is switched on (evt.SpinMover), ramping up and down. The door's own motion, linear or
-// rotating (the parent MM9 attaches the spinner to), carries the spun pose. devdocs/INDOOR_ROTATING_MOVERS_AND_LADDERS.md
+// rotating (the parent MM9 attaches the spinner to), carries the spun pose. docs/INDOOR_ROTATING_MOVERS_AND_LADDERS.md
 // "Continuous spinners".
 struct IndoorMoverSpin
 {
@@ -247,7 +249,7 @@ struct IndoorMoverDefinition
     float autoCloseSeconds = 0.0f;
 };
 
-// A climbable strip (devdocs/INDOOR_ROTATING_MOVERS_AND_LADDERS.md, "Ladders"), from the scene's `ladders`.
+// A climbable strip (docs/INDOOR_ROTATING_MOVERS_AND_LADDERS.md, "Ladders"), from the scene's `ladders`.
 struct IndoorLadder
 {
     std::string id;
@@ -269,7 +271,7 @@ struct IndoorLadder
 };
 
 // A scene `footstep_sounds` entry: the walking and running sounds on floors drawn with these textures (an MM9
-// open-air map's grass, rock, wood; devdocs/INDOOR_OPEN_SKY.md "Footsteps").
+// open-air map's grass, rock, wood; docs/INDOOR_OPEN_SKY.md "Footsteps").
 // A door's own sounds (the scene door's `sounds` block).
 struct IndoorDoorSounds
 {
@@ -286,7 +288,7 @@ struct IndoorAiDoor
     float openSeconds = 0.0f;
 };
 
-// Scene `destructibles` (devdocs/INDOOR_DESTRUCTIBLES.md): a wall, window or prop that breaks. Its faces are the
+// Scene `destructibles` (docs/INDOOR_DESTRUCTIBLES.md): a wall, window or prop that breaks. Its faces are the
 // faces of its cog; its prop the decorations of its decoration cog (evt.SetSprite's key). Party weapons and missiles
 // damage its faces; Lua damages or destroys it by its id (evt.DamageDestructible). Destroyed, its faces turn
 // invisible and untouchable, its prop goes, its sound and debris effect play at its centre and its map event runs.
@@ -315,7 +317,7 @@ struct IndoorDestructible
     std::string wardBeam;
 };
 
-// Scene `pulsing_lights` (devdocs/INDOOR_PULSING_LIGHTS.md): MM9's GlowingLight, a dynamic point light
+// Scene `pulsing_lights` (docs/INDOOR_PULSING_LIGHTS.md): MM9's GlowingLight, a dynamic point light
 // whose intensity and radius each follow a sine between their min and max at their own frequency (cycles per second)
 // and phase (cycles). evt.SetLight(lightKey, on) switches it (EventRuntimeState::indoorLightsEnabled); unset, it is on
 // when startOn.
@@ -336,7 +338,7 @@ struct IndoorFootstepSound
     uint32_t runSoundId = 0;
 };
 
-// Scene `terrain` (devdocs/INDOOR_OPEN_SKY.md "Terrain"): an open-air map's ground faces drawn from blended library
+// Scene `terrain` (docs/INDOOR_OPEN_SKY.md "Terrain"): an open-air map's ground faces drawn from blended library
 // materials (TerrainMaterialSet) instead of their textures.
 struct IndoorTerrain
 {
@@ -349,7 +351,7 @@ struct IndoorTerrain
     std::vector<uint32_t> excludedFaces;
     // `grass`: a terrain decoration file (worlds/<world>/terrain_decorations/<map>.yml format, by virtual path) whose
     // first grass rule and plant library grow the meadow over the terrain's grass layers (the materials with a meadow
-    // strength): tall patches, flowers, verges, undergrowth and bushes; empty for none. devdocs/INDOOR_OPEN_SKY.md
+    // strength): tall patches, flowers, verges, undergrowth and bushes; empty for none. docs/INDOOR_OPEN_SKY.md
     // "Terrain".
     std::string grass;
 };
@@ -386,8 +388,11 @@ struct IndoorMapData
     std::shared_ptr<const IndoorBakedLighting> bakedLighting;
     // The scene's translucent faces, sorted by face index (empty for every map without them).
     std::vector<IndoorTranslucentFace> translucentFaces;
+    // Per face, 1 where the face is a see-through liquid (liquids.yml opacity below 1: MM9's sewer slime, clear
+    // pools), set at map load from the liquid table; empty for every map without one.
+    std::vector<uint8_t> seeThroughLiquidFaceMask;
     // The scene's `opaque_faces`, sorted: faces drawn opaque whatever their texture's alpha (MM9's window glass without
-    // its Translucent flag, devdocs/INDOOR_TRANSLUCENT_FACES.md "Opaque faces"); empty for every map without them.
+    // its Translucent flag, docs/INDOOR_TRANSLUCENT_FACES.md "Opaque faces"); empty for every map without them.
     std::vector<uint16_t> opaqueFaces;
     // The scene's door `mover` blocks, sorted by door id, and its ladders (both empty for every MM6-MM8 map).
     std::vector<IndoorMoverDefinition> moverDefinitions;
@@ -398,7 +403,7 @@ struct IndoorMapData
     MapMist mist;
     // The scene's model lighting (disabled for every map without it).
     IndoorModelLighting modelLighting;
-    // The scene's `ambient_floor`: the least room ambient a sector's darkness level maps to (devdocs/INDOOR_BAKED_LIGHTING.md
+    // The scene's `ambient_floor`: the least room ambient a sector's darkness level maps to (docs/INDOOR_BAKED_LIGHTING.md
     // "Ambient floor"); IndoorDefaultAmbientFloor for every map without it.
     float ambientFloor = IndoorDefaultAmbientFloor;
     // The scene's open sky (disabled for every map without it).
@@ -427,7 +432,7 @@ struct IndoorMapData
     // AIBarrier brushes along bridges and ledges). Nothing else collides with them.
     std::vector<uint16_t> actorBarrierFaceIds;
     // Scene `actor_movement: {drops: follow}`: monsters walk off ledges of any height after their target and plan
-    // paths down them (MM9's monsters, devdocs/mm9_rework/MM9_MONSTER_JUMP_RE.md); without it they keep MM6-MM8's
+    // paths down them (MM9's monsters, docs/mm9_rework/MM9_MONSTER_JUMP_RE.md); without it they keep MM6-MM8's
     // limit of IndoorActorMaxDropHeight.
     bool actorDropsFollow = false;
     // Scene `portal_visibility: {near_reach}`: a portal of the camera's sector within this distance that the view would
@@ -443,11 +448,14 @@ struct IndoorMapData
     // Scene `static_lights: {sides: front}`: a static light adds nothing to a face it stands behind (more than
     // IndoorStaticLightBehindTolerance behind the face's plane), so a room's lights no longer show on the outside of
     // its walls where their reach crosses a doorway (MM9's lights, baked with shadows in MM9;
-    // devdocs/INDOOR_OPEN_SKY.md "Static lights"). Without it (`both`) MM6-MM8's angle-free static light is unchanged.
+    // docs/INDOOR_OPEN_SKY.md "Static lights"). Without it (`both`) MM6-MM8's angle-free static light is unchanged.
     bool staticLightsFrontOnly = false;
-    // Scene `water_volumes`: MM9's deep water, swum and dived in (devdocs/mm9_rework/MM9_WATER_SWIMMING_DESIGN.md).
+    // Scene `water_volumes`: MM9's deep water, swum and dived in (docs/mm9_rework/MM9_WATER_SWIMMING_DESIGN.md).
     // Empty for every map without them: no water state, breath or swimming.
     std::vector<IndoorWaterVolume> waterVolumes;
+    // Per water volume, 1 where a see-through liquid face lies on its top (set at map load with
+    // seeThroughLiquidFaceMask); 0 or missing: opaque, hiding what is wholly under it from Wizard Eye.
+    std::vector<uint8_t> waterVolumeSeeThrough;
     // Scene `destructibles`, sorted by id (empty for every MM6-MM8 map).
     std::vector<IndoorDestructible> destructibles;
     // Per face: 1 for a face of a destructible (its cog), which party missiles and blows hit even while it is
@@ -455,7 +463,7 @@ struct IndoorMapData
     std::vector<uint8_t> destructibleFaceMask;
     // Scene `pulsing_lights` (empty for every MM6-MM8 map).
     std::vector<IndoorPulsingLight> pulsingLights;
-    // Scene `ambient_sounds` (devdocs/AMBIENT_SOUNDS.md; empty for every MM6-MM8 map).
+    // Scene `ambient_sounds` (docs/AMBIENT_SOUNDS.md; empty for every MM6-MM8 map).
     std::vector<WorldAmbientSound> ambientSounds;
     uint32_t doorCount = 0;
     size_t sectorCount = 0;
@@ -477,13 +485,16 @@ inline bool indoorDestructibleHitFace(const IndoorMapData &indoorMapData, size_t
 const IndoorFaceTranslucency *findIndoorFaceTranslucency(const IndoorMapData &indoorMapData, size_t faceIndex);
 
 // A see-through face the party walks through and that runs no event (the scene's translucent faces: MM9's perception
-// outline over a secret door, a sink's water): a click or the use key passes through it to what lies behind (Drangheim
-// Prison's Door2 sits between the two faces of its outline).
+// outline over a secret door, a sink's water, a spider web; a see-through liquid: Beethoven's sewer slime): a click or
+// the use key passes through it to what lies behind (Drangheim Prison's Door2 sits between the two faces of its
+// outline, loot lies under the slime), and so does sight (indoorSegmentBlockedByCombatFace). An opaque liquid blocks.
 inline bool indoorFacePassesPicks(
     const IndoorMapData &indoorMapData, size_t faceIndex, uint16_t cogTriggered, uint32_t attributes)
 {
     return cogTriggered == 0 && hasFaceAttribute(attributes, FaceAttribute::Untouchable)
-        && findIndoorFaceTranslucency(indoorMapData, faceIndex) != nullptr;
+        && ((faceIndex < indoorMapData.seeThroughLiquidFaceMask.size()
+                && indoorMapData.seeThroughLiquidFaceMask[faceIndex] != 0)
+            || findIndoorFaceTranslucency(indoorMapData, faceIndex) != nullptr);
 }
 // Whether the scene lists the face in `opaque_faces` (its texture's alpha is not a cut-out there).
 bool isIndoorFaceOpaque(const IndoorMapData &indoorMapData, size_t faceIndex);

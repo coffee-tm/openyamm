@@ -88,7 +88,7 @@ GamepadMapperSettings gamepadMapperSettings(const GameSettings::GamepadSettings 
 
 void GameInputSystem::handleSdlEvent(const SDL_Event &event)
 {
-#if !defined(__ANDROID__) && !defined(OPENYAMM_IOS)
+    // Pads work on every platform: Android handhelds (Odin, Retroid, AYN) have one built in (issue #192).
     m_gamepadDevices.handleSdlEvent(event);
 
     if (event.type == SDL_EVENT_GAMEPAD_REMOVED)
@@ -96,6 +96,7 @@ void GameInputSystem::handleSdlEvent(const SDL_Event &event)
         m_gamepadMapper.padRemoved();
     }
 
+#if !defined(__ANDROID__) && !defined(OPENYAMM_IOS)
     if ((event.type == SDL_EVENT_MOUSE_BUTTON_DOWN || event.type == SDL_EVENT_MOUSE_BUTTON_UP)
         && event.button.button >= SDL_BUTTON_LEFT && event.button.button <= SDL_BUTTON_RIGHT)
     {
@@ -219,6 +220,8 @@ void GameInputSystem::handleSdlEvent(const SDL_Event &event)
 
     if (event.type == SDL_EVENT_FINGER_DOWN)
     {
+        // A finger takes the pointer back from the pad, as the mouse does on the desktop.
+        m_gamepadMapper.mouseUsed();
         MobileTouchPoint *pTouch = findTouch(event.tfinger.fingerID);
 
         if (pTouch == nullptr)
@@ -440,10 +443,8 @@ void GameInputSystem::updateFromEngineInput(
     m_frame.pointerX = pointerX;
     m_frame.pointerY = pointerY;
 
-    GamepadFrameOutput gamepad;
-#if !defined(__ANDROID__) && !defined(OPENYAMM_IOS)
-    gamepad = updateGamepad(screenWidth, screenHeight, pointerX, pointerY, settings, blockGameplayInput);
-#endif
+    const GamepadFrameOutput gamepad =
+        updateGamepad(screenWidth, screenHeight, pointerX, pointerY, settings, blockGameplayInput);
 
     if (!blockGameplayInput)
     {
@@ -577,6 +578,7 @@ void GameInputSystem::updateFromEngineInput(
         m_frame.pointerX = static_cast<float>(screenWidth) * 0.5f;
         m_frame.pointerY = static_cast<float>(screenHeight) * 0.5f;
     }
+#endif
 
     if (gamepad.pointer)
     {
@@ -607,7 +609,6 @@ void GameInputSystem::updateFromEngineInput(
             m_switchTouchY * static_cast<float>(screenHeight), 0.0f, static_cast<float>(screenHeight - 1));
     }
 
-#endif
 #endif
 
 #if defined(__ANDROID__) || defined(OPENYAMM_IOS)
@@ -1281,18 +1282,32 @@ void GameInputSystem::setRightButtonInPlay(bool inPlay)
     m_rightButtonInPlay = inPlay;
 }
 
+void GameInputSystem::applyPetMoveShortcut(bool available)
+{
+    if (m_frame.rightMouseButton.pressed && m_rightButtonInPlay && available
+        && (m_frame.isScancodeHeld(SDL_SCANCODE_LSHIFT) || m_frame.isScancodeHeld(SDL_SCANCODE_RSHIFT)))
+    {
+        m_petMoveHeld = true;
+        m_frame.actions[keyboardActionIndex(KeyboardAction::PetMove)] = {true, true, false};
+    }
+
+    // Releasing Shift first must not open Inspect or pause the world.
+    if (m_petMoveHeld)
+    {
+        m_petMoveHeld = m_frame.rightMouseButton.held;
+        m_frame.rightMouseButton = {};
+        m_frame.actions[keyboardActionIndex(KeyboardAction::Inspect)] = {};
+    }
+}
+
 void GameInputSystem::setGamepadEnabled(bool enabled)
 {
-#if !defined(__ANDROID__) && !defined(OPENYAMM_IOS)
     m_gamepadDevices.setEnabled(enabled);
 
     if (!m_gamepadDevices.connected())
     {
         m_gamepadMapper.reset();
     }
-#else
-    static_cast<void>(enabled);
-#endif
 }
 
 void GameInputSystem::setGamepadButtonsCaptured(bool captured)

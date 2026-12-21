@@ -307,7 +307,7 @@ function MM6.RevealSilvertongue()
         evt.ShowMovie("citytrtr", false)
         evt.MoveNPC(1089, 0)
         RemoveItem(2122)
-        AddValue(655595, 10)
+        SubtractValue(ReputationInCurrentLocation, 10)
         SetQBit(QBit(1192))
         ClearQBit(QBit(1214))
         ClearQBit(QBit(1225))
@@ -461,9 +461,9 @@ end
 
 function MM6.ReplaceShrineEvent(eventId, shrineName)
     local shrine = MM6.Shrines[shrineName]
-    local title = tr("Shrine of {name}", {name = tr(shrineName)})
 
-    ReplaceMapEvent(eventId, title, function()
+    -- Keep the map's full, translatable shrine title and hint when replacing the prayer.
+    RegisterEvent(eventId, nil, function()
         MM6.PrayAtShrine(shrine)
-    end, title)
+    end)
 end

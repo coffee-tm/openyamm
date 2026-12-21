@@ -19,6 +19,7 @@
 #include "game/gameplay/GameplayScreenRuntime.h"
 #include "game/gameplay/GameplayDialogController.h"
 #include "game/gameplay/GameplayRuntimeInterfaces.h"
+#include "game/gameplay/SummonerPetRuntime.h"
 #include "game/gameplay/TurnBasedCombatRuntime.h"
 #include "game/maps/SaveGame.h"
 #include "game/party/PlaythroughStatistics.h"
@@ -122,7 +123,10 @@ public:
     std::string mapStateKey(const std::string &mapFileName, const std::string &instanceId) const;
     // Drops the states of map instances the rules no longer keep (MonsterRules::liveMapInstances).
     void discardEndedMapInstances();
+    // The session's copy of the clock, as of the last hand-over from the map (load, save, map change).
     float gameMinutes() const;
+    // The loaded map's running clock, or the session's copy when no map runs.
+    float liveGameMinutes() const;
     void setGameMinutes(float gameMinutes);
     // The rules this game is played by; the loaded tables must match (GameApplication::activateRuleset).
     const RulesetSelection &ruleset() const;
@@ -131,9 +135,13 @@ public:
     // Changes the options of the game's ruleset mid-game (the Current game page): MAW re-sizes the current map's
     // monsters now and every other map's when it loads. The caller checks what the ruleset allows.
     void setRulesetOptions(const RulesetOptions &options);
-    // The rules the ruleset plays by; null for Standard.
+    // Mutator changes apply to the next population. Saved encounters keep their original stats and rewards.
+    const DoomfallOptions &mapDoomfall() const { return m_mapDoomfall; }
+    DoomfallOptions savedMapDoomfall(const std::string &mapFileName) const;
+    void setMapDoomfall(const DoomfallOptions &options);
+    // The current game shares its combat preferences across its parties.
     const GameRules *rulesetGameRules() const;
-    // A co-op session (devdocs/plans/MULTIPLAYER_LISTEN_SERVER_ARCHITECTURE.md, "Co-op rules"): the world belongs to
+    // A co-op session (docs/plans/MULTIPLAYER_LISTEN_SERVER_ARCHITECTURE.md, "Co-op rules"): the world belongs to
     // several players, so nothing this game shows may stop it. Its own screens (inventory, spellbook, journal,
     // dialogue, a chest, the game menu) hold this game's input only; the right button's inspect pause and a spell
     // waiting for its target no longer pause either. A property of the running session: not saved, not cleared with
@@ -165,7 +173,7 @@ public:
 
     // A co-op session's other players (PlayerId 1 and up). Each has a party of its own, bound to the session's
     // campaign, and a place in the loaded map. Nothing connects them to another game yet: the scenario runner places
-    // and drives them (devdocs/plans/MULTIPLAYER_LISTEN_SERVER_ARCHITECTURE.md, "Two players as built").
+    // and drives them (docs/plans/MULTIPLAYER_LISTEN_SERVER_ARCHITECTURE.md, "Two players as built").
     struct GuestPlayer
     {
         PlayerId id = LocalPlayer;
@@ -392,6 +400,13 @@ public:
     // Root of the game's named random streams (game/rules/RandomStreams.h), chosen at new game and saved.
     uint64_t randomRootSeed() const;
     void setRandomRootSeed(uint64_t rootSeed);
+    // Scenarios (ScenarioRuntimeDriver): every map visit's seed (its chests, encounter sizes, the actors' rolls seeded
+    // from their ids) comes from the random root seed, so that a run with the runner's fixed root seed repeats itself
+    // (audit ROB-2-8). Normal play leaves it off: each visit draws a new seed (RandomStreams.h, the per-visit seeds).
+    void setMapVisitSeedsFromRootSeed(bool fromRootSeed);
+    // The seed of the map visit about to begin when the visits' seeds come from the root seed (the root seed, the
+    // map and the visit's number since the root seed was set), else nothing: the world draws its own.
+    std::optional<uint32_t> takeMapVisitSeed(const std::string &mapFileName);
     // Where MAW's Beyond Madness death ledger lives, for every MAW game the session creates (scenarios keep it in their
     // own save folder); the default is the game's saves folder.
     void setMadnessLedgerFile(const std::filesystem::path &file);
@@ -423,6 +438,16 @@ public:
     bool streetNpcs() const
     {
         return m_streetNpcs;
+    }
+    // Whether the active world's right-click popup takes an actor a few pixels beside the pointer (world.yml
+    // nearActorInspect).
+    void setNearActorInspect(bool enabled)
+    {
+        m_nearActorInspect = enabled;
+    }
+    bool nearActorInspect() const
+    {
+        return m_nearActorInspect;
     }
     // Whether the active world has the MM6-MM8 hired NPC followers (world.yml npcFollowers), handed to the party for
     // each map it enters.
@@ -612,7 +637,7 @@ public:
 
     // The layout identity of the map whose runtime is being built (MapAssetInfo::layoutIdentity) and, indoors, how
     // many actors it places itself (its scene's; a fill adds the spawn points' after them): the capture functions
-    // stamp them on that map's state (devdocs/SAVED_MAP_STATE_IDENTITY.md).
+    // stamp them on that map's state (docs/SAVED_MAP_STATE_IDENTITY.md).
     void setCurrentMapLayoutIdentity(uint64_t identity, uint32_t indoorPlacedActorCount = 0);
     // Drops a map's saved state (doors, mechanisms, actors, chests, items on the ground, map and decoration
     // variables, timers): the map starts from its initial state when it is next built. With partyInside (a save made
@@ -621,7 +646,7 @@ public:
     // In a map instance (mapInstanceId) the current map's state is the instance's: only that one goes.
     void discardMapState(const std::string &mapFileName, bool partyInside);
 
-    // The playthrough's statistics (devdocs/PLAYTHROUGH_STATISTICS_PLAN.md); they outlive clear(), since a load of the
+    // The playthrough's statistics (docs/PLAYTHROUGH_STATISTICS_PLAN.md); they outlive clear(), since a load of the
     // same playthrough continues them.
     PlaythroughStatistics &playthroughStatistics();
     const PlaythroughStatistics &playthroughStatistics() const;
@@ -720,6 +745,8 @@ private:
     // Twice a second in a host's game with other players: every party is lent the auras of the parties within the
     // aid reach of it (no line of sight needed; the user, 2026-11-21), the strongest of each.
     void updateLentAuras(float deltaSeconds);
+    // The pets of the local party and of every guest in the map (SummonerPetRuntime).
+    void updateSummonerPets(IGameplayWorldRuntime &worldRuntime, float deltaSeconds);
     float m_lentAuraSeconds = 0.0f;
     bool m_aurasLent = false;
 
@@ -754,6 +781,7 @@ private:
     bool m_guestBodiesPublished = false;
     bool m_tavernHirelings = true;
     bool m_streetNpcs = true;
+    bool m_nearActorInspect = false;
     bool m_npcFollowers = true;
     bool m_worldCombatLog = true;
     bool m_formations = false;
@@ -768,6 +796,8 @@ private:
     GameplaySpellService m_gameplaySpellService;
     PlayerCommands m_playerCommands;
     TurnBasedCombatRuntime m_turnBasedCombatRuntime;
+    // The Summoner's pets' bodies for the local party and the guests' (not run on a co-op guest's game).
+    SummonerPetRuntime m_summonerPetRuntime;
     size_t m_turnBasedPendingWorldActions = 0;
     GameplayScreenRuntime m_gameplayScreenRuntime;
     GameplayDialogController m_gameplayDialogController;
@@ -798,8 +828,13 @@ private:
     std::unordered_map<std::string, int32_t> m_namedGlobalVars;
     float m_gameMinutes = 9.0f * 60.0f;
     RulesetSelection m_ruleset;
+    DoomfallOptions m_mapDoomfall;
+    struct StandardRules;
+    std::unique_ptr<StandardRules> m_pStandardRules;
     std::unique_ptr<MawRules> m_pMawRules;
     uint64_t m_randomRootSeed = 0;
+    bool m_mapVisitSeedsFromRootSeed = false;
+    uint64_t m_mapVisitCount = 0;
     float m_cameraYawRadians = 0.0f;
     float m_cameraPitchRadians = 0.0f;
     bool m_cameraAnglesValid = false;

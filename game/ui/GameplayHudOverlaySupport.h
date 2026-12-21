@@ -15,6 +15,7 @@ struct GameplayInputFrame;
 class Party;
 struct Character;
 struct InventoryItem;
+struct ItemDefinition;
 enum class ItemPouch : uint8_t;
 struct GameplayHudBatchQuad;
 struct GameplayHudTextureHandle;
@@ -59,13 +60,30 @@ public:
         int width,
         int height);
 
+    // Inventory and chests always show broken items. Holding inspect or Show Unidentified Items adds blue.
+    static bool showsUnidentifiedItems(const GameplayScreenRuntime &context);
+    static uint32_t itemStateTint(
+        const InventoryItem *pItem,
+        const ItemDefinition *pDefinition,
+        bool showUnidentified);
+    static void submitItemTintOverlay(
+        GameplayScreenRuntime &context,
+        const GameplayHudTextureHandle &texture,
+        float x,
+        float y,
+        float width,
+        float height,
+        bool rotatedCounterClockwise,
+        uint32_t colorAbgr,
+        const GameplayResolvedHudLayoutElement *pClip = nullptr);
+
     // A glow around an item's icon in the colour the rules give its name (MAW's rarities, none for Common), else teal for
     // an artifact, relic or special item, drawn just before the icon: its silhouette in that colour in two rings around
-    // it, clipped to pClip when given. The rarity_glow setting: always, while the Show Item Rarity key is held, or
-    // never.
+    // it, clipped to pClip when given. GameplayScreenRuntime::itemRarityGlowShown applies the setting.
     // showsCraftPreview: whether item popups add, in grey, what crafting would add to the item next (rules with
     // crafting: MAW). The craft_preview setting: always, while the Show Craftable Stats key is held, or never.
     static bool showsCraftPreview(GameplayScreenRuntime &context);
+    static void renderContrabandMark(GameplayScreenRuntime &context, float right, float top, float cellSize);
     static void renderItemRarityGlow(
         GameplayScreenRuntime &context,
         const InventoryItem &item,

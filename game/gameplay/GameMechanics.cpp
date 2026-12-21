@@ -4,6 +4,8 @@
 #include "game/gameplay/NpcFollowerRuntime.h"
 #include "game/items/ItemEnchantRuntime.h"
 #include "game/party/SpellIds.h"
+#include "game/rules/ClassResources.h"
+#include "game/rules/ClassWeapons.h"
 #include "game/rules/ExperienceRules.h"
 #include "game/rules/GameRules.h"
 #include "game/party/SkillData.h"
@@ -93,7 +95,7 @@ bool canTrainToNextLevel(const Character &character, const ExperienceRules &expe
 
 std::string experienceInspectSubject(const Character &character)
 {
-    return character.name.empty() ? Engine::tr("This character") : character.name;
+    return character.name.empty() ? Engine::tr("This character") : character.displayName();
 }
 
 struct DamageDice
@@ -1411,7 +1413,16 @@ int resolveMeleeAttackItemBonus(const EquippedItems &equippedItems)
     return attackBonus;
 }
 
-int resolveMeleeMinDamageItemBonus(const EquippedItems &equippedItems)
+// A hand's weapon damage at the class's share of it (ClassWeapons::standardHandShare: the Barbarian's paired
+// two-handers, the Jarl's paired maces under Standard; these are the engine's rows, Standard's).
+int sharedHandDamage(const Character &character, const ItemDefinition &hand, const ItemDefinition *pOtherHand,
+    int damage)
+{
+    const float share = ClassWeapons::standardHandShare(character, hand, pOtherHand);
+    return share == 1.0f ? damage : int(std::lround(float(damage) * share));
+}
+
+int resolveMeleeMinDamageItemBonus(const Character &character, const EquippedItems &equippedItems)
 {
     if (isUnarmed(equippedItems))
     {
@@ -1422,7 +1433,8 @@ int resolveMeleeMinDamageItemBonus(const EquippedItems &equippedItems)
 
     if (equippedItems.pMainHand != nullptr && isMeleeWeapon(*equippedItems.pMainHand))
     {
-        damage += equippedMinDamage(equippedItems, MainHandItemIndex, *equippedItems.pMainHand);
+        damage += sharedHandDamage(character, *equippedItems.pMainHand, equippedItems.pOffHand,
+            equippedMinDamage(equippedItems, MainHandItemIndex, *equippedItems.pMainHand));
 
         if (canonicalSkillName(equippedItems.pMainHand->skillGroup) == "Spear" && equippedItems.pOffHand == nullptr)
         {
@@ -1432,13 +1444,14 @@ int resolveMeleeMinDamageItemBonus(const EquippedItems &equippedItems)
 
     if (equippedItems.pOffHand != nullptr && isMeleeWeapon(*equippedItems.pOffHand))
     {
-        damage += equippedMinDamage(equippedItems, OffHandItemIndex, *equippedItems.pOffHand);
+        damage += sharedHandDamage(character, *equippedItems.pOffHand, equippedItems.pMainHand,
+            equippedMinDamage(equippedItems, OffHandItemIndex, *equippedItems.pOffHand));
     }
 
     return damage;
 }
 
-int resolveMeleeMaxDamageItemBonus(const EquippedItems &equippedItems)
+int resolveMeleeMaxDamageItemBonus(const Character &character, const EquippedItems &equippedItems)
 {
     if (isUnarmed(equippedItems))
     {
@@ -1449,12 +1462,14 @@ int resolveMeleeMaxDamageItemBonus(const EquippedItems &equippedItems)
 
     if (equippedItems.pMainHand != nullptr && isMeleeWeapon(*equippedItems.pMainHand))
     {
-        damage += equippedMaxDamage(equippedItems, MainHandItemIndex, *equippedItems.pMainHand);
+        damage += sharedHandDamage(character, *equippedItems.pMainHand, equippedItems.pOffHand,
+            equippedMaxDamage(equippedItems, MainHandItemIndex, *equippedItems.pMainHand));
     }
 
     if (equippedItems.pOffHand != nullptr && isMeleeWeapon(*equippedItems.pOffHand))
     {
-        damage += equippedMaxDamage(equippedItems, OffHandItemIndex, *equippedItems.pOffHand);
+        damage += sharedHandDamage(character, *equippedItems.pOffHand, equippedItems.pMainHand,
+            equippedMaxDamage(equippedItems, OffHandItemIndex, *equippedItems.pOffHand));
     }
 
     return damage;
@@ -1735,6 +1750,12 @@ int resolveCharacterSheetBasePrimaryStatValue(
         + resolveCharacterPrimaryStatEquippedItemBonusValue(equippedItemBonuses, rawStatId);
 }
 
+int calendarAge(const Character &character)
+{
+    return character.birthYear == 0 ? 0
+        : CharacterAgeReferenceYear + int(character.playedYears) - int(character.birthYear);
+}
+
 // The original's ageing: from 50, 100 and 150 years a primary stat's own value is scaled, Might and Endurance to
 // 75, 40 and 10 %, Intellect and Personality to 150, 100 and 10 %, Speed and Accuracy to 100, 40 and 10 %; Luck keeps
 // its value (OY-349).
@@ -1946,6 +1967,17 @@ float resolveAttackRecoverySeconds(
         }
     }
 
+    // A class whose blasters recover as bows (the Kreegan lines' standard_blaster, ClassWeapons.h): the bow's base
+    // recovery, its skill's speed paid with the Blaster level and the missile floor; never an energy gun's own pace.
+    const ClassStandardBlaster *pStandardBlaster = usesBlaster && pWeapon != nullptr && !isEnergyGunItem(*pWeapon)
+        ? ClassWeapons::standardBlaster(character)
+        : nullptr;
+
+    if (pStandardBlaster != nullptr)
+    {
+        weaponRecoveryTicks = baseRecoveryTicksForSkillName(pStandardBlaster->shootsAs);
+    }
+
     if (usesBlaster && pWeapon != nullptr && pWeapon->hasContentFlag(ScatterBlasterContentFlag))
     {
         weaponRecoveryTicks += ScatterBlasterExtraRecoveryTicks;
@@ -1977,6 +2009,18 @@ float resolveAttackRecoverySeconds(
         }
     }
 
+    // A class's pair of two-handers (the Barbarian's) recovers at the slower weapon's pace and a little more.
+    if (mode == CharacterAttackMode::Melee)
+    {
+        const float pairScale =
+            ClassWeapons::pairRecoveryScale(character, equippedItems.pMainHand, equippedItems.pOffHand);
+
+        if (pairScale != 1.0f)
+        {
+            weaponRecoveryTicks = int(std::lround(float(weaponRecoveryTicks) * pairScale));
+        }
+    }
+
     int armorRecoveryTicks = 0;
 
     if (equippedItems.pArmor != nullptr)
@@ -1997,8 +2041,9 @@ float resolveAttackRecoverySeconds(
     {
         const std::string weaponSkillName = canonicalSkillName(pWeapon->skillGroup);
         const SkillMastery weaponMastery = skillMastery(character, weaponSkillName);
+        const std::string &paceSkillName = pStandardBlaster != nullptr ? pStandardBlaster->shootsAs : weaponSkillName;
 
-        if ((weaponSkillName == "Sword" || weaponSkillName == "Axe" || weaponSkillName == "Bow")
+        if ((paceSkillName == "Sword" || paceSkillName == "Axe" || paceSkillName == "Bow")
             && weaponMastery >= SkillMastery::Expert)
         {
             weaponSkillRecoveryReduction = skillLevel(character, weaponSkillName);
@@ -2053,11 +2098,11 @@ float resolveAttackRecoverySeconds(
         recoveryTicks -= character.gunRecoveryReductionTicks;
         minimumRecoveryTicks = EnergyGunMinimumRecoveryTicks;
     }
-    else if (mode == CharacterAttackMode::Blaster)
+    else if (mode == CharacterAttackMode::Blaster && pStandardBlaster == nullptr)
     {
         minimumRecoveryTicks = std::clamp(attackTuning.blasterMinimumRecoveryTicks, 0, 300);
     }
-    else if (mode == CharacterAttackMode::Bow
+    else if (pStandardBlaster != nullptr || mode == CharacterAttackMode::Bow
         || mode == CharacterAttackMode::Wand
         || mode == CharacterAttackMode::DragonBreath)
     {
@@ -2277,6 +2322,12 @@ int GameMechanics::calculateBaseCharacterMaxSpellPoints(
     const Character &character,
     const ClassMultiplierTable *pClassMultiplierTable)
 {
+    // A class whose bar replaces spell points (ClassResources.h) has none, under every ruleset.
+    if (classResourceOf(character) != nullptr)
+    {
+        return 0;
+    }
+
     const std::string className = character.className.empty() ? character.role : character.className;
     const std::optional<ClassMultiplierEntry> multiplier =
         classMultiplierForClassName(className, pClassMultiplierTable);
@@ -2354,6 +2405,12 @@ int GameMechanics::calculateEffectiveCharacterMaxSpellPoints(
     const Character &character,
     const ClassMultiplierTable *pClassMultiplierTable)
 {
+    // No item, stat, potion, buff or event gives a class bar's class spell points (ClassResources.h).
+    if (classResourceOf(character) != nullptr)
+    {
+        return 0;
+    }
+
     int maximum =
         character.maxSpellPoints + character.permanentBonuses.maxSpellPoints + character.magicalBonuses.maxSpellPoints;
 
@@ -2572,16 +2629,14 @@ int GameMechanics::resolveCharacterDisplayedActualPrimaryStat(
     const StandardItemEnchantTable *pStandardItemEnchantTable,
     const SpecialItemEnchantTable *pSpecialItemEnchantTable)
 {
-    // The stat-determining condition scales the stat's own value; the bonuses stay as they are.
-    const int baseValue = resolveCharacterPrimaryStatBaseValue(character, rawStatId);
-    return resolveCharacterDisplayedBasePrimaryStat(
-            character,
-            rawStatId,
-            pItemTable,
-            pStandardItemEnchantTable,
-            pSpecialItemEnchantTable)
-        - baseValue + baseValue * conditionStatPercent(character, rawStatId) / 100
-        + resolveCharacterPrimaryStatMagicalBonusValue(character, rawStatId);
+    // The character sheet's actual value: magicalBonuses already holds the equipped items' bonuses, so each bonus
+    // counts once (the originals' GetActualMight and the event variables ActualMight..ActualLuck).
+    const CharacterStatBonuses equippedItemBonuses = resolveEquippedItemStatBonuses(
+        character,
+        pItemTable,
+        pStandardItemEnchantTable,
+        pSpecialItemEnchantTable);
+    return resolveCharacterSheetActualPrimaryStatValue(character, rawStatId, equippedItemBonuses);
 }
 
 CharacterSheetSummary GameMechanics::buildCharacterSheetSummary(
@@ -2759,11 +2814,7 @@ CharacterSheetSummary GameMechanics::buildCharacterSheetSummary(
 
     if (character.birthYear > 0 && character.birthYear <= static_cast<uint32_t>(CharacterAgeReferenceYear))
     {
-        summary.ageText = std::to_string(characterAge(character));
-    }
-    else
-    {
-        summary.ageText = Engine::tr("N/A");
+        summary.age = makeSheetValue(calendarAge(character), characterAge(character));
     }
 
     summary.experienceText = std::to_string(character.experience);
@@ -2791,7 +2842,7 @@ CharacterSheetSummary GameMechanics::buildCharacterSheetSummary(
     const int meleeMinDamage = std::max(
         1,
         meleeMightBonus
-            + resolveMeleeMinDamageItemBonus(equippedItems)
+            + resolveMeleeMinDamageItemBonus(character, equippedItems)
             + resolveMeleeDamageSkillBonus(character, equippedItems, attackTuning, false)
             + character.meleeWeaponDamageBonus
             + character.permanentBonuses.meleeDamage
@@ -2800,7 +2851,7 @@ CharacterSheetSummary GameMechanics::buildCharacterSheetSummary(
     const int meleeMaxDamage = std::max(
         1,
         meleeMightBonus
-            + resolveMeleeMaxDamageItemBonus(equippedItems)
+            + resolveMeleeMaxDamageItemBonus(character, equippedItems)
             + resolveMeleeDamageSkillBonus(character, equippedItems, attackTuning, true)
             + character.meleeWeaponDamageBonus
             + character.permanentBonuses.meleeDamage
@@ -2817,6 +2868,13 @@ CharacterSheetSummary GameMechanics::buildCharacterSheetSummary(
             ? *rulesetRows->blasterDamage
             : resolveBlasterDamageRange(character, equippedItems.pMainHand, attackTuning);
         summary.combat.meleeDamageText = formatDamageRange(damageRange.first, damageRange.second);
+
+        // The blaster's shots take the rules' own attack row (MAW's Marksman: the ranged one), and so its profile.
+        if (rulesetRows && rulesetRows->blasterAttack)
+        {
+            summary.combat.attack = *rulesetRows->blasterAttack + character.permanentBonuses.rangedAttack
+                + character.magicalBonuses.rangedAttack;
+        }
     }
     else if (dragonDamageRange.has_value())
     {
@@ -3080,7 +3138,7 @@ CharacterAttackProfile GameMechanics::buildBaseCharacterAttackProfile(
     profile.meleeMinDamage = std::max(
         1,
         meleeMightBonus
-            + resolveMeleeMinDamageItemBonus(equippedItems)
+            + resolveMeleeMinDamageItemBonus(character, equippedItems)
             + resolveMeleeDamageSkillBonus(character, equippedItems, attackTuning, false)
             + character.meleeWeaponDamageBonus
             + character.permanentBonuses.meleeDamage
@@ -3088,7 +3146,7 @@ CharacterAttackProfile GameMechanics::buildBaseCharacterAttackProfile(
     profile.meleeMaxDamage = std::max(
         1,
         meleeMightBonus
-            + resolveMeleeMaxDamageItemBonus(equippedItems)
+            + resolveMeleeMaxDamageItemBonus(character, equippedItems)
             + resolveMeleeDamageSkillBonus(character, equippedItems, attackTuning, true)
             + character.meleeWeaponDamageBonus
             + character.permanentBonuses.meleeDamage
@@ -3167,8 +3225,10 @@ CharacterAttackProfile GameMechanics::buildBaseCharacterAttackProfile(
     {
         const ItemDefinition *pBlasterItem = mainHandIsBlaster ? equippedItems.pMainHand : equippedItems.pBow;
         profile.rangedAttackBonus = mainHandIsBlaster ? summary.combat.attack : summary.combat.shoot;
-        const std::string rangedSkillName =
-            canonicalSkillName(pBlasterItem != nullptr ? pBlasterItem->skillGroup : std::string());
+        // The skill the rules train it on (MAW's Marksman: Bow).
+        const std::string rangedSkillName = pBlasterItem != nullptr
+            ? boundGameRules().items.weaponSkill(character, *pBlasterItem)
+            : std::string();
         profile.rangedSkillLevel = static_cast<uint32_t>(std::max(0, skillLevel(character, rangedSkillName)));
         profile.rangedSkillMastery = static_cast<uint32_t>(skillMastery(character, rangedSkillName));
         const std::pair<int, int> damageRange = rulesetRows && rulesetRows->blasterDamage
@@ -4257,7 +4317,8 @@ bool GameMechanics::canCharacterEquipItem(
         return false;
     }
 
-    if (isRestrictedByDollType(itemDefinition, pCharacterDollType))
+    if (isRestrictedByDollType(itemDefinition, pCharacterDollType)
+        || ClassWeapons::equipRefusal(character, itemDefinition))
     {
         return false;
     }
@@ -4283,6 +4344,12 @@ std::optional<std::string> GameMechanics::equipRefusalReason(
         || isRestrictedByDollType(itemDefinition, pCharacterDollType))
     {
         return std::nullopt;
+    }
+
+    // The class's weapon rules first: the Marksman's "bow or blaster only" says more than a missing Sword skill.
+    if (std::optional<std::string> refusal = ClassWeapons::equipRefusal(character, itemDefinition))
+    {
+        return refusal;
     }
 
     if (!isWetsuitItem(itemDefinition)
@@ -4319,13 +4386,7 @@ std::optional<std::string> GameMechanics::equipRefusalReason(
 
 int GameMechanics::characterAge(const Character &character)
 {
-    if (character.birthYear == 0)
-    {
-        return std::max(0, character.ageModifier);
-    }
-
-    return std::max(0, CharacterAgeReferenceYear + int(character.playedYears) - int(character.birthYear)
-        + character.ageModifier);
+    return std::max(0, calendarAge(character) + character.ageModifier);
 }
 
 bool GameMechanics::hasWetsuitEquipped(const Character &character)

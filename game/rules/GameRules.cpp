@@ -1,6 +1,7 @@
 #include "game/rules/GameRules.h"
 
 #include "game/party/Party.h"
+#include "game/rules/MonsterInspect.h"
 
 namespace OpenYAMM::Game
 {
@@ -9,13 +10,23 @@ namespace
 const GameRules *g_pBoundGameRules = nullptr;
 }
 
-const GameRules &standardGameRules()
+IdentifyMonsterReveal actorInspectReveal(const Party *pParty, int level, SummonedPetKind petKind)
 {
-    static const CombatRules Combat;
+    if (petKind != SummonedPetKind::None)
+    {
+        return {.hasSkill = true, .hitPointsAndArmorClass = true, .attackAndDamage = true,
+            .spellsAndEffects = true, .resistances = true};
+    }
+
+    return pParty ? pParty->rules().skills.identifyMonsterReveal(*pParty, level) : IdentifyMonsterReveal{};
+}
+
+GameRules makeStandardGameRules(const CombatRules &combat)
+{
     static const MonsterRules Monsters;
-    static const GameRules Rules{
+    return {
         standardExperienceRules(),
-        Combat,
+        combat,
         Monsters,
         standardItemRules(),
         standardSkillRules(),
@@ -23,6 +34,12 @@ const GameRules &standardGameRules()
         standardClassRules(),
         standardPotionRules(),
         standardCraftingRules()};
+}
+
+const GameRules &standardGameRules()
+{
+    static const CombatRules Combat;
+    static const GameRules Rules = makeStandardGameRules(Combat);
     return Rules;
 }
 

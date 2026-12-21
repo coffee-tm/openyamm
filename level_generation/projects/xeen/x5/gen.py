@@ -2,7 +2,7 @@
 """X5 Winterkill Tundra: writes the L4 project (project.yml, plan.yml, sketch.yml, atmosphere.yml) and the L2 and L3
 briefs beside it (L1 is the approved mock-up of 2026-11-20 and stays as it is).
 
-The design is the approved L1 (devdocs/xeen/briefs/x5/L1, board level_generation/xeen_art/phase2/x5/) with the
+The design is the approved L1 (docs/xeen/briefs/x5/L1, board level_generation/xeen_art/phase2/x5/) with the
 decider's changes: D-6.1 (the Frostspine carried south as a cliffed spur to the rim, no crossing; XD-10's south mouth
 on its west face; no Thickbark bridge; the river open through the gorge and 1,000 past it; no barbarian marker near the
 pass descent or the monastery foot; the crest broken into peaks with the pass notch at 1,700), D-6.3 (the frozen mere
@@ -26,7 +26,7 @@ import yaml
 sys.path.insert(0, os.path.dirname(os.path.realpath(__file__)))
 import kit as K
 
-BRIEFS = sys.argv[1] if len(sys.argv) > 1 else 'devdocs/xeen/briefs/x5'
+BRIEFS = sys.argv[1] if len(sys.argv) > 1 else 'docs/xeen/briefs/x5'
 OUT = os.path.join(BRIEFS, 'L4')
 STEM = 'xeen_x5'
 XEEN_SOURCE = os.path.join(os.path.dirname(os.path.realpath(__file__)), '../../../../assets_dev/worlds/xeen/source')
@@ -203,7 +203,7 @@ def d142_enforce(areas):
     sys.path.insert(0, _REPO_ROOT + '/level_generation/projects/xeen/common')
     import d142
     sys.path.pop(0)
-    l4 = _REPO_ROOT + '/devdocs/xeen/briefs/x5/L4/sketch.yml'
+    l4 = _REPO_ROOT + '/docs/xeen/briefs/x5/L4/sketch.yml'
     keep = [[[25, 30], [52, 30], [52, 50], [37, 54], [25, 52]], [[62, 25], [78, 25], [78, 44], [62, 44]],
             [[27, 58], [33, 58], [33, 64], [27, 64]], [[40, 78], [50, 78], [50, 85], [40, 85]],
             [[78, 40], [88, 40], [88, 52], [78, 52]], [[100, 54], [112, 54], [112, 62], [100, 62]],
@@ -398,6 +398,9 @@ def add_plot(space, bid, title, index, at, facing, fp, kit, kind, extra, door_to
             tower = {'id': 'tower', 'at': [Wp - 352 if facing == 'w' else 64, Hp // 2 - 144], 'size': [288, 288],
                      'wall_height': 832, 'roof': 'hip', 'roof_pitch': 62, 'windows': 'none',
                      'textures': {'roof': SLATE}}
+        # D-252 (2026-12-17): every temple hangs a sign, MM7's caduceus
+        nave['signs'] = [{'wall': facing, 'bay': 0, 'texture': 'sgtempl', 'hang': True, 'size': [64, 64], 'out': 48,
+                          'bottom': 120}]
         plot['parts'] = [nave, tower]
         plot['door'] = {'part': 'nave', 'wall': facing}
     elif kind == 'cloister':
@@ -793,6 +796,10 @@ def build():
             # D-219 (2026-11-30, door_check.py mouths.choked): the two nodes under the Cave of Illusion's north mouth
             # behind its front at the floor (1,408); the hill there rose 56 over it inside the throat
             {'at': [96, 43], 'unit': 32, 'rows': [[44, 44]], 'notes': "D-219: XD-10's north mouth's throat"},
+            # F101 (2026-12-17, door_check.py mouths.apron): an apron at each mouth's floor before its front; the
+            # land fell 45 under the warren's front (its east corner) and 48 under XD-10's south mouth's
+            {'at': [64, 92], 'unit': 32, 'rows': [[37, 37, 37, 37]], 'notes': "F101: the warren's apron"},
+            {'at': [77, 82], 'unit': 32, 'rows': [[37, 37], [37, 37]], 'notes': "F101: XD-10's south mouth's apron"},
         ],
     }
     water = {
@@ -972,7 +979,7 @@ def build():
        'textures': {'top': 'cnb', 'wall': 'cnb'}, 'title': 'Winterkill square',
        'notes': "The square's paving under the snow."})
     def ring(at, sound):
-        # AU's gongs (devdocs/xeen/AUDIO.md), at the gong board's centre: the square's paving + 160
+        # AU's gongs (docs/xeen/AUDIO.md), at the gong board's centre: the square's paving + 160
         x, y = (at[0] - 64) * 512, (64 - at[1]) * 512
         return {'lua': 'evt.PlaySoundName("%s", %d, %d, %d)' % (sound, x, y, GONG_Z)}
     def gong(gid, at, effects, title, condition=None, else_effects=None):
@@ -1071,8 +1078,10 @@ def build():
         S(sign('thing:north_road_end', (50.9, 20.4), 'Sign',
                'The road north to the Desert of the Sphinx is buried under drifts. Turn back.'))
     # ---------------------------------------------------------------- the monastery
+    # F100 (2026-12-17, town_fit_check stairs.head_gap): the flight's top at the court (`top`), not a rise from an
+    # assumed 1200 at its foot (the land there lay lower: the top tread stood 47 under the court)
     S({'id': 'thing:monastery_stair', 'kind': 'stairs', 'line': [[70.6, 39.6], [70.6, 36.5]], 'width': 448,
-       'rise': MONASTERY_H - 1200, 'textures': {'wall': 'cnb'}, 'notes': "The stair up Kai Wu's crag."})
+       'top': MONASTERY_H, 'textures': {'wall': 'cnb'}, 'notes': "The stair up Kai Wu's crag."})
     S({'id': 'thing:cloister_wall', 'kind': 'wall',
        'line': [[69.9, 36.3], [64.3, 36.3], [64.3, 27.3], [74.2, 27.3], [74.2, 36.3], [71.3, 36.3]],
        'height': 192, 'thickness': 96, 'textures': {'wall': 'cnb'}, 'title': 'Cloister wall',
@@ -1293,7 +1302,9 @@ def build():
     # final cloud round (town_fit_check `props.in_wall`): the first bones stood through the tent's west wall (41.6)
     for i, at in enumerate([(40.8, 91.4), (43.4, 94.8), (46.2, 94.6)]):
         S(deco('thing:outpost_bones_%d' % (i + 1), '7dec18', at))
-    S({'id': 'thing:giants_cairn', 'kind': 'chest', 'at': [51.2, 88.05], 'title': "A giant's grave goods",
+    # F98 / D-253 (2026-12-17, check_props_support support.slope): at the foot of its stones, where a level pad
+    # fits; at [51.2, 88.05] it stood on the ridge's flank (40 across its foot; its pad would have cut 992)
+    S({'id': 'thing:giants_cairn', 'kind': 'chest', 'at': [48.6, 85.6], 'title': "A giant's grave goods",
        'chest': {'level': 3, 'random_items': 3}})
     for i, (d, at) in enumerate([('rock26', (49.4, 86.6)), ('rock12', (51.3, 86.7)), ('rock26', (50.2, 88.4))]):
         S(deco('thing:cairn_%d' % (i + 1), d, at))
@@ -1586,7 +1597,7 @@ def build():
             yaml.safe_dump(data, f, sort_keys=False, allow_unicode=True, width=120)
     dump(OUT, 'project.yml', project)
     dump(OUT, 'plan.yml', plan)
-    # AU's outdoor bed (E9, merge point 20; devdocs/xeen/AUDIO.md "Outdoor beds"): the scene's ambient_sounds
+    # AU's outdoor bed (E9, merge point 20; docs/xeen/AUDIO.md "Outdoor beds"): the scene's ambient_sounds
     sketch['sounds'] = (sketch.get('sounds') or []) + yaml.safe_load(open(os.path.join(os.path.dirname(
         os.path.realpath(__file__)), '../common/beds/x5.yml')))['sounds']
     # F2/F8 (s32): cave mouths into hills as wide as their mouth + rim; F16/D-90: each dungeon door's trans row
@@ -1615,6 +1626,9 @@ def build():
     dump(os.path.join(BRIEFS, 'L3'), 'plan.yml', plan)
     dump(os.path.join(BRIEFS, 'L3'), 'sketch.yml', sketch)
     dump(os.path.join(BRIEFS, 'L3'), 'atmosphere.yml', atmosphere)
+    # the L3 sketch names the Earth Reflector's models beside it too (D-214; v.sh validates L3: 2026-12-17)
+    import kit_pieces as KIT
+    KIT.reflector_files(os.path.join(BRIEFS, 'L3'))
     p2 = copy.deepcopy(plan)
     p2['level'] = 'L2'
     p2.pop('sketch', None)

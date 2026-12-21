@@ -19,7 +19,7 @@ faces, 164 dropped. Walkability now: 129 steps, 28 flights, 10 unreachable regio
 the overhang, where no body stands), no actor note (the Fright's overhang is gone); actors 11 and 27 now reach the party
 start. Rebuilt and rebaked (`bake_slot.sh`); the three scenarios pass.
 
-Update 2026-11-02 (**swimming**, overrides.yml `map: {swim: true}`; devdocs/mm9_rework/MM9_WATER_SWIMMING_DESIGN.md,
+Update 2026-11-02 (**swimming**, overrides.yml `map: {swim: true}`; docs/mm9_rework/MM9_WATER_SWIMMING_DESIGN.md,
 the shared [`dungeon/water.py`](../mm9r_common/dungeon/water.py)): MM9's four water volumes are the scene's
 `water_volumes` and the party swims, dives and drowns in them (section "Water and swimming" below). The crevasse's and
 the pit's surfaces are non-solid over their beds, the flooded bed joined the ruin's room (28 rooms, 5 air components),
@@ -117,7 +117,7 @@ python3 level_generation/projects/mm9r_verhoffinruins/work/brightness.py review/
 | MM9 | Native |
 | --- | --- |
 | **Pentagram** `PentagramPuzzle.scr` ("TortureChamberDoor0 TortureChamberDoor1"), `PentaCenter`, `TriggerPentagram1-5`, `TriggerPuzzleOn/Off` | the torture chamber's door is locked; the centre lights the five flames; each point latches once with `doorlatch01.wav`; a wrong one resets (OnFailure); the fifth unlocks both leaves and opens TortureChamberDoor1 only (UnlockDoor's "Trigger NULL, open"). The flames' colours (red, yellow, blue, green, orange) are the order, as letter 485 says |
-| **Door shooters** `DoorShooter0/1`, the leaves' OpenTriggers | opening TortureChamberDoor0 turns them on, TortureChamberDoor1 off; on, they fire a FireBolt (20) every 4 s at a party in the chamber |
+| **Door shooters** `DoorShooter0/1`, the leaves' OpenTriggers | opening TortureChamberDoor0 turns them on, TortureChamberDoor1 off (read from the leaves' real states, `evt.GetDoorState`, so an auto-closed leaf counts as shut; a load with both leaves shut clears a stuck `ShootersOn`, pin 018); on, they fire a FireBolt (20) every 4 s along their fixed line (+x, east across the chamber to the door), not at the party (`scenario_p018_trap.yml`) |
 | **Capstone** `Capstone.scr`, `placeCapstone.scr` (HeadsmanBlock1) | with key 98 and item 396 a click on the block places it: key 99, 154 000 experience, the capstone shows, the writ appears, the item is taken |
 | **Writ** `Writ.scr` | a world item (`dungeon/pickups.py`, item 392) shown with key 99 until key 100; its pickup gives 162 000 experience and key 100 |
 | **Fake book** `fakebook.scr` | keys 281 and 290, item 242; gone (also on later loads with 281 or 282) |
@@ -139,7 +139,7 @@ lights), the pentagram fires' coloured lights (same), `BreakOutDust0/1` (dust pu
 
 ## Baked lighting
 
-> **Baked lighting removed 2026-10-31** (stale after rebuild/scene change); classic lighting until the end-of-integration lighting pass, see `devdocs/mm9_rework/MM9_LIGHTING_DECISION.md`. The removed sidecar pair is in `work/lighting_stale_20261031/`; the section below describes the bake as it was.
+> **Baked lighting removed 2026-10-31** (stale after rebuild/scene change); classic lighting until the end-of-integration lighting pass, see `docs/mm9_rework/MM9_LIGHTING_DECISION.md`. The removed sidecar pair is in `work/lighting_stale_20261031/`; the section below describes the bake as it was.
 
 `../mm9r_common/dungeon/lighting.py` with `tools/lighting/baked_indoors/profiles/mm9_verhoffinruins.yml`: 64 samples,
 **direct 0.7, bounce 6, ambient 0.6, sky_scale 0.4** (lightmap-matched), `dirlights: true` (MM9's 3 DirLights),
@@ -213,7 +213,7 @@ actor is the evidence. The other 29 actors are in rooms the audit joins to the s
   floors, the ledge and the drowning script are unchanged. Sheet: `review/liquid/before_after_p1.jpg`.
 - **See-through water (2026-10-31)** ([shared helper](../mm9r_common/liquids.py): MM9 opacity = the surface's alpha x
   its sprite's mean alpha, see-through where a floor of its room lies under it; engine: `liquids.yml` `opacity`,
-  devdocs/INDOOR_TRANSLUCENT_FACES.md)): the trap room's rising water (`WaterTrap`, SurfaceAlpha 0.9 x Water115.spr
+  docs/INDOOR_TRANSLUCENT_FACES.md)): the trap room's rising water (`WaterTrap`, SurfaceAlpha 0.9 x Water115.spr
   0.42 = 0.37, `lqw115o37`; matched to its DAT volume across its 415-unit rise) is see-through. The pit's water125
   wading floor and the Ocean3 brush (0.9) stay opaque: no floor of their rooms lies under them. Note: `TRAP_OPACITY`
   in convert.py says 0.7, the DAT has 0.9. Sheet `review/liquid/see_through.jpg` (the trap water is under the floor

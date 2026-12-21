@@ -8,6 +8,8 @@
 #include "game/fx/FxSharedTypes.h"
 #include "game/fx/ParticleRecipes.h"
 #include "game/fx/ParticleSystem.h"
+#include "game/fx/SpellGeometry.h"
+#include "game/fx/WorldFxRenderResources.h"
 #include "game/party/Party.h"
 #include "game/party/SkillData.h"
 #include "game/party/SpellIds.h"
@@ -60,6 +62,115 @@ float storedReferenceRoundParticleSize(float particleSize = 1.0f)
 {
     return particleSize * 24.0f / 5.04f;
 }
+}
+
+TEST_CASE("restored spell geometry clips the fire rim to walls and follows the floor without resampling")
+{
+    using namespace OpenYAMM::Game;
+    SpellGeometry spells;
+    int samples = 0;
+    spells.ringOfFire({0, 0, 0}, 180.0f, [&](float x, float y) -> std::optional<float>
+    {
+        ++samples;
+        if (x > 64.0f)
+        {
+            return std::nullopt;
+        }
+        return y * 0.1f;
+    });
+    const int sampled = samples;
+    REQUIRE(sampled > 0);
+    std::vector<WorldFxParticleVertex> alpha;
+    std::vector<WorldFxParticleVertex> light;
+    spells.advance(0.22f);
+    spells.append(alpha, light, {0, 0, 140});
+    CHECK(alpha.empty());
+    REQUIRE_FALSE(light.empty());
+    CHECK(light.size() % 3 == 0);
+    CHECK(std::ranges::all_of(light, [](const WorldFxParticleVertex &v) { return v.x <= 64.0f; }));
+    CHECK(std::ranges::any_of(light, [](const WorldFxParticleVertex &v) { return v.x <= -179.9f; }));
+    CHECK(std::ranges::any_of(light, [](const WorldFxParticleVertex &v) { return v.z < -13.9f; }));
+    CHECK(samples == sampled);
+    spells.advance(0.54f);
+    CHECK(spells.empty());
+
+    // The full Master radius has wider chords even on level ground.
+    spells.ringOfFire({0, 0, 0}, 610.8f, [](float, float) { return 0.0f; });
+    spells.advance(0.22f);
+    light.clear();
+    spells.append(alpha, light, {0, 0, 140});
+    CHECK(std::ranges::any_of(light, [](const WorldFxParticleVertex &v) { return v.x > 610.0f; }));
+}
+
+TEST_CASE("restored spell geometry replaces both missile sprites even for borrowed object names")
+{
+    using namespace OpenYAMM::Game;
+    for (const SpellId id : {SpellId::FireBlast, SpellId::SpiritArrow})
+    {
+        const ProjectileRecipe recipe = FxRecipes::classifyProjectileRecipe(int(id), "Fire Bolt", "spell102", 0);
+        const bool fire = id == SpellId::FireBlast;
+        CHECK(recipe == (fire ? ProjectileRecipe::FireBlast : ProjectileRecipe::SpiritArrow));
+        CHECK_FALSE(FxRecipes::projectileFxRecipe(recipe).renderProjectileBillboard);
+        CHECK(FxRecipes::projectileRecipeUsesDedicatedImpactFx(recipe));
+        CHECK_FALSE(FxRecipes::projectileRecipeShowsImpactBillboard(recipe));
+        SpellGeometry spells;
+        GameplayProjectilePresentationState shot;
+        shot.velocityX = 1600;
+        shot.x = 800;
+        shot.timeSinceCreatedTicks = 64;
+        spells.flight(shot, recipe, 144);
+        std::vector<WorldFxParticleVertex> alpha;
+        std::vector<WorldFxParticleVertex> light;
+        spells.append(alpha, light, {0, 0, 144});
+        REQUIRE_FALSE(light.empty());
+        CHECK(std::ranges::all_of(light, [](const WorldFxParticleVertex &v)
+        {
+            return std::isfinite(v.x) && std::isfinite(v.y) && std::isfinite(v.z);
+        }));
+        spells.advance(0.01f);
+        CHECK(spells.empty());
+        GameplayProjectileImpactPresentationState impact;
+        impact.flightDirectionX = 1.0f;
+        spells.impact(impact, recipe);
+        CHECK(spells.empty() == !fire);
+        impact.targetActorIndex = 0;
+        spells.impact(impact, recipe);
+        CHECK_FALSE(spells.empty());
+        spells.advance(0.36f);
+        CHECK(spells.empty());
+    }
+}
+
+TEST_CASE("restored spell geometry snapshots moon shafts and reserves soul extraction for a fatal result")
+{
+    using namespace OpenYAMM::Game;
+    SpellGeometry spells;
+    std::vector<WorldFxParticleVertex> alpha;
+    std::vector<WorldFxParticleVertex> light;
+    const bx::Vec3 eye = {0, 0, 120};
+    const bx::Vec3 chest = {350, 0, 120};
+    spells.fingerOfDeath(eye, chest, FingerOfDeathOutcome::Invalid);
+    CHECK(spells.empty());
+    for (const FingerOfDeathOutcome outcome :
+        {FingerOfDeathOutcome::Immune, FingerOfDeathOutcome::Wounds, FingerOfDeathOutcome::Fatal})
+    {
+        spells.fingerOfDeath(eye, chest, outcome);
+        spells.advance(0.48f);
+        light.clear();
+        spells.append(alpha, light, eye);
+        CHECK(light.empty() == (outcome != FingerOfDeathOutcome::Fatal));
+        spells.advance(0.31f);
+        CHECK(spells.empty());
+    }
+    light.clear();
+    spells.moonRay({350, 0, 0}, 100.0f);
+    spells.moonRay({500, 60, 10}, 130.0f);
+    spells.advance(0.14f);
+    spells.append(alpha, light, eye);
+    CHECK(std::ranges::any_of(light, [](const WorldFxParticleVertex &v) { return v.z > 800; }));
+    CHECK(std::ranges::any_of(light, [](const WorldFxParticleVertex &v) { return v.x > 500; }));
+    spells.advance(0.7f);
+    CHECK(spells.empty());
 }
 
 TEST_CASE("actor disintegration particles are bounded, expire and resume at the death clock")
@@ -180,6 +291,24 @@ TEST_CASE("a SparesParty object's burst spares the party at point-blank and stil
     REQUIRE_EQ(sparingImpact.actorHits.size(), 1u);
     CHECK_EQ(sparingImpact.actorHits.front().actorIndex, 7u);
     CHECK_EQ(sparingImpact.actorHits.front().damage, 40);
+
+    // A summon and a hostile caster use the same projectile. Only the hostile one can strike a party.
+    input.nonPartyProjectileDamage = 30;
+    for (SpellId spell : {SpellId::Fireball, SpellId::MeteorShower, SpellId::RockBlast})
+    {
+        GameplayProjectileService::ProjectileState shot = makeActorProjectile();
+        shot.spellId = int(spell);
+        CHECK(service.canProjectileCollideWithParty(shot));
+        CHECK(service.buildProjectileAreaImpact(shot, input).hitParty);
+
+        shot.fromSummonedMonster = true;
+        CHECK_FALSE(service.canProjectileCollideWithParty(shot));
+        CHECK(GameplayProjectileService::blastSparesParties(shot));
+        const auto blast = service.buildProjectileAreaImpact(shot, input);
+        CHECK_FALSE(blast.hitParty);
+        REQUIRE_EQ(blast.actorHits.size(), 1u);
+        CHECK_EQ(blast.actorHits.front().damage, 30);
+    }
 
     // The flag's name in an object_list.txt row.
     ObjectTable objects;
@@ -901,6 +1030,8 @@ TEST_CASE("projectile collision filters dead actor-source and friendly actors")
     actorFacts.dead = false;
     actorFacts.friendlyToProjectileSource = true;
     CHECK_FALSE(service.canProjectileCollideWithActor(makeActorProjectile(), actorFacts));
+    // The party's missile passes a pet the rules keep out of its fire (CombatRules::harmsPets).
+    CHECK_FALSE(service.canProjectileCollideWithActor(makePartyProjectile(), actorFacts));
 }
 
 TEST_CASE("party projectile direct actor hit radius has small-monster floor")
@@ -1148,6 +1279,102 @@ TEST_CASE("projectile that hits something ends at the hit point for its flight e
     CHECK(service.takeEndedProjectiles().empty());
 }
 
+TEST_CASE("Ice Blast's ball shatters off a wall into its own shards, which ricochet (pin 016, OY-302)")
+{
+    GameplayProjectileService service;
+    GameplayProjectileService::ProjectileState ball = makePartyProjectile();
+    ball.spellId = static_cast<int>(SpellId::IceBlast);
+    ball.objectName = "Ice Blast";
+    ball.x = 0.0f;
+    ball.y = 0.0f;
+    ball.z = 64.0f;
+    ball.velocityX = 4000.0f;
+    ball.lifetimeTicks = 1000;
+    ball.falloutDamages = {11, 12, 13, 14, 15, 16, 17};
+    ball.falloutCriticalMask = 1u << 3;
+
+    // A wall ahead, its normal turned either way: the shards leave back off it.
+    GameplayProjectileService::ProjectileFrameFacts facts = {};
+    facts.deltaSeconds = 1.0f / 60.0f;
+    facts.hasCollision = true;
+    facts.collision.kind = GameplayProjectileService::ProjectileFrameCollisionKind::World;
+    facts.collision.point = {60.0f, 0.0f, 64.0f};
+    facts.collision.bounceSurface.canBounce = true;
+    facts.collision.bounceSurface.normalX = 1.0f;
+    facts.collision.bounceSurface.normalZ = 0.0f;
+
+    const GameplayProjectileService::ProjectileFrameResult result = service.updateProjectileFrame(ball, facts);
+    CHECK(result.expireProjectile);
+    CHECK_FALSE(result.directActorImpact.has_value());
+    CHECK_FALSE(result.areaImpact.has_value());
+    REQUIRE(result.fallout.has_value());
+    CHECK_EQ(result.fallout->normalX, doctest::Approx(-1.0f));
+    REQUIRE(GameplayProjectileService::falloutObjects(ball).has_value());
+    CHECK_EQ(GameplayProjectileService::falloutObjects(ball)->objectId, 3092);
+
+    GameplayProjectileService::ProjectileDefinition shard = {};
+    shard.speed = 4000.0f;
+    shard.lifetimeTicks = 768;
+    shard.radius = 16;
+    const std::vector<GameplayProjectileService::ProjectileSpawnRequest> shards =
+        service.buildFalloutSpawnRequests(ball, shard, *result.fallout);
+    REQUIRE_EQ(shards.size(), 7u);
+
+    for (size_t shardIndex = 0; shardIndex < shards.size(); ++shardIndex)
+    {
+        const GameplayProjectileService::ProjectileSpawnRequest &request = shards[shardIndex];
+        CHECK_EQ(request.damage, 11 + int(shardIndex));
+        CHECK_EQ(request.critical, shardIndex == 3);
+        CHECK(request.sourceKind == GameplayProjectileService::ProjectileState::SourceKind::Party);
+        CHECK_EQ(request.definition.spellId, static_cast<int>(SpellId::IceBlast));
+        CHECK_LT(request.sourceX, 60.0f);
+        CHECK_LT(request.targetX, request.sourceX);
+        CHECK(request.falloutDamages.empty());
+    }
+
+    // Off a monster the shards leave all round (as the original's burst), at the original's speed.
+    facts.collision.kind = GameplayProjectileService::ProjectileFrameCollisionKind::Actor;
+    GameplayProjectileService::ProjectileState second = ball;
+    const GameplayProjectileService::ProjectileFrameResult struck = service.updateProjectileFrame(second, facts);
+    REQUIRE(struck.fallout.has_value());
+    CHECK_EQ(struck.fallout->normalZ, doctest::Approx(1.0f));
+    CHECK_FALSE(struck.directActorImpact.has_value());
+    const std::vector<GameplayProjectileService::ProjectileSpawnRequest> burst =
+        service.buildFalloutSpawnRequests(second, shard, *struck.fallout);
+    REQUIRE_EQ(burst.size(), 7u);
+    int eastward = 0;
+    int westward = 0;
+
+    for (const GameplayProjectileService::ProjectileSpawnRequest &request : burst)
+    {
+        CHECK_EQ(request.definition.speed, doctest::Approx(1000.0f));
+        eastward += request.targetX > request.sourceX + 100.0f ? 1 : 0;
+        westward += request.targetX < request.sourceX - 100.0f ? 1 : 0;
+    }
+
+    CHECK_GE(eastward, 2);
+    CHECK_GE(westward, 2);
+
+    // A shard ricochets off a wall at full speed, even flying level.
+    GameplayProjectileService::ProjectileState flying = makePartyProjectile();
+    flying.spellId = static_cast<int>(SpellId::IceBlast);
+    flying.objectName = "shard";
+    flying.velocityX = 4000.0f;
+    flying.lifetimeTicks = 1000;
+    facts.collision.kind = GameplayProjectileService::ProjectileFrameCollisionKind::World;
+    const GameplayProjectileService::ProjectileFrameResult ricochet = service.updateProjectileFrame(flying, facts);
+    REQUIRE(ricochet.bounce.has_value());
+    CHECK_FALSE(ricochet.expireProjectile);
+    CHECK_EQ(ricochet.bounce->bounceFactor, doctest::Approx(1.0f));
+    CHECK_FALSE(ricochet.fallout.has_value());
+
+    // A monster's Ice Blast (no shards) strikes as itself.
+    GameplayProjectileService::ProjectileState monsterBall = ball;
+    monsterBall.falloutDamages.clear();
+    CHECK_FALSE(GameplayProjectileService::falloutObjects(monsterBall).has_value());
+    CHECK_FALSE(service.updateProjectileFrame(monsterBall, facts).fallout.has_value());
+}
+
 TEST_CASE("projectile lifetime advances at 128hz instead of render-frame rate")
 {
     GameplayProjectileService service;
@@ -1192,6 +1419,25 @@ TEST_CASE("projectile lifetime advances at 128hz instead of render-frame rate")
     }
 
     CHECK(expired);
+}
+
+TEST_CASE("Fire Blast merges a fan's launch and nearby impacts while preserving separate impacts")
+{
+    GameplayProjectileService service;
+    GameplayProjectileService::ProjectileState projectile = makePartyProjectile();
+    projectile.spellId = int(SpellId::FireBlast);
+    projectile.effectSoundId = 42734;
+    const auto release = service.buildProjectileReleaseAudioRequest(projectile, 0, 0, 0);
+    const auto impact = service.buildProjectileImpactAudioRequest(projectile, 80, 0, 0);
+    REQUIRE(release);
+    REQUIRE(impact);
+    CHECK_EQ(impact->soundId, 42735u);
+    std::vector<GameplayProjectileService::ProjectileAudioRequest> queue{*release};
+    CHECK(release->alreadyQueued(queue));
+    CHECK_FALSE(impact->alreadyQueued(queue));
+    queue.push_back(*impact);
+    CHECK(service.buildProjectileImpactAudioRequest(projectile, 84, 5, 0)->alreadyQueued(queue));
+    CHECK_FALSE(service.buildProjectileImpactAudioRequest(projectile, 350, 5, 0)->alreadyQueued(queue));
 }
 
 TEST_CASE("dragon breath projectile sound pair uses dragon release and impact ids")

@@ -1,4 +1,5 @@
 #include "game/render/RuntimeShader.h"
+#include "engine/PumpedTask.h"
 #include "game/render/CinematicGrading.h"
 #include "game/outdoor/OutdoorRenderer.h"
 
@@ -24,6 +25,7 @@
 #include "game/outdoor/OutdoorGeometryUtils.h"
 #include "game/outdoor/OutdoorLightingRuntime.h"
 #include "game/outdoor/OutdoorMechanismRuntime.h"
+#include "game/render/BackFaceCullState.h"
 #include "game/render/SkyState.h"
 #include "game/render/SurfaceTextureGradients.h"
 #include "game/render/TextureFiltering.h"
@@ -60,7 +62,7 @@ constexpr uint16_t MainViewId = 1;
 constexpr float Pi = 3.14159265358979323846f;
 constexpr float CameraVerticalFovDegrees = 60.0f;
 // Far end of the clustered light grid's depth slices; lights fade out over its last 15 %.
-// Surface materials of bmodel faces (devdocs/SURFACE_MATERIALS_PLAN.md): the distance at which their parallax has
+// Surface materials of bmodel faces (docs/SURFACE_MATERIALS_PLAN.md): the distance at which their parallax has
 // faded out, and the strengths of their highlights and sky reflection.
 constexpr float SurfaceParallaxDistance = 1600.0f;
 constexpr float SurfaceHighlightStrength = 1.0f;
@@ -82,6 +84,38 @@ constexpr float OutdoorFxLightRefreshIntervalSeconds = 1.0f / 60.0f;
 // Share of the sky (ambient) light that reaches creature models as a directional key light (fs_model.sc).
 constexpr float OutdoorCreatureKeyFraction = 0.4f;
 constexpr float OutdoorTerrainChunkWorldSize = 4096.0f;
+
+// The solid decorations standing on the terrain (tools/xeen/check_props_support.py judges the same set): the drawn
+// land yields to the native triangles under them (D-253). Move-through plants and decorations hung up or standing on a
+// BModel keep the smoothed land.
+std::vector<OutdoorTerrainPropFootprint> terrainPropFootprints(
+    const OutdoorMapData &map,
+    const std::optional<DecorationBillboardSet> &decorations)
+{
+    std::vector<OutdoorTerrainPropFootprint> footprints;
+    if (!decorations)
+    {
+        return footprints;
+    }
+    for (const DecorationBillboard &decoration : decorations->billboards)
+    {
+        if (hasDecorationFlag(decoration.flags, DecorationDescFlag::MoveThrough)
+            || hasDecorationFlag(decoration.flags, DecorationDescFlag::DontDraw)
+            || hasDecorationFlag(decoration.flags, DecorationDescFlag::Marker)
+            || decoration.radius <= 0)
+        {
+            continue;
+        }
+        const float x = float(decoration.x);
+        const float y = float(decoration.y);
+        const float radius = float(decoration.radius);
+        if (outdoorDecorationStandsOnTerrain(map, x, y, float(decoration.z), radius))
+        {
+            footprints.push_back({x, y, radius});
+        }
+    }
+    return footprints;
+}
 
 bool sameWorldFxLightEmitter(const WorldFxLightEmitter &left, const WorldFxLightEmitter &right)
 {
@@ -1728,6 +1762,7 @@ void OutdoorRenderer::ensureSwapTextures(OutdoorGameView &view, const EventRunti
         animation.frameTextureHandles.push_back(handle);
         animation.frameLengthTicks.push_back(0);
         animation.frameHasPartialAlphaPixels.push_back(texture->hasPartialAlphaPixels);
+        animation.seeThrough = texture->hasTransparentPixels;
         view.m_bmodelTextureAnimations.push_back(std::move(animation));
     };
 
@@ -1781,9 +1816,10 @@ void OutdoorRenderer::rebuildResolvedBModelDrawGroups(OutdoorGameView &view)
         std::vector<OutdoorGameView::TexturedTerrainVertex> textured;
         std::vector<OutdoorGameView::LightmappedBModelVertex> lightmapped;
     };
-    // A static draw group: (texture array or -1, material animation when not arrayed, lightmap page, water colour).
-    // Lightmapped faces of arrayed materials group by array, so all static materials of one size draw together.
-    std::map<std::tuple<int32_t, size_t, uint16_t, uint32_t>, ResolvedVertices> verticesByMaterial;
+    // A static draw group: (texture array or -1, material animation when not arrayed, lightmap page, water colour,
+    // back culled). Lightmapped faces of arrayed materials group by array, so all static materials of one size draw
+    // together.
+    std::map<std::tuple<int32_t, size_t, uint16_t, uint32_t, bool>, ResolvedVertices> verticesByMaterial;
     std::vector<WaterVertex> waterVertices;
 
     for (const OutdoorGameView::TexturedBModelBatch &batch : view.m_texturedBModelBatches)
@@ -1875,8 +1911,10 @@ void OutdoorRenderer::rebuildResolvedBModelDrawGroups(OutdoorGameView &view)
         const LiquidKind liquid = faceLiquidKind(effectiveAttributes, animation.liquid);
         const uint32_t waterColor = liquid != LiquidKind::None ? animation.waterColorAbgr : 0;
         const bool arrayedGroup = animation.arrayIndex >= 0 && !batch.lightmappedVertices.empty();
+        // A see-through texture (a fence, a grate) shows its back through its gaps: drawn from both sides.
+        const bool backCulled = batch.backCulled && !animation.seeThrough && waterColor == 0;
         ResolvedVertices &resolved = verticesByMaterial[{arrayedGroup ? animation.arrayIndex : -1,
-            arrayedGroup ? static_cast<size_t>(-1) : animationIndex, lightmapPage, waterColor}];
+            arrayedGroup ? static_cast<size_t>(-1) : animationIndex, lightmapPage, waterColor, backCulled}];
         std::vector<OutdoorGameView::TexturedTerrainVertex> &groupVertices = resolved.textured;
 
         float secretPulse = batch.vertices.empty() ? 0.0f : batch.vertices.front().secretPulse;
@@ -1992,6 +2030,7 @@ void OutdoorRenderer::rebuildResolvedBModelDrawGroups(OutdoorGameView &view)
         group.animationIndex = std::get<1>(material);
         group.lightmapPageIndex = std::get<2>(material);
         group.waterSurface = std::get<3>(material) != 0;
+        group.backCulled = std::get<4>(material);
         group.usesStaticLighting = usesStaticLighting;
         const OutdoorLightSelectionBounds bounds = boundsFromTexturedVertices(groupVertices);
         group.boundsMin = bounds.min;
@@ -3021,6 +3060,11 @@ void OutdoorRenderer::createBModelTextureBatches(
 
     for (const OutdoorBitmapTexture &texture : outdoorBModelTextureSet->textures)
     {
+        if (view.m_loadingPump)
+        {
+            view.m_loadingPump();
+        }
+
         OutdoorGameView::BModelTextureAnimationHandle animationHandle = {};
         animationHandle.textureName = toLowerCopy(texture.textureName);
         animationHandle.liquid = texture.liquid;
@@ -3047,6 +3091,7 @@ void OutdoorRenderer::createBModelTextureBatches(
                 animationHandle.height = uint16_t(pFrameTexture->physicalHeight);
                 animationHandle.frameLengthTicks.push_back(frame.frameLengthTicks);
                 animationHandle.frameHasPartialAlphaPixels.push_back(pFrameTexture->hasPartialAlphaPixels);
+                animationHandle.seeThrough = animationHandle.seeThrough || pFrameTexture->hasTransparentPixels;
                 const uint64_t codec =
                     pFrameTexture->cookedTexture ? uint64_t(pFrameTexture->cookedTexture->codec) : 0;
                 arrayed[{animationHandle.width, animationHandle.height, codec}].emplace_back(
@@ -3074,6 +3119,7 @@ void OutdoorRenderer::createBModelTextureBatches(
             animationHandle.frameTextureHandles.push_back(textureHandle);
             animationHandle.frameLengthTicks.push_back(frame.frameLengthTicks);
             animationHandle.frameHasPartialAlphaPixels.push_back(pFrameTexture->hasPartialAlphaPixels);
+            animationHandle.seeThrough = animationHandle.seeThrough || pFrameTexture->hasTransparentPixels;
             if (animation.frames.size() == 1 && pFrameTexture->materialNormal != nullptr)
             {
                 animationHandle.materialNormal =
@@ -3302,6 +3348,7 @@ void OutdoorRenderer::createBModelTextureBatches(
             batch.hasBounds = batchBounds.valid;
             // MM9's BModel world: the render sidecar's flag; a classic map: the scene's `translucent_faces`.
             batch.translucent = bmodelWorld ? dynamicRenderFaceIt->second : face.translucent;
+            batch.backCulled = face.backCulled;
             const auto animationIndexIterator = animationIndexByTextureName.find(batch.textureName);
 
             if (animationIndexIterator != animationIndexByTextureName.end())
@@ -3374,9 +3421,12 @@ void OutdoorRenderer::ensureTerrainDecorations(OutdoorGameView &view, const Outd
     }
 
     // Plants stand on the drawn ground: the materials terrain's smoothed surface.
-    TerrainDecorationPlacement placement = scatterTerrainDecorations(outdoorMapData,
-        *view.m_terrainDecorationTileNames, *config,
-        view.m_terrainMaterials.ready() ? view.m_terrainMaterials.smoothing() : 0.0f);
+    TerrainDecorationPlacement placement = Engine::runPumped(view.m_loadingPump, [&]()
+    {
+        return scatterTerrainDecorations(outdoorMapData, *view.m_terrainDecorationTileNames, *config,
+            view.m_terrainMaterials.ready() ? view.m_terrainMaterials.smoothing() : 0.0f,
+            view.m_terrainMaterials.propYield());
+    });
     if (!view.m_terrainBushes.load(*view.m_pAssetFileSystem, config->bushes, placement.bushes, error))
     {
         std::cerr << "Terrain bushes: " << error << '\n';
@@ -3425,13 +3475,14 @@ bool OutdoorRenderer::ensureTerrainMaterials(OutdoorGameView &view)
     const std::string singleFragment = fragment + "_single";
     const std::string singleShadowFragment = singleFragment + "_shadow";
     if (!view.m_terrainMaterials.initialize(*view.m_pAssetFileSystem, map, *config, *view.m_terrainMaterialTiles,
-            uint32_t(view.m_gameSettings.terrainSubdivision), baked ? &*map.lightingData : nullptr,
+            uint32_t(view.m_gameSettings.terrainSubdivision),
+            terrainPropFootprints(map, view.m_outdoorDecorationBillboardSet), baked ? &*map.lightingData : nullptr,
             view.m_waterRenderer.isReady(),
             loadProgramHandle(vertex.c_str(), fragment.c_str()),
             loadProgramHandle(vertex.c_str(), shadowFragment.c_str()),
             loadProgramHandle(vertex.c_str(), singleFragment.c_str()),
             loadProgramHandle(vertex.c_str(), singleShadowFragment.c_str()),
-            loadProgramHandle(vertex.c_str(), depth.c_str()), error))
+            loadProgramHandle(vertex.c_str(), depth.c_str()), error, view.m_loadingPump))
     {
         std::cerr << "Terrain materials unavailable for " << map.fileName << ": " << error << '\n';
         return false;
@@ -3468,7 +3519,8 @@ void OutdoorRenderer::ensureDecorationModels(OutdoorGameView &view)
 #endif
     std::string error;
     if (!view.m_decorationModels.load(*view.m_pAssetFileSystem, view.m_pOutdoorMapData->worldId,
-            view.m_pOutdoorMapData->fileName, *view.m_outdoorDecorationBillboardSet, error))
+            view.m_pOutdoorMapData->fileName, *view.m_outdoorDecorationBillboardSet, error, {},
+            view.m_loadingPump))
     {
         std::cerr << "Decoration models failed to load: " << error << '\n';
         view.m_decorationModels.clear();
@@ -3727,12 +3779,24 @@ bool OutdoorRenderer::initializeWorldRenderResources(
         view.m_terrainDecorationTileNames = tileNames;
         view.m_terrainMaterialTiles = outdoorTerrainTiles->tiles;
     }
+    if (view.m_loadingPump)
+    {
+        view.m_loadingPump();
+    }
+
     if (!outdoorMapData.noTerrain && !ensureTerrainMaterials(view))
     {
         return false;
     }
+    if (view.m_loadingPump)
+    {
+        view.m_loadingPump();
+    }
     ensureTerrainDecorations(view, outdoorMapData);
-
+    if (view.m_loadingPump)
+    {
+        view.m_loadingPump();
+    }
 
     if (renderTerrain && (vertices.empty() || indices.empty()))
     {
@@ -3814,6 +3878,11 @@ bool OutdoorRenderer::initializeWorldRenderResources(
                 ++view.m_bmodelFaceCount;
             }
         }
+    }
+
+    if (view.m_loadingPump)
+    {
+        view.m_loadingPump();
     }
 
     view.m_programHandle = loadProgramHandle("vs_cubes", "fs_cubes");
@@ -3929,7 +3998,16 @@ bool OutdoorRenderer::initializeWorldRenderResources(
     }
 
 
+    if (view.m_loadingPump)
+    {
+        view.m_loadingPump();
+    }
+
     createBModelTextureBatches(view, outdoorMapData, outdoorBModelTextureSet);
+    if (view.m_loadingPump)
+    {
+        view.m_loadingPump();
+    }
     ensureBloodSplatTexture(view);
 
     return true;
@@ -4401,7 +4479,8 @@ bool OutdoorRenderer::bindSurfaceMaterial(OutdoorGameView &view, int32_t arrayIn
 }
 
 void OutdoorRenderer::submitResolvedBModelDrawGroup(OutdoorGameView &view,
-    const OutdoorGameView::ResolvedBModelDrawGroup &group, uint16_t viewId, size_t frameIndex, uint32_t transform)
+    const OutdoorGameView::ResolvedBModelDrawGroup &group, uint16_t viewId, size_t frameIndex, uint32_t transform,
+    bool mirrored)
 {
     // A group whose vertex buffer never came into being cannot be drawn: GLES answers the call with 0x502 ("an
     // enabled attribute with no buffer bound") and the console's GL driver faults while building that draw's vertex
@@ -4460,7 +4539,7 @@ void OutdoorRenderer::submitResolvedBModelDrawGroup(OutdoorGameView &view,
         }
     }
     bgfx::setState(BGFX_STATE_WRITE_RGB | BGFX_STATE_WRITE_A | BGFX_STATE_WRITE_Z | BGFX_STATE_DEPTH_TEST_LEQUAL
-        | BGFX_STATE_MSAA);
+        | BGFX_STATE_MSAA | backFaceCullState(group.backCulled, mirrored));
     if (meshShadows)
     {
         view.m_modelRenderer.bindSunShadows();
@@ -4781,6 +4860,48 @@ void OutdoorRenderer::submitTerrainMaterials(OutdoorGameView &view, uint16_t vie
         }
         return chunk.landIndexCount + chunk.seabedIndexCount + (openWater ? chunk.waterIndexCount : 0);
     };
+    // The terrain under floors (pin 099) comes back while its floor is hidden or its BModel moves or breaks: decided
+    // again only when the surfaces change.
+    {
+        const EventRuntimeState *pEventRuntimeState =
+            view.m_pOutdoorWorldRuntime != nullptr ? view.m_pOutdoorWorldRuntime->eventRuntimeState() : nullptr;
+        const MapDeltaData *pMapDeltaData =
+            view.m_pOutdoorWorldRuntime != nullptr ? view.m_pOutdoorWorldRuntime->mapDeltaData() : nullptr;
+        const OutdoorMapData &map = *view.m_pOutdoorMapData;
+        view.m_terrainMaterials.updateCoveredTerrain(outdoorSurfaceVisualRevision(pMapDeltaData, pEventRuntimeState),
+            [&](const OutdoorTerrainFloor &floor)
+            {
+                const OutdoorBModelFace &face = map.bmodels[floor.bModelIndex].faces[floor.faceIndex];
+                return outdoorFaceHiddenByEventRuntime(floor.faceId, face.attributes, pMapDeltaData, pEventRuntimeState)
+                    || outdoorBModelUsesRuntimeDraw(pEventRuntimeState, view.m_pOutdoorWorldRuntime,
+                        floor.bModelIndex);
+            });
+    }
+    // Draws a chunk's ranges: [0, split) with splitProgram, [split, indexCount) and then the covered terrain shown
+    // (drawnCovered) with restProgram, keeping the bindings between its draws.
+    const auto submitChunk = [](uint16_t chunkViewId, const OutdoorTerrainMaterials::Chunk &chunk, uint32_t indexCount,
+                                 uint32_t split, bgfx::ProgramHandle splitProgram, bgfx::ProgramHandle restProgram)
+    {
+        size_t remaining = (split > 0 ? 1 : 0) + (indexCount > split ? 1 : 0) + chunk.drawnCovered.size();
+        const auto submitRange = [&](bgfx::ProgramHandle rangeProgram, uint32_t first, uint32_t count)
+        {
+            bgfx::setIndexBuffer(chunk.indices, first, count);
+            --remaining;
+            bgfx::submit(chunkViewId, rangeProgram, 0, remaining == 0 ? BGFX_DISCARD_ALL : BGFX_DISCARD_INDEX_BUFFER);
+        };
+        if (split > 0)
+        {
+            submitRange(splitProgram, 0, split);
+        }
+        if (indexCount > split)
+        {
+            submitRange(restProgram, split, indexCount - split);
+        }
+        for (const std::pair<uint32_t, uint32_t> &range : chunk.drawnCovered)
+        {
+            submitRange(restProgram, range.first, range.second);
+        }
+    };
     const std::optional<OutdoorLightingData> &lighting = view.m_pOutdoorMapData->lightingData;
     const bool baked = view.m_gameSettings.lightmaps && lighting && lighting->hasBakedSources();
     const bgfx::ProgramHandle singleProgram = view.m_terrainMaterials.program(sunShadows, true);
@@ -4795,16 +4916,16 @@ void OutdoorRenderer::submitTerrainMaterials(OutdoorGameView &view, uint16_t vie
         for (const OutdoorTerrainMaterials::Chunk &chunk : view.m_terrainMaterials.chunks())
         {
             const uint32_t indexCount = drawnIndexCount(chunk);
-            if (indexCount == 0 || !frustum.intersectsBounds(chunk.boundsMin, chunk.boundsMax))
+            if ((indexCount == 0 && chunk.drawnCovered.empty())
+                || !frustum.intersectsBounds(chunk.boundsMin, chunk.boundsMax))
             {
                 continue;
             }
             bgfx::setVertexBuffer(0, chunk.vertices);
-            bgfx::setIndexBuffer(chunk.indices, 0, indexCount);
             view.m_waterRenderer.bindCoverage(4);
             view.m_terrainMaterials.bindDepth();
             bgfx::setState(BGFX_STATE_WRITE_Z | BGFX_STATE_DEPTH_TEST_LEQUAL | BGFX_STATE_MSAA);
-            bgfx::submit(viewId, depthProgram);
+            submitChunk(viewId, chunk, indexCount, 0, depthProgram, depthProgram);
         }
     }
     // A reflection of ground whose lightmap holds the bake's lamps takes the other lights alone.
@@ -4817,7 +4938,8 @@ void OutdoorRenderer::submitTerrainMaterials(OutdoorGameView &view, uint16_t vie
     {
         // Open water draws through the water renderer when it is active.
         const uint32_t indexCount = drawnIndexCount(chunk);
-        if (indexCount == 0 || !frustum.intersectsBounds(chunk.boundsMin, chunk.boundsMax))
+        if ((indexCount == 0 && chunk.drawnCovered.empty())
+            || !frustum.intersectsBounds(chunk.boundsMin, chunk.boundsMax))
         {
             continue;
         }
@@ -4872,23 +4994,11 @@ void OutdoorRenderer::submitTerrainMaterials(OutdoorGameView &view, uint16_t vie
         }
         if (reflection)
         {
-            bgfx::setIndexBuffer(chunk.indices, 0, indexCount);
-            bgfx::submit(viewId, singleProgram);
+            submitChunk(viewId, chunk, indexCount, indexCount, singleProgram, singleProgram);
             continue;
         }
         // The single-material triangles first, keeping the bindings and state for the blended rest.
-        if (chunk.singleIndexCount > 0)
-        {
-            bgfx::setIndexBuffer(chunk.indices, 0, chunk.singleIndexCount);
-            if (chunk.singleIndexCount == indexCount)
-            {
-                bgfx::submit(viewId, singleProgram);
-                continue;
-            }
-            bgfx::submit(viewId, singleProgram, 0, BGFX_DISCARD_INDEX_BUFFER);
-        }
-        bgfx::setIndexBuffer(chunk.indices, chunk.singleIndexCount, indexCount - chunk.singleIndexCount);
-        bgfx::submit(viewId, program);
+        submitChunk(viewId, chunk, indexCount, std::min(chunk.singleIndexCount, indexCount), singleProgram, program);
     }
 }
 
@@ -4969,7 +5079,7 @@ void OutdoorRenderer::renderWaterReflections(OutdoorGameView &view, const float 
                         bModelLighting, nullptr, reflection.camera,
                         {group.boundsMin, group.boundsMax, group.hasBounds});
                 }
-                submitResolvedBModelDrawGroup(view, group, reflection.worldView, frame, transform);
+                submitResolvedBModelDrawGroup(view, group, reflection.worldView, frame, transform, true);
             }
         }
         if (view.m_showBModels)
@@ -5108,6 +5218,26 @@ void OutdoorRenderer::renderWorldPasses(OutdoorGameView &view, uint16_t viewWidt
         && (!bakedSun || (outdoorBakedLightingWeights(*pAtmosphereState)[0] > 0.001f
             && view.m_gameSettings.bakedSunStrength > 0.001f))
         && view.m_pOutdoorMapData->locationType == OutdoorLocationType::Exterior;
+    if (view.m_pOutdoorWorldRuntime)
+    {
+        // Secondary views may need a creature that lies outside the main camera's frustum.
+        if (sunlightShadows || (view.m_gameSettings.waterReflections && view.m_gameSettings.waterSpriteReflections))
+        {
+            view.m_worldFxSystem.finishActorPoses(*view.m_pOutdoorWorldRuntime);
+        }
+        else
+        {
+            const std::function<bool(const Engine::ModelBounds &)> visibleBounds = [&](const auto &bounds)
+            {
+                return frustum.intersectsBounds({bounds.min[0], bounds.min[1], bounds.min[2]},
+                    {bounds.max[0], bounds.max[1], bounds.max[2]});
+            };
+            view.m_worldFxSystem.finishActorPoses(*view.m_pOutdoorWorldRuntime, [&](Engine::ModelInstanceHandle handle)
+            {
+                return view.m_modelRenderer.motionVisible(view.m_worldFxSystem.models(), handle, visibleBounds);
+            });
+        }
+    }
     ensureDecorationModels(view);
     updateDecorationModels(view, pLightingData, pAtmosphereState);
     updateTerrainBushes(view, pLightingData, pAtmosphereState, {cameraPosition.x, cameraPosition.y, cameraPosition.z});
@@ -5667,7 +5797,8 @@ void OutdoorRenderer::renderWorldPasses(OutdoorGameView &view, uint16_t viewWidt
                             ensureWorldSurfaceUniforms(MainViewId);
                             ensureMainBModelLights(MainViewId);
 
-                            submitResolvedBModelDrawGroup(view, group, MainViewId, frameIndex, identityTransform);
+                            submitResolvedBModelDrawGroup(view, group, MainViewId, frameIndex, identityTransform,
+                                false);
                         }
                     }
 
@@ -5968,7 +6099,8 @@ void OutdoorRenderer::renderWorldPasses(OutdoorGameView &view, uint16_t viewWidt
                         uint64_t state = BGFX_STATE_WRITE_RGB | BGFX_STATE_WRITE_A | BGFX_STATE_DEPTH_TEST_LEQUAL;
                         if (!batch.translucent)
                         {
-                            state |= BGFX_STATE_WRITE_Z;
+                            state |= BGFX_STATE_WRITE_Z
+                                | backFaceCullState(batch.backCulled && !animation.seeThrough, false);
                         }
                         if (blendPartialAlpha)
                         {
@@ -6200,14 +6332,14 @@ void OutdoorRenderer::renderWorldPasses(OutdoorGameView &view, uint16_t viewWidt
         OutdoorBillboardRenderer::renderFxSegmentProjectiles(view, transparentView, pViewMatrix);
         if (view.m_gameSettings.mist && view.m_gameSettings.mistWisps && view.m_pOutdoorMapData->mist.enabled())
         {
-            // The mist's wisps near the eye (devdocs/MIST.md "Wisps").
+            // The mist's wisps near the eye (docs/MIST.md "Wisps").
             view.m_mistWisps.update(view.m_pOutdoorMapData->mist, {cameraPosition.x, cameraPosition.y, cameraPosition.z},
                 view.m_elapsedTime, view.mistLight(), view.m_worldFxSystem.particles());
         }
         ParticleRenderer::renderParticles(
             view.m_worldFxRenderResources, view.m_worldFxSystem.particles(), transparentView,
             pViewMatrix, cameraPosition, aspectRatio, view.m_viewVerticalFovDegrees,
-            view.m_worldFxSystem.glowBillboards());
+            view.m_worldFxSystem.glowBillboards(), view.m_worldFxSystem.spellGeometry());
         if (view.m_gameSettings.performanceTrace)
         {
             // Glows share particle batches; there is no separate glow submission.
@@ -6265,36 +6397,36 @@ void OutdoorRenderer::renderPendingSpellAreaPreview(
         view.m_gameSession.gameplayScreenState().pendingSpellTarget();
     const GameplayInputFrame *pInputFrame = view.m_gameSession.currentGameplayInputFrame();
 
-    if (view.m_pOutdoorWorldRuntime == nullptr || !pendingSpellCast.active || pInputFrame == nullptr)
+    if (view.m_pOutdoorWorldRuntime == nullptr || pInputFrame == nullptr)
     {
         return;
     }
 
     const std::optional<GameplaySpellTargetingOverlayRenderer::AreaMarkerVisualPolicy> markerPolicy =
         GameplaySpellTargetingOverlayRenderer::resolveAreaMarkerVisualPolicy(
-            pendingSpellCast, view.m_gameSession.gameplayScreenRuntime().partyReadOnly());
+            view.m_gameSession.gameplayScreenState(), view.m_gameSession.gameplayScreenRuntime().partyReadOnly());
 
     if (!markerPolicy)
     {
         return;
     }
 
-    std::optional<bx::Vec3> targetPoint =
-        pendingSpellCast.hasSelectedGroundTargetPoint
-            ? std::optional<bx::Vec3>(bx::Vec3{
-                pendingSpellCast.selectedGroundTargetX,
-                pendingSpellCast.selectedGroundTargetY,
-                pendingSpellCast.selectedGroundTargetZ})
-            : view.m_pOutdoorWorldRuntime->spellActionGroundTargetPoint(pInputFrame->pointerX, pInputFrame->pointerY);
-
+    std::optional<bx::Vec3> targetPoint = markerPolicy->petMovePoint;
     if (!targetPoint)
     {
-        return;
-    }
+        targetPoint = pendingSpellCast.hasSelectedGroundTargetPoint
+            ? std::optional<bx::Vec3>(bx::Vec3{pendingSpellCast.selectedGroundTargetX,
+                pendingSpellCast.selectedGroundTargetY, pendingSpellCast.selectedGroundTargetZ})
+            : view.m_pOutdoorWorldRuntime->spellActionGroundTargetPoint(pInputFrame->pointerX, pInputFrame->pointerY);
+        if (!targetPoint)
+        {
+            return;
+        }
 
-    // The marker sits where the spell will fall: at its range limit when the cursor is further.
-    targetPoint = PartySpellSystem::resolveFallingSpellTargetPoint(
-        *view.m_pOutdoorWorldRuntime, pendingSpellCast.spellId, *targetPoint);
+        // The marker sits where the spell will fall: at its range limit when the cursor is further.
+        targetPoint = PartySpellSystem::resolveFallingSpellTargetPoint(
+            *view.m_pOutdoorWorldRuntime, pendingSpellCast.spellId, *targetPoint);
+    }
 
     const OutdoorWorldRuntime::AtmosphereState *pAtmosphereState = &view.m_pOutdoorWorldRuntime->atmosphereState();
     const OutdoorFogParameters fogParameters = buildOutdoorWorldFogParameters(
@@ -6310,12 +6442,14 @@ void OutdoorRenderer::renderPendingSpellAreaPreview(
 
     // On the terrain, or on a building's roof or a bridge where one is higher.
     const float searchZ = targetPoint->z;
+    // Keep the small pet marker visible among the grass.
+    const float lift = markerPolicy->petMovePoint ? 16.0f : 0.0f;
     view.m_spellAreaMarkerRenderer.render(viewId, *markerPolicy, *targetPoint, view.m_elapsedTime,
-        [&view, searchZ](float x, float y)
+        [&view, searchZ, lift](float x, float y)
         {
             const float terrainZ = view.m_pOutdoorMapData != nullptr
                 ? sampleOutdoorRenderedTerrainHeight(*view.m_pOutdoorMapData, x, y) : searchZ;
-            return std::max(terrainZ,
+            return lift + std::max(terrainZ,
                 view.m_pOutdoorWorldRuntime->sampleSupportFloorHeight(x, y, searchZ + 1024.0f, 2048.0f, 24.0f));
         },
         false);

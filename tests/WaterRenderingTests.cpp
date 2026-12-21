@@ -10,6 +10,7 @@
 #include "game/render/WaterReflectionUpdate.h"
 #include "game/render/WaterBillboardReflection.h"
 #include "game/ui/MenuSettingsModel.h"
+#include "tests/TestTempPath.h"
 
 #include <algorithm>
 #include <chrono>
@@ -441,7 +442,7 @@ TEST_CASE("sky resolution round-trips through settings; the classic sky style is
     GameSettings settings = GameSettings::createDefault();
     CHECK_THROWS_AS(menuSettingValue(settings, "sky_style"), std::invalid_argument);
 
-    const std::filesystem::path path = std::filesystem::temp_directory_path() / "openyamm-sky-settings.ini";
+    const std::filesystem::path path = OpenYAMM::Tests::processTempPath("openyamm-sky-settings.ini");
     std::string error;
     CHECK(settings.skyResolutionScale == 1.0f);
     settings.skyResolutionScale = 0.5f;
@@ -725,6 +726,19 @@ TEST_CASE("world post processing orders solid geometry AO transparencies grading
                 CHECK(sorted[view] == view);
             }
         }
+    }
+}
+
+TEST_CASE("world bloom is ready for compositing behind first-person arms")
+{
+    for (bool ao : {false, true})
+    {
+        const auto order = worldRenderViewOrder(true, ao, true);
+        const auto position = [&](uint16_t view) { return std::find(order.begin(), order.end(), view); };
+        CHECK(position(ao ? WorldTransparentView : 1) < position(WorldGlowView));
+        CHECK(position(WorldGlowView) < position(BloomBlurVerticalView));
+        CHECK(position(BloomBlurVerticalView) < position(FirstPersonViewModelView));
+        CHECK(position(FirstPersonViewModelView) < position(WorldGradingView));
     }
 }
 

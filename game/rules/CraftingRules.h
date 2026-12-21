@@ -30,7 +30,7 @@ struct CraftingContext
     size_t choice = 0;
 };
 
-// One crafting step worked out on copies (devdocs/maw/CRAFTING_BENCH_DESIGN.md §6): the preview shows it and applying
+// One crafting step worked out on copies (docs/maw/CRAFTING_BENCH_DESIGN.md §6): the preview shows it and applying
 // commits the same result, since every random choice comes from the item's own craft stream.
 struct CraftResult
 {
@@ -57,7 +57,7 @@ struct CraftResult
     std::string outcome;
 };
 
-// Crafting materials worked on items (MAW's gems, orbs and cubes; devdocs/maw/CRAFTING.md). This class is the
+// Crafting materials worked on items (MAW's gems, orbs and cubes; docs/maw/CRAFTING.md). This class is the
 // Standard rules, which have none; a ruleset with crafting derives from it.
 class CraftingRules
 {
@@ -85,7 +85,8 @@ public:
     // (0 when there is none).
     virtual int gemTier(uint32_t itemId) const;
     virtual int gemCombineCount() const;
-    virtual uint32_t combinedGem(uint32_t itemId) const;
+    virtual uint32_t gemItemId(int tier) const;
+    uint32_t combinedGem(uint32_t itemId) const;
     // What crafting can still do to an item, for the Workbench's item panel (MAW: its power against the Crafting
     // Cube's cap, how far gems raise each enchantment, what the Hourglass and the Eye of Void would add). Standard:
     // nothing.

@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# A1's regression set at a Xeen merge point (devdocs/xeen/lanes/A1.md): the unit and runtime tests, MM6-MM9 start,
+# A1's regression set at a Xeen merge point (docs/xeen/lanes/A1.md): the unit and runtime tests, MM6-MM9 start,
 # map change, save, load and Town Portal, and the release scenarios, on the Xeen build tree. Two scenarios at a time.
 #   tools/xeen/regressions.sh [game binary] [unit test binary]
 # Prints one line per check and the failed ones' logs; exits non-zero when any fails. Logs stay in the folder printed
@@ -22,7 +22,7 @@ scenarios=(
     tests/scenarios/xeen/d4_same_map_ferry.yml
     tests/scenarios/xeen/d6_ambrose_flight.yml
     tests/scenarios/xeen/dd12_plate_after_load.yml
-    devdocs/xeen/briefs/x2/L4/playtest_lake_dragons_leash.yml
+    docs/xeen/briefs/x2/L4/playtest_lake_dragons_leash.yml
     tests/scenarios/xeen/x2_fall_damage.yml
     tests/scenarios/xeen/dd17_belt_forward_held.yml
     tests/scenarios/equip_carried_item.yml
@@ -66,6 +66,9 @@ scenarios=(
     tests/scenarios/rulesets/own_blast_standard.yml
     tests/scenarios/xeen/p1_skirt_walk.yml
     tests/scenarios/xeen/p3_talus_walk.yml
+    tests/scenarios/xeen/xd03_spider_geode_slot.yml
+    tests/scenarios/xeen/xd03_p094_dwarves_flambeau.yml
+    tests/scenarios/xeen/d1_yog_death_warbound.yml
 )
 while read -r line; do
     [ -n "$line" ] && scenarios+=("tests/scenarios/$line")
@@ -312,6 +315,30 @@ for gate in "check_model_faces.py --check" check_open_air.py check_reflectors.py
     fi
 done
 
+# The seventh pin round (2026-12-17, PLAYER_FEEDBACK_20261217.md): what props stand on (D-253: no prop over a panel an
+# event hides, no prop base over a fall indoors, no chest or container across a slope, no chest over a gap of the drawn
+# land; check_props_support.py, pending lines in check_props_pending.yml), no prop drawn through another
+# (check_prop_overlap.py), no slot between props narrower than a walker's body (F104, pins 091-095:
+# check_prop_slots.py, pending lines in check_prop_slots_allow.yml), no open interior in a container model or in the
+# lying cask 7dec21 (F98, XD-27: check_open_interiors.py, --glb for the cask, a closed kind the default leaves out),
+# no slit between a building's parts nor a part open at its top (F99: check_part_gaps.py, every L4 sketch) and every
+# service house signed (D-252: house_signs.py, temples too). The falls (D-251, F103 X4 p088-p090): a sheet within its
+# rock gap, fed by water, a stream or a spring, and no water tiles down a slope beside it (check_falls.py).
+for gate in "check_props_support.py --errors-only" "check_prop_overlap.py --errors-only" \
+    "check_prop_slots.py --errors-only" check_open_interiors.py \
+    "check_falls.py --maps xeen_d1,xeen_d2,xeen_d3,xeen_d4,xeen_x1,xeen_x4" \
+    "check_open_interiors.py --glb $root/assets_dev/engine/models/mm7_deco_7dec21.glb" check_part_gaps.py house_signs.py; do
+    script="${gate%% *}"
+    name="${script%.py}$([ "$gate" = "${gate#* --glb}" ] || echo _glb)"
+    # shellcheck disable=SC2086
+    if python3 "$root/tools/xeen/$script" ${gate#"$script"} > "$logs/$name.log" 2>&1; then
+        echo "PASS $gate"
+    else
+        echo "FAIL $gate: $logs/$name.log"
+        failed=1
+    fi
+done
+
 # D-217 / RQ-1 (2026-11-30, xeen-fb8-outdoor2): the open-air maps' flyers keep near their floors with the party near and
 # far: each map's playtest_flyers.yml, then gen_flyers_test.py's judge on every sample of its log (floor within 1,664,
 # post floor -128 to +1,024) against the installed map. Two at a time.
@@ -320,7 +347,7 @@ run_flyers()
     local key="$1"
     mkdir -p "$logs/flyers_$key"
     if timeout 1500 "$game" --user-data "$logs/flyers_$key" --world xeen --map "xeen_$key.blv" \
-            --headless-run-scenario "$root/devdocs/xeen/briefs/$key/L4/playtest_flyers.yml" --scenario-no-color \
+            --headless-run-scenario "$root/docs/xeen/briefs/$key/L4/playtest_flyers.yml" --scenario-no-color \
             > "$logs/flyers_$key.log" 2>&1 \
         && python3 "$root/level_generation/projects/xeen/common/gen_flyers_test.py" "$key" --installed \
             --export "$logs/flyers_${key}_export.json" --judge "$logs/flyers_$key.log" > "$logs/flyers_${key}_judge.log" 2>&1; then

@@ -2580,7 +2580,7 @@ msgstr ""
 msgid "Arrow"
 msgstr "Flecha"
 
-# machine translation (Claude, Latin American Spanish), review
+# machine translation (Claude), review
 #: assets_dev/worlds/mm9/data_tables/item_sets.txt:3
 msgid "Broderick"
 msgstr "Broderick"
@@ -6572,6 +6572,11 @@ msgstr "Sargento del Clan"
 msgid "Skeleton Master"
 msgstr "Maestro Esqueleto"
 
+# machine translation (Codex), review
+#: assets_dev/worlds/mm9/data_tables/monster_data.txt:134
+msgid "Shadow"
+msgstr "Sombra"
+
 # machine translation (Claude), review
 #: assets_dev/worlds/mm9/data_tables/monster_data.txt:135
 msgid "Apparition"
@@ -8866,7 +8871,7 @@ msgstr "El Martillo Negro"
 
 # machine translation (Claude), review
 #: assets_dev/worlds/mm9/data_tables/transport_routes.txt:19 assets_dev/worlds/mm9/data_tables/transport_routes.txt:20 assets_dev/worlds/mm9/data_tables/transport_routes.txt:21
-#: assets_dev/worlds/mm9/data_tables/transport_routes.txt:22 assets_dev/worlds/mm9/data_tables/transport_routes.txt:23
+#: assets_dev/worlds/mm9/data_tables/transport_routes.txt:22 assets_dev/worlds/mm9/data_tables/transport_routes.txt:23 assets_dev/worlds/mm9/data_tables/vendors.txt:19
 msgid "Fre's Rain"
 msgstr "La Lluvia de Fre"
 
@@ -8908,6 +8913,241 @@ msgstr "El Dragón"
 #: assets_dev/worlds/mm9/data_tables/transport_routes.txt:13 assets_dev/worlds/mm9/data_tables/transport_routes.txt:9
 msgid "Dragon Passage"
 msgstr "Paso del Dragón"
+
+# machine translation (Codex), review
+#: assets_dev/worlds/mm9/data_tables/vendors.txt:10
+msgid "The Steel Protector"
+msgstr "El Protector de Acero"
+
+# machine translation (Claude, Latin American Spanish), review
+#: assets_dev/worlds/mm9/data_tables/vendors.txt:11
+msgid "Tadc's General Store"
+msgstr "Tienda General de Tadc"
+
+# machine translation (Codex), review
+#: assets_dev/worlds/mm9/data_tables/vendors.txt:12
+msgid "The Forged Hammer"
+msgstr "El Martillo Forjado"
+
+# machine translation (Codex), review
+#: assets_dev/worlds/mm9/data_tables/vendors.txt:13
+msgid "The Hammered Anvil"
+msgstr "El Yunque Martillado"
+
+# machine translation (Codex), review
+#: assets_dev/worlds/mm9/data_tables/vendors.txt:14
+msgid "The Mage's Hand"
+msgstr "La Mano del Mago"
+
+# machine translation (Codex), review
+#: assets_dev/worlds/mm9/data_tables/vendors.txt:15
+msgid "The Clenched Hand"
+msgstr "El Puño Cerrado"
+
+# machine translation (Codex), review
+#: assets_dev/worlds/mm9/data_tables/vendors.txt:16
+msgid "Skallagrim's Armor"
+msgstr "Armaduras de Skallagrim"
+
+# machine translation (Claude, Latin American Spanish), review
+#: assets_dev/worlds/mm9/data_tables/vendors.txt:17
+msgid "Thorkell's Light"
+msgstr "Luz de Thorkell"
+
+# machine translation (Codex), review
+#: assets_dev/worlds/mm9/data_tables/vendors.txt:18
+msgid "The Dark Hand"
+msgstr "La Mano Oscura"
+
+# machine translation (Claude, Latin American Spanish), review
+#: assets_dev/worlds/mm9/data_tables/vendors.txt:2
+msgid "Gunnar's Accoutrements"
+msgstr "Pertrechos de Gunnar"
+
+# machine translation (Claude, Latin American Spanish), review
+#: assets_dev/worlds/mm9/data_tables/vendors.txt:20
+msgid "Frigg's Sprit"
+msgstr "Espíritu de Frigg"
+
+# machine translation (Codex), review
+#: assets_dev/worlds/mm9/data_tables/vendors.txt:22
+msgid "Egil's Rare Books"
+msgstr "Libros Raros de Egil"
+
+# machine translation (Codex), review
+#: assets_dev/worlds/mm9/data_tables/vendors.txt:23
+msgid "Fists of Fury"
+msgstr "Puños de Furia"
+
+# machine translation (Codex), review
+#: assets_dev/worlds/mm9/data_tables/vendors.txt:24
+msgid "Tryggva's Armor"
+msgstr "Armaduras de Tryggva"
+
+# machine translation (Codex), review
+#: assets_dev/worlds/mm9/data_tables/vendors.txt:25
+msgid "The Light of Life"
+msgstr "La Luz de la Vida"
+
+# machine translation (Codex), review
+#: assets_dev/worlds/mm9/data_tables/vendors.txt:26
+msgid "Darkened Towers"
+msgstr "Torres en Penumbra"
+
+# machine translation (Claude, Latin American Spanish), review
+#: assets_dev/worlds/mm9/data_tables/vendors.txt:27
+msgid "Krohn's Fire"
+msgstr "Fuego de Krohn"
+
+# machine translation (Codex), review
+#: assets_dev/worlds/mm9/data_tables/vendors.txt:28
+msgid "The Free Spirit"
+msgstr "El Espíritu Libre"
+
+# machine translation (Claude, Latin American Spanish), review
+#: assets_dev/worlds/mm9/data_tables/vendors.txt:29
+msgid "Stonecaster's Scrolls"
+msgstr "Pergaminos de Stonecaster"
+
+# machine translation (Codex), review
+#: assets_dev/worlds/mm9/data_tables/vendors.txt:3
+msgid "The Thjoradric Fist"
+msgstr "El Puño de Thjorad"
+
+# machine translation (Codex), review
+#: assets_dev/worlds/mm9/data_tables/vendors.txt:30
+msgid "Halfdan's Books"
+msgstr "Libros de Halfdan"
+
+# machine translation (Codex), review
+#: assets_dev/worlds/mm9/data_tables/vendors.txt:31
+msgid "Framish Weapons"
+msgstr "Armas Framesas"
+
+# machine translation (Codex), review
+#: assets_dev/worlds/mm9/data_tables/vendors.txt:32
+msgid "Rustavius's Worn Armor"
+msgstr "Armaduras Usadas de Rustavius"
+
+# machine translation (Claude, Latin American Spanish), review
+#: assets_dev/worlds/mm9/data_tables/vendors.txt:33
+msgid "Fre's Light"
+msgstr "Luz de Fre"
+
+# machine translation (Codex), review
+#: assets_dev/worlds/mm9/data_tables/vendors.txt:34
+msgid "Bergthora's Weapons"
+msgstr "Armas de Bergthora"
+
+# machine translation (Codex), review
+#: assets_dev/worlds/mm9/data_tables/vendors.txt:35
+msgid "Cobthach's Armor"
+msgstr "Armaduras de Cobthach"
+
+# machine translation (Claude, Latin American Spanish), review
+#: assets_dev/worlds/mm9/data_tables/vendors.txt:36
+msgid "Wands, Rings, and Stuff"
+msgstr "Varitas, Anillos y Demás"
+
+# imported from xeen-es-pr49.po
+#: assets_dev/worlds/mm9/data_tables/vendors.txt:37
+msgid "Public Library"
+msgstr "Biblioteca Pública"
+
+# machine translation (Claude, Latin American Spanish), review
+#: assets_dev/worlds/mm9/data_tables/vendors.txt:38
+msgid "Rober's Magic"
+msgstr "Magia de Rober"
+
+# machine translation (Claude, Latin American Spanish), review
+#: assets_dev/worlds/mm9/data_tables/vendors.txt:39
+msgid "Leaftoucher's Apothecary"
+msgstr "Farmacia de Leaftoucher"
+
+# machine translation (Codex), review
+#: assets_dev/worlds/mm9/data_tables/vendors.txt:4
+msgid "Sea of Magic"
+msgstr "Mar de Magia"
+
+# machine translation (Claude, Latin American Spanish), review
+#: assets_dev/worlds/mm9/data_tables/vendors.txt:40
+msgid "Randall's Shop"
+msgstr "Tienda de Randall"
+
+# machine translation (Claude, Latin American Spanish), review
+#: assets_dev/worlds/mm9/data_tables/vendors.txt:41
+msgid "Ulf's Junk"
+msgstr "Baratijas de Ulf"
+
+# machine translation (Codex), review
+#: assets_dev/worlds/mm9/data_tables/vendors.txt:42
+msgid "The Heroic Blade"
+msgstr "La Espada Heroica"
+
+# machine translation (Claude, Latin American Spanish), review
+#: assets_dev/worlds/mm9/data_tables/vendors.txt:43
+msgid "Golden Armor"
+msgstr "Armadura Dorada"
+
+# machine translation (Claude, Latin American Spanish), review
+#: assets_dev/worlds/mm9/data_tables/vendors.txt:44
+msgid "Wyrde's Light"
+msgstr "Luz de Wyrde"
+
+# machine translation (Claude, Latin American Spanish), review
+#: assets_dev/worlds/mm9/data_tables/vendors.txt:45
+msgid "Krohn's Fist"
+msgstr "Puño de Krohn"
+
+# machine translation (Claude, Latin American Spanish), review
+#: assets_dev/worlds/mm9/data_tables/vendors.txt:46
+msgid "Hanndl's Anger"
+msgstr "Cólera de Hanndl"
+
+# machine translation (Codex), review
+#: assets_dev/worlds/mm9/data_tables/vendors.txt:47
+msgid "The Fires of Penance"
+msgstr "Los Fuegos de la Penitencia"
+
+# machine translation (Claude, Latin American Spanish), review
+#: assets_dev/worlds/mm9/data_tables/vendors.txt:48
+msgid "Fenja's General Store"
+msgstr "Tienda General de Fenja"
+
+# machine translation (Codex), review
+#: assets_dev/worlds/mm9/data_tables/vendors.txt:49
+msgid "The Bored Reader"
+msgstr "El Lector Aburrido"
+
+# machine translation (Codex), review
+#: assets_dev/worlds/mm9/data_tables/vendors.txt:5
+msgid "The Golden Dryad"
+msgstr "La Dríade Dorada"
+
+# machine translation (Claude, Latin American Spanish), review
+#: assets_dev/worlds/mm9/data_tables/vendors.txt:50
+msgid "Hallvard's Tomes"
+msgstr "Tomos de Hallvard"
+
+# machine translation (Claude, Latin American Spanish), review
+#: assets_dev/worlds/mm9/data_tables/vendors.txt:6
+msgid "Hreidmar's Stuff"
+msgstr "Cachivaches de Hreidmar"
+
+# machine translation (Codex), review
+#: assets_dev/worlds/mm9/data_tables/vendors.txt:7
+msgid "Ancient Scrolls"
+msgstr "Pergaminos Antiguos"
+
+# machine translation (Codex), review
+#: assets_dev/worlds/mm9/data_tables/vendors.txt:8
+msgid "Magical Touches"
+msgstr "Toques Mágicos"
+
+# machine translation (Codex), review
+#: assets_dev/worlds/mm9/data_tables/vendors.txt:9
+msgid "Ketil's Swords"
+msgstr "Espadas de Ketil"
 
 # Latin American Spanish (MM678 Merge Redone translation), review
 #: assets_dev/worlds/mm9/dialogue/rude/NPC1.rude:1
@@ -39329,16 +39569,16 @@ msgstr "Tirar"
 #: assets_dev/worlds/mm9/events/maps/1000terrors.lua:915 assets_dev/worlds/mm9/events/maps/afterworld.lua:206 assets_dev/worlds/mm9/events/maps/anskramkeep.lua:564
 #: assets_dev/worlds/mm9/events/maps/arslegardcity.lua:211 assets_dev/worlds/mm9/events/maps/bathhouse.lua:283 assets_dev/worlds/mm9/events/maps/beethoven.lua:244
 #: assets_dev/worlds/mm9/events/maps/bootcamp.lua:270 assets_dev/worlds/mm9/events/maps/chasmofthedead.lua:679 assets_dev/worlds/mm9/events/maps/darkpassageway.lua:537
-#: assets_dev/worlds/mm9/events/maps/dookscastle.lua:217 assets_dev/worlds/mm9/events/maps/dragonstadium.lua:198 assets_dev/worlds/mm9/events/maps/drangheim.lua:163
+#: assets_dev/worlds/mm9/events/maps/dookscastle.lua:217 assets_dev/worlds/mm9/events/maps/dragonstadium.lua:198 assets_dev/worlds/mm9/events/maps/drangheim.lua:166
 #: assets_dev/worlds/mm9/events/maps/drangheimcity.lua:306 assets_dev/worlds/mm9/events/maps/drangheimprison.lua:517 assets_dev/worlds/mm9/events/maps/dungeonofsecrets.lua:815
 #: assets_dev/worlds/mm9/events/maps/frosgard.lua:114 assets_dev/worlds/mm9/events/maps/frosgardcity.lua:510 assets_dev/worlds/mm9/events/maps/guberland.lua:710
 #: assets_dev/worlds/mm9/events/maps/guberlandcity.lua:715 assets_dev/worlds/mm9/events/maps/hallofthegods.lua:109 assets_dev/worlds/mm9/events/maps/inventastorca.lua:402
-#: assets_dev/worlds/mm9/events/maps/isleofashes.lua:521 assets_dev/worlds/mm9/events/maps/lichlab.lua:680 assets_dev/worlds/mm9/events/maps/lindisfarne.lua:133
+#: assets_dev/worlds/mm9/events/maps/isleofashes.lua:523 assets_dev/worlds/mm9/events/maps/lichlab.lua:680 assets_dev/worlds/mm9/events/maps/lindisfarne.lua:133
 #: assets_dev/worlds/mm9/events/maps/lindisfarnemonastery.lua:421 assets_dev/worlds/mm9/events/maps/mountainpass.lua:141 assets_dev/worlds/mm9/events/maps/ruinedtemple.lua:397
 #: assets_dev/worlds/mm9/events/maps/sturmford.lua:157 assets_dev/worlds/mm9/events/maps/sturmfordcity.lua:486 assets_dev/worlds/mm9/events/maps/tasaracademy.lua:367
 #: assets_dev/worlds/mm9/events/maps/thearena.lua:385 assets_dev/worlds/mm9/events/maps/thjoradmine.lua:1047 assets_dev/worlds/mm9/events/maps/thjorgard.lua:732
 #: assets_dev/worlds/mm9/events/maps/thjorgardcity.lua:412 assets_dev/worlds/mm9/events/maps/thronheim.lua:90 assets_dev/worlds/mm9/events/maps/thronheimcity.lua:578
-#: assets_dev/worlds/mm9/events/maps/traininghall.lua:424 assets_dev/worlds/mm9/events/maps/verhoffinruins.lua:496 assets_dev/worlds/mm9/events/maps/wizardslab.lua:586
+#: assets_dev/worlds/mm9/events/maps/traininghall.lua:424 assets_dev/worlds/mm9/events/maps/verhoffinruins.lua:505 assets_dev/worlds/mm9/events/maps/wizardslab.lua:586
 #: assets_dev/worlds/mm9/events/maps/yanmirsfort.lua:497 assets_dev/worlds/mm9/events/maps/yorwick.lua:244
 msgid "Map load"
 msgstr "Carga del mapa"
@@ -39376,7 +39616,7 @@ msgid "Lever"
 msgstr "Palanca"
 
 # imported from SP (MMMerge localization)
-#: assets_dev/worlds/mm9/events/maps/1000terrors.lua:920 assets_dev/worlds/mm9/events/maps/verhoffinruins.lua:467 assets_dev/worlds/mm9/events/maps/verhoffinruins.lua:488
+#: assets_dev/worlds/mm9/events/maps/1000terrors.lua:920 assets_dev/worlds/mm9/events/maps/verhoffinruins.lua:476 assets_dev/worlds/mm9/events/maps/verhoffinruins.lua:497
 msgid "Button"
 msgstr "Botón"
 
@@ -39405,13 +39645,13 @@ msgstr "Burla"
 
 # machine translation (Claude), review
 #: assets_dev/worlds/mm9/events/maps/1000terrors.lua:929 assets_dev/worlds/mm9/events/maps/bootcamp.lua:280 assets_dev/worlds/mm9/events/maps/chasmofthedead.lua:681
-#: assets_dev/worlds/mm9/events/maps/darkpassageway.lua:540 assets_dev/worlds/mm9/events/maps/drangheim.lua:174 assets_dev/worlds/mm9/events/maps/drangheimcity.lua:326
+#: assets_dev/worlds/mm9/events/maps/darkpassageway.lua:540 assets_dev/worlds/mm9/events/maps/drangheim.lua:177 assets_dev/worlds/mm9/events/maps/drangheimcity.lua:326
 #: assets_dev/worlds/mm9/events/maps/dungeonofsecrets.lua:821 assets_dev/worlds/mm9/events/maps/frosgard.lua:122 assets_dev/worlds/mm9/events/maps/frosgardcity.lua:543
-#: assets_dev/worlds/mm9/events/maps/guberland.lua:719 assets_dev/worlds/mm9/events/maps/guberlandcity.lua:734 assets_dev/worlds/mm9/events/maps/isleofashes.lua:525
+#: assets_dev/worlds/mm9/events/maps/guberland.lua:719 assets_dev/worlds/mm9/events/maps/guberlandcity.lua:734 assets_dev/worlds/mm9/events/maps/isleofashes.lua:527
 #: assets_dev/worlds/mm9/events/maps/lindisfarne.lua:147 assets_dev/worlds/mm9/events/maps/sturmford.lua:170 assets_dev/worlds/mm9/events/maps/sturmfordcity.lua:503
 #: assets_dev/worlds/mm9/events/maps/templeofhonk.lua:263 assets_dev/worlds/mm9/events/maps/thjoradmine.lua:1088 assets_dev/worlds/mm9/events/maps/thjorgard.lua:742
 #: assets_dev/worlds/mm9/events/maps/thjorgardcity.lua:437 assets_dev/worlds/mm9/events/maps/thronheim.lua:95 assets_dev/worlds/mm9/events/maps/thronheimcity.lua:598
-#: assets_dev/worlds/mm9/events/maps/traininghall.lua:434 assets_dev/worlds/mm9/events/maps/verhoffinruins.lua:500 assets_dev/worlds/mm9/events/maps/wizardslab.lua:595
+#: assets_dev/worlds/mm9/events/maps/traininghall.lua:434 assets_dev/worlds/mm9/events/maps/verhoffinruins.lua:509 assets_dev/worlds/mm9/events/maps/wizardslab.lua:595
 #: assets_dev/worlds/mm9/events/maps/yorwick.lua:252
 msgid "Shared objects"
 msgstr "Objetos compartidos"
@@ -39589,7 +39829,7 @@ msgstr ""
 "El Héroe Tambaleante busca a alguien que hiciera buen vino cuando estaba vivo. Si cumplen los requisitos, visiten a Jokull el Feo en la taberna."
 
 # machine translation (Claude), review
-#: assets_dev/worlds/mm9/events/maps/arslegardcity.lua:192 assets_dev/worlds/mm9/events/maps/drangheim.lua:150 assets_dev/worlds/mm9/events/maps/drangheim.lua:151
+#: assets_dev/worlds/mm9/events/maps/arslegardcity.lua:192 assets_dev/worlds/mm9/events/maps/drangheim.lua:153 assets_dev/worlds/mm9/events/maps/drangheim.lua:154
 #: assets_dev/worlds/mm9/events/maps/drangheimcity.lua:286 assets_dev/worlds/mm9/events/maps/frosgardcity.lua:468 assets_dev/worlds/mm9/events/maps/guberlandcity.lua:678
 #: assets_dev/worlds/mm9/events/maps/lindisfarne.lua:127 assets_dev/worlds/mm9/events/maps/lindisfarne.lua:128 assets_dev/worlds/mm9/events/maps/lindisfarne.lua:129
 #: assets_dev/worlds/mm9/events/maps/sturmford.lua:150 assets_dev/worlds/mm9/events/maps/sturmford.lua:151 assets_dev/worlds/mm9/events/maps/sturmford.lua:152
@@ -39820,8 +40060,8 @@ msgstr "Puerta de piedra"
 #: assets_dev/worlds/mm9/events/maps/connectingtunnels.lua:62 assets_dev/worlds/mm9/events/maps/connectingtunnels.lua:63 assets_dev/worlds/mm9/events/maps/connectingtunnels.lua:64
 #: assets_dev/worlds/mm9/events/maps/connectingtunnels.lua:65 assets_dev/worlds/mm9/events/maps/connectingtunnels.lua:66 assets_dev/worlds/mm9/events/maps/connectingtunnels.lua:67
 #: assets_dev/worlds/mm9/events/maps/connectingtunnels.lua:68 assets_dev/worlds/mm9/events/maps/dragonstadium.lua:199 assets_dev/worlds/mm9/events/maps/dragonstadium.lua:200
-#: assets_dev/worlds/mm9/events/maps/dragonstadium.lua:201 assets_dev/worlds/mm9/events/maps/drangheim.lua:168 assets_dev/worlds/mm9/events/maps/drangheim.lua:169
-#: assets_dev/worlds/mm9/events/maps/drangheim.lua:170 assets_dev/worlds/mm9/events/maps/drangheimprison.lua:519 assets_dev/worlds/mm9/events/maps/drangheimprison.lua:520
+#: assets_dev/worlds/mm9/events/maps/dragonstadium.lua:201 assets_dev/worlds/mm9/events/maps/drangheim.lua:171 assets_dev/worlds/mm9/events/maps/drangheim.lua:172
+#: assets_dev/worlds/mm9/events/maps/drangheim.lua:173 assets_dev/worlds/mm9/events/maps/drangheimprison.lua:519 assets_dev/worlds/mm9/events/maps/drangheimprison.lua:520
 #: assets_dev/worlds/mm9/events/maps/inventastorca.lua:403 assets_dev/worlds/mm9/events/maps/inventastorca.lua:404 assets_dev/worlds/mm9/events/maps/inventastorca.lua:405
 #: assets_dev/worlds/mm9/events/maps/lichlab.lua:682 assets_dev/worlds/mm9/events/maps/lichlab.lua:683 assets_dev/worlds/mm9/events/maps/lichlab.lua:684
 #: assets_dev/worlds/mm9/events/maps/mountainpass.lua:142 assets_dev/worlds/mm9/events/maps/mountainpass.lua:143 assets_dev/worlds/mm9/events/maps/mountainpass.lua:144
@@ -39865,7 +40105,7 @@ msgid "Fiachna A'Lanth"
 msgstr "Fiachna A'Lanth"
 
 # Latin American Spanish, machine draft reviewed in context (Claude), review
-#: assets_dev/worlds/mm9/events/maps/bootcamp.lua:278 assets_dev/worlds/mm9/events/maps/drangheim.lua:171 assets_dev/worlds/mm9/events/maps/frosgard.lua:118
+#: assets_dev/worlds/mm9/events/maps/bootcamp.lua:278 assets_dev/worlds/mm9/events/maps/drangheim.lua:174 assets_dev/worlds/mm9/events/maps/frosgard.lua:118
 #: assets_dev/worlds/mm9/events/maps/frosgard.lua:119 assets_dev/worlds/mm9/events/maps/lichlab.lua:646 assets_dev/worlds/mm9/events/maps/lindisfarne.lua:140
 #: assets_dev/worlds/mm9/events/maps/lindisfarne.lua:141 assets_dev/worlds/mm9/events/maps/thronheim.lua:92
 msgid "Cook pot"
@@ -40005,30 +40245,30 @@ msgid "Dragon trigger"
 msgstr "Activador del dragón"
 
 # machine translation (Claude), review
-#: assets_dev/worlds/mm9/dialogue/rude/NPCNAME.rude:90 assets_dev/worlds/mm9/events/maps/drangheim.lua:157 assets_dev/worlds/mm9/events/maps/drangheim.lua:158
-#: assets_dev/worlds/mm9/events/maps/drangheim.lua:159 assets_dev/worlds/mm9/events/maps/drangheim.lua:160 assets_dev/worlds/mm9/events/maps/drangheim.lua:161
-#: assets_dev/worlds/mm9/events/maps/drangheim.lua:162 assets_dev/worlds/mm9/events/maps/drangheimprison.lua:476 assets_dev/worlds/mm9/events/maps/drangheimprison.lua:518
+#: assets_dev/worlds/mm9/dialogue/rude/NPCNAME.rude:90 assets_dev/worlds/mm9/events/maps/drangheim.lua:160 assets_dev/worlds/mm9/events/maps/drangheim.lua:161
+#: assets_dev/worlds/mm9/events/maps/drangheim.lua:162 assets_dev/worlds/mm9/events/maps/drangheim.lua:163 assets_dev/worlds/mm9/events/maps/drangheim.lua:164
+#: assets_dev/worlds/mm9/events/maps/drangheim.lua:165 assets_dev/worlds/mm9/events/maps/drangheimprison.lua:476 assets_dev/worlds/mm9/events/maps/drangheimprison.lua:518
 #: assets_dev/worlds/mm9/events/maps/sturmfordcity.lua:492
 msgid "Ivsar Forktooth"
 msgstr "Ivsar Forktooth"
 
 # machine translation (Claude), review
-#: assets_dev/worlds/mm9/dialogue/rude/NPCNAME.rude:103 assets_dev/worlds/mm9/events/maps/drangheim.lua:164
+#: assets_dev/worlds/mm9/dialogue/rude/NPCNAME.rude:103 assets_dev/worlds/mm9/events/maps/drangheim.lua:167
 msgid "Svein Hjarrandssen"
 msgstr "Svein Hjarrandssen"
 
 # machine translation (Claude), review
-#: assets_dev/worlds/mm9/dialogue/rude/NPCNAME.rude:92 assets_dev/worlds/mm9/events/maps/drangheim.lua:165
+#: assets_dev/worlds/mm9/dialogue/rude/NPCNAME.rude:92 assets_dev/worlds/mm9/events/maps/drangheim.lua:168
 msgid "Ragnheid Lifegiver"
 msgstr "Ragnheid Lifegiver"
 
 # machine translation (Claude), review
-#: assets_dev/worlds/mm9/dialogue/rude/NPCNAME.rude:91 assets_dev/worlds/mm9/events/maps/drangheim.lua:166
+#: assets_dev/worlds/mm9/dialogue/rude/NPCNAME.rude:91 assets_dev/worlds/mm9/events/maps/drangheim.lua:169
 msgid "Hring the Plowhands"
 msgstr "Hring Manos de Arado"
 
 # machine translation (Claude), review
-#: assets_dev/worlds/mm9/dialogue/rude/NPCNAME.rude:93 assets_dev/worlds/mm9/events/maps/drangheim.lua:167
+#: assets_dev/worlds/mm9/dialogue/rude/NPCNAME.rude:93 assets_dev/worlds/mm9/events/maps/drangheim.lua:170
 msgid "Tyock A'Norta a'leipshi"
 msgstr "Tyock A'Norta a'leipshi"
 
@@ -40236,7 +40476,7 @@ msgid "Aymril Banito"
 msgstr "Aymril Banito"
 
 # machine translation (Claude), review
-#: assets_dev/worlds/mm9/events/maps/drangheimprison.lua:474 assets_dev/worlds/mm9/events/maps/drangheimprison.lua:480 assets_dev/worlds/mm9/events/maps/verhoffinruins.lua:470
+#: assets_dev/worlds/mm9/events/maps/drangheimprison.lua:474 assets_dev/worlds/mm9/events/maps/drangheimprison.lua:480 assets_dev/worlds/mm9/events/maps/verhoffinruins.lua:479
 msgid "Cell door"
 msgstr "Puerta de la celda"
 
@@ -40276,7 +40516,7 @@ msgid "Chadwick Boorsley"
 msgstr "Chadwick Boorsley"
 
 # machine translation (Claude), review
-#: assets_dev/worlds/mm9/events/maps/frosgard.lua:112 assets_dev/worlds/mm9/events/maps/guberland.lua:643 assets_dev/worlds/mm9/events/maps/isleofashes.lua:504
+#: assets_dev/worlds/mm9/events/maps/frosgard.lua:112 assets_dev/worlds/mm9/events/maps/guberland.lua:643 assets_dev/worlds/mm9/events/maps/isleofashes.lua:506
 #: assets_dev/worlds/mm9/events/maps/lindisfarne.lua:131 assets_dev/worlds/mm9/events/maps/sturmford.lua:156 assets_dev/worlds/mm9/events/maps/thjorgard.lua:665
 #: assets_dev/worlds/mm9/events/maps/thronheim.lua:88 assets_dev/worlds/mm9/events/maps/yorwick.lua:236
 msgid "Stat stone"
@@ -40456,7 +40696,7 @@ msgstr "Tamur Leng"
 
 # machine translation (Claude), review
 #: assets_dev/worlds/mm9/data_tables/hirelings.txt:15 assets_dev/worlds/mm9/data_tables/monster_data.txt:220 assets_dev/worlds/mm9/dialogue/rude/NPCNAME.rude:3
-#: assets_dev/worlds/mm9/events/maps/frosgardcity.lua:494 assets_dev/worlds/mm9/events/maps/isleofashes.lua:518
+#: assets_dev/worlds/mm9/events/maps/frosgardcity.lua:494 assets_dev/worlds/mm9/events/maps/isleofashes.lua:520
 msgid "Forad Darre"
 msgstr "Forad Darre"
 
@@ -41313,62 +41553,62 @@ msgid "+10 Might for 1 hour"
 msgstr "+10 de Fuerza durante 1 hora"
 
 # machine translation (Claude), review
-#: assets_dev/worlds/mm9/events/maps/isleofashes.lua:505
+#: assets_dev/worlds/mm9/events/maps/isleofashes.lua:507
 msgid "Isle cinema: monsters"
 msgstr "Cinemática de la isla: monsters"
 
 # machine translation (Claude), review
-#: assets_dev/worlds/mm9/events/maps/isleofashes.lua:506
+#: assets_dev/worlds/mm9/events/maps/isleofashes.lua:508
 msgid "Isle cinema: fortWall"
 msgstr "Cinemática de la isla: fortWall"
 
 # machine translation (Claude), review
-#: assets_dev/worlds/mm9/events/maps/isleofashes.lua:507
+#: assets_dev/worlds/mm9/events/maps/isleofashes.lua:509
 msgid "Isle cinema: shooter"
 msgstr "Cinemática de la isla: shooter"
 
 # machine translation (Claude), review
-#: assets_dev/worlds/mm9/events/maps/isleofashes.lua:508
+#: assets_dev/worlds/mm9/events/maps/isleofashes.lua:510
 msgid "Isle cinema: shooter0"
 msgstr "Cinemática de la isla: shooter0"
 
 # machine translation (Claude), review
-#: assets_dev/worlds/mm9/events/maps/isleofashes.lua:509
+#: assets_dev/worlds/mm9/events/maps/isleofashes.lua:511
 msgid "Isle cinema: sink"
 msgstr "Cinemática de la isla: sink"
 
 # machine translation (Claude), review
-#: assets_dev/worlds/mm9/events/maps/isleofashes.lua:510
+#: assets_dev/worlds/mm9/events/maps/isleofashes.lua:512
 msgid "Isle cinema: exit"
 msgstr "Cinemática de la isla: exit"
 
 # machine translation (Claude), review
-#: assets_dev/worlds/mm9/events/maps/isleofashes.lua:511
+#: assets_dev/worlds/mm9/events/maps/isleofashes.lua:513
 msgid "Isle cinema: done"
 msgstr "Cinemática de la isla: done"
 
 # machine translation (Claude), review
-#: assets_dev/worlds/mm9/events/maps/isleofashes.lua:513
+#: assets_dev/worlds/mm9/events/maps/isleofashes.lua:515
 msgid "Lectern"
 msgstr "Atril"
 
 # machine translation (Claude), review
-#: assets_dev/worlds/mm9/events/maps/isleofashes.lua:516 assets_dev/worlds/mm9/events/maps/thronheimcity.lua:546 assets_dev/worlds/mm9/events/maps/thronheimcity.lua:547
+#: assets_dev/worlds/mm9/events/maps/isleofashes.lua:518 assets_dev/worlds/mm9/events/maps/thronheimcity.lua:546 assets_dev/worlds/mm9/events/maps/thronheimcity.lua:547
 msgid "Yrsa"
 msgstr "Yrsa"
 
 # machine translation (Claude), review
-#: assets_dev/worlds/mm9/events/maps/isleofashes.lua:517
+#: assets_dev/worlds/mm9/events/maps/isleofashes.lua:519
 msgid "Yrsa: dialogue exit"
 msgstr "Yrsa: salida del diálogo"
 
 # machine translation (Claude), review
-#: assets_dev/worlds/mm9/events/maps/isleofashes.lua:519
+#: assets_dev/worlds/mm9/events/maps/isleofashes.lua:521
 msgid "Forad Darre: dialogue exit"
 msgstr "Forad Darre: salida del diálogo"
 
 # machine translation (Claude), review
-#: assets_dev/worlds/mm9/dialogue/rude/NPCNAME.rude:138 assets_dev/worlds/mm9/events/maps/isleofashes.lua:520
+#: assets_dev/worlds/mm9/dialogue/rude/NPCNAME.rude:138 assets_dev/worlds/mm9/events/maps/isleofashes.lua:522
 msgid "Annud Redeye"
 msgstr "Annud Redeye"
 
@@ -42410,8 +42650,8 @@ msgid "Board"
 msgstr "Tablón"
 
 # machine translation (Claude), review
-#: assets_dev/worlds/mm9/events/maps/thjoradmine.lua:987 assets_dev/worlds/mm9/events/maps/verhoffinruins.lua:484 assets_dev/worlds/mm9/events/maps/verhoffinruins.lua:485
-#: assets_dev/worlds/mm9/events/maps/verhoffinruins.lua:486 assets_dev/worlds/mm9/events/maps/verhoffinruins.lua:487
+#: assets_dev/worlds/mm9/events/maps/thjoradmine.lua:987 assets_dev/worlds/mm9/events/maps/verhoffinruins.lua:493 assets_dev/worlds/mm9/events/maps/verhoffinruins.lua:494
+#: assets_dev/worlds/mm9/events/maps/verhoffinruins.lua:495 assets_dev/worlds/mm9/events/maps/verhoffinruins.lua:496
 msgid "Valve"
 msgstr "Válvula"
 
@@ -43027,45 +43267,45 @@ msgstr ""
 "...lo encontré en la región bárbara llamada Cheh'dian. Era un metal NARANJA, algo parecido al oro. Durante mis experimentos descubrí que acepta con facilidad los encantamientos. Creo que tendré que conseguir más de esta sustancia."
 
 # machine translation (Claude), review
-#: assets_dev/worlds/mm9/events/maps/verhoffinruins.lua:236
+#: assets_dev/worlds/mm9/events/maps/verhoffinruins.lua:241
 msgid "The valve will not turn."
 msgstr "La válvula no gira."
 
 # imported from xeen-es-pr49.po
-#: assets_dev/worlds/mm9/events/maps/verhoffinruins.lua:471 assets_dev/worlds/mm9/events/maps/verhoffinruins.lua:472
+#: assets_dev/worlds/mm9/events/maps/verhoffinruins.lua:480 assets_dev/worlds/mm9/events/maps/verhoffinruins.lua:481
 msgid "Bolt"
 msgstr "Cerrojo"
 
 # machine translation (Claude), review
-#: assets_dev/worlds/mm9/events/maps/verhoffinruins.lua:476
+#: assets_dev/worlds/mm9/events/maps/verhoffinruins.lua:485
 msgid "Headsman's block"
 msgstr "Tajo del verdugo"
 
 # machine translation (Claude), review
-#: assets_dev/worlds/mm9/events/maps/verhoffinruins.lua:477
+#: assets_dev/worlds/mm9/events/maps/verhoffinruins.lua:486
 msgid "Writ"
 msgstr "Edicto"
 
 # machine translation (Claude), review
 #: assets_dev/worlds/mm9/data_tables/items.txt:329 assets_dev/worlds/mm9/data_tables/items.txt:330 assets_dev/worlds/mm9/data_tables/items.txt:342
 #: assets_dev/worlds/mm9/data_tables/items.txt:348 assets_dev/worlds/mm9/data_tables/readable_items.txt:252 assets_dev/worlds/mm9/data_tables/readable_items.txt:258
-#: assets_dev/worlds/mm9/data_tables/readable_items.txt:299 assets_dev/worlds/mm9/data_tables/readable_items.txt:320 assets_dev/worlds/mm9/events/maps/verhoffinruins.lua:479
-#: assets_dev/worlds/mm9/events/maps/verhoffinruins.lua:480
+#: assets_dev/worlds/mm9/data_tables/readable_items.txt:299 assets_dev/worlds/mm9/data_tables/readable_items.txt:320 assets_dev/worlds/mm9/events/maps/verhoffinruins.lua:488
+#: assets_dev/worlds/mm9/events/maps/verhoffinruins.lua:489
 msgid "Scrap of Diary"
 msgstr "Fragmento de diario"
 
 # machine translation (Claude), review
-#: assets_dev/worlds/mm9/events/maps/verhoffinruins.lua:481
+#: assets_dev/worlds/mm9/events/maps/verhoffinruins.lua:490
 msgid "BreakOut1 broken"
 msgstr "BreakOut1 roto"
 
 # machine translation (Claude), review
-#: assets_dev/worlds/mm9/events/maps/verhoffinruins.lua:482
+#: assets_dev/worlds/mm9/events/maps/verhoffinruins.lua:491
 msgid "BreakOut0 broken"
 msgstr "BreakOut0 roto"
 
 # machine translation (Claude), review
-#: assets_dev/worlds/mm9/events/maps/verhoffinruins.lua:246 assets_dev/worlds/mm9/events/maps/verhoffinruins.lua:73
+#: assets_dev/worlds/mm9/events/maps/verhoffinruins.lua:251 assets_dev/worlds/mm9/events/maps/verhoffinruins.lua:73
 msgid "The button does not move."
 msgstr "El botón no se mueve."
 
@@ -43391,7 +43631,7 @@ msgstr ""
 "Ebora: \"¡¡Libre al fin!! Gracias, aventureros, por liberarme de esa tumba maldita...\""
 
 # Latin American Spanish (MM678 Merge Redone translation), review
-#: assets_dev/worlds/mm9/world.yml:242
+#: assets_dev/worlds/mm9/world.yml:257
 msgid ""
 "By imprisoning Njam in the Tomb of a Thousand Terrors, you have finally fulfilled your destiny! For years to come skalds and poets will sing songs of your heroism and glory. By uniting the six clans of Chedian against a common foe, you've encouraged them to stop fighting amongst themselves and rise to become a single prosperous nation."
 msgstr ""

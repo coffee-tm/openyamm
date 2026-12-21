@@ -24,6 +24,9 @@ public:
     // horizontal_starter, madness_start, madness_level, ranged_free, story_bands, story_empty), after map_levels.yml.
     // A map both list is an error.
     bool loadWorldBalance(const std::string &text, std::string &errorMessage);
+    // A content mod's new map that no file lists takes a band and Beyond Madness level derived from the maps leading
+    // to it (ContentModMaw.h). Nothing changes for a map already listed.
+    void addDerivedMap(const std::string &mapFileName, const std::array<double, 3> &band, int madnessLevel);
     // Low, mid and high B levels (some are halves); {1, 1, 1} for a map MAW does not list. A story band (a world's
     // balance file) replaces the map's band once its quest bit is reached: the last reached one listed wins.
     std::array<double, 3> band(const std::string &mapFileName) const;
@@ -64,6 +67,8 @@ public:
     // A starting map where Hell's melee monsters gain no ranged attack (map_levels.yml `ranged_free_maps`, MAW's six of
     // MON:633-658; a world's balance file `ranged_free`).
     bool isRangedFreeMap(const std::string &mapFileName) const;
+    // Families without an encounter slot use the fixed Beyond Madness level unless explicitly excluded.
+    bool usesMadnessMapLevel(int familyB) const;
     // The fixed Beyond Madness level of a map, or 0 when it has none.
     int madnessLevel(const std::string &mapFileName) const;
 
@@ -96,6 +101,7 @@ private:
     std::unordered_map<std::string, int> m_madnessLevels;
     ImplantScale m_implantScale;
     std::unordered_map<int, double> m_bossHealth;
+    std::unordered_set<int> m_madnessMapLevelExclusions;
 };
 
 // What a map's monster levels depend on besides the monster table.
@@ -123,7 +129,7 @@ struct MawMonsterLevelInputs
 // gold reads it too.
 double mawMapBolster(const MawMapLevels &mapLevels, const MawMonsterLevelInputs &inputs);
 
-// Every monster's level on a map under MAW (devdocs/maw/BALANCE_MODEL.md §7.1-7.4, zzMaw-Monsters.lua
+// Every monster's level on a map under MAW (docs/maw/BALANCE_MODEL.md §7.1-7.4, zzMaw-Monsters.lua
 // recalculateMonsterTable), by monster id. Levels are not capped at 255. The Arena (d42, by the Endless Arena's level)
 // and dimension maps have their own rules; bounty maps raise the levels of their monsters where they are spawned.
 std::unordered_map<int, int> resolveMawMonsterLevels(

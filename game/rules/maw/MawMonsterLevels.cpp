@@ -142,6 +142,37 @@ bool MawMapLevels::loadWorldBalance(const std::string &text, std::string &errorM
             }
         }
 
+        // An adventure can turn a previously peaceful map into a real encounter. Change just its band
+        // and optional fixed level, keeping the world's other settings and the duplicate-map check below.
+        for (const auto &entry : root["band_overrides"])
+        {
+            const std::string file = lowerCopy(entry.first.as<std::string>());
+            const auto band = m_bands.find(file);
+            if (band == m_bands.end())
+            {
+                errorMessage = "band_overrides: unknown map " + file;
+                return false;
+            }
+            if (!readBand(entry.second["band"], file, band->second, errorMessage))
+            {
+                return false;
+            }
+            if (const YAML::Node level = entry.second["madness_level"])
+            {
+                m_madnessLevels[file] = level.as<int>();
+            }
+        }
+
+        for (const YAML::Node &row : root["madness_map_level_exclusions"])
+        {
+            const int id = row.as<int>();
+            if (id <= 0 || !m_madnessMapLevelExclusions.insert(id).second)
+            {
+                errorMessage = "madness_map_level_exclusions: invalid or repeated B row " + std::to_string(id);
+                return false;
+            }
+        }
+
         for (const auto &entry : root["bosses"])
         {
             const int monsterId = entry.first.as<int>();
@@ -177,6 +208,16 @@ bool MawMapLevels::loadWorldBalance(const std::string &text, std::string &errorM
         {
             const std::string mapFileName = lowerCopy(entry.first.as<std::string>());
             const YAML::Node map = entry.second;
+
+            // A scenario's entry for a map another file levels (no band of its own) names only monsters its clear
+            // does not count: a camp's sparring pit (Mandate of the Hive's Ashfall).
+            if (!map["band"] && m_bands.contains(mapFileName))
+            {
+                auto &[excludedIds, excludedNames] = m_completionExclusions[mapFileName];
+                readExclusions(map["completion_exclude"], excludedIds, excludedNames);
+                continue;
+            }
+
             DensityFactors &density = m_density[mapFileName];
             density = fileDensity;
             density.map = map["density"].as<double>(1.0);
@@ -269,6 +310,21 @@ bool MawMapLevels::loadWorldBalance(const std::string &text, std::string &errorM
     }
 
     return true;
+}
+
+void MawMapLevels::addDerivedMap(const std::string &mapFileName, const std::array<double, 3> &band, int madnessLevel)
+{
+    const std::string file = lowerCopy(mapFileName);
+
+    if (!m_bands.emplace(file, band).second)
+    {
+        return;
+    }
+
+    if (madnessLevel > 0)
+    {
+        m_madnessLevels[file] = madnessLevel;
+    }
 }
 
 const MawMapLevels::ImplantScale &MawMapLevels::implantScale() const
@@ -414,6 +470,11 @@ bool MawMapLevels::isMadnessStartingMap(const std::string &mapFileName) const
 bool MawMapLevels::isRangedFreeMap(const std::string &mapFileName) const
 {
     return m_rangedFreeMaps.contains(lowerCopy(mapFileName));
+}
+
+bool MawMapLevels::usesMadnessMapLevel(int familyB) const
+{
+    return !m_madnessMapLevelExclusions.contains(familyB);
 }
 
 int MawMapLevels::madnessLevel(const std::string &mapFileName) const
@@ -649,7 +710,8 @@ std::unordered_map<int, int> resolveMawMonsterLevels(
         }
 
         double adjust = 0;
-        double nativeSlot = 0;
+        // A missing slot should contribute no offset. Zero subtracts twice the band mean (DEVIATIONS 225).
+        double nativeSlot = fixedMadnessLevel && mapLevels.usesMadnessMapLevel(family.row(2)) ? mean : 0;
 
         for (size_t index = 0; index < natives.size(); ++index)
         {

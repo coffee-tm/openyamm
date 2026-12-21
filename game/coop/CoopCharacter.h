@@ -18,7 +18,8 @@ namespace OpenYAMM::Game
 //
 // base is the character as the guest's game last had it from the host, host as the host has it now, put as the
 // guest's game has it now. The answer is put, with the world's part of the difference between base and host:
-//   - hit points, spell points, experience, skill points, gold, bank gold and food take the host's change on top;
+//   - hit points, spell points, a class bar, experience, skill points, gold, bank gold and food take the host's change
+//     on top;
 //   - a condition, a buff or an award the host changed is the host's;
 //   - if the host changed what the character carries or wears, all of that is the host's, as are the level, the class
 //     and the stats when the host changed them (a promotion, an event);
@@ -26,6 +27,7 @@ namespace OpenYAMM::Game
 //   - what only the host's clock runs is the host's (a guest's party is a mirror, whose timers stand still, so its
 //     game sends back what it last saw): the recovery, unless the guest's game began one or cut it short; the time
 //     left of a buff, a timed stat bonus or a ruleset's potion effect, unless the guest's game began or renewed it;
+//   - the Summoners' pets are the host's (its world runs them and does the player's pet keys);
 //   - everything else is the guest's.
 // The campaign is not part of it: the answer's is put's, which the caller leaves out.
 //
@@ -49,14 +51,18 @@ std::optional<std::string> coopContentDifference(
 
 // The rules a game plays by as a session advertises them and a joining game names them: the ruleset's id and, for a
 // ruleset package (MAW), its difficulty, its challenge mode and whether it is a solo run ("maw nightmare solo").
-// Standard rules are its id alone.
+// Both rulesets append the scenario and Doomfall options when active.
 std::string coopRulesText(const RulesetSelection &ruleset);
+
+// LAN and lobby listings allow 24 bytes. Expand their tag before showing it or checking admission.
+std::string coopRulesTag(const RulesetSelection &ruleset);
+std::string coopRulesFromTag(const std::string &tag);
 
 // Why a game of `guest` rules does not join a host of `host` rules (both coopRulesText); nothing when it does.
 // The world is the host's, so a guest plays by the host's difficulty, progression and challenge mode for the session,
 // whatever its own game's are, Nightmare included (as in MAW's own multiplayer; the user, 2026-11-21: "it's co-op,
 // let them do whatever"). What must be the same:
-//   - the ruleset;
+//   - the ruleset, adventure scenario and active Doomfall options;
 //   - under a ruleset package, the kind: a solo run or a party (the solo run is a rule of the whole world there).
 std::optional<std::string> coopRulesRefusal(const std::string &host, const std::string &guest);
 
@@ -72,8 +78,8 @@ std::vector<InventoryItem> questPouchAdditions(
 // members' portraits show at the moment, which is each game's own.
 Party::Snapshot characterForWire(Party::Snapshot party);
 
-// What of a character changes all the time while the world runs: hit points, spell points, the recovery and how long
-// each buff has left. The host sends these alone, many times a second, and the whole character only when something
+// What of a character changes all the time while the world runs: hit points, spell points or a class bar, the recovery
+// and how long each buff has left. The host sends these alone, many times a second, and the whole character only when something
 // else changed.
 struct CharacterVitals
 {
@@ -82,6 +88,13 @@ struct CharacterVitals
         int32_t health = 0;
         int32_t spellPoints = 0;
         float recoverySecondsRemaining = 0.0f;
+        // A class bar in place of spell points (Character::classResource): it fills and drains all the time too.
+        float classResource = 0.0f;
+        // Whirlwind's time left (ClassAbilityState::whirlwindSeconds): the host's clock runs it, and a guest's game
+        // strikes its spins by it.
+        float whirlwindSeconds = 0.0f;
+        // An Assassin's arrow earns half a point.
+        uint8_t comboHalves = 0;
 
         bool operator==(const Member &) const = default;
     };
@@ -92,6 +105,26 @@ struct CharacterVitals
     // Each member's spell cooldowns in turn, as the whole character lists them (SpellCooldowns.h).
     std::vector<float> spellCooldownSeconds;
     float itemEffectElapsedGameSeconds = 0.0f;
+
+    // A Summoner's pet (Party::summonedPets, in turn): its HP and ward, and the Summoning spells' timers on it, which
+    // the host's clock runs (the pet HUD's badges and rings on a guest's game), and the actor it fights (a solo
+    // Summoner's bond meter holds while its pets fight).
+    struct Pet
+    {
+        int32_t currentHp = 0;
+        int32_t wardHp = 0;
+        float remainingSeconds = 0.0f;
+        float wardSeconds = 0.0f;
+        float empowerSeconds = 0.0f;
+        float bulwarkSeconds = 0.0f;
+        uint32_t targetActorId = 0;
+
+        bool operator==(const Pet &) const = default;
+    };
+
+    std::vector<Pet> pets;
+    // Each member's Spirit Link seconds. None of these two from an older host's game.
+    std::vector<float> spiritLinkSeconds;
 
     bool operator==(const CharacterVitals &) const = default;
 };

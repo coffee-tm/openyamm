@@ -41,6 +41,7 @@
 #include <algorithm>
 #include <array>
 #include <cmath>
+#include <numbers>
 #include <cstdlib>
 #include <optional>
 #include <random>
@@ -373,7 +374,7 @@ std::string generatedMercenaryJoinOfferText(
 {
     return Engine::tr("Good tidings. I am {name}, {impression} {class}. I'd love to see the world and taste the "
                       "adventure, but it'd be foolish to go alone. Perhaps I could come with you?",
-                      {{"name", recruit.character.name},
+                      {{"name", recruit.character.displayName()},
                        {"impression", mercenarySelfImpression(recruit.character.level)},
                        {"class", Engine::localize(displayClassName(recruit.character.className), "class")}});
 }
@@ -887,7 +888,7 @@ bool tryAddRuntimeMapNote(
 
     JournalMapNote note = {};
     note.id = noteId;
-    // Saved: English, as every stored text (devdocs/LOCALIZATION.md).
+    // Saved: English, as every stored text (docs/LOCALIZATION.md).
     note.text = displaySkillName(teacherTopic.skillName) + " - " + masteryDisplayName(teacherTopic.targetMastery);
     note.mapFileName = noteMapFileName;
     note.listedWithTrainerNotes = !teacherHasAutonote;
@@ -1001,19 +1002,6 @@ void queueUiSound(EventRuntimeState &eventRuntimeState, uint32_t soundId)
     eventRuntimeState.pendingSounds.push_back(request);
 }
 
-bool partyHasAdventurersInnRosterMember(const Party &party, uint32_t rosterId)
-{
-    for (const AdventurersInnMember &member : party.adventurersInnMembers())
-    {
-        if (member.character.rosterId == rosterId)
-        {
-            return true;
-        }
-    }
-
-    return false;
-}
-
 bool isAdventurersInnHouse(const GameplayDialogController::Context &context, uint32_t houseId)
 {
     if (context.pHouseTable == nullptr)
@@ -1065,8 +1053,7 @@ void syncAvailableRosterMembersToAdventurersInn(GameplayDialogController::Contex
         if (pRosterEntry == nullptr
             || pRosterEntry->unlockQuestBitId == 0
             || !context.pParty->campaign().hasQuestBit(pRosterEntry->unlockQuestBitId)
-            || context.pParty->hasRosterMember(pRosterEntry->id)
-            || partyHasAdventurersInnRosterMember(*context.pParty, pRosterEntry->id))
+            || context.pParty->hasRosterMember(pRosterEntry->id))
         {
             continue;
         }
@@ -1085,8 +1072,7 @@ void syncAvailableRosterMembersToAdventurersInn(GameplayDialogController::Contex
     {
         if (!isAdventurersInnHouse(context, recruit.houseId)
             || context.eventRuntimeState.unavailableNpcIds.contains(npcId)
-            || context.pParty->hasRosterMember(recruit.rosterId)
-            || partyHasAdventurersInnRosterMember(*context.pParty, recruit.rosterId))
+            || context.pParty->hasRosterMember(recruit.rosterId))
         {
             continue;
         }
@@ -1124,8 +1110,7 @@ void syncAvailableRosterMembersToAdventurersInn(GameplayDialogController::Contex
                 context.pNpcDialogTable->getRosterJoinOfferForTopic(topicId);
 
             if (!offer.has_value()
-                || context.pParty->hasRosterMember(offer->rosterId)
-                || partyHasAdventurersInnRosterMember(*context.pParty, offer->rosterId))
+                || context.pParty->hasRosterMember(offer->rosterId))
             {
                 continue;
             }
@@ -1534,6 +1519,66 @@ std::optional<NpcEntry> runtimeNpcEntry(
     const NpcDialogTable *pNpcDialogTable,
     const EventRuntimeState &eventRuntimeState,
     uint32_t npcId);
+
+// The game's recruit of a roster adventurer, from an accepted join offer or a content mod's hand-in (`recruit`): the
+// adventurer joins the party and the NPC who offered it leaves its place; with the party full (or Solo) the adventurer
+// waits at the Adventurer's Inn, where the NPC moves too, and the NPC says its party-full text (0: none). False, with
+// nothing changed, when the roster has no such adventurer or the party takes no recruit.
+bool recruitRosterAdventurer(
+    GameplayDialogController::Context &context,
+    uint32_t npcId,
+    uint32_t rosterId,
+    uint32_t partyFullTextId)
+{
+    const RosterEntry *pRosterEntry =
+        context.pRosterTable != nullptr && context.pParty != nullptr ? context.pRosterTable->get(rosterId) : nullptr;
+
+    if (pRosterEntry == nullptr)
+    {
+        return false;
+    }
+
+    if (context.pParty->isFull())
+    {
+        const std::optional<NpcEntry> npcEntry =
+            runtimeNpcEntry(context.pNpcDialogTable, context.eventRuntimeState, npcId);
+        context.pParty->addAdventurersInnMember(*pRosterEntry, npcEntry ? npcEntry->pictureId : 0);
+
+        const uint32_t adventurersInnHouseId = defaultAdventurersInnHouseId(context);
+        context.eventRuntimeState.npcHouseOverrides[npcId] = adventurersInnHouseId;
+        context.pParty->campaign().setNpcHouseOverride(npcId, adventurersInnHouseId);
+        const std::optional<std::string> fullPartyText =
+            context.pNpcDialogTable != nullptr && partyFullTextId != 0
+            ? context.pNpcDialogTable->getText(partyFullTextId) : std::nullopt;
+
+        if (context.pParty->recruitmentLocked() || !fullPartyText || fullPartyText->empty())
+        {
+            context.eventRuntimeState.messages.push_back(
+                Engine::tr("{name} waits at the Adventurer's Inn.", {{"name", pRosterEntry->name}}));
+        }
+        else
+        {
+            context.eventRuntimeState.messages.push_back(*fullPartyText);
+        }
+
+        return true;
+    }
+
+    if (!context.pParty->recruitRosterMember(*pRosterEntry))
+    {
+        return false;
+    }
+
+    context.eventRuntimeState.unavailableNpcIds.insert(npcId);
+    context.eventRuntimeState.npcHouseOverrides.erase(npcId);
+    context.pParty->campaign().setNpcUnavailable(npcId, true);
+    context.pParty->campaign().clearNpcHouseOverride(npcId);
+    context.eventRuntimeState.messages.push_back(
+        Engine::tr("{name} joined the party.", {{"name", pRosterEntry->name}}));
+    queueUiSound(context.eventRuntimeState, HeroismEffectSoundId);
+    playSpeechReaction(context, context.pParty->activeMemberIndex(), SpeechId::HireNpc, true);
+    return true;
+}
 
 bool npcCanOfferProfessionHire(
     const NpcEntry &npc,
@@ -2233,7 +2278,7 @@ EventDialogContent buildMm9RudeContent(
     return content;
 }
 
-// The MM9 hirelings' RUDE services (devdocs/mm9/MM9_HIRELINGS_PLAN.md phase 7): -10 hire, -11 dismiss and -15 the
+// The MM9 hirelings' RUDE services (docs/mm9/MM9_HIRELINGS_PLAN.md phase 7): -10 hire, -11 dismiss and -15 the
 // hireling's own service, for the dialogue's RUDE id.
 GameplayDialogController::Result executeMm9HirelingRudeRow(
     GameplayDialogController::Context &context,
@@ -2503,7 +2548,8 @@ GameplayDialogController::Result GameplayDialogController::executeActiveDialogAc
             if (pMember != nullptr && pMember->className != classesBefore[memberIndex])
             {
                 lines.push_back(Engine::tr("{name} is now a {class}.",
-                    {{"name", pMember->name}, {"class", displayClassName(pMember->className)}}));
+                    {{"name", pMember->displayName()},
+                        {"class", Engine::localize(displayClassName(pMember->className), "class")}}));
             }
         }
         if (lines.empty())
@@ -2837,7 +2883,7 @@ GameplayDialogController::Result GameplayDialogController::executeActiveDialogAc
                 learnAction.kind = EventDialogActionKind::Mm9RudeRacialTrainerLearn;
                 learnAction.memberIndex = memberIndex;
                 learnAction.label = Engine::tr("{member}: {lesson}",
-                    {{"member", party.member(memberIndex)->name}, {"lesson", evaluation->displayText}});
+                    {{"member", party.member(memberIndex)->displayName()}, {"lesson", evaluation->displayText}});
                 if (evaluation->approved)
                 {
                     learnAction.choiceTag = Engine::tr("Train \xC2\xB7 {mastery}",
@@ -2993,7 +3039,7 @@ GameplayDialogController::Result GameplayDialogController::executeActiveDialogAc
                 learnAction.secondaryId = static_cast<uint32_t>(skillIndex);
                 learnAction.memberIndex = memberIndex;
                 learnAction.label = Engine::tr("{member}: {lesson}",
-                    {{"member", party.member(memberIndex)->name}, {"lesson", evaluation->displayText}});
+                    {{"member", party.member(memberIndex)->displayName()}, {"lesson", evaluation->displayText}});
 
                 if (evaluation->approved)
                 {
@@ -3490,7 +3536,8 @@ GameplayDialogController::Result GameplayDialogController::executeActiveDialogAc
             size_t executionPreviousMessageCount = result.previousMessageCount;
             executeNpcTopicEvent(context, prompt.eventId, executionPreviousMessageCount, step);
 
-            if (context.eventRuntimeState.pendingDimensionDoorOverlay)
+            if (context.eventRuntimeState.pendingDimensionDoorOverlay
+                || context.eventRuntimeState.pendingTownPortalOverlay)
             {
                 result.shouldCloseActiveDialog = true;
                 return result;
@@ -4008,20 +4055,6 @@ GameplayDialogController::Result GameplayDialogController::executeActiveDialogAc
         const EventRuntimeState::DialogueOfferState invite = *context.eventRuntimeState.dialogueState.currentOffer;
         context.eventRuntimeState.dialogueState.currentOffer.reset();
 
-        // A solo run takes nobody in: the companion stays where it is, not sent to the Adventurer's Inn.
-        if (context.pParty->soloRun())
-        {
-            context.eventRuntimeState.messages.push_back(Engine::tr("You travel alone: nobody joins a solo run."));
-            setPendingDialogueContext(
-                context.eventRuntimeState,
-                DialogueContextKind::NpcTalk,
-                invite.npcId,
-                currentDialogueHostHouseId(context.eventRuntimeState));
-            result.shouldOpenPendingEventDialog = true;
-            result.allowNpcFallbackContent = false;
-            return result;
-        }
-
         const auto generatedRecruitIt =
             context.eventRuntimeState.generatedMercenaryRecruitsByNpcId.find(invite.npcId);
 
@@ -4031,7 +4064,7 @@ GameplayDialogController::Result GameplayDialogController::executeActiveDialogAc
 
             if (context.pParty->isFull())
             {
-                if (!partyHasAdventurersInnRosterMember(*context.pParty, recruit.rosterId))
+                if (!context.pParty->hasRosterMember(recruit.rosterId))
                 {
                     context.pParty->addAdventurersInnMember(recruit.character, recruit.portraitPictureId);
                 }
@@ -4042,7 +4075,7 @@ GameplayDialogController::Result GameplayDialogController::executeActiveDialogAc
                 context.pParty->campaign().setNpcUnavailable(invite.npcId, true);
                 context.pParty->campaign().clearNpcHouseOverride(invite.npcId);
                 context.eventRuntimeState.messages.push_back(
-                    Engine::tr("{name} waits at the Adventurer's Inn.", {{"name", recruit.character.name}}));
+                    Engine::tr("{name} waits at the Adventurer's Inn.", {{"name", recruit.character.displayName()}}));
                 setPendingDialogueContext(
                     context.eventRuntimeState,
                     DialogueContextKind::NpcTalk,
@@ -4070,7 +4103,8 @@ GameplayDialogController::Result GameplayDialogController::executeActiveDialogAc
             context.eventRuntimeState.npcHouseOverrides.erase(invite.npcId);
             context.pParty->campaign().setNpcUnavailable(invite.npcId, true);
             context.pParty->campaign().clearNpcHouseOverride(invite.npcId);
-            context.eventRuntimeState.messages.push_back(Engine::tr("{name} joined the party.", {{"name", recruit.character.name}}));
+            context.eventRuntimeState.messages.push_back(
+                Engine::tr("{name} joined the party.", {{"name", recruit.character.displayName()}}));
             queueUiSound(context.eventRuntimeState, HeroismEffectSoundId);
             playSpeechReaction(context, context.pParty->activeMemberIndex(), SpeechId::HireNpc, true);
             setPendingDialogueContext(
@@ -4088,69 +4122,25 @@ GameplayDialogController::Result GameplayDialogController::executeActiveDialogAc
             return result;
         }
 
-        const RosterEntry *pRosterEntry = context.pRosterTable->get(invite.rosterId);
+        const bool recruited = recruitRosterAdventurer(context, invite.npcId, invite.rosterId, invite.partyFullTextId);
 
-        if (context.pParty->isFull())
-        {
-            if (pRosterEntry != nullptr && !context.pParty->hasRosterMember(invite.rosterId))
-            {
-        const std::optional<NpcEntry> npcEntry =
-            runtimeNpcEntry(context.pNpcDialogTable, context.eventRuntimeState, invite.npcId);
-        const uint32_t portraitPictureId = npcEntry ? npcEntry->pictureId : 0;
-                context.pParty->addAdventurersInnMember(*pRosterEntry, portraitPictureId);
-            }
-
-            const uint32_t adventurersInnHouseId = defaultAdventurersInnHouseId(context);
-            context.eventRuntimeState.npcHouseOverrides[invite.npcId] = adventurersInnHouseId;
-            context.pParty->campaign().setNpcHouseOverride(invite.npcId, adventurersInnHouseId);
-
-            if (context.pNpcDialogTable != nullptr)
-            {
-                const std::optional<std::string> fullPartyText =
-                    context.pNpcDialogTable->getText(invite.partyFullTextId);
-
-                if (fullPartyText && !fullPartyText->empty())
-                {
-                    context.eventRuntimeState.messages.push_back(*fullPartyText);
-                }
-            }
-
-            setPendingDialogueContext(
-                context.eventRuntimeState,
-                DialogueContextKind::NpcTalk,
-                invite.npcId,
-                currentDialogueHostHouseId(context.eventRuntimeState));
-            result.shouldOpenPendingEventDialog = true;
-            result.allowNpcFallbackContent = false;
-            return result;
-        }
-
-        if (pRosterEntry == nullptr || !context.pParty->recruitRosterMember(*pRosterEntry))
+        if (!recruited)
         {
             context.eventRuntimeState.messages.push_back(Engine::tr("Recruitment is not available for this companion yet."));
-            setPendingDialogueContext(
-                context.eventRuntimeState,
-                DialogueContextKind::NpcTalk,
-                invite.npcId,
-                currentDialogueHostHouseId(context.eventRuntimeState));
-            result.shouldOpenPendingEventDialog = true;
-            return result;
         }
 
-        context.eventRuntimeState.unavailableNpcIds.insert(invite.npcId);
-        context.eventRuntimeState.npcHouseOverrides.erase(invite.npcId);
-        context.pParty->campaign().setNpcUnavailable(invite.npcId, true);
-        context.pParty->campaign().clearNpcHouseOverride(invite.npcId);
-        context.eventRuntimeState.messages.push_back(Engine::tr("{name} joined the party.", {{"name", pRosterEntry->name}}));
-        queueUiSound(context.eventRuntimeState, HeroismEffectSoundId);
-        playSpeechReaction(context, context.pParty->activeMemberIndex(), SpeechId::HireNpc, true);
         setPendingDialogueContext(
             context.eventRuntimeState,
             DialogueContextKind::NpcTalk,
             invite.npcId,
             currentDialogueHostHouseId(context.eventRuntimeState));
         result.shouldOpenPendingEventDialog = true;
-        result.allowNpcFallbackContent = false;
+
+        if (recruited)
+        {
+            result.allowNpcFallbackContent = false;
+        }
+
         return result;
     }
 
@@ -4471,7 +4461,8 @@ GameplayDialogController::Result GameplayDialogController::executeActiveDialogAc
         else if (hasHiredNpcFollower(context.eventRuntimeState, offer.npcId))
         {
             context.eventRuntimeState.messages.push_back(
-                Engine::tr("{name} is already following you.", {{"name", Engine::localize(pNpc->name)}}));
+                Engine::tr("{name} is already following you.",
+                    {{"name", Engine::localizeRecord(pNpc->name, "npc", pNpc->id, "name")}}));
         }
         else if (context.eventRuntimeState.hiredNpcFollowers.size() >= MaxNpcFollowerCount
             || hiredNpcFollowerFeePercent(context.eventRuntimeState) >= MaxNpcFollowerFeePercent)
@@ -4596,8 +4587,9 @@ GameplayDialogController::Result GameplayDialogController::executeActiveDialogAc
 
             context.eventRuntimeState.messages.push_back(
                 Engine::tr("{name} left the followers.",
-                    {{"name", pNpc != nullptr && !pNpc->name.empty() ? Engine::localize(pNpc->name)
-                                                                     : Engine::tr("The follower")}}));
+                    {{"name", pNpc != nullptr && !pNpc->name.empty()
+                            ? Engine::localizeRecord(pNpc->name, "npc", pNpc->id, "name")
+                            : Engine::tr("The follower")}}));
         }
 
         result.shouldCloseActiveDialog = true;
@@ -4864,7 +4856,22 @@ GameplayDialogController::Result GameplayDialogController::executeActiveDialogAc
             context.eventRuntimeState.messages.push_back(Engine::tr("That topic does not have an event yet."));
         }
 
-        if (context.eventRuntimeState.pendingDimensionDoorOverlay)
+        // A content mod's hand-in that recruits: the adventurer joins as from an accepted join offer.
+        if (const std::optional<uint32_t> recruit = std::exchange(context.eventRuntimeState.pendingRosterRecruit, {}))
+        {
+            if (recruitRosterAdventurer(context, npcId, *recruit, 0))
+            {
+                result.allowNpcFallbackContent = false;
+            }
+            else
+            {
+                context.eventRuntimeState.messages.push_back(
+                    Engine::tr("Recruitment is not available for this companion yet."));
+            }
+        }
+
+        if (context.eventRuntimeState.pendingDimensionDoorOverlay
+            || context.eventRuntimeState.pendingTownPortalOverlay)
         {
             result.shouldCloseActiveDialog = true;
             return result;
@@ -5024,6 +5031,53 @@ GameplayDialogController::PresentPendingDialogResult GameplayDialogController::p
     else if (originalContext.kind == DialogueContextKind::HouseService)
     {
         context.eventRuntimeState.dialogueState.hostHouseId = originalContext.sourceId;
+    }
+
+    // A service house the party opened stays on the journal map at the first doorway used.
+    if (originalContext.kind == DialogueContextKind::HouseService && pPendingHouseEntry != nullptr
+        && resolveHouseServiceType(*pPendingHouseEntry) != HouseServiceType::None && !pPendingHouseEntry->name.empty()
+        && context.pParty != nullptr && context.pCurrentMap != nullptr && !context.pCurrentMap->fileName.empty()
+        && (originalContext.mapNoteSourcePoint || context.pWorldRuntime != nullptr))
+    {
+        CampaignState &campaign = context.pParty->campaign();
+        const uint32_t noteId = HouseJournalMapNoteIdBase + pPendingHouseEntry->id;
+        const std::string noteMapFileName = toLowerCopy(context.pCurrentMap->fileName);
+
+        if (campaign.findJournalMapNote(noteMapFileName, noteId) == nullptr)
+        {
+            JournalMapNote note = {};
+            note.id = noteId;
+            note.mapFileName = noteMapFileName;
+            // Saved: English, as every stored text (docs/LOCALIZATION.md).
+            note.text = pPendingHouseEntry->name;
+
+            if (originalContext.mapNoteSourcePoint)
+            {
+                note.x = originalContext.mapNoteSourcePoint->x;
+                note.y = originalContext.mapNoteSourcePoint->y;
+            }
+            else
+            {
+                note.x = int32_t(std::lround(context.pWorldRuntime->partyX()));
+                note.y = int32_t(std::lround(context.pWorldRuntime->partyY()));
+            }
+
+            campaign.setJournalMapNote(note);
+        }
+    }
+
+    // Keep the doorway where the visit succeeded, even if the party learns Guardian Angel later.
+    if (pPendingHouseEntry && resolveHouseServiceType(*pPendingHouseEntry) == HouseServiceType::Temple
+        && context.pParty && context.pWorldRuntime && context.pCurrentMap && !context.pCurrentMap->fileName.empty())
+    {
+        const IGameplayWorldRuntime &world = *context.pWorldRuntime;
+        context.pParty->campaign().recordTempleVisit({
+            .mapFileName = context.pCurrentMap->fileName,
+            .x = int32_t(std::lround(world.partyX())),
+            .y = int32_t(std::lround(world.partyY())),
+            .z = int32_t(std::lround(world.partyFootZ())),
+            .directionYawUnits = int32_t(std::lround(world.gameplayCameraYawRadians() * 1024 / std::numbers::pi)),
+        });
     }
 
     if (originalContext.kind == DialogueContextKind::HouseService

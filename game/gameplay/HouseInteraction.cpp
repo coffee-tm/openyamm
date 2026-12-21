@@ -241,7 +241,7 @@ void disableHouseOptionsForReputation(std::vector<HouseActionOption> &options, c
 // GUIWindow_House::checkIfPlayerCanInteract).
 std::string noConditionToActText(const Character &member)
 {
-    return Engine::tr("{name} is in no condition to do anything", {{"name", member.name}});
+    return Engine::tr("{name} is in no condition to do anything", {{"name", member.displayName()}});
 }
 
 // Normal temple donations improve reputation by this much, down to the first Friendly value.
@@ -284,16 +284,27 @@ void tryApplyTempleDonationBuffs(
         return;
     }
 
-    const uint8_t counter = dialogueState.templeDonationCounters[activeMemberIndex] % 7;
+    uint8_t &counter = dialogueState.templeDonationCounters[activeMemberIndex];
 
-    if (counter != templeDonationTriggerIndexFromGameMinutes(worldRuntime.gameMinutes()))
+    if (!party.rules().monsters.reputationCounts())
+    {
+        // MAW inherits MM8's Hour of Power every 1–7 donations per member (MM8-Rel 0x4b8078).
+        const int day = dayOfWeekFromGameMinutes(worldRuntime.gameMinutes());
+        if (++counter >= day + 1)
+        {
+            counter = 0;
+            castTempleDonationSpell(worldRuntime, party, spellIdValue(SpellId::HourOfPower), day + 1);
+        }
+        return;
+    }
+
+    if (counter++ % 7 != templeDonationTriggerIndexFromGameMinutes(worldRuntime.gameMinutes()))
     {
         return;
     }
 
     const uint32_t spellLevel = templeSpellLevelFromGameMinutes(worldRuntime.gameMinutes());
-    const int reputation =
-        boundGameRules().monsters.reputationCounts() ? worldRuntime.currentLocationReputation() : 0;
+    const int reputation = worldRuntime.currentLocationReputation();
 
     if (reputation <= -5)
     {
@@ -648,7 +659,7 @@ bool routeAvailableToday(const HouseEntry::TransportRoute &route, float currentG
 }
 
 // With other players in the world coaches and boats leave on every day of the week: a wait for the right day would
-// be everyone's (devdocs/plans/MULTIPLAYER_LISTEN_SERVER_ARCHITECTURE.md, "Rules").
+// be everyone's (docs/plans/MULTIPLAYER_LISTEN_SERVER_ARCHITECTURE.md, "Rules").
 bool routeLeavesToday(
     const HouseEntry::TransportRoute &route,
     const IGameplayWorldRuntime *pWorldRuntime,
@@ -1051,13 +1062,14 @@ std::string selectedMemberLine(const Party *pParty)
     }
 
     return Engine::tr("Selected: {name} the {class}",
-                      {{"name", pMember->name},
+                      {{"name", pMember->displayName()},
                        {"class", pParty->rules().classes.displayName(*pParty, *pMember)}});
 }
 
 std::string houseWelcomeLine(const HouseEntry &houseEntry)
 {
-    return Engine::tr("Welcome to {house}", {{"house", Engine::localize(houseEntry.name, "house")}});
+    return Engine::tr("Welcome to {house}",
+                      {{"house", Engine::localizeRecord(houseEntry.name, "house", houseEntry.id, "name", "house")}});
 }
 
 HouseServiceType resolveHouseServiceType(const HouseEntry &houseEntry)
@@ -1513,9 +1525,10 @@ std::vector<HouseActionOption> buildHouseActionOptions(
         if (houseEntry.templeCanHeal
             && (pParty == nullptr || activeMemberNeedsTempleHealing(*pParty, houseEntry)))
         {
+            const int healPrice = templeHealCost(houseEntry, pMember);
             options.push_back(makeOption(
                 HouseActionId::TempleHeal,
-                Engine::tr("Heal {price} gold", {{"price", templeHealCost(houseEntry, pMember)}}),
+                healPrice > 0 ? Engine::tr("Heal {price} gold", {{"price", healPrice}}) : Engine::tr("Heal (free)"),
                 isHouseOpenNow,
                 closedReason
             ));
@@ -1530,7 +1543,7 @@ std::vector<HouseActionOption> buildHouseActionOptions(
                 closedReason
             ));
         }
-        if (houseEntry.serviceCanLearnSkills)
+        if (houseEntry.serviceCanLearnSkills && !houseEntry.teachesNothing)
         {
             options.push_back(makeOption(
                 HouseActionId::OpenLearnSkillsMenu,
@@ -1686,7 +1699,7 @@ std::vector<HouseActionOption> buildHouseActionOptions(
                 HouseActionId::TrainingResetTalents, Engine::tr("Forget talents (free)"), isHouseOpenNow,
                 closedReason));
         }
-        if (houseEntry.serviceCanLearnSkills)
+        if (houseEntry.serviceCanLearnSkills && !houseEntry.teachesNothing)
         {
             options.push_back(makeOption(
                 HouseActionId::OpenLearnSkillsMenu,
@@ -1735,8 +1748,10 @@ std::vector<HouseActionOption> buildHouseActionOptions(
             isHouseOpenNow,
             closedReason
         ));
-        // MM6-MM8 shops always teach; a world vendor (MM9's) teaches when its table lists skills.
-        if (houseEntry.vendorStockProfile == VendorStockProfile::None || !houseEntry.offeredSkills.empty())
+        // MM6-MM8 shops teach unless their skill cell says none; a world vendor (MM9's) teaches when its table lists
+        // skills.
+        if (!houseEntry.teachesNothing
+            && (houseEntry.vendorStockProfile == VendorStockProfile::None || !houseEntry.offeredSkills.empty()))
         {
             options.push_back(makeOption(
                 HouseActionId::OpenLearnSkillsMenu,
@@ -2281,12 +2296,14 @@ HouseActionResult performHouseAction(
                 if (party.activeMemberNeedsHealing())
                 {
                     result.messages.push_back(
-                        Engine::tr("The temple staff cannot treat {name}'s condition.", {{"name", pMember->name}}));
+                        Engine::tr("The temple staff cannot treat {name}'s condition.",
+                            {{"name", pMember->displayName()}}));
                 }
                 else
                 {
                     result.messages.push_back(
-                        Engine::tr("The temple staff says {name} is already well.", {{"name", pMember->name}}));
+                        Engine::tr("The temple staff says {name} is already well.",
+                            {{"name", pMember->displayName()}}));
                 }
                 return result;
             }
@@ -2318,7 +2335,7 @@ HouseActionResult performHouseAction(
             }
             result.messages.push_back(
                 Engine::tr("The temple restores {name} for {price} gold.",
-                           {{"name", pMember->name}, {"price", price}}));
+                           {{"name", pMember->displayName()}, {"price", price}}));
             result.succeeded = true;
             return result;
         }
@@ -2367,17 +2384,11 @@ HouseActionResult performHouseAction(
 
                 if (EventRuntimeState *pEventRuntimeState = pWorldRuntime->eventRuntimeState())
                 {
-                    const size_t activeMemberIndex = party.activeMemberIndex();
                     tryApplyTempleDonationBuffs(
                         *pWorldRuntime,
                         party,
                         pEventRuntimeState->dialogueState,
-                        activeMemberIndex);
-
-                    if (activeMemberIndex < pEventRuntimeState->dialogueState.templeDonationCounters.size())
-                    {
-                        ++pEventRuntimeState->dialogueState.templeDonationCounters[activeMemberIndex];
-                    }
+                        party.activeMemberIndex());
                 }
             }
 
@@ -2606,7 +2617,8 @@ HouseActionResult performHouseAction(
                 resetTalents(*pMember);
                 party.refreshDerivedState();
                 result.messages.push_back(
-                    Engine::tr("{name} forgets every talent; the points are free again.", {{"name", pMember->name}}));
+                    Engine::tr("{name} forgets every talent; the points are free again.",
+                        {{"name", pMember->displayName()}}));
                 result.succeeded = true;
             }
             return result;
@@ -2728,7 +2740,7 @@ HouseActionResult performHouseAction(
 
             result.messages.push_back(
                 Engine::tr("{name} is now level {level} and has earned {points} skill points!",
-                           {{"name", pMember->name}, {"level", newLevel}, {"points", skillPointsEarned}}));
+                           {{"name", pMember->displayName()}, {"level", newLevel}, {"points", skillPointsEarned}}));
             result.succeeded = true;
             result.soundType = HouseSoundType::TrainingTrain;
             return result;
@@ -2760,7 +2772,7 @@ HouseActionResult performHouseAction(
             {
                 result.messages.push_back(
                     Engine::tr("{name} cannot learn {skill} here.",
-                               {{"name", pMember->name},
+                               {{"name", pMember->displayName()},
                                 {"skill", Engine::localize(displaySkillName(action.argument), "skill")}}));
                 return result;
             }
@@ -2788,7 +2800,7 @@ HouseActionResult performHouseAction(
             party.addGold(-price, GoldReason::Guild);
             result.messages.push_back(
                 Engine::tr("{name} learns {skill} for {price} gold.",
-                           {{"name", pMember->name},
+                           {{"name", pMember->displayName()},
                             {"skill", Engine::localize(displaySkillName(action.argument), "skill")},
                             {"price", price}}));
             result.succeeded = true;

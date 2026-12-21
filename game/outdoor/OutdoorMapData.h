@@ -58,6 +58,8 @@ struct OutdoorBModelFace
     // The scene's `bmodel_faces.translucent_faces`: drawn blended by the texture's alpha, sorted back to front, after
     // the opaque world (OutdoorRenderer); still solid.
     bool translucent = false;
+    // The world's backFaceCulling (game/maps/BackFaceCulling.h) culls this face's back, decided when the map loads.
+    bool backCulled = false;
     std::string textureName;
 };
 
@@ -200,7 +202,7 @@ struct OutdoorDestructible
     std::string destructionSound;
     uint32_t deathTargetSourceObjectIndex = 0;
     std::string deathMessage;
-    // The indoor contract's additions (Kore W-9, devdocs/INDOOR_DESTRUCTIBLES.md "Outdoor maps"): the effect spawned at
+    // The indoor contract's additions (Kore W-9, docs/INDOOR_DESTRUCTIBLES.md "Outdoor maps"): the effect spawned at
     // its centre when it breaks (an effect library id; empty: none), the map events run at the next world update after
     // it breaks (once) and after each hit that damages it (0: none), its right-click inspect title and line (empty
     // title: none), and `thin` for the outdoor bake (a pane or a panel: no baked shadow).
@@ -308,6 +310,11 @@ struct OutdoorMapData
     std::string worldId;
     std::string name;
     std::string fileName;
+    // The terrain material file drawn instead of worlds/<world>/terrain_materials/<map>.yml (a scene overlay's
+    // terrain.materials); empty for the world's own.
+    std::string terrainMaterialsPath;
+    // The minimap picture drawn instead of the one named after the map (a scene overlay's minimap_texture).
+    std::string minimapTextureName;
     std::string description;
     OutdoorSceneProfile sceneProfile = OutdoorSceneProfile::ClassicOdm;
     OutdoorLocationType locationType = OutdoorLocationType::Exterior;
@@ -315,7 +322,7 @@ struct OutdoorMapData
     float viewDistanceScale = 1.0f;
     // The scene's mist (none for every map without it).
     MapMist mist;
-    // The scene's `ambient_sounds` (devdocs/AMBIENT_SOUNDS.md; none for every shipped map).
+    // The scene's `ambient_sounds` (docs/AMBIENT_SOUNDS.md; none for every shipped map).
     std::vector<WorldAmbientSound> ambientSounds;
     // The scene's movement.flight_ceiling; the default ceiling when absent.
     std::optional<float> flightCeiling;

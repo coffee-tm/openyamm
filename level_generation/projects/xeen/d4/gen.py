@@ -2,7 +2,7 @@
 """D4 Lakeside and Blackfang: writes the L4 project (project.yml, plan.yml, sketch.yml, atmosphere.yml) and the L2
 and L3 briefs beside it (L1 is the approved mock-up of 2026-11-20 and stays as it is).
 
-The design is the approved L1 (devdocs/xeen/briefs/d4/L1, board level_generation/xeen_art/phase4/d4/) with the
+The design is the approved L1 (docs/xeen/briefs/d4/L1, board level_generation/xeen_art/phase4/d4/) with the
 decider's changes D-36: E3 (the Rimward crags' rocs) stretched north to six encounter units; POIs at most 35 and
 outdoor chests at most 10; Castle Blackfang in the towers kit (Darkside: hkm2bs black rubble, the hkm3b skull frieze as
 one band at a storey's top, hkm3elw yellow-glass windows once per storey and face, xtslate cones) on its crag 17,600
@@ -32,7 +32,7 @@ import yaml
 sys.path.insert(0, os.path.dirname(os.path.realpath(__file__)))
 import kit as K  # noqa: E402
 
-BRIEFS = sys.argv[1] if len(sys.argv) > 1 else 'devdocs/xeen/briefs/d4'
+BRIEFS = sys.argv[1] if len(sys.argv) > 1 else 'docs/xeen/briefs/d4'
 OUT = os.path.join(BRIEFS, 'L4')
 STEM = 'xeen_d4'
 REPO = os.path.normpath(os.path.join(os.path.dirname(os.path.realpath(__file__)), '../../../..'))
@@ -258,7 +258,7 @@ CALM = [(72, 89, 13), (28, 50, 4), (47.5, 51.5, 3), (42, 61, 3.5), (34, 72, 3), 
 
 
 def _d3_row():
-    sys.path.insert(0, os.path.join(REPO, 'util'))
+    sys.path.insert(0, os.path.join(REPO, 'tools/mm_export'))
     from map_export import parse_odm_file
     d = parse_odm_file(Path(os.path.join(WORLD, 'maps/xeen_d3.odm')))
     hm = d['payload']['height_map']
@@ -463,6 +463,8 @@ def add_plot(space, bid, index, at, facing, fp, grade, kind, extra):
                 'wall_height': 416, 'roof': 'gable', 'roof_pitch': 50, 'ridge_along': 'ns'}
         tower = {'id': 'tower', 'at': [Wp // 2 - 144, 64 if facing == 's' else Hp - 352], 'size': [288, 288],
                  'wall_height': 832, 'roof': 'hip', 'roof_pitch': 62, 'windows': 'none'}
+        # D-252 (2026-12-17): every temple hangs a sign, MM7's caduceus
+        nave['signs'] = [{'wall': facing, 'bay': 0, 'texture': 'sgtempl', 'hang': True, 'size': [64, 64], 'out': 48, 'bottom': 120}]
         plot['parts'] = [nave, tower]
         plot['door'] = {'part': 'nave', 'wall': facing}
     elif kind == 'guild':
@@ -801,7 +803,11 @@ def build():
         # mouth's front (y 39, x 44 to 46: under the mouth and beside it) at the floor; the crag's land stayed there
         # (the shell lies buried in it) and rose 80 over the floor inside the mouth
         'nodes': [{'at': [44, 39], 'unit': 32, 'rows': [[LAIR_FLOOR // 32] * 3],
-                   'notes': "D-219: DD-23's throat at the mouth's floor."}],
+                   'notes': "D-219: DD-23's throat at the mouth's floor."},
+                  # F101 (2026-12-17, door_check.py mouths.apron): the apron before the front (the land fell 160
+                  # under the floor there, the shell on the crag's lip)
+                  {'at': [44, 40], 'unit': 32, 'rows': [[LAIR_FLOOR // 32] * 3, [LAIR_FLOOR // 32] * 3],
+                   'notes': "F101: DD-23's apron."}],
     }
     nb, sb = lake_bodies()
     water = {
@@ -1232,8 +1238,10 @@ def build():
         S(deco('thing:grove_tree_%d' % (i + 1), d, (GROVE[0] + r * math.cos(a), GROVE[1] + r * math.sin(a))))
     # Ector's cabin (no house: Ector talks outside it, q-d21) and his chopping block
     ex, ey = ECTOR_CABIN
-    S({'id': 'thing:ector_cabin', 'kind': 'building', 'at': [ex, ey], 'size': [2, 1.5], 'kit': 'grey', 'door': 'none',
-       'facing': 's', 'floor': ECTOR_H, 'title': "Ector's cabin",
+    # D-250 (2026-12-17, town_fit_check buildings.no_door): the cabin shows its door on its front (south), opening
+    # nothing (a locked door, D-189)
+    S({'id': 'thing:ector_cabin', 'kind': 'building', 'at': [ex, ey], 'size': [2, 1.5], 'kit': 'grey',
+       'door': {'part': 'cabin', 'wall': 's'}, 'facing': 's', 'floor': ECTOR_H, 'title': "Ector's cabin",
        'parts': [{'id': 'cabin', 'at': [64, 64], 'size': [896, 640], 'wall_height': 256, 'roof': 'gable',
                   'roof_pitch': 40, 'ridge_along': 'ew', 'windows': 'alternate',
                   'textures': {'wall': 't06a01', 'window': 't06a04', 'roof': 'xlslatemos', 'trim': 't06a10',
@@ -1571,7 +1579,7 @@ def build():
             yaml.safe_dump(data, f, sort_keys=False, allow_unicode=True, width=120)
     dump(OUT, 'project.yml', project)
     dump(OUT, 'plan.yml', plan)
-    # AU's outdoor bed (E9, merge point 20; devdocs/xeen/AUDIO.md "Outdoor beds"): the scene's ambient_sounds
+    # AU's outdoor bed (E9, merge point 20; docs/xeen/AUDIO.md "Outdoor beds"): the scene's ambient_sounds
     sketch['sounds'] = (sketch.get('sounds') or []) + yaml.safe_load(open(os.path.join(os.path.dirname(
         os.path.realpath(__file__)), '../common/beds/d4.yml')))['sounds']
     # F2 (2026-11-21): wing door pictures (t06a03/t06b03, t09a03a) hung as double doors, never alone

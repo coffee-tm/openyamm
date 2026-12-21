@@ -1,8 +1,10 @@
+#include "game/ui/GameplayHiveMind.h"
 #include "game/ui/GameplayHudGeometry.h"
 #include "engine/Localization.h"
 #include "game/ui/GameplayUiSkin.h"
 #include "game/ui/GameplayPortraitGems.h"
 #include "game/ui/GameplayBuffHud.h"
+#include "game/ui/GameplayPetHud.h"
 #include "game/ui/GameplaySoloHud.h"
 #include "game/ui/GameplayClock.h"
 #include "game/ui/GameplayMapProgressBar.h"
@@ -13,6 +15,7 @@
 #include "game/ui/MinimapClusterLayout.h"
 
 #include "game/gameplay/PartyHostileAlert.h"
+#include "game/gameplay/ClassAbilityLooks.h"
 #include "game/gameplay/GameMechanics.h"
 #include "game/gameplay/GameplayFxService.h"
 #include "game/gameplay/GameplayInputFrame.h"
@@ -20,6 +23,8 @@
 #include "game/gameplay/TurnBasedCombatRuntime.h"
 #include "game/mm9/Mm9HirelingHud.h"
 #include "game/gameplay/NpcFollowerRuntime.h"
+#include "game/rules/ClassAbilities.h"
+#include "game/rules/ClassResources.h"
 #include "game/rules/ClassRules.h"
 #include "game/rules/GameRules.h"
 #include "game/StringUtils.h"
@@ -514,7 +519,7 @@ std::string compactLedgerAmount(int64_t amount)
 // the map and the five command studs on its right rim. The time is the clock's label; the buff medallions (off a solo
 // run) are GameplayBuffHud's.
 void renderMinimapCluster(GameplayScreenRuntime &context, const Party &party, int width, int height,
-    float pointerX, float pointerY)
+    float pointerX, float pointerY, float nearestHostile)
 {
     const std::optional<GameplayResolvedHudLayoutElement> frame =
         context.resolveHudLayoutElement("OutdoorMinimapFrame", width, height, 0, 0);
@@ -603,6 +608,12 @@ void renderMinimapCluster(GameplayScreenRuntime &context, const Party &party, in
             {stud->x - (side - stud->width) * 0.5f, stud->y - (side - stud->height) * 0.5f, side, side, scale});
         GameplayUiSkin::renderTexture(context, pIconLayout->primaryAsset, *icon);
     }
+
+    if (MinimapCluster::CommandStudsShown && GameplayHiveMind::available(context))
+    {
+        GameplayHiveMind::renderStud(context, width, height, pointerX, pointerY,
+            nearestHostile < PartyYellowAlertDistance);
+    }
 }
 
 // The HP arc's short damage trail: where the arc stood before the latest loss, fading over 96 ticks.
@@ -618,7 +629,7 @@ float updatePortraitHealthTrail(GameplayPortraitMeterState &meter, float health,
         * std::max(0.0f, 1.0f - (nowTicks - meter.damagedTicks) / 96.0f);
 }
 
-// The MM9 hirelings at the right screen edge (devdocs/mm9/MM9_HIRELINGS_PLAN.md phase 6; the study
+// The MM9 hirelings at the right screen edge (docs/mm9/MM9_HIRELINGS_PLAN.md phase 6; the study
 // level_generation/ui/mm9_hirelings_20261106, revision 2): the basebar's panel around one slot per hireling, each the
 // animated face in the party's ellipse and rim, the party's HP arc on the left (no mana), the aggro diamond with its
 // recovery ring and the personal-buff medallion; greyed while it cannot act (a dead hireling keeps its face), the
@@ -866,7 +877,21 @@ void renderCoopPlayersRail(GameplayScreenRuntime &context, int width, int height
             GameplayUiSkin::renderArc(context, *healthRect, arc.strokeWidth + 0.5f * PortraitScale, start, sweep,
                 ArcMaterial::Track);
 
-            if (*player.spellPointShare > 0.0f)
+            if (player.classBarColors)
+            {
+                // A class bar in its colours, glowing while full.
+                if (*player.spellPointShare >= 1.0f)
+                {
+                    GameplayUiSkin::renderArcGlow(context, *healthRect, arc.strokeWidth, start, sweep,
+                        (*player.classBarColors)[0]);
+                }
+                if (*player.spellPointShare > 0.0f)
+                {
+                    GameplayUiSkin::renderColoredArc(context, *healthRect, arc.strokeWidth, start, sweep,
+                        *player.classBarColors, 0, *player.spellPointShare);
+                }
+            }
+            else if (*player.spellPointShare > 0.0f)
             {
                 GameplayUiSkin::renderArc(context, *healthRect, arc.strokeWidth, start, sweep, ArcMaterial::Mana, 0,
                     *player.spellPointShare);
@@ -1032,7 +1057,8 @@ void GameplayUiRenderer::renderGameplayHudArt(GameplayScreenRuntime &context, in
     const bool partyFrameHidden = activeEventDialogHidesPartyFrame(context.activeEventDialog());
     if (isLimitedOverlayHud)
     {
-        draw("OutdoorBasebar");
+        // Six portraits stand closer together (GameplayScreenRuntime), on a frame whose shields stand between them.
+        draw("OutdoorBasebar", members.size() > 5 ? "obsidian_hud_fullscreen_basebar_six" : "");
     }
     else if (!partyFrameHidden && !context.soloHud()
         && (context.settingsSnapshot().partyFrame || hudScreenState != GameplayHudScreenState::Gameplay))
@@ -1081,7 +1107,7 @@ void GameplayUiRenderer::renderGameplayHudArt(GameplayScreenRuntime &context, in
         : 10240.0f;
     // A solo run draws its unit frame and action bar (GameplaySoloHud) in place of the portraits on plain play.
     const bool soloHud = !isLimitedOverlayHud && context.soloHud();
-    const size_t portraitCount = partyFrameHidden || soloHud ? 0 : std::min(size_t{5}, members.size());
+    const size_t portraitCount = partyFrameHidden || soloHud ? 0 : std::min(Party::MaxMembers, members.size());
     for (size_t i = 0; i < portraitCount; ++i)
     {
         const Character &member = members[i];
@@ -1175,12 +1201,18 @@ void GameplayUiRenderer::renderGameplayHudArt(GameplayScreenRuntime &context, in
         }
         const int maximumHealth = GameMechanics::calculateEffectiveCharacterMaxHealth(member);
         const int maximumMana = GameMechanics::calculateEffectiveCharacterMaxSpellPoints(member);
+        // A class whose bar replaces spell points (ClassResources.h) has its bar in the SP gauge's place and shape,
+        // in the bar's colours, glowing while full.
+        const ClassResourceDefinition *pClassBar = classResourceOf(member);
+        // Frenzy (ClassAbilityLooks.h): both gauges glow blood red round the portrait while it rages.
+        const bool frenzy = pClassBar != nullptr && ClassAbilities::frenzyRunning(member);
         const float health = std::clamp(float(member.health) / std::max(1, maximumHealth), 0.0f, 1.0f);
-        const float mana = std::clamp(float(member.spellPoints) / std::max(1, maximumMana), 0.0f, 1.0f);
+        const float mana = pClassBar != nullptr ? ClassResources::share(member)
+            : std::clamp(float(member.spellPoints) / std::max(1, maximumMana), 0.0f, 1.0f);
         const float trail = updatePortraitHealthTrail(meter, health, context.animationTicks());
         for (bool isHealth : {true, false})
         {
-            if (!isHealth && maximumMana <= 0)
+            if (!isHealth && maximumMana <= 0 && pClassBar == nullptr)
             {
                 continue;
             }
@@ -1201,9 +1233,14 @@ void GameplayUiRenderer::renderGameplayHudArt(GameplayScreenRuntime &context, in
                     arc.startDegrees, arc.sweepDegrees, ArcMaterial::TrackEdge);
                 GameplayUiSkin::renderArc(context, *rect, arc.strokeWidth + 0.5f,
                     arc.startDegrees, arc.sweepDegrees, ArcMaterial::Track);
+                if (frenzy)
+                {
+                    GameplayUiSkin::renderArcGlow(context, *rect, arc.strokeWidth, arc.startDegrees,
+                        arc.sweepDegrees, ClassAbilityLooks::FrenzyGlowColor);
+                }
                 // The end of the gauge the member's auras hold, which the pool cannot fill.
                 const int reservedPoints = isHealth ? party.rules().spells.reservedHitPoints(party, i)
-                    : party.rules().spells.reservedSpellPoints(party, i);
+                    : pClassBar != nullptr ? 0 : party.rules().spells.reservedSpellPoints(party, i);
                 const float reserved = std::clamp(
                     float(reservedPoints) / std::max(1, isHealth ? maximumHealth : maximumMana), 0.0f, 1.0f);
                 if (reserved > 0)
@@ -1221,7 +1258,20 @@ void GameplayUiRenderer::renderGameplayHudArt(GameplayScreenRuntime &context, in
                     : band == GameplayUiSkin::HealthBand::High ? ArcMaterial::HealthHigh
                     : band == GameplayUiSkin::HealthBand::Middle ? ArcMaterial::HealthMiddle
                     : ArcMaterial::HealthLow;
-                if (amount > 0)
+                if (!isHealth && pClassBar != nullptr)
+                {
+                    if (ClassResources::full(member))
+                    {
+                        GameplayUiSkin::renderArcGlow(context, *rect, arc.strokeWidth,
+                            arc.startDegrees, arc.sweepDegrees, pClassBar->colors[0]);
+                    }
+                    if (amount > 0)
+                    {
+                        GameplayUiSkin::renderColoredArc(context, *rect, arc.strokeWidth,
+                            arc.startDegrees, arc.sweepDegrees, pClassBar->colors, 0, amount);
+                    }
+                }
+                else if (amount > 0)
                 {
                     GameplayUiSkin::renderArc(context, *rect, arc.strokeWidth,
                         arc.startDegrees, arc.sweepDegrees, material, 0, amount);
@@ -1270,8 +1320,17 @@ void GameplayUiRenderer::renderGameplayHudArt(GameplayScreenRuntime &context, in
             }
             const std::optional<GameplayHudTextureHandle> texture =
                 isHealth ? GameplayUiSkin::healthMeterTexture(context, health, vertical)
+                    : pClassBar != nullptr ? GameplayUiSkin::coloredMeterTexture(context, pClassBar->colors, vertical)
                     : context.gameplayUiRuntime().ensureHudTextureLoaded(
                         vertical ? "obsidian_party_meter_sp" : "obsidian_hud_meter_sp");
+            if (frenzy)
+            {
+                GameplayUiSkin::renderMeterGlow(context, *rect, ClassAbilityLooks::FrenzyGlowColor);
+            }
+            else if (!isHealth && pClassBar != nullptr && ClassResources::full(member))
+            {
+                GameplayUiSkin::renderMeterGlow(context, *rect, pClassBar->colors[0]);
+            }
             if (isHealth && trail > health)
             {
                 const std::optional<GameplayHudTextureHandle> damage =
@@ -1300,6 +1359,22 @@ void GameplayUiRenderer::renderGameplayHudArt(GameplayScreenRuntime &context, in
         GameplaySoloHud::renderHud(context, width, height, pSoloMember != nullptr
             ? GameplaySoloHud::soloAlert(context, *pSoloMember, nearestHostile, engagementRange)
             : GameplaySoloHud::SoloAlert::Unlit);
+    }
+    // The Summoner's pets (GameplayPetHud): the basebar's orders compartment and the portraits' badges, or the solo
+    // frames under the unit frame; the touch screens' Pet button.
+    if (!isLimitedOverlayHud && !partyFrameHidden)
+    {
+        flushQueuedHudQuads();
+        if (soloHud)
+        {
+            GameplayPetHud::renderSoloPets(context, width, height);
+        }
+        else
+        {
+            GameplayPetHud::renderCompartment(context, width, height);
+            GameplayPetHud::renderBadges(context, width, height);
+        }
+        GameplayPetHud::renderTouchPetButton(context, width, height);
     }
     if (isLimitedOverlayHud)
     {
@@ -1350,6 +1425,12 @@ void GameplayUiRenderer::renderGameplayHudArt(GameplayScreenRuntime &context, in
         }
         // The top bar is the minimap cluster's (renderMinimapCluster).
         if (entry.topBar)
+        {
+            continue;
+        }
+
+        // The Pet button is the pet HUD's (GameplayPetHud::renderTouchPetButton: shown only with a pet).
+        if (normalizedRoleId == "outdoormobilebuttonpet")
         {
             continue;
         }
@@ -1526,48 +1607,33 @@ void GameplayUiRenderer::renderGameplayHudArt(GameplayScreenRuntime &context, in
         }
         std::string primaryAsset = pLayout->primaryAsset;
 
-        const bool flyBuffIcon = normalizedRoleId == "outdoorflybufficon";
-        const bool levitateBuffIcon = normalizedRoleId == "outdoorlevitatebufficon";
-        const bool waterWalkBuffIcon = normalizedRoleId == "outdoorwaterwalkbufficon";
-        const bool fleetFootBuffIcon = normalizedRoleId == "outdoorfleetfootbufficon";
-        const bool lavaWalkBuffIcon = normalizedRoleId == "outdoorlavawalkbufficon";
-        const bool movementIcon =
-            flyBuffIcon || levitateBuffIcon || waterWalkBuffIcon || fleetFootBuffIcon || lavaWalkBuffIcon;
-        if (movementIcon)
+        const GameplayMovementIndicator *pIndicator = entry.pIndicator;
+        if (pIndicator)
         {
-            const std::vector<GameplayMovementIndicator> indicators = gameplayMovementIndicators(party);
-            const bool shown = std::any_of(indicators.begin(), indicators.end(),
-                [&pLayout](const GameplayMovementIndicator &indicator) { return pLayout->id == indicator.pLayoutId; });
-
-            if (!shown)
+            if (!pIndicator->visible(party) || !gameplayBuffIndicatorLit(party, pIndicator->buff))
             {
                 continue;
             }
 
-            // Fly blinks in its last minutes (gameplayBuffIndicatorLit, OY-508).
-            if (flyBuffIcon && !gameplayBuffIndicatorLit(party, PartyBuffId::Fly))
+            if (pIndicator->pAnimation)
             {
-                continue;
-            }
+                const IGameplayWorldRuntime *pWorld = context.worldRuntime();
+                bool moving = true;
+                if (pIndicator->buff == PartyBuffId::Fly)
+                {
+                    moving = pWorld && pWorld->partyIsActivelyFlyingForHud();
+                }
+                else if (pIndicator->buff == PartyBuffId::WaterWalk)
+                {
+                    moving = pWorld && pWorld->partyIsWalkingOnWaterForHud();
+                }
 
-            // Fly animates while flying, Water Walk while on water, Levitate (MM8's sp109), Fleet Foot (MM9's
-            // winged boot) and Lava Walk (Hesper's burning feet) while they last.
-            const IGameplayWorldRuntime *pWorldRuntime = context.worldRuntime();
-            const bool moving = levitateBuffIcon || fleetFootBuffIcon || lavaWalkBuffIcon
-                || (pWorldRuntime != nullptr
-                    && (flyBuffIcon ? pWorldRuntime->partyIsActivelyFlyingForHud()
-                                    : pWorldRuntime->partyIsWalkingOnWaterForHud()));
-            const char *pAnimationName = levitateBuffIcon ? "sp109"
-                : fleetFootBuffIcon                       ? "fleetfoot"
-                : lavaWalkBuffIcon                        ? "lavawalk"
-                : flyBuffIcon                             ? "spell21"
-                                                          : "spell27";
-            const std::optional<std::string> animationFrame =
-                context.gameplayUiRuntime().movementIconAnimationFrameTextureName(pAnimationName, moving);
-
-            if (animationFrame)
-            {
-                primaryAsset = *animationFrame;
+                const std::optional<std::string> frame =
+                    context.gameplayUiRuntime().movementIconAnimationFrameTextureName(pIndicator->pAnimation, moving);
+                if (frame)
+                {
+                    primaryAsset = *frame;
+                }
             }
         }
 
@@ -1578,7 +1644,7 @@ void GameplayUiRenderer::renderGameplayHudArt(GameplayScreenRuntime &context, in
 
         const std::optional<GameplayResolvedHudLayoutElement> interactiveResolved =
             resolveLayout(context, layoutId, pLayout->width, pLayout->height, width, height);
-        const std::string *pAssetName = interactiveResolved && !movementIcon
+        const std::string *pAssetName = interactiveResolved && !pIndicator
             ? context.resolveInteractiveAssetName(*pLayout, *interactiveResolved,
                 characterMouseX, characterMouseY, isLeftMousePressed) : &primaryAsset;
         std::optional<GameplayHudTextureHandle> texture;
@@ -1690,6 +1756,9 @@ void GameplayUiRenderer::renderGameplayHudArt(GameplayScreenRuntime &context, in
             minimapState.wizardEyeActive ? uiRuntime.ensureHudPaletteColor(0xff0000ffu) : std::nullopt;
         const std::optional<GameplayHudPaletteColor> corpseMarkerTexture =
             minimapState.wizardEyeActive ? uiRuntime.ensureHudPaletteColor(0xff00ffffu) : std::nullopt;
+        // Summoners' pets in orange (ABGR), with or without Wizard Eye, a little larger than the other actors.
+        const std::optional<GameplayHudPaletteColor> petMarkerTexture = uiRuntime.ensureHudPaletteColor(0xff1a8cffu);
+        const float petMarkerSize = std::max(2.0f, 3.0f * minimapOverlay.scale);
         const std::optional<GameplayHudPaletteColor> worldItemMarkerTexture =
             minimapState.wizardEyeShowsExpertObjects ? uiRuntime.ensureHudPaletteColor(0xffff0000u) : std::nullopt;
         // Spotted ground items in teal-blue (ABGR) beside the others' blue.
@@ -1715,6 +1784,11 @@ void GameplayUiRenderer::renderGameplayHudArt(GameplayScreenRuntime &context, in
                 break;
             case GameplayMinimapMarkerType::HostileActor:
                 pTexture = hostileMarkerTexture ? &*hostileMarkerTexture : nullptr;
+                break;
+            case GameplayMinimapMarkerType::PetActor:
+                pTexture = petMarkerTexture ? &*petMarkerTexture : nullptr;
+                markerHalfExtent = petMarkerSize * 0.5f;
+                markerDrawSize = petMarkerSize;
                 break;
             case GameplayMinimapMarkerType::CorpseActor:
                 pTexture = corpseMarkerTexture ? &*corpseMarkerTexture : nullptr;
@@ -1922,7 +1996,7 @@ void GameplayUiRenderer::renderGameplayHudArt(GameplayScreenRuntime &context, in
     {
         // The status cluster round the minimap (over the alert's glow); off a solo run its medallions next.
         drawAlertGlow();
-        renderMinimapCluster(context, party, width, height, characterMouseX, characterMouseY);
+        renderMinimapCluster(context, party, width, height, characterMouseX, characterMouseY, nearestHostile);
         renderGameplayBuffHud(context, width, height);
         if (context.worldRuntime() != nullptr)
         {

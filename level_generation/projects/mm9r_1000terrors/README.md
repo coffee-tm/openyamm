@@ -13,7 +13,7 @@ orbs), 114 monsters, 14 chests, MM9's trigger, shooter, spawner and death-trigge
 three button puzzles, the chess board, Njam's appearances and taunt, the win switch, baked lighting. One shared-converter
 change (`tables.transitions_text`, below in Checks and the playbook); no engine change.
 
-Update 2026-10-31 (floor holes, [`SPIRAL_STAIR_PATHING.md`](../../../devdocs/mm9_rework/SPIRAL_STAIR_PATHING.md)
+Update 2026-10-31 (floor holes, [`SPIRAL_STAIR_PATHING.md`](../../../docs/mm9_rework/SPIRAL_STAIR_PATHING.md)
 option A1): the shared converter's floor rules (`dungeon/floors.py`, playbook) restore the spiral stair's 8 missing tread
 tops and weld the 3-unit crack between the top landing and the exit floor and a 4-5.5-unit crack in the crypts; monks
 and Lesser Demons now chase up and down the stair (probes below). `StairGate0` opens (event 369, below). Rebuilt,
@@ -37,7 +37,7 @@ level_generation/projects/mm9r_1000terrors/work/zone_ratio.sh     # recompose + 
 ```
 
 `work/run_tour.sh` wraps `./tools/run_game.sh --isolated` (minimized, `SDL_AUDIODRIVER=dummy`, the original with
-`--set video.view_distance=unlimited`). `outlines.py` estimates the compiler's outline count (below).
+`--set video.view_distance=unlimited`). `../mm9r_common/dungeon/outlines.py` estimates the compiler's outline count (below).
 
 ## Numbers
 
@@ -61,7 +61,7 @@ level_generation/projects/mm9r_1000terrors/work/zone_ratio.sh     # recompose + 
 - **402 decorations** (props project: 265 props incl. 117 water orbs, 115 torches and TerrorLights, 7 braziers, 14 chests,
   the chess note), **14 chests**, **114 actors** (no monster omitted), 0 pads (MM9's Triggers are polled boxes).
 - **Outline budget.** The compiler keeps at most 7 000 outlines (the 875-byte seen-lines bitset). Thousand Terrors has
-  11 986 (`outlines.py`, which reproduces the compiler's count exactly on Lindisfarne Monastery and the Chasm of the
+  11 986 (`dungeon/outlines.py`, which reproduces the compiler's count exactly on Lindisfarne Monastery and the Chasm of the
   Dead): convert.py moves the fewest smallest up-facing faces (1 870 of 3 354, at most 146 units² each: pillar caps,
   trims, stair nosings, coffin lids) to `TRIGGER_detail_*` nodes compiled invisible (estimate 6 295), and the scene
   draws them again at load (`face_attribute_overrides`, 1 909 faces); they keep their collision and are only missing
@@ -91,7 +91,7 @@ level_generation/projects/mm9r_1000terrors/work/zone_ratio.sh     # recompose + 
 
 ## Baked lighting
 
-> **Baked lighting removed 2026-10-31** (stale after rebuild/scene change); classic lighting until the end-of-integration lighting pass, see `devdocs/mm9_rework/MM9_LIGHTING_DECISION.md`. The removed sidecar pair is in `work/lighting_stale_20261031/`; the section below describes the bake as it was.
+> **Baked lighting removed 2026-10-31** (stale after rebuild/scene change); classic lighting until the end-of-integration lighting pass, see `docs/mm9_rework/MM9_LIGHTING_DECISION.md`. The removed sidecar pair is in `work/lighting_stale_20261031/`; the section below describes the bake as it was.
 
 `../mm9r_common/dungeon/lighting.py` with `tools/lighting/baked_indoors/profiles/mm9_1000terrors.yml`: **direct 2.0,
 bounce 0.5, ambient 1.1** with `ambient_colour` (0.75, 0.875, 1.0) (WorldInfo `AmbientLight 30 35 40`), 128 samples,
@@ -172,7 +172,7 @@ here); `AmbientSound` (28); the orbs' damage (MM9 brushes deal 10 per second on 
 
 ## Cinematics
 
-MM9's three cutscenes as in-engine cinematics (devdocs/mm9_rework/MM9_CUTSCENES.md), built by `cinematics_1000t.py`
+MM9's three cutscenes as in-engine cinematics (docs/mm9_rework/MM9_CUTSCENES.md), built by `cinematics_1000t.py`
 (convert.py's map_script appends its Lua block and installs `1000terrors.cinematics.yml` and the cues' MM9 sounds):
 
 | Id | Trigger | Shots, timing | Steps (events) / cues |

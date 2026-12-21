@@ -26,6 +26,7 @@
 
 #include "tests/HouseDialogueTestHarness.h"
 #include "tests/RegressionGameData.h"
+#include "tests/TestTempPath.h"
 
 #include <algorithm>
 #include <array>
@@ -308,6 +309,23 @@ constexpr uint32_t FrankFairchildNpcId = 788;
 constexpr uint32_t JaniceNpcId = 1076;
 constexpr uint32_t EarnestNpcId = 1077;
 constexpr uint32_t JakeNpcId = 1078;
+
+// Recruits until the party is full. The roster entries are none of those the full-party tests offer (2, 5, 6).
+void fillParty(OpenYAMM::Game::Party &party, const OpenYAMM::Tests::RegressionGameData &gameData)
+{
+    for (uint32_t rosterId : {3u, 7u, 8u, 9u})
+    {
+        if (!party.isFull())
+        {
+            const OpenYAMM::Game::RosterEntry *pEntry = gameData.rosterTable.get(rosterId);
+            REQUIRE(pEntry != nullptr);
+            REQUIRE(party.recruitRosterMember(*pEntry));
+        }
+    }
+
+    REQUIRE(party.isFull());
+    REQUIRE_EQ(party.members().size(), 6);
+}
 
 const OpenYAMM::Game::Character *findPartyMemberByRosterId(
     const OpenYAMM::Game::Party &party,
@@ -1602,7 +1620,7 @@ TEST_CASE("generated follower actor state hides and survives save data round tri
     saveData.outdoorWorld.eventRuntimeState = runtimeState;
 
     const std::filesystem::path savePath =
-        std::filesystem::temp_directory_path() / "openyamm_generated_follower_roundtrip.oysav";
+        OpenYAMM::Tests::processTempPath("openyamm_generated_follower_roundtrip.oysav");
     std::string error;
     REQUIRE(OpenYAMM::Game::saveGameDataToPath(savePath, saveData, error));
 
@@ -1645,7 +1663,7 @@ TEST_CASE("persistent lua runtime travel state survives save data round trip")
     runtimeState.savedLocations["TempleInABottleReturn"] = location;
 
     OpenYAMM::Game::EventRuntimeState::TransportRouteOverride route = {};
-    route.houseId = 462;
+    route.houseId = 486;
     route.routeIndex = 4;
     route.destinationName = "Emerald Island";
     route.mapFileName = "7Out01.odm";
@@ -1664,7 +1682,7 @@ TEST_CASE("persistent lua runtime travel state survives save data round trip")
     saveData.outdoorWorld.eventRuntimeState = runtimeState;
 
     const std::filesystem::path savePath =
-        std::filesystem::temp_directory_path() / "openyamm_persistent_lua_runtime_state_roundtrip.oysav";
+        OpenYAMM::Tests::processTempPath("openyamm_persistent_lua_runtime_state_roundtrip.oysav");
     std::string error;
     REQUIRE(OpenYAMM::Game::saveGameDataToPath(savePath, saveData, error));
 
@@ -1679,7 +1697,7 @@ TEST_CASE("persistent lua runtime travel state survives save data round trip")
     CHECK_EQ(loadedState.savedLocations.at("TempleInABottleReturn").mapName, "7out03.odm");
     CHECK_EQ(loadedState.savedLocations.at("TempleInABottleReturn").x, 101);
 
-    const uint64_t routeKey = OpenYAMM::Game::EventRuntime::transportRouteOverrideKey(462, 4);
+    const uint64_t routeKey = OpenYAMM::Game::EventRuntime::transportRouteOverrideKey(486, 4);
     REQUIRE(loadedState.transportRouteOverrides.contains(routeKey));
     CHECK_EQ(loadedState.transportRouteOverrides.at(routeKey).mapFileName, "7Out01.odm");
     CHECK_EQ(loadedState.transportRouteOverrides.at(routeKey).daysAvailable[2], true);
@@ -3601,8 +3619,10 @@ TEST_CASE("house service guild spellbook stock offers its world's books up to th
 
     for (const OpenYAMM::Game::InventoryItem &item : selfStock)
     {
-        CHECK_GE(item.objectDescriptionId, 1902u);
-        CHECK_LE(item.objectDescriptionId, 2018u);
+        const OpenYAMM::Game::ItemDefinition *pBook = gameData.itemTable.get(item.objectDescriptionId);
+        REQUIRE(pBook != nullptr);
+        CHECK(pBook->availableInWorld("mm6"));
+        CHECK_EQ(pBook->equipStat, "Book");
     }
 }
 
@@ -3654,6 +3674,8 @@ TEST_CASE("MM8 guilds sell as many spells per school as in the original MM8")
 
     CHECK(books.contains(ArmageddonBookId));
     CHECK(books.contains(SouldrinkerBookId));
+    CHECK(books.contains(2252)); // Finger of Death
+    CHECK(books.contains(2253)); // Moon Ray
 }
 
 TEST_CASE("MM7's Divine Intervention book is not sold or dropped before the Breeding Zone; MM8's is sold")
@@ -3707,8 +3729,9 @@ TEST_CASE("MM7's Divine Intervention book is not sold or dropped before the Bree
     REQUIRE_EQ(pCeleste->spellbookStockRule.quality, 11);
     const std::set<uint32_t> before = guildBooks(CelesteLightGuildHouseId, false);
     CHECK_FALSE(before.contains(Mm7BookId));
-    // The other ten Light spells fill the shelf.
-    CHECK_EQ(before.size(), 10u);
+    // Create Food joins the other ten Light spells.
+    CHECK_EQ(before.size(), 11u);
+    CHECK(before.contains(2258));
     CHECK(guildBooks(CelesteLightGuildHouseId, true).contains(Mm7BookId));
     CHECK(guildBooks(MurmurwoodsLightGuildHouseId, false).contains(Mm8BookId));
 }
@@ -3733,13 +3756,7 @@ TEST_CASE("spellbooks are gated to their own world's design")
     CHECK(pSword->availableInWorld("mm6"));
     CHECK(pSword->availableInWorld(""));
 
-    const std::array<std::pair<const char *, std::pair<uint32_t, uint32_t>>, 3> worlds = {{
-        {"mm8", {400, 498}},
-        {"mm7", {1202, 1300}},
-        {"mm6", {1902, 2018}},
-    }};
-
-    for (const auto &[worldId, range] : worlds)
+    for (const char *worldId : {"mm8", "mm7", "mm6"})
     {
         std::mt19937 rng(17);
         size_t generatedBooks = 0;
@@ -3763,8 +3780,10 @@ TEST_CASE("spellbooks are gated to their own world's design")
                     });
 
             REQUIRE(item.has_value());
-            CHECK_GE(item->objectDescriptionId, range.first);
-            CHECK_LE(item->objectDescriptionId, range.second);
+            const OpenYAMM::Game::ItemDefinition *pBook = gameData.itemTable.get(item->objectDescriptionId);
+            REQUIRE(pBook != nullptr);
+            CHECK(pBook->availableInWorld(worldId));
+            CHECK_FALSE(pBook->availableInWorld(""));
             ++generatedBooks;
         }
 
@@ -4520,6 +4539,11 @@ TEST_CASE("temple healing price follows the original weekday multiplier without 
     eradicated.conditionStartGameMinutes[eradicatedIndex] = 6.0f * MinutesPerDay;
     houseEntry.priceMultiplier = 500.0f;
     CHECK_EQ(OpenYAMM::Game::PriceCalculator::templeHealPrice(&eradicated, houseEntry), 35000);
+
+    // A row priced at 0 heals for nothing, whatever the condition.
+    houseEntry.priceMultiplier = 0.0f;
+    CHECK_EQ(OpenYAMM::Game::PriceCalculator::templeHealPrice(&eradicated, houseEntry), 0);
+    CHECK_EQ(OpenYAMM::Game::PriceCalculator::templeHealPrice(&wounded, houseEntry), 0);
 }
 
 TEST_CASE("knockouts from damage record their start time for the temple healing price")
@@ -6476,10 +6500,8 @@ TEST_CASE("arius waits at the adventurers inn when the party is full")
 {
     const OpenYAMM::Tests::RegressionGameData &gameData = requireRegressionGameData();
     OpenYAMM::Tests::HouseDialogueTestHarness harness(gameData);
-    const OpenYAMM::Game::RosterEntry *pExtraMember = gameData.rosterTable.get(3);
 
-    REQUIRE(pExtraMember != nullptr);
-    REQUIRE(harness.party().recruitRosterMember(*pExtraMember));
+    fillParty(harness.party(), gameData);
 
     const OpenYAMM::Game::EventDialogContent &dialog = harness.openNpcDialogue(AriusNpcId, AriusHouseId);
     const std::optional<size_t> joinIndex = findActionIndexByLabel(dialog, "Join");
@@ -6499,7 +6521,7 @@ TEST_CASE("arius waits at the adventurers inn when the party is full")
             return member.character.rosterId == 5;
         });
 
-    CHECK_EQ(harness.party().members().size(), 5u);
+    CHECK_EQ(harness.party().members().size(), OpenYAMM::Game::Party::MaxMembers);
     CHECK(ariusIsAtAdventurersInn);
     REQUIRE(movedHouseIt != harness.eventRuntimeState().npcHouseOverrides.end());
     CHECK_EQ(movedHouseIt->second, AdventurersInnHouseId);
@@ -6556,10 +6578,8 @@ TEST_CASE("actual roster join rohani full party")
 {
     const OpenYAMM::Tests::RegressionGameData &gameData = requireRegressionGameData();
     OpenYAMM::Tests::HouseDialogueTestHarness harness(gameData);
-    const OpenYAMM::Game::RosterEntry *pExtraMember = gameData.rosterTable.get(3);
 
-    REQUIRE(pExtraMember != nullptr);
-    REQUIRE(harness.party().recruitRosterMember(*pExtraMember));
+    fillParty(harness.party(), gameData);
 
     const OpenYAMM::Game::EventDialogContent &dialog = harness.openNpcDialogue(RohaniNpcId);
     const std::optional<size_t> joinIndex = findActionIndexByLabel(dialog, "Join");
@@ -6791,11 +6811,9 @@ TEST_CASE("synthetic roster join full party")
 {
     const OpenYAMM::Tests::RegressionGameData &gameData = requireRegressionGameData();
     OpenYAMM::Tests::HouseDialogueTestHarness harness(gameData);
-    const OpenYAMM::Game::RosterEntry *pExtraMember = gameData.rosterTable.get(3);
     const std::optional<std::string> inviteText = gameData.npcDialogTable.getText(202);
 
-    REQUIRE(pExtraMember != nullptr);
-    REQUIRE(harness.party().recruitRosterMember(*pExtraMember));
+    fillParty(harness.party(), gameData);
 
     if (inviteText.has_value())
     {
@@ -6816,7 +6834,7 @@ TEST_CASE("synthetic roster join full party")
     const OpenYAMM::Game::EventDialogContent &resultDialog = harness.executeAndPresent(*yesIndex);
     const auto movedHouseIt = harness.eventRuntimeState().npcHouseOverrides.find(FredrickNpcId);
 
-    CHECK_EQ(harness.party().members().size(), 5u);
+    CHECK_EQ(harness.party().members().size(), OpenYAMM::Game::Party::MaxMembers);
     CHECK_FALSE(harness.eventRuntimeState().unavailableNpcIds.contains(FredrickNpcId));
     REQUIRE(movedHouseIt != harness.eventRuntimeState().npcHouseOverrides.end());
     CHECK_EQ(movedHouseIt->second, AdventurersInnHouseId);
@@ -6837,6 +6855,128 @@ TEST_CASE("synthetic roster join full party")
     CHECK_FALSE(dialogHasActionLabel(innDialog, "Rent room for 5 gold"));
     CHECK_FALSE(dialogHasActionLabel(innDialog, "Fill packs to 14 days for 2 gold"));
     CHECK_FALSE(dialogHasActionLabel(innDialog, "Play Arcomage"));
+}
+
+TEST_CASE("solo sends Talimere to the adventurers inn and can take his gear once")
+{
+    using namespace OpenYAMM::Game;
+    const OpenYAMM::Tests::RegressionGameData &gameData = requireRegressionGameData();
+    OpenYAMM::Tests::HouseDialogueTestHarness harness(gameData);
+    Party &party = harness.party();
+    PartySeed seed;
+    seed.members.resize(1);
+    party.seed(seed);
+    party.setSoloRun(true);
+    const RosterEntry *pFredrick = gameData.rosterTable.get(2);
+    REQUIRE(pFredrick != nullptr);
+
+    SUBCASE("the alternate Power Stone was already used")
+    {
+        party.recordEverOwnedItem(618);
+        REQUIRE(party.addAdventurersInnMember(*pFredrick, 0));
+        for (const InventoryItem &item : party.adventurersInnCharacter(0)->inventory)
+        {
+            CHECK_NE(item.objectDescriptionId, 618u);
+        }
+        CHECK_EQ(party.inventoryItemCount(618), 0);
+    }
+
+    SUBCASE("accepted at his hut")
+    {
+        harness.eventRuntimeState().dialogueState.currentOffer = makeRosterJoinOffer(FredrickNpcId, 2, 202, 203);
+        EventRuntimeState::PendingDialogueContext context = {};
+        context.kind = DialogueContextKind::NpcTalk;
+        context.sourceId = FredrickNpcId;
+        harness.eventRuntimeState().pendingDialogueContext = context;
+        const auto yes = findActionIndexByLabel(harness.presentPendingDialog(0, true), "Yes");
+        REQUIRE(yes.has_value());
+        CHECK(dialogContainsText(harness.executeAndPresent(*yes), "waits at the Adventurer's Inn"));
+        CHECK_EQ(party.campaign().npcHouseOverrides().at(FredrickNpcId), AdventurersInnHouseId);
+        REQUIRE_EQ(party.adventurersInnMembers().size(), 1u);
+        CHECK_FALSE(party.hireAdventurersInnMember(0));
+        const Character &fredrick = *party.adventurersInnCharacter(0);
+        const auto stone = std::find_if(fredrick.inventory.begin(), fredrick.inventory.end(),
+            [](const InventoryItem &item) { return item.objectDescriptionId == 618; });
+        REQUIRE(stone != fredrick.inventory.end());
+        const uint8_t x = stone->gridX;
+        const uint8_t y = stone->gridY;
+        const size_t count = fredrick.inventory.size();
+        REQUIRE(party.takeAdventurersInnItem(0, x, y));
+        CHECK_EQ(fredrick.inventory.size(), count - 1);
+        CHECK_EQ(party.inventoryItemCount(618), 1);
+        CHECK_EQ(party.inventoryItemCount(66), 0);
+
+        party.restoreSnapshot(party.snapshot());
+        CHECK_FALSE(party.addAdventurersInnMember(*pFredrick, 0));
+        CHECK_FALSE(party.takeAdventurersInnItem(0, x, y));
+        CHECK_EQ(party.inventoryItemCount(618), 1);
+        CHECK_EQ(party.inventoryItemCount(66), 0);
+        CHECK_EQ(party.members().size(), 1u);
+        CHECK(party.recruitmentLocked());
+    }
+}
+
+TEST_CASE("adventurers inn keeps gear that does not fit until the solo hero makes room")
+{
+    using namespace OpenYAMM::Game;
+    Party party;
+    PartySeed seed;
+    seed.members.resize(1);
+    party.seed(seed);
+    party.setSoloRun(true);
+    Character companion;
+    InventoryItem largeItem;
+    largeItem.objectDescriptionId = 1;
+    largeItem.width = Character::InventoryWidth;
+    largeItem.height = Character::InventoryHeight;
+    companion.inventory.push_back(largeItem);
+    companion.equipment.mainHand = 66;
+    companion.equipmentRuntime.mainHand.standardEnchantPower = 12;
+    REQUIRE(party.addAdventurersInnMember(companion, 0));
+    party.setMirror(true);
+    CHECK_FALSE(party.takeAdventurersInnItem(0, 0, 0));
+    CHECK_FALSE(party.takeAdventurersInnItem(0, EquipmentSlot::MainHand));
+    party.setMirror(false);
+    REQUIRE(party.takeAdventurersInnItem(0, 3, 5));
+    CHECK_FALSE(party.takeAdventurersInnItem(0, EquipmentSlot::MainHand));
+    CHECK_EQ(party.adventurersInnCharacter(0)->equipment.mainHand, 66u);
+    CHECK_EQ(party.adventurersInnCharacter(0)->equipmentRuntime.mainHand.standardEnchantPower, 12);
+    REQUIRE(party.member(0)->removeInventoryItem(1));
+    REQUIRE(party.takeAdventurersInnItem(0, EquipmentSlot::MainHand));
+    CHECK_FALSE(party.takeAdventurersInnItem(0, EquipmentSlot::MainHand));
+    CHECK_EQ(party.members().front().inventory.front().standardEnchantPower, 12);
+    CHECK_EQ(party.adventurersInnCharacter(0)->equipment.mainHand, 0u);
+    CHECK_EQ(party.adventurersInnCharacter(0)->equipmentRuntime.mainHand.standardEnchantPower, 0);
+}
+
+TEST_CASE("standard parties take individual adventurers inn items independently of hiring")
+{
+    using namespace OpenYAMM::Game;
+    const OpenYAMM::Tests::RegressionGameData &gameData = requireRegressionGameData();
+    OpenYAMM::Tests::HouseDialogueTestHarness harness(gameData);
+    Party &party = harness.party();
+    const RosterEntry *pDevlin = gameData.rosterTable.get(1);
+    REQUIRE(pDevlin != nullptr);
+
+    for (size_t size : {1u, 3u, 5u, 6u})
+    {
+        CAPTURE(size);
+        PartySeed seed;
+        seed.members.resize(size);
+        party.seed(seed);
+        REQUIRE(party.setActiveMemberIndex(size - 1));
+        REQUIRE(party.addAdventurersInnMember(*pDevlin, 0));
+        CHECK_FALSE(party.recruitmentLocked());
+        REQUIRE(party.takeAdventurersInnItem(0, 0, 1));
+        REQUIRE(party.takeAdventurersInnItem(0, EquipmentSlot::MainHand));
+        CHECK_EQ(party.inventoryItemCount(21, size - 1), 1);
+        CHECK_EQ(party.inventoryItemCount(79, size - 1), 1);
+        CHECK_EQ(party.members().size(), size);
+        CHECK_FALSE(party.recruitRosterMember(*pDevlin));
+        CHECK_EQ(party.hireAdventurersInnMember(0), size < Party::MaxMembers);
+        CHECK_EQ(party.inventoryItemCount(21), 1);
+        CHECK_EQ(party.inventoryItemCount(79), 1);
+    }
 }
 
 TEST_CASE("adventurers inn hire moves character into party")
@@ -8313,8 +8453,12 @@ TEST_CASE("event beacon actual stat checks include equipped item bonuses")
 
     pMember->endurance = 20;
     pMember->permanentBonuses.endurance = 0;
-    pMember->magicalBonuses.endurance = 0;
-    pMember->equipment.mainHand = 503;
+    // Equipped as the game equips it: the party rebuilds the member's bonuses, the item's Endurance among them.
+    OpenYAMM::Game::InventoryItem item = {};
+    item.objectDescriptionId = 503;
+    REQUIRE(harness.party().forceEquippedItem(
+        harness.party().activeMemberIndex(), OpenYAMM::Game::EquipmentSlot::MainHand, item));
+    REQUIRE_GT(pMember->magicalBonuses.endurance, 0);
 
     REQUIRE(harness.executeGlobalEvent(544));
     REQUIRE_FALSE(harness.eventRuntimeState().statusMessages.empty());

@@ -1,7 +1,7 @@
 #!/usr/bin/env python3
-"""XD-19 Castle Xeen: writes the project files of devdocs/xeen/briefs/xd19/L1..L4 (lane A7 phase 5, thirteenth
+"""XD-19 Castle Xeen: writes the project files of docs/xeen/briefs/xd19/L1..L4 (lane A7 phase 5, thirteenth
 session, sub-agent agent:xeen-a7-xd19). Route after level_generation/projects/xeen/dd07/gen.py (two-storey stair halls,
-breakable pylons) and the D-47 answer (devdocs/xeen/mockups/act5_a7_decisions.md).
+breakable pylons) and the D-47 answer (docs/xeen/mockups/act5_a7_decisions.md).
 
     python3 level_generation/projects/xeen/xd19/gen.py            all four levels
     python3 level_generation/projects/xeen/xd19/gen.py L4         one level
@@ -23,7 +23,7 @@ from pathlib import Path
 import yaml
 
 ROOT = Path(__file__).resolve().parents[4]
-BRIEFS = ROOT / 'devdocs/xeen/briefs/xd19'
+BRIEFS = ROOT / 'docs/xeen/briefs/xd19'
 LOCK = BRIEFS / 'L4/ids.lock.yml'
 
 
@@ -80,6 +80,7 @@ LORD_SEEN_QBIT = 111709     # A3's m35.lord_xeen_sight once bit (lord_xeen_seen)
 QBITS = {
     'started': 111700, 'gen_fire': 111701, 'gen_air': 111702, 'gen_earth': 111703, 'gen_water': 111704,
     'pet_slain': 111705, 'lord_xeen_slain': 111706, 'done': 111707, 'lord_xeen_seen': 111709,
+    'lord_xeen_marked': 111710,
     'machine_w_down': 118060, 'machine_e_down': 118061, 'barrier_down': 118062, 'bays_open': 118063,
 }
 X9_ENTRANCE = 'entrance:x9_gate'
@@ -886,7 +887,7 @@ def objects_yml():
                 m['leash'] = 320
             if mon == LORD:
                 m['notes'] = ("Lord Xeen on his dais: immobile until 4 s after the first-sight line (evt:sight_clock frees him by "
-                              "ActorIndex); only melee with the Xeen Slayer Sword harms him (evt:lord_damage).")
+                              "ActorIndex). One melee hit with the Xeen Slayer Sword marks him (evt:lord_damage).")
             monsters.append(m)
     for pid, rid, group, at in POOL:
         monsters.append({'id': f'monster:{pid}', 'room': f'room:{rid}', 'monster': GUARD, 'at': F(*at),
@@ -1153,21 +1154,24 @@ def wiring_yml():
       lua=f"if IsAtLeast(MapVar(sight), 5) then SetValue(MapVar(freed), 1) {free} end",
       notes="4 s after the line, Lord Xeen and his six guards (monster:throne_1 to throne_6, D-98; ActorIndex, merge "
             "point 22) leave their places and go for the party (evt.SetActorImmobile, evt.SetActorTarget).")
-    # D-47 Q12/Q13 on merge point 21's monster_damage trigger: only melee with the Xeen Slayer Sword harms Lord Xeen;
-    # the first zeroed hit of a visit gives A3's m35.untouchable line; a hit before the plate also runs the first sight.
+    # U-23: only landed hits reach monster_damage. The mark outlasts the visit, unlike the blocked-hit hint.
     e(id='evt:lord_damage', preset='script', trigger='monster_damage', actors=['monster:lord_xeen'],
-      lua=("if not (hook.attack == 'melee' and hook.weaponItemId == %d) then\n"
-           "    evt.SetHookDamage(0)\n"
-           "    if not IsAtLeast(MapVar(untouched), 1) then\n"
-           "        SetValue(MapVar(untouched), 1)\n"
-           "        XeenQuests.hook(\"m35.untouchable\")\n"
+      lua=("if not IsQBitSet(QBit(%d)) then\n"
+           "    if hook.attack == 'melee' and hook.weaponItemId == %d then\n"
+           "        XeenQuests.hook(\"m35.mark\")\n"
+           "    else\n"
+           "        evt.SetHookDamage(0)\n"
+           "        if not IsAtLeast(MapVar(untouched), 1) then\n"
+           "            SetValue(MapVar(untouched), 1)\n"
+           "            XeenQuests.hook(\"m35.untouchable\")\n"
+           "        end\n"
            "    end\n"
            "end\n"
            "if not IsQBitSet(QBit(%d)) then\n"
            "    XeenQuests.hook(\"m35.lord_xeen_sight\")\n"
            "    SetValue(MapVar(sight), 1)\n"
-           "end") % (SLAYER_SWORD, LORD_SEEN_QBIT),
-      notes="D-47 Q12: every hit on Lord Xeen but melee with the Xeen Slayer Sword (12500) is zeroed; the first "
+           "end") % (QBITS['lord_xeen_marked'], SLAYER_SWORD, LORD_SEEN_QBIT),
+      notes="U-23: the first melee hit with the Xeen Slayer Sword (12500) lets all attacks through. The first "
             "zeroed hit of a visit shows A3's m35.untouchable. Q13: a hit before the throne doors' plate runs "
             "m35.lord_xeen_sight (its own once bit) and starts the 4 s clock that frees him.")
     e(id='evt:lord_untouched_leave', preset='script', trigger='leave',
@@ -1324,7 +1328,7 @@ def project_yml(level):
         'qbits': dict(sorted(QBITS.items())),
         'items': {'xeen_slayer_sword': SLAYER_SWORD, 'emerald': 183},
         'notes': f"Xeen design brief, level {level}: XD-19 Castle Xeen, on X9 (the Clouds of Xeen), Act V, class L "
-                 "(MU-6 graph devdocs/xeen/mockups/act5_graphs/xd19.graph.yml, decider D-47 in "
+                 "(MU-6 graph docs/xeen/mockups/act5_graphs/xd19.graph.yml, decider D-47 in "
                  "mockups/act5_a7_decisions.md). M35: the four generators (m35.gen_*), the barrier (m35.barrier), "
                  "Xeen's Pet (m35.pet), Lord Xeen's first sight and death (m35.lord_xeen_sight, m35.lord_xeen), the "
                  "scepter (m35.scepter_ask, m35.scepter) and the Sixth Mirror's cinematic. 96 monsters (D-98: Demon 11630 "
@@ -1545,14 +1549,14 @@ def plan_yml(level):
             {'id': 'set:aviary', 'kind': 'scripted', 'spaces': ['room:aviary_s', 'room:aviary_n'],
              'rule': "Xeen's Pet under open sky, held in by two 256-high arches (D-32); the keeper's walk goes round."},
             {'id': 'set:throne', 'kind': 'scripted', 'spaces': ['room:throne', 'room:apse'],
-             'rule': "First sight at the doors' plate; Lord Xeen harmed only by the Slayer Sword (E11); the scepter's "
+             'rule': "First sight at the doors' plate. One Slayer Sword hit breaks Lord Xeen's protection. The scepter's "
                      "question and the mirror's cinematic."},
         ],
         'diagram': FlowDict(file='diagram.txt'),
         'totals': {'rooms': len(ROOMS), 'sectors': len(ROOMS), 'monsters_about': 98, 'chests': 7, 'loops': 6,
                    'doors': 25, 'fixed_actors': 0, 'floor_area_munits2': round(AREA / 1e6, 1)},
         'notes': "Class L (ROADMAP §5.1: 50-75 sectors, 120-200 M units², four set pieces, doors up to 25). From the "
-                 "MU-6 graph devdocs/xeen/mockups/act5_graphs/xd19.graph.yml with D-47 (the guard pool at the "
+                 "MU-6 graph docs/xeen/mockups/act5_graphs/xd19.graph.yml with D-47 (the guard pool at the "
                  "chutes, the generators' questions, one field and four pylons, the new elemental tiers, Lord Xeen "
                  "and E11, the scepter's question and its fallback). The graph's great hall, foundry, barrier hall, "
                  "aviary and throne room are split into rooms of their own (nave and aisles, machine bays, bays of "

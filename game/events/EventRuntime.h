@@ -81,6 +81,8 @@ enum class EventRuntimeHookKind : uint8_t
     MonsterDamage,
     ChestOpen,
     InventoryOpen,
+    // After an NPC topic's event ran: content mods' dialogue_topic observers (ModLuaApi.yml mod.on).
+    DialogueTopic,
 };
 
 struct RuntimeMechanismState
@@ -672,6 +674,9 @@ struct EventRuntimeState
         uint32_t npcId = 0;
         std::optional<uint32_t> actorIndex;
         uint32_t monsterId = 0;
+        // MonsterKilled: the actor's group (MapDeltaActor::group; a content mod's added actors get theirs from
+        // numberContentModMapAdditions), which its generated kill hooks test.
+        uint32_t group = 0;
         int32_t damage = 0;
         uint32_t damageType = 0;
         // MonsterDamage, MonsterKilled: the party dealt the hit or the killing blow (its weapons, missiles and spells,
@@ -689,6 +694,8 @@ struct EventRuntimeState
         uint32_t gameplayActionId = 0;
         uint32_t boundaryEdge = 0;
         uint32_t chestId = 0;
+        // DialogueTopic: the topic whose event ran.
+        uint32_t topicId = 0;
         uint32_t heldItemId = 0;
         uint32_t inventorySource = 0;
         uint32_t inventorySourceIndex = 0;
@@ -707,6 +714,9 @@ struct EventRuntimeState
     std::string mapFileName;
     // World (mm6, mm7, mm8, ...) of the current map; event-granted random items follow its world gates.
     std::string mapWorldId;
+    // Why the party is on the map while its load events run (GameApplication::mapEnterCause): "new_game", "travel" or
+    // "load"; a content mod's map_enter observers get it as `cause` (ModLuaApi.yml mod.on). Runtime only, not saved.
+    std::string mapEnterCause = "travel";
     std::unordered_map<uint32_t, int32_t> variables;
     std::unordered_map<std::string, int32_t> namedMapVars;
     std::unordered_map<std::string, int32_t> namedGlobalVars;
@@ -769,7 +779,7 @@ struct EventRuntimeState
     // world runtime, runMapHookRequests), in the map's program: a world script's (or a behaviour's) way into a map's
     // own Lua, whichever program called. Not saved.
     std::vector<std::string> mapHookRequests;
-    // evt.SetFog / evt.ClearFog: a map script's fog over an indoor map's scene fog (devdocs/INDOOR_FOG.md "Fog from
+    // evt.SetFog / evt.ClearFog: a map script's fog over an indoor map's scene fog (docs/INDOOR_FOG.md "Fog from
     // Lua"), faded in over `seconds` from the fog shown; each call raises `revision`. Not saved: the map's Lua sets it
     // again on load.
     struct ScriptedFog
@@ -783,7 +793,7 @@ struct EventRuntimeState
         uint32_t revision = 0;
     };
     ScriptedFog scriptedFog;
-    // evt.SetMist(amount [, seconds]): a map script's share of the scene's mist (devdocs/MIST.md "From Lua"), 0..1,
+    // evt.SetMist(amount [, seconds]): a map script's share of the scene's mist (docs/MIST.md "From Lua"), 0..1,
     // faded from the share shown over `seconds`; each call raises `revision`. Not saved: the map's Lua sets it again
     // on load.
     struct ScriptedMist
@@ -831,6 +841,8 @@ struct EventRuntimeState
     std::unordered_set<uint32_t> unavailableNpcIds;
     std::vector<HiredNpcFollower> hiredNpcFollowers;
     bool pendingDimensionDoorOverlay = false;
+    // evt.OpenTownPortal(): the Town Portal window opens, free, as a Gate Master's (a gate stone's way home).
+    bool pendingTownPortalOverlay = false;
     DialogueRuntimeState dialogueState;
     std::array<uint8_t, 125> decorVars = {};
     // decorVars still use the numbering of saves before MMerge's campfire list (SaveVersionMMergeCampfireDecorVars);
@@ -887,6 +899,10 @@ struct EventRuntimeState
     std::optional<PendingDialogueContext> pendingDialogueContext;
     std::optional<PendingMapMove> pendingMapMove;
     std::optional<PendingMovie> pendingMovie;
+    // A content mod's hand-in that recruits (evt._ContentHandIn with `recruit`): the roster adventurer the dialogue
+    // brings into the party once the topic's event has run, through the game's recruit (GameplayDialogController).
+    // Never saved.
+    std::optional<uint32_t> pendingRosterRecruit;
     // Transient requests the session takes each frame (never saved).
     std::optional<PendingCinematic> pendingCinematic;
     bool pendingCinematicSkip = false;

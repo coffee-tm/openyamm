@@ -1,5 +1,6 @@
 #include "game/gameplay/GameplayActorService.h"
 
+#include "game/events/EventRuntime.h"
 #include "game/gameplay/PartyHostileAlert.h"
 #include "game/party/SpellIds.h"
 #include "game/rules/ArcaneSpellRules.h"
@@ -279,10 +280,18 @@ GameplayActorService::DirectSpellImpactResult GameplayActorService::resolveDirec
 
     // Arcane Magic's damage spells without a missile: Force Wave and Mana Storm in their cones, Spell Reaver's burst
     // (their looks are the area's), Power Draw on its target.
-    if (resolvedSpellId == SpellId::ArcaneForceWave
+    // Sacrifice Ally's burst from its pet and the Jarl's Thunderclap in its cone are the area's look too; Thunder
+    // Rune's lightning jumps with the blow's look.
+    if (resolvedSpellId == SpellId::RingOfFire
+        || resolvedSpellId == SpellId::FingerOfDeath
+        || resolvedSpellId == SpellId::MoonRay
+        || resolvedSpellId == SpellId::ArcaneForceWave
         || resolvedSpellId == SpellId::ArcaneManaStorm
         || resolvedSpellId == SpellId::ArcaneSpellReaver
-        || resolvedSpellId == SpellId::ArcanePowerDraw)
+        || resolvedSpellId == SpellId::ArcanePowerDraw
+        || resolvedSpellId == SpellId::SummonSacrificeAlly
+        || resolvedSpellId == SpellId::RunesThunderclap
+        || resolvedSpellId == SpellId::RunesThunderRune)
     {
         result.disposition = DirectSpellImpactDisposition::ApplyDamage;
         result.visualKind = resolvedSpellId == SpellId::ArcanePowerDraw ? DirectSpellImpactVisualKind::ActorUpperBody
@@ -727,7 +736,8 @@ bool GameplayActorService::hasRunningArcaneTimer(const GameplayActorArcaneState 
         || state.markRemainingSeconds > 0.0f
         || state.reaverRemainingSeconds > 0.0f
         || state.cageRemainingSeconds > 0.0f
-        || state.rootRemainingSeconds > 0.0f;
+        || state.rootRemainingSeconds > 0.0f
+        || state.tauntRemainingSeconds > 0.0f;
 }
 
 ArcaneHitModifiers GameplayActorService::arcaneHitModifiers(const GameplayActorArcaneState &state)
@@ -768,6 +778,15 @@ bool GameplayActorService::applyArcaneEffect(
         case GameplayActorArcaneEffectKind::TimeStop:
             arcane.timeStopRemainingSeconds = std::max(arcane.timeStopRemainingSeconds, effect.seconds);
             return arcane.timeStopRemainingSeconds > 0.0f;
+        case GameplayActorArcaneEffectKind::Taunt:
+            if (effect.sourceActorId == 0 || effect.seconds <= 0.0f)
+            {
+                return false;
+            }
+
+            arcane.tauntRemainingSeconds = effect.seconds;
+            arcane.tauntActorId = effect.sourceActorId;
+            return true;
     }
 
     return false;
@@ -833,6 +852,12 @@ void GameplayActorService::updateSpellEffectTimers(
     arcane.reaverRemainingSeconds = std::max(0.0f, arcane.reaverRemainingSeconds - deltaSeconds);
     arcane.cageRemainingSeconds = std::max(0.0f, arcane.cageRemainingSeconds - deltaSeconds);
     arcane.rootRemainingSeconds = std::max(0.0f, arcane.rootRemainingSeconds - deltaSeconds);
+    arcane.tauntRemainingSeconds = std::max(0.0f, arcane.tauntRemainingSeconds - deltaSeconds);
+
+    if (arcane.tauntRemainingSeconds <= 0.0f)
+    {
+        arcane.tauntActorId = 0;
+    }
 
     if (arcane.markRemainingSeconds <= 0.0f)
     {
@@ -1094,16 +1119,12 @@ float GameplayActorService::effectiveActorMoveSpeed(
     return baseMoveSpeed * slowMoveMultiplier * (darkGraspActive ? 0.5f : 1.0f);
 }
 
-float GameplayActorService::effectiveRecoveryProgressMultiplier(const GameplayActorSpellEffectState &state) const
+float GameplayActorService::effectiveRecoveryProgressMultiplier(
+    const GameplayActorSpellEffectState &state, float ownerHaste) const
 {
-    float multiplier = 1.0f / std::max(1.0f, state.slowRecoveryMultiplier);
-
-    if (state.hasteRemainingSeconds > 0.0f || state.hourOfPowerRemainingSeconds > 0.0f)
-    {
-        multiplier *= 1.5f;
-    }
-
-    return std::max(0.125f, multiplier);
+    const float haste = state.hasteRemainingSeconds > 0.0f || state.hourOfPowerRemainingSeconds > 0.0f
+        ? 1.5f : 1.0f;
+    return std::max(0.125f, std::max(haste, ownerHaste) / std::max(1.0f, state.slowRecoveryMultiplier));
 }
 
 int GameplayActorService::effectiveAttackDamageBonus(
@@ -1181,6 +1202,13 @@ GameplayActorTargetPolicyResult GameplayActorService::resolveTargetPolicy(
     const std::unordered_map<uint32_t, int32_t> *pRelationOverrides,
     bool allowStrikeBack) const
 {
+    // A Summoner's pet stands with the party, whatever the factions of its own monster row and the map's relation rows
+    // (docs/hotn/CLASSES.md "Monsters and pets").
+    if (actor.petKind != SummonedPetKind::None || target.petKind != SummonedPetKind::None)
+    {
+        return resolvePetTargetPolicy(actor, target);
+    }
+
     // A monster hit by another fights it back at long range, whatever their factions (MM6-MM8 lastCharacterIdToHit;
     // OE Actor::FindClosestActor): how Evenmorn's gargoyles answer the ghosts. Only while that attacker is still its
     // enemy in its own right (faction, a map's relation row, Berserk, the party's side): the grudge ends with the
@@ -1223,6 +1251,15 @@ GameplayActorTargetPolicyResult GameplayActorService::resolveTargetPolicy(
 
     if (overrideIterator == pRelationOverrides->end())
     {
+        // A guard assignment follows live allegiance, including quest changes and the party angering the town.
+        if (!result.canTarget && !actor.hostileToParty && target.hostileToParty
+            && target.group != 0 && target.group != actor.group && !isPartyControlledActor(target.controlMode)
+            && guardEnemyGroup(*pRelationOverrides, actor.group) == target.group)
+        {
+            result.canTarget = true;
+            result.relationToTarget = 1;
+            result.engagementRange = HostilityCloseRange;
+        }
         return result;
     }
 
@@ -1302,6 +1339,44 @@ GameplayActorTargetPolicyResult GameplayActorService::resolveFactionTargetPolicy
     result.engagementRange = hostilityRangeForRelation(result.relationToTarget);
     result.canTarget = result.engagementRange > 0.0f;
     return result;
+}
+
+GameplayActorTargetPolicyResult GameplayActorService::resolvePetTargetPolicy(
+    const GameplayActorTargetPolicyState &actor,
+    const GameplayActorTargetPolicyState &target) const
+{
+    // A pet fights what is hostile to the party (and no one's pet or summon); a monster fights a pet as it fights the
+    // party: when hostile to it (or berserk), never by a faction of the pet's row (a town's peasants and guards hate
+    // the Devil's row), and never while it serves the party itself. Both worlds alike (indoors a summon's row hides
+    // behind its ally type, outdoors it does not).
+    GameplayActorTargetPolicyResult result = {};
+    const bool canTarget = actor.petKind != SummonedPetKind::None
+        ? target.petKind == SummonedPetKind::None && target.hostileToParty
+            && !isPartyControlledActor(target.controlMode)
+        : !isPartyControlledActor(actor.controlMode)
+            && (actor.hostileToParty || actor.controlMode == GameplayActorControlMode::Berserk)
+            && actorCanEngageActorTarget(m_pMonsterTable, actor, target);
+
+    if (canTarget)
+    {
+        result.canTarget = true;
+        result.relationToTarget = 4;
+        result.engagementRange = HostilityLongRange;
+    }
+
+    return result;
+}
+
+int GameplayActorService::actorAttackLevel(const EventRuntimeState *pEvents, uint32_t group, uint32_t targetGroup,
+    int baseLevel, int resolvedLevel)
+{
+    // Guards use the garrison level cap for accuracy against their assigned enemy.
+    if (pEvents && targetGroup && resolvedLevel > 0 && resolvedLevel < baseLevel
+        && guardEnemyGroup(pEvents->monsterRelationOverrides, group) == targetGroup)
+    {
+        return resolvedLevel;
+    }
+    return baseLevel;
 }
 
 bool GameplayActorService::clearSpellEffects(

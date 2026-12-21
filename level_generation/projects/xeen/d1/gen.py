@@ -2,7 +2,7 @@
 """D1 Castleview Vale: writes the L4 project (project.yml, plan.yml, sketch.yml, atmosphere.yml) and the L2 and L3
 briefs beside it (L1 is the approved mock-up of 2026-11-20 and stays as it is).
 
-The design is the approved L1 (devdocs/xeen/briefs/d1/L1, board level_generation/xeen_art/phase3/d1/) with the
+The design is the approved L1 (docs/xeen/briefs/d1/L1, board level_generation/xeen_art/phase3/d1/) with the
 decider's changes of D-23: POIs by the D-15/D-20 census at or under 55 (the heretic's pack at the rope, the reed bottle
 in the wreck, Lyle's bench by the mirror, the falls a view with no click); two gates on m14.gate / m14.gate_open (the
 north gatehouse and the small Queen's Gate in the south-west wall onto the Kalindra road); from inside, before
@@ -29,7 +29,7 @@ import yaml
 sys.path.insert(0, os.path.dirname(os.path.realpath(__file__)))
 import kit as K
 
-BRIEFS = sys.argv[1] if len(sys.argv) > 1 else 'devdocs/xeen/briefs/d1'
+BRIEFS = sys.argv[1] if len(sys.argv) > 1 else 'docs/xeen/briefs/d1'
 OUT = os.path.join(BRIEFS, 'L4')
 STEM = 'xeen_d1'
 XEEN = os.path.join(os.path.dirname(os.path.realpath(__file__)), '../../../../assets_dev/worlds/xeen')
@@ -394,6 +394,8 @@ def add_plot(space, bid, index, at, facing, fp, grade, kind, extra, on=None):
                     'wall_height': 416, 'roof': 'gable', 'roof_pitch': 50, 'ridge_along': 'ew'}
             tower = {'id': 'tower', 'at': [Wp - 352 if facing == 'w' else 64, Hp // 2 - 144], 'size': [288, 288],
                      'wall_height': 832, 'roof': 'hip', 'roof_pitch': 62, 'windows': 'none'}
+        # D-252 (2026-12-17): every temple hangs a sign, MM7's caduceus
+        nave['signs'] = [{'wall': facing, 'bay': 0, 'texture': 'sgtempl', 'hang': True, 'size': [64, 64], 'out': 48, 'bottom': 120}]
         plot['parts'] = [nave, tower]
         plot['door'] = {'part': 'nave', 'wall': facing}
     else:
@@ -1206,7 +1208,7 @@ def build():
             'battlements': True, 'windows': 'none'},
            {'id': 'crest_frame', 'at': [816, 136], 'size': [160, 32], 'bottom': 400, 'wall_height': 288,
             'roof': 'flat', 'windows': 'none', 'textures': {'wall': 'cstr128', 'roof': 'cstr128'}},
-           {'id': 'crest', 'at': [832, 120], 'size': [128, 32], 'bottom': 416, 'wall_height': 256, 'roof': 'none',
+           {'id': 'crest', 'at': [832, 120], 'size': [128, 32], 'bottom': 416, 'wall_height': 256, 'roof': 'flat',
             'windows': 'none', 'walls': CREST_WALLS_N},
        ]})
     def gate_leaves(tag, title, mid, along, normal, width, opening, out_at, out_dir):
@@ -1434,14 +1436,18 @@ def build():
        'ruin': {'height': [96, 384], 'gaps': 0.4, 'thickness': 48, 'seed': 7},
        'parts': [{'id': 'm', 'at': [48, 64], 'size': [467, 692], 'wall_height': 384, 'roof': 'none',
                   'windows': 'none', 'textures': {'wall': 't06a01'}}]})
+    # D-250 (2026-12-17): the mill shows its door to the lane (west), opening nothing (a locked door, D-189)
     S({'id': 'thing:mill', 'kind': 'building', 'at': [77.5, 45.2], 'size': [1.1, 1.6], 'kit': 'grey',
-       'door': 'none', 'title': "Miller Dunn's mill", 'floor': 1100, 'hidden': True,
+       'door': {'part': 'm', 'wall': 'w'}, 'title': "Miller Dunn's mill", 'floor': 1100, 'hidden': True,
        # R2 (2026-11-26, D1 p3's roof "texture problem"): the studio closes a verge's underside with a soffit, so the
        # mill takes the classic kit's eaves and verge (common/classic_kit.py EAVES, VERGE): a roof with thickness
        'parts': [{'id': 'm', 'at': [48, 64], 'size': [467, 692], 'wall_height': 448, 'roof': 'gable',
                   'roof_pitch': 45, 'windows': 'alternate', 'eaves': 24, 'verge': 40,
                   'textures': {'wall': 't06a01', 'window': 't06a04', 'roof': 'xlslatemos'}}]})
-    S({'id': 'thing:mill_chest', 'kind': 'chest', 'at': [78.6, 47.3], 'title': "The miller's strongbox",
+    # F98 / D-253 (2026-12-17, check_props_support support.slope): on the mill's level yard (nodes 77-78 at 1,088; its pad
+    # keeps to them, at 1,088 under the mill's 1,100 floor); at
+    # [78.6, 47.3] it stood on the bank's fall to the stream (1,088 to 832 across its cell; its pad lost to the bank)
+    S({'id': 'thing:mill_chest', 'kind': 'chest', 'at': [77.6, 47.8], 'title': "The miller's strongbox",
        'chest': {'level': 2, 'random_items': 2}})
     S(deco('thing:mill_beam', '7dec18', (78.0, 47.4)))
     # P2 F25/D-105 (town_fit_check culverts.*, agent xeen-rimmap-c 2026-11-23): the outfall was a culvert whose tunnel ran
@@ -1722,7 +1728,8 @@ def build():
     # restored only at stage 4: the banner (one whole panel on the keep's third storey, north face); the stable yard's
     # gate (below) a double door
     KAL_RESTORED_ONLY = {4: [
-        {'id': 'banner', 'at': [1664, 1504], 'size': [128, 32], 'bottom': 832, 'wall_height': 256, 'roof': 'none',
+        # F99 (2026-12-17, check_part_gaps parts.open_top): the banner, the gate's crests: thin slabs closed on top
+        {'id': 'banner', 'at': [1664, 1504], 'size': [128, 32], 'bottom': 832, 'wall_height': 256, 'roof': 'flat',
          'windows': 'none', 'walls': {'n': ['xkkalban'], 's': ['wall']}}]}
     # the stable yard's gate: a double door 256 wide (the lane rule of 2026-11-20; the studio's `leaves: 2` since merge
     # point 15 shows the wing once on each 128 leaf, the second mirrored): MM7's arched oak wing `chb1dl` in its
@@ -1766,7 +1773,7 @@ def build():
                             'wall_height': 288, 'roof': 'flat', 'windows': 'none',
                             'textures': {'wall': 'cstr128', 'roof': 'cstr128'}},
                            {'id': 'crest', 'at': [669, 448], 'size': [48, 128], 'bottom': 496, 'wall_height': 256,
-                            'roof': 'none', 'windows': 'none', 'walls': CREST_WALLS_E}],
+                            'roof': 'flat', 'windows': 'none', 'walls': CREST_WALLS_E}],
                  'door': {'part': 'gatehouse', 'wall': 'e'},
                  'condition': {'lua': hcall('m19.ghost_castle')},
                  'notes': "Stage 1's gate (D-30), %s at load." % ('restored, hidden' if restored else 'out of phase, shown')}
@@ -1797,8 +1804,10 @@ def build():
                             'SpeedBonus', 'LuckBonus')] +
                           [{'text': 'You pray. +10 to every stat until you rest.'}],
                           'You pray, and the shrine is silent. Come back tomorrow.')}]})
+    # D-250 (2026-12-17, town_fit_check buildings.no_door): her hut shows its kit's door to the path (east), opening
+    # nothing (a locked door, D-189)
     S({'id': 'thing:falista_hut', 'kind': 'building', 'at': [45.5, 94.5], 'size': [1.5, 1.0], 'kit': 'poor',
-       'door': 'none', 'title': "Falista's hut",
+       'door': {'part': 'hut', 'wall': 'e'}, 'title': "Falista's hut",
        'textures': GRADE['poor'],
        'parts': [{'id': 'hut', 'at': [64, 64], 'size': [640, 384], 'wall_height': 256, 'roof': 'gable',
                   'roof_pitch': 40, 'windows': 'alternate', 'title': "Falista's hut",
@@ -1921,6 +1930,19 @@ def build():
          'notes': "hook: q-d12.sardaj (A3): the Sardaj turn within a second of Yog's Battle! (the dialogue sets the "
                   "bit); evt:sardaj keeps them hostile on every later load."},
     ]
+    # D-255 (U-24, CHANGES_FOR_BUILT_MAPS "Held artifact chests"; wired at D1's pass of 2026-12-17): Yog's death runs
+    # A3's q-d12.yog (hostile, done), which with q-d12.camp calls q-d12.warbound: Warbound once on the violent route.
+    # Yog is the map's one monster of his row (ROW['yog']); the map variable stops the poll once he has fallen. The
+    # event's monster id is the legacy one, a row less than the stats row the actor carries (the runtime adds one,
+    # legacyEventMonsterIdToStatsId): with ROW['yog'] itself no actor matched and the hook fired on arrival.
+    events.append({'id': 'evt:yog_death', 'trigger': 'timer', 'every': 2,
+                   'condition': {'all': [{'not': {'map_var': 'yog_fallen'}},
+                                         {'lua': 'evt.CheckMonstersKilled(ActorKillCheck.MonsterId, %d, 0, false)'
+                                                 % (ROW['yog'] - 1)}]},
+                   'effects': [{'set': {'var': {'map_var': 'yog_fallen'}, 'value': 1}}] + hook('q-d12.yog'),
+                   'notes': "D-255: Yog's death (monster row %d, talking actor 4953) runs q-d12.yog; its own once and "
+                            "q-d12.warbound's once give Warbound a single time." % ROW['yog']})
+    use('q-d12.warbound')     # called by q-d12.yog and q-d12.camp (their `do`), never placed on the map itself
     use('q-d1.sabotage')
     # ---------------------------------------------------------------- scatter and ground
     scatter = []
@@ -2080,7 +2102,7 @@ def build():
             yaml.safe_dump(data, f, sort_keys=False, allow_unicode=True, width=120)
     dump(OUT, 'project.yml', project)
     dump(OUT, 'plan.yml', plan)
-    # AU's outdoor bed (E9, merge point 20; devdocs/xeen/AUDIO.md "Outdoor beds"): the scene's ambient_sounds
+    # AU's outdoor bed (E9, merge point 20; docs/xeen/AUDIO.md "Outdoor beds"): the scene's ambient_sounds
     sketch['sounds'] = (sketch.get('sounds') or []) + yaml.safe_load(open(os.path.join(os.path.dirname(
         os.path.realpath(__file__)), '../common/beds/d1.yml')))['sounds']
     # F2 (2026-11-21): wing door pictures (t06a03/t06b03, t09a03a) hung as double doors, never alone

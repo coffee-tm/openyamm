@@ -139,7 +139,7 @@ enum class SpellId : uint32_t
     Unused130 = 130,
     Unused131 = 131,
     Unused132 = 132,
-    // Arcane Magic, the tenth school (devdocs/plans/ARCANE_IMPLEMENTATION.md).
+    // Arcane Magic, the tenth school (docs/plans/ARCANE_IMPLEMENTATION.md).
     ArcaneMagicArrow = 133,
     ArcaneForceWave = 134,
     ArcaneSilence = 135,
@@ -151,6 +151,92 @@ enum class SpellId : uint32_t
     ArcaneCage = 141,
     ArcaneManaStorm = 142,
     ArcaneTimeStop = 143,
+    // Summoning, the Summoner layer's school (docs/plans/SUMMONER_IMPLEMENTATION.md). A Summoner knows each spell
+    // once its Summoning mastery reaches the spell's (summoningSpellMastery), without books.
+    SummonBeast = 144,
+    SummonWardAlly = 145,
+    SummonMendAlly = 146,
+    SummonFiend = 147,
+    SummonEmpowerAlly = 148,
+    SummonSwap = 149,
+    SummonSpiritLink = 150,
+    SummonBulwark = 151,
+    SummonSacrificeAlly = 152,
+    SummonConjureSwarm = 153,
+    SummonGreaterSummoning = 154,
+    // The class ability pages of the advanced_classes layer (docs/plans/ADVANCED_CLASSES_IMPLEMENTATION.md phase 3):
+    // the Barbarian's Fury and the Jarl's Runes, one ability per mastery step, known from the mastery alone and paid
+    // from the class bar (game/rules/ClassAbilities.h).
+    FuryCleave = 155,
+    FurySecondWind = 156,
+    FuryFrenzy = 157,
+    // The Runes page since Thunder Bolt replaced Fire Rune (ADVANCED_CLASSES_IMPLEMENTATION.md, "The Jarl's Runes page:
+    // Thunder Bolt replaces Fire Rune"): rows renumbered in place, the page's first row its Novice ability.
+    RunesThunderRune = 158,
+    RunesThunderBolt = 159,
+    RunesThunderclap = 160,
+    // The Barbarian's solo page (ADVANCED_CLASSES_IMPLEMENTATION.md, "The Barbarian's solo page"): offered only in a
+    // MAW solo run with talents, where the Fury page shows Terrify in Cleave's place and Whirlwind in Frenzy's.
+    FuryTerrify = 161,
+    FuryWhirlwind = 162,
+    RingOfFire = 163,
+    FireBlast = 164,
+    SpiritArrow = 165,
+    GuardianAngel = 166,
+    CreateFood = 167,
+    FingerOfDeath = 169,
+    MoonRay = 170,
+    // The Kreegan schools of the Mandate of the Hive scenario (docs/kreegan/CLASSES_AND_MAGIC.md): eleven spells
+    // each, Hellfire 171-181, Void 182-192, Brood 193-203, Dominion 204-214. Each row casts as an existing spell
+    // (spells.txt column Casts As, castsAsSpellId) under its own name, school, rank, cost, sound and look.
+    // Hellfire
+    KreeganEmberLight = 171,
+    KreeganHellBolt = 172,
+    KreeganAshWard = 173,
+    KreeganBurningClaws = 174,
+    KreeganBloodrage = 175,
+    KreeganHellfireOrb = 176,
+    KreeganBrimstoneSpikes = 177,
+    KreeganPyre = 178,
+    KreeganRainOfRuin = 179,
+    KreeganHellTide = 180,
+    KreeganAnnihilate = 181,
+    // Void
+    KreeganHiveEye = 182,
+    KreeganDrift = 183,
+    KreeganVoidSparks = 184,
+    KreeganFrostShard = 185,
+    KreeganVoidWard = 186,
+    KreeganVoidLash = 187,
+    KreeganAcidSpit = 188,
+    KreeganSoar = 189,
+    KreeganHiveGate = 190,
+    KreeganVoidAnchor = 191,
+    KreeganStarfall = 192,
+    // Brood
+    KreeganMend = 193,
+    KreeganPurgeVenom = 194,
+    KreeganBroodBlessing = 195,
+    KreeganRot = 196,
+    KreeganRegrow = 197,
+    KreeganCleanse = 198,
+    KreeganHardenShell = 199,
+    KreeganRebirth = 200,
+    KreeganSharedBlood = 201,
+    KreeganMassMend = 202,
+    KreeganRehatch = 203,
+    // Dominion
+    KreeganMindLash = 204,
+    KreeganSteelTheMind = 205,
+    KreeganUnbind = 206,
+    KreeganHiveFury = 207,
+    KreeganHold = 208,
+    KreeganClearMind = 209,
+    KreeganDread = 210,
+    KreeganDayOfTheHive = 211,
+    KreeganQueensGlare = 212,
+    KreeganHourOfDominion = 213,
+    KreeganQueensMercy = 214,
 };
 
 constexpr uint32_t spellIdValue(SpellId spellId)

@@ -4,6 +4,8 @@
 #include "game/app/GamepadBindings.h"
 #include "game/app/KeyboardBindings.h"
 #include "game/gameplay/CharacterAttackTuning.h"
+#include "game/maps/BackFaceCulling.h"
+#include "game/ui/PetHudLayout.h"
 
 #include <SDL3/SDL.h>
 
@@ -102,10 +104,14 @@ inline std::optional<CombatLogMode> parseCombatLogModeValue(std::string_view val
     return std::nullopt;
 }
 
-// "off", "hold" or "always" (gameplay.rarity_glow, gameplay.craft_preview).
-inline bool validRarityGlowValue(std::string_view value)
+inline bool validHoldMode(std::string_view value)
 {
     return value == "off" || value == "hold" || value == "always";
+}
+
+inline bool validRarityGlowValue(std::string_view value)
+{
+    return value == "auto" || validHoldMode(value);
 }
 
 // "member" or "bag" (controls.bag_number_keys).
@@ -136,6 +142,11 @@ bool parseFastModeSpeedValue(const std::string &value, float &speed);
 std::string fastModeSpeedValue(float speed);
 // The speed after the given one in 1x and the fast mode speeds; 1x after the fastest.
 float nextFastModeSpeed(float speed);
+// The game speed a frame of `frameSeconds` runs at: `speed` (fast mode times the turn-based speeds) for a frame up to
+// 1/30 s long; a longer frame advances the game by at most 1/30 s times `speed`, and never by less than the frame
+// itself. On a slow PC a sped-up game slows toward 1x as a whole, instead of each long frame asking the world for more
+// AI steps and the next frame growing longer still (x4 fell to single-digit frame rates in a Doomfall crowd).
+float frameLimitedGameSpeed(float speed, float frameSeconds);
 
 // The repeated voice line interval in milliseconds: one of "0", "500", "1000", "2000", "3000", "5000" or "10000".
 bool parseRepeatedVoiceLineIntervalValue(const std::string &value, int &intervalMs);
@@ -221,7 +232,7 @@ struct GameSettings
         }
     };
 
-    // The gamepad ([gamepad] and [gamepad_input] in settings.ini; devdocs/GAMEPAD.md).
+    // The gamepad ([gamepad] and [gamepad_input] in settings.ini; docs/GAMEPAD.md).
     struct GamepadSettings
     {
         bool enabled = true;
@@ -316,16 +327,16 @@ struct GameSettings
     // Rain rings on water (with the water shader) and darker, glossier surfaces while wet.
     bool rainRipples = true;
     bool wetSurfaces = true;
-    // A map's mist (devdocs/MIST.md); off draws the map without it.
+    // A map's mist (docs/MIST.md); off draws the map without it.
     bool mist = true;
     // Percent of each map's authored mist density, 0..200.
     int mistStrength = 100;
-    // Drifting wisps near the party on maps with mist (devdocs/MIST.md "Wisps").
+    // Drifting wisps near the party on maps with mist (docs/MIST.md "Wisps").
     bool mistWisps = false;
     // Sun and point-light highlights on smooth and wet ground (the materials terrain).
     bool terrainSpecular = true;
     // Building and dungeon faces drawn with their material maps (relief, roughness, metal, glow;
-    // devdocs/SURFACE_MATERIALS_PLAN.md), and the parallax depth of their height maps up close. Experimental,
+    // docs/SURFACE_MATERIALS_PLAN.md), and the parallax depth of their height maps up close. Experimental,
     // off by default and outside the graphics presets; off, map loads read none of the maps.
     bool surfaceMaterials = false;
     bool surfaceParallax = false;
@@ -435,6 +446,9 @@ struct GameSettings
     bool immortal = false;
     bool unlimitedMana = false;
     bool newGameGodLich = false;
+    // A Quick God Lich button on the title menu ([debug] quick_god_lich): the debug God Lich in a Standard game in
+    // New Sorpigal, with no New Game screen.
+    bool quickGodLich = false;
     bool allowIncompleteCharacterCreation = false;
     bool debugConsole = true;
     // 3D actor models instead of sprites ([debug] actor_models); persisted like the other debug toggles. Monsters
@@ -459,6 +473,9 @@ struct GameSettings
     uint32_t screenshotBurstCount = 1;
     float screenshotBurstIntervalMs = 100.0f;
     std::string screenshotTourPath;
+    // [debug] back_face_culling (original, twins, off): every map's back-face culling instead of its world's
+    // (world.yml backFaceCulling), for before/after captures; a one-shot launch directive like the screenshot keys.
+    std::optional<BackFaceCulling> debugBackFaceCulling;
     // A file of debug console commands run once, after the first map has loaded ([debug] startup_console_file): the
     // Map Studio's Play here puts the party at the browser's camera with it (`tp x y z yaw pitch`), and test switches.
     std::string startupConsoleFile;
@@ -490,6 +507,7 @@ struct GameSettings
     int keyboardInteractionDepth = 512;
     int mouseInteractionDepth = 512;
     bool combatText = true;
+    bool petCombatText = true;
     // Turn-based combat plays faster by these factors: the monsters' turns, and the party's attacks in flight
     // (GrayFace MM8Patch TurnBasedSpeed and TurnBasedPartySpeed). The party's own movement stage stays at 1.
     float turnBasedMonsterSpeed = 1.0f;
@@ -499,7 +517,7 @@ struct GameSettings
     // The combat log button and its docked log of hits (MAW GAPS H.3); hidden, nothing is recorded
     // (GameplayScreenRuntime::combatLogShown).
     CombatLogMode combatLog = CombatLogMode::Auto;
-    // The interface language (devdocs/LOCALIZATION.md): "en", the pseudo-language "qps" or a language pack's id.
+    // The interface language (docs/LOCALIZATION.md): "en", the pseudo-language "qps" or a language pack's id.
     // It takes effect at the next start, when its fonts mount.
     std::string language = "en";
     std::string enemyHealthBarMode = "combat";
@@ -512,11 +530,12 @@ struct GameSettings
     // The Workbench never uses up carried mixed potions: it brews them from reagents and the basic potions
     // (AlchemyChainPlanner's keepMixedPotions).
     bool workbenchKeepMixedPotions = false;
-    // A fresh press of the Upkeep key first brews what the upkeep lists' potion stock lacks (devdocs/BATTLE_ORDERS.md
+    // A fresh press of the Upkeep key first brews what the upkeep lists' potion stock lacks (docs/BATTLE_ORDERS.md
     // "Potions"); set in the Battle Orders window's upkeep list.
     bool upkeepAutoBrew = false;
     // On by default; only MM9 marks quest givers, so the other worlds show nothing either way.
     bool questMarkers = true;
+    bool entranceMarkers = true;
     // Maps with a painted map (MM9's) show it on the minimap and the journal map; false shows the MM6-MM8 line map
     // where the map also has outlines (MM9's dungeons, the default). Maps without outlines always show the painted map.
     bool paintedMaps = false;
@@ -536,11 +555,11 @@ struct GameSettings
     bool savePreview = true;
 #endif
     // Random loot (drops, chests, map treasure) on MM6-MM8 maps may roll MM9's equipment; off, those maps roll only
-    // the merged MM6-MM8 base's, as their shops already sell (Party::mm9LootInOlderWorlds, devdocs/LOOT_POOL.md).
+    // the merged MM6-MM8 base's, as their shops already sell (Party::mm9LootInOlderWorlds, docs/LOOT_POOL.md).
     bool mm9LootInOlderWorlds = false;
     // Random loot and shops on MM6-MM8 maps take the merged base's weapons, armour and jewellery only from their own
     // game's rows (world.yml baseItemIds): no MM8 sword in Enroth. Off, the three games' items mix as in MMMerge
-    // (Party::ownGameLoot, devdocs/LOOT_POOL.md).
+    // (Party::ownGameLoot, docs/LOOT_POOL.md).
     bool ownGameLoot = false;
     // Under a ruleset without pouches of its own (Standard; MAW always has them): the party's potions, bottles and
     // reagents and its quest items each go to a tab of their own shared by the whole party, in place of the members'
@@ -565,6 +584,9 @@ struct GameSettings
     bool quickItemRings = false;
     // The potion and scroll buttons on the party basebar's end ornaments, opening the paused popups.
     bool basebarItemButtons = true;
+    // The Summoner's pet orders in the basebar's compartment (Interface, Pet orders; game/ui/PetHudLayout.h): the
+    // compass by default, the 2 x 3 grid, or hidden (orders by keys alone).
+    PetHud::BarStyle petBarStyle = PetHud::BarStyle::Compass;
     bool meleeHitBloodEffects = true;
     // Melee hit impact sound by struck material and a brief hitstop on the target (GameplayActorHitFeedback).
     bool meleeHitFeedback = true;
@@ -574,8 +596,12 @@ struct GameSettings
     bool meleeHitFlash = false;
     // Small camera turn along the blow on critical hits and kills.
     bool meleeCameraKick = false;
-    // A solo run's first-person arms leave a faint trail behind a fast blade (devdocs/solo_action/README.md).
+    // An impact sound on a critical hit by a weapon or a missile that is not a spell, once per hit however many
+    // monsters it struck (GameplayScreenRuntime::playCriticalHitSound).
+    bool criticalHitSound = true;
+    // A solo run's first-person arms leave a faint trail behind a fast blade (docs/solo_action/README.md).
     bool weaponTrails = true;
+    int soloWeaponScale = 100;
     // A held Attack or Quick Cast key repeats after 0.14 s, as before 2026-11-07, instead of the original's key-repeat
     // pause of 0.5 s that lets an ordinary tap act once (OY-189).
     bool fastAttackRepeat = false;
@@ -586,13 +612,15 @@ struct GameSettings
     // The MM6-MM8 shops' buy screens as MM9's merchant list (one row per kind of item, filtered by tabs) instead of the
     // shelf picture (OY-590). MM9's own merchants always use the list.
     bool shopListView = false;
+    bool hideHelmets = false;
     // Items on the ground worth nothing special glint faintly white too, so small loot shows in tall grass (OY-618).
     // Valuable, artifact, quest and coin sparkles do not depend on it.
     bool lootSparkle = true;
-    // A glow in the item's rarity colour around its icon in the inventory, chest and shop grids (rulesets with item
-    // rarities, such as MAW; Common items have none; artifacts, relics and special items glow teal): "off", "hold"
-    // (while the Show Item Rarity key, Left Alt, is held) or "always".
-    std::string rarityGlow = "always";
+    // The map progress bar on the party frame in a Standard game (gameplay.map_progress_bar); other rulesets always
+    // show it (GameplayScreenRuntime::mapProgressBarShown).
+    bool mapProgressBar = true;
+    // Inventory, chest and shop outlines: "auto" (MAW only), "off", "hold" (Show Item Rarity) or "always".
+    std::string rarityGlow = "auto";
     // Item popups show, in grey, what crafting would add to the item next: "off", "hold" (the Show Craftable Stats
     // key) or "always" (gameplay.craft_preview; rulesets with crafting, such as MAW).
     std::string craftPreview = "hold";
@@ -630,6 +658,8 @@ struct GameSettings
 
 inline constexpr int MinHudSize = 50;
 inline constexpr int MaxHudSize = 150;
+inline constexpr int MinSoloWeaponScale = 25;
+inline constexpr int MaxSoloWeaponScale = 100;
 
 // The settings profile version the current code writes. Desktop (up to 2) and Android (up to 4) had separate
 // sequences; from 5 on, both share one.

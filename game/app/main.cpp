@@ -15,7 +15,9 @@
 #include "game/app/GameUpdater.h"
 #include "game/app/ProfilingControl.h"
 #include "game/app/OpenYammMain.h"
+#include "game/content/RulesetOptions.h"
 #include "game/indoor/IndoorBakeSceneExport.h"
+#include "game/maps/BackFaceCullingExport.h"
 #include "game/outdoor/HeadlessOutdoorDiagnostics.h"
 #include "game/scenario/ScenarioHeadlessCommand.h"
 
@@ -96,12 +98,13 @@ void printUsage(std::ostream &stream, const char *pProgram)
            << "  --headless-open-actor <map> <actor-index>\n"
            << "  --headless-run-dialog-sequence <map> <event-id> <action-index>...\n"
            << "  --headless-run-regression-suite <suite>\n"
-           << "  --headless-validate-actor-models [--all-worlds]\n"
+           << "  --headless-validate-actor-models [--all-worlds] [--scenario original|rise_of_baa|kreegan]\n"
            << "  --headless-profile-map-load-full <map>\n"
            << "  --headless-dump-outdoor-navigation <map>\n"
            << "  --headless-check-indoor-reachability <map.blv> <pairs.yml> <output.yml>\n"
            << "  --headless-export-decoration-models <map> <output-directory>\n"
            << "  --headless-export-decoration-lights <map> <output-file>\n"
+           << "  --headless-export-face-culling <map> <output-file>\n"
            << "  --headless-export-indoor-bake-scene <map.blv> <output.json>\n"
            << "  --headless-verify-outdoor-world-item-floor <map>\n"
            << "  --headless-verify-outdoor-save-roundtrip <map> <chest-event-id> <mechanism-event-id>\n"
@@ -462,6 +465,46 @@ std::string updateChannelUrl()
     return savedSettings().updateUrl;
 }
 
+// Lists the player's settings.ini in the log, so a reported problem comes with the settings it may depend on: the keys
+// the file keeps (the player's choices and keys this version does not know), as a save writes them. Players post their
+// logs in public, so the co-op addresses and password are hidden.
+void logSettingsFile()
+{
+    std::error_code existsError;
+
+    if (!std::filesystem::exists("settings.ini", existsError))
+    {
+        std::cout << "Settings: no settings.ini, every setting at its default\n";
+        return;
+    }
+
+    std::string error;
+    const std::optional<OpenYAMM::Game::GameSettings> settings =
+        OpenYAMM::Game::loadGameSettings("settings.ini", error);
+
+    if (!settings)
+    {
+        std::cout << "Settings: settings.ini could not be read: " << error << '\n';
+        return;
+    }
+
+    std::cout << "Settings (settings.ini; the rest are at their defaults):\n";
+    std::string section;
+
+    for (const OpenYAMM::Game::SettingsEntry &entry : OpenYAMM::Game::settingsEntriesToSave(*settings))
+    {
+        if (entry.section != section)
+        {
+            std::cout << "  [" << entry.section << "]\n";
+            section = entry.section;
+        }
+
+        const bool hidden = entry.section == "coop" && !entry.value.empty()
+            && (entry.key == "lobby_address" || entry.key == "host_address" || entry.key == "host_password");
+        std::cout << "  " << entry.key << '=' << (hidden ? "(hidden)" : entry.value) << '\n';
+    }
+}
+
 int runGame(int argc, char **argv, OpenYAMM::Engine::LogFile &logFile)
 {
     setGameplayProfilingEnabled(false);
@@ -527,6 +570,15 @@ int runGame(int argc, char **argv, OpenYAMM::Engine::LogFile &logFile)
     }
 #endif
 
+    // A scenario file, and the fixtures its folder holds, are where the command named them from, not in the user data
+    // folder: a scenario run with a fresh --user-data folder (tests/scenarios/README.md, "Mods") still finds them.
+    if (arguments.size() >= 2
+        && (arguments[0] == "--headless-run-scenario" || arguments[0] == "--headless-validate-scenario"))
+    {
+        std::error_code error;
+        arguments[1] = std::filesystem::absolute(arguments[1], error).string();
+    }
+
     if (!enterUserDataDirectory(userDataRoot, installRoot))
     {
         return 2;
@@ -537,7 +589,7 @@ int runGame(int argc, char **argv, OpenYAMM::Engine::LogFile &logFile)
     std::error_code currentPathError;
     config.installedContent.modsRoot = std::filesystem::current_path(currentPathError) / "mods";
 #if !defined(__ANDROID__)
-    // The player's own language packs (devdocs/LOCALIZATION.md), on every asset root.
+    // The player's own language packs (docs/LOCALIZATION.md), on every asset root.
     config.installedContent.userLanguagesRoot = std::filesystem::current_path(currentPathError) / "languages";
 #endif
 
@@ -574,6 +626,17 @@ int runGame(int argc, char **argv, OpenYAMM::Engine::LogFile &logFile)
         // Windows: a crash adds its exception, module and call stack to the log and writes a minidump beside it.
         OpenYAMM::Engine::installCrashHandler(LogFileName);
     }
+
+    if (!headlessCommand)
+    {
+        logSettingsFile();
+    }
+
+    applySettingsConfigOverridesIfConfigured(
+        config,
+        worldArgumentProvided,
+        assetScaleArgumentProvided,
+        assetRootArgumentProvided);
 
     if (headlessCommand)
     {
@@ -689,11 +752,35 @@ int runGame(int argc, char **argv, OpenYAMM::Engine::LogFile &logFile)
         return diagnostics.runRegressionSuite(argv[0], arguments[1]);
     }
 
-    if ((arguments.size() == 1 || (arguments.size() == 2 && arguments[1] == "--all-worlds"))
-        && arguments[0] == "--headless-validate-actor-models")
+    if (!arguments.empty() && arguments[0] == "--headless-validate-actor-models")
     {
+        bool allWorlds = false;
+        std::optional<OpenYAMM::Game::AdventureScenario> scenario;
+        for (size_t index = 1; index < arguments.size(); ++index)
+        {
+            if (arguments[index] == "--all-worlds" && !allWorlds)
+            {
+                allWorlds = true;
+            }
+            else if (arguments[index] == "--scenario" && !scenario && index + 1 < arguments.size())
+            {
+                scenario = OpenYAMM::Game::parseAdventureScenario(arguments[++index]);
+                if (!scenario)
+                {
+                    std::cerr << "Unknown adventure scenario: " << arguments[index] << '\n';
+                    return 1;
+                }
+            }
+            else
+            {
+                printUsage(std::cerr, argv[0]);
+                return 1;
+            }
+        }
+
         OpenYAMM::Game::HeadlessGameplayDiagnostics diagnostics(config);
-        return diagnostics.runValidateActorModels(argv[0], arguments.size() == 2);
+        return diagnostics.runValidateActorModels(
+            argv[0], allWorlds, scenario.value_or(OpenYAMM::Game::AdventureScenario::Original));
     }
 
     if (arguments.size() == 2 && arguments[0] == "--headless-profile-map-load-full")
@@ -724,6 +811,11 @@ int runGame(int argc, char **argv, OpenYAMM::Engine::LogFile &logFile)
     {
         OpenYAMM::Game::HeadlessGameplayDiagnostics diagnostics(config);
         return diagnostics.runExportDecorationLights(argv[0], arguments[1], arguments[2]);
+    }
+
+    if (arguments.size() == 3 && arguments[0] == "--headless-export-face-culling")
+    {
+        return OpenYAMM::Game::exportBackFaceCulling(config, argv[0], arguments[1], arguments[2]);
     }
 
     if (arguments.size() == 3 && arguments[0] == "--headless-export-indoor-bake-scene")
@@ -932,7 +1024,7 @@ int runGame(int argc, char **argv, OpenYAMM::Engine::LogFile &logFile)
             return 0;
         }
     }
-    // The language chosen in Settings has voices, sounds or videos not downloaded yet (devdocs/LOCALIZATION.md):
+    // The language chosen in Settings has voices, sounds or videos not downloaded yet (docs/LOCALIZATION.md):
     // the same window downloads them; if the player closes it, the game plays in English this time.
     else if (releaseContent
              && OpenYAMM::Game::languageContentMissing(config.assetRoot, config.installedContent.languageId))

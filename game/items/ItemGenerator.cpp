@@ -40,7 +40,7 @@ bool needsPotionPower(const InventoryItem &item, const ItemTable &itemTable)
     return pItemDefinition != nullptr && pItemDefinition->hasPotionPower && item.standardEnchantPower == 0;
 }
 
-// Weapons, armour and jewellery: the items a shop takes from its world's own pool (devdocs/LOOT_POOL.md).
+// Weapons, armour and jewellery: the items a shop takes from its world's own pool (docs/LOOT_POOL.md).
 // Potions, scrolls, books, reagents, gems and wands come from the merged base in every world.
 bool isPooledEquipment(const ItemDefinition &entry)
 {
@@ -252,6 +252,25 @@ void ItemGenerator::assignSpecialItemEnchants(InventoryItem &item, const ItemDef
     item.specialEnchantId = itemDefinition.specialItemSpecialEnchantId;
 }
 
+void ItemGenerationRequest::rollMonsterLootUpgrade(const DoomfallOptions &options, std::mt19937 &rng)
+{
+    const int chance = options.factors().lootUpgradePercent;
+    if (mode != ItemGenerationMode::MonsterLoot || treasureLevel < 1 || chance == 0
+        || (chance < 100 && std::uniform_int_distribution<int>(0, 99)(rng) >= chance))
+    {
+        return;
+    }
+
+    if (treasureLevel < 6)
+    {
+        ++treasureLevel;
+    }
+    else
+    {
+        upgradedAtCap = true;
+    }
+}
+
 std::optional<InventoryItem> ItemGenerator::generateRandomInventoryItem(
     const ItemTable &itemTable,
     const StandardItemEnchantTable &standardItemEnchantTable,
@@ -357,7 +376,21 @@ std::optional<InventoryItem> ItemGenerator::generateRandomInventoryItem(
     }
 
     InventoryItem item = makeInventoryItem(*itemId, itemTable, request.mode);
-    const ItemDefinition *pItemDefinition = itemTable.get(*itemId);
+    rollLootEnchantments(item, itemTable, standardItemEnchantTable, specialItemEnchantTable, request, pParty, rng);
+    return item;
+}
+
+void ItemGenerator::rollLootEnchantments(
+    InventoryItem &item,
+    const ItemTable &itemTable,
+    const StandardItemEnchantTable &standardItemEnchantTable,
+    const SpecialItemEnchantTable &specialItemEnchantTable,
+    const ItemGenerationRequest &request,
+    Party *pParty,
+    std::mt19937 &rng)
+{
+    const WorldLootTable *pWorldLoot = itemTable.worldLoot(request.worldId);
+    const ItemDefinition *pItemDefinition = itemTable.get(item.objectDescriptionId);
 
     if (pItemDefinition != nullptr && pItemDefinition->equipStat == "WeaponW")
     {
@@ -368,13 +401,13 @@ std::optional<InventoryItem> ItemGenerator::generateRandomInventoryItem(
 
     if (pItemDefinition == nullptr || ItemRuntime::isRareItem(*pItemDefinition))
     {
-        return item;
+        return;
     }
 
     if (!ItemEnchantRuntime::isEnchantable(*pItemDefinition))
     {
         gameRulesFor(pParty).items.rollPlainItem(item, *pItemDefinition, request);
-        return item;
+        return;
     }
 
     // A world with a curated enchantment pool (loot.yml enchantments) re-rolls an enchantment outside it a few times,
@@ -411,7 +444,7 @@ std::optional<InventoryItem> ItemGenerator::generateRandomInventoryItem(
 
         if (pWorldLoot == nullptr || !pWorldLoot->curatesEnchantments || (standardAllowed(item) && specialAllowed(item)))
         {
-            return item;
+            return;
         }
     }
 
@@ -425,8 +458,6 @@ std::optional<InventoryItem> ItemGenerator::generateRandomInventoryItem(
     {
         item.specialEnchantId = 0;
     }
-
-    return item;
 }
 
 void ItemGenerator::assignTreasurePotionPower(

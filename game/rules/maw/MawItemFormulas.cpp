@@ -12,7 +12,7 @@ namespace
 {
 constexpr int TierLevels = 15;
 constexpr int StrengthDivisor = 20;
-constexpr int PowerCap = 100;
+constexpr int PowerCap = 200;
 constexpr int PowerHardCap = 255;
 constexpr double BossRollDivisor = 4;
 constexpr double BossRarityMultiplier = 2;
@@ -53,6 +53,12 @@ double expectedPityWait(double base, double multiplier)
 
     return expected;
 }
+
+// Primordial and Celestial power: 1.2 x a level's power, at least 4 more (rollTierCharges).
+int primordialPower(int power)
+{
+    return std::max(int(mawRound(power * 1.2)), power + 4);
+}
 }
 
 const char *mawRarityName(MawRarity rarity)
@@ -75,7 +81,7 @@ double mawEnchantStrengthCurve(double lootTier, bool austerity)
         return tier <= 30 ? tier + 2 : 32 + (tier - 30) * 2;
     }
 
-    return tier <= 12 ? 1 + 2 * tier : 25 + std::min((tier - 12) * 3, 75.0);
+    return tier <= 12 ? 1 + 2 * tier : 25 + 175 * std::min((tier - 12) / (1000.0 / 15 + 6 - 12), 1.0);
 }
 
 MawStrengthRange mawEnchantStrengthRange(MawRarity rarity)
@@ -168,7 +174,7 @@ std::array<double, 8> mawLongRunRarityShares(int lootTier, int difficulty, bool 
     const std::array<double, 4> bands = mawRarityBands(lootTier, difficulty, boss);
     const double multiplier = mawRarityUpgradeMultiplier(lootTier, difficulty, boss);
     // The cascade checks Celestial, then Legendary, then Primordial, then Ancient; each counter only sees the rolls the
-    // earlier ones left (devdocs/maw/RANDOMS.md §5.1).
+    // earlier ones left (docs/maw/RANDOMS.md §5.1).
     const double celestial = 1 / expectedPityWait(MawCelestialChance, multiplier);
     const double legendary = (1 - celestial) / expectedPityWait(MawLegendaryChance, multiplier);
     const double primordial = (1 - celestial - legendary) / expectedPityWait(MawPrimordialChance, multiplier);
@@ -341,15 +347,24 @@ int mawItemPower(int dropLevel, MawRarity rarity, int draw)
     }
     else if (rarity == MawRarity::Primordial || rarity == MawRarity::Celestial)
     {
-        result = std::max(int(mawRound(power * 1.2)), power + 4);
+        result = primordialPower(power);
     }
 
     return std::min(result, PowerHardCap);
 }
 
+int mawCelestialItemPower(double level)
+{
+    return std::min(primordialPower(int(std::floor(std::max(level, 0.0) / 5))), PowerHardCap);
+}
+
 MawWeaponDamage mawWeaponDamage(double itemLevel, bool twoHanded, double rung, int diceCount, double quality)
 {
-    const int power = mawItemPowerForLevel(itemLevel);
+    return mawWeaponDamageAtPower(mawItemPowerForLevel(itemLevel), twoHanded, rung, diceCount, quality);
+}
+
+MawWeaponDamage mawWeaponDamageAtPower(int power, bool twoHanded, double rung, int diceCount, double quality)
+{
     const int flatPower = power / 2;
     double dice = 8 * 2 + 2 * 2 * (power - flatPower);
     double flat = 16 * (rung - 1) / 5 + 2 * flatPower;

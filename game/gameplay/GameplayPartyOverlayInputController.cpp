@@ -19,6 +19,8 @@
 #include "game/app/KeyboardBindings.h"
 #include "game/items/InventoryBags.h"
 #include "game/ui/GameplayBattleOrders.h"
+#include "game/ui/GameplayClassInfoHeader.h"
+#include "game/ui/CharacterDollLayout.h"
 #include "game/ui/GameplayHudOverlaySupport.h"
 #include "game/ui/InventoryBagOverview.h"
 #include "game/items/InventoryItemUseRuntime.h"
@@ -257,39 +259,6 @@ struct CharacterSkillUiData
     std::vector<CharacterSkillUiRow> miscRows;
     std::vector<CharacterSkillUiRow> techRows;
 };
-
-bool isJewelryOverlayEquipmentSlot(EquipmentSlot slot)
-{
-    switch (slot)
-    {
-    case EquipmentSlot::Gauntlets:
-    case EquipmentSlot::Amulet:
-    case EquipmentSlot::Ring1:
-    case EquipmentSlot::Ring2:
-    case EquipmentSlot::Ring3:
-    case EquipmentSlot::Ring4:
-    case EquipmentSlot::Ring5:
-    case EquipmentSlot::Ring6:
-        return true;
-
-    case EquipmentSlot::OffHand:
-    case EquipmentSlot::MainHand:
-    case EquipmentSlot::Bow:
-    case EquipmentSlot::Armor:
-    case EquipmentSlot::Helm:
-    case EquipmentSlot::Belt:
-    case EquipmentSlot::Cloak:
-    case EquipmentSlot::Boots:
-        return false;
-    }
-
-    return false;
-}
-
-bool isVisibleInCharacterDollOverlay(EquipmentSlot slot, bool jewelryOverlayOpen)
-{
-    return jewelryOverlayOpen ? isJewelryOverlayEquipmentSlot(slot) : !isJewelryOverlayEquipmentSlot(slot);
-}
 
 InventoryGridMetrics computeInventoryGridMetrics(
     float x,
@@ -1580,7 +1549,7 @@ void GameplayPartyOverlayInputController::handleSpellbookOverlayInput(
 
         if (input.scancodePressCount(SDL_SCANCODE_TAB) > 0 && spells.tabCyclesSpellbookSchools())
         {
-            const std::array<SpellbookSchoolUiDefinition, 13> &definitions = spellbookSchoolUiDefinitions();
+            const std::array<SpellbookSchoolUiDefinition, SpellbookSchoolCount> &definitions = spellbookSchoolUiDefinitions();
             const auto current = std::find_if(definitions.begin(), definitions.end(),
                 [&context](const SpellbookSchoolUiDefinition &definition)
                 {
@@ -1632,7 +1601,7 @@ void GameplayPartyOverlayInputController::handleSpellbookOverlayInput(
             {
                 return context.activeMemberHasSpellbookSchool(school);
             };
-            // The tabs as drawn (the class book's, or the standard book's: schools fixed, racial pages stacked);
+            // The tabs as drawn (the class book's, or the standard book's: both columns, spellbookStandardTabs);
             // a later tab is drawn over an earlier one where a full column closes up, so it is asked first.
             const std::vector<SpellbookSkinTab> tabs = !bookRoot ? std::vector<SpellbookSkinTab>()
                 : pSkin != nullptr                              ? spellbookSkinTabs(*pSkin, memberHasSchool)
@@ -1745,17 +1714,17 @@ void GameplayPartyOverlayInputController::handleSpellbookOverlayInput(
                 return {};
             }
 
-            for (uint32_t spellOffset = 0; spellOffset < pDefinition->spellCount; ++spellOffset)
+            for (const uint32_t slot : pDefinition->spellIds)
             {
-                const uint32_t spellId = pDefinition->firstSpellId + spellOffset;
+                const uint32_t spellId = spellbookPlaceSpellId(slot,
+                    [&context](uint32_t spell) { return context.activeMemberKnowsSpell(spell); });
 
                 if (!context.activeMemberKnowsSpell(spellId))
                 {
                     continue;
                 }
 
-                const uint32_t spellOrdinal = spellOffset + 1;
-                const std::string layoutId = spellbookSpellLayoutId(context.spellbook().school, spellOrdinal);
+                const std::string layoutId = spellbookSpellLayoutIdForSpell(spellId);
                 const GameplayScreenRuntime::HudLayoutElement *pLayout = context.findHudLayoutElement(layoutId);
 
                 if (pLayout == nullptr)
@@ -2461,6 +2430,9 @@ void GameplayPartyOverlayInputController::handleCharacterOverlayInput(
     Character *pActiveCharacter = const_cast<Character *>(context.selectedCharacterScreenCharacter());
     Party *pParty = context.party();
     const bool isReadOnlyAdventurersInnView = context.isReadOnlyAdventurersInnCharacterViewActive();
+    const bool canTakeInnItem = isReadOnlyAdventurersInnView && pParty != nullptr
+        && pParty->canTakeAdventurersInnItems() && !context.heldInventoryItem().active
+        && context.characterScreenReadOnly().page == GameplayUiController::CharacterPage::Inventory;
     const size_t selectedPartyMemberIndex =
         pParty != nullptr && !context.isAdventurersInnCharacterSourceActive()
             ? context.selectedCharacterScreenSourceIndex()
@@ -2820,6 +2792,13 @@ void GameplayPartyOverlayInputController::handleCharacterOverlayInput(
             const bool implantsShown = pActiveCharacter != nullptr && pActiveCharacter->showsImplantSockets();
             const bool implantsOpen = implantsShown && screen.dollImplantsOverlayOpen;
 
+            // The name and class, where X held shows the class view (GameplayClassInfoView.h).
+            if (const std::optional<GameplayResolvedHudLayoutElement> header =
+                    GameplayClassInfoHeader::rect(screen.page, resolveLayout))
+            {
+                input.addGamepadTarget(header->x, header->y, header->width, header->height);
+            }
+
             if (implantsShown)
             {
                 addLayout("CharacterImplantsButton");
@@ -2836,11 +2815,13 @@ void GameplayPartyOverlayInputController::handleCharacterOverlayInput(
             {
                 // The jewellery overlay's sockets take an item in hand one by one (the paperdoll's other slots take it
                 // anywhere on the doll).
-                for (const char *pSlotId : {"CharacterDollAmuletSlot", "CharacterDollGauntletsSlot",
-                         "CharacterDollRing1Slot", "CharacterDollRing2Slot", "CharacterDollRing3Slot",
-                         "CharacterDollRing4Slot", "CharacterDollRing5Slot", "CharacterDollRing6Slot"})
+                const bool hideHelmets = context.settingsSnapshot().hideHelmets;
+                for (const CharacterDollLayout::Slot &target : CharacterDollLayout::Slots)
                 {
-                    addLayout(pSlotId);
+                    if (CharacterDollLayout::inJewelryView(target.slot, hideHelmets))
+                    {
+                        addLayout(target.layoutId(hideHelmets));
+                    }
                 }
             }
 
@@ -2944,14 +2925,43 @@ void GameplayPartyOverlayInputController::handleCharacterOverlayInput(
         }
     }
 
+    // The worn item drawn under the pointer, on the doll or in the open jewellery view.
+    const auto wornItemAt = [&context, pActiveCharacter](float pointerX, float pointerY) -> std::optional<EquipmentSlot>
+    {
+        const auto &screen = context.characterScreenReadOnly();
+
+        if (pActiveCharacter != nullptr && pActiveCharacter->showsImplantSockets() && screen.dollImplantsOverlayOpen)
+        {
+            return std::nullopt;
+        }
+
+        const bool hideHelmets = context.settingsSnapshot().hideHelmets;
+
+        for (auto it = context.renderedInspectableHudItems().rbegin();
+             it != context.renderedInspectableHudItems().rend();
+             ++it)
+        {
+            if (it->sourceType == GameplayUiController::ItemInspectSourceType::Equipment
+                && CharacterDollLayout::inJewelryView(it->equipmentSlot, hideHelmets) == screen.dollJewelryOverlayOpen
+                && context.isOpaqueHudPixelAtPoint(*it, pointerX, pointerY))
+            {
+                return it->equipmentSlot;
+            }
+        }
+
+        return std::nullopt;
+    };
+
     const auto findCharacterPointerTarget =
         [&context,
+         &wornItemAt,
          screenWidth,
          screenHeight,
          skillRowHeight,
          &skillUiData,
          pParty,
          isReadOnlyAdventurersInnView,
+         canTakeInnItem,
          pActiveCharacter,
          pActiveCharacterDollEntry,
          pActiveCharacterDollType,
@@ -3335,74 +3345,30 @@ void GameplayPartyOverlayInputController::handleCharacterOverlayInput(
                 }
             }
 
-            if (!context.heldInventoryItem().active && !implantsOpen)
+            const bool hideHelmets = context.settingsSnapshot().hideHelmets;
+            const bool jewelryOpen = context.characterScreenReadOnly().dollJewelryOverlayOpen;
+            if (!context.heldInventoryItem().active)
             {
-                for (auto it = context.renderedInspectableHudItems().rbegin();
-                     it != context.renderedInspectableHudItems().rend();
-                     ++it)
+                if (const std::optional<EquipmentSlot> wornSlot = wornItemAt(pointerX, pointerY))
                 {
-                    if (it->sourceType != GameplayUiController::ItemInspectSourceType::Equipment
-                        || !isVisibleInCharacterDollOverlay(
-                            it->equipmentSlot,
-                            context.characterScreenReadOnly().dollJewelryOverlayOpen))
-                    {
-                        continue;
-                    }
-
-                    if (!context.isOpaqueHudPixelAtPoint(*it, pointerX, pointerY))
-                    {
-                        continue;
-                    }
-
                     GameplayCharacterPointerTarget pointerTarget = {};
                     pointerTarget.type = GameplayCharacterPointerTargetType::EquipmentSlot;
                     pointerTarget.page = context.characterScreenReadOnly().page;
-                    pointerTarget.equipmentSlot = it->equipmentSlot;
+                    pointerTarget.equipmentSlot = *wornSlot;
                     return pointerTarget;
                 }
             }
 
-            struct CharacterEquipmentSlotTarget
+            for (const CharacterDollLayout::Slot &target : CharacterDollLayout::Slots)
             {
-                const char *pLayoutId;
-                EquipmentSlot slot;
-                bool jewelryOverlayOnly;
-            };
-
-            static constexpr CharacterEquipmentSlotTarget EquipmentSlotTargets[] = {
-                {"CharacterDollBowSlot", EquipmentSlot::Bow, false},
-                {"CharacterDollRightHandSlot", EquipmentSlot::MainHand, false},
-                {"CharacterDollLeftHandSlot", EquipmentSlot::OffHand, false},
-                {"CharacterDollArmorSlot", EquipmentSlot::Armor, false},
-                {"CharacterDollHelmetSlot", EquipmentSlot::Helm, false},
-                {"CharacterDollBeltSlot", EquipmentSlot::Belt, false},
-                {"CharacterDollCloakSlot", EquipmentSlot::Cloak, false},
-                {"CharacterDollBootsSlot", EquipmentSlot::Boots, false},
-                {"CharacterDollAmuletSlot", EquipmentSlot::Amulet, true},
-                {"CharacterDollGauntletsSlot", EquipmentSlot::Gauntlets, true},
-                {"CharacterDollRing1Slot", EquipmentSlot::Ring1, true},
-                {"CharacterDollRing2Slot", EquipmentSlot::Ring2, true},
-                {"CharacterDollRing3Slot", EquipmentSlot::Ring3, true},
-                {"CharacterDollRing4Slot", EquipmentSlot::Ring4, true},
-                {"CharacterDollRing5Slot", EquipmentSlot::Ring5, true},
-                {"CharacterDollRing6Slot", EquipmentSlot::Ring6, true},
-            };
-
-            for (const CharacterEquipmentSlotTarget &target : EquipmentSlotTargets)
-            {
-                if (implantsOpen
-                    || !isVisibleInCharacterDollOverlay(
-                        target.slot, context.characterScreenReadOnly().dollJewelryOverlayOpen))
+                if (implantsOpen || CharacterDollLayout::inJewelryView(target.slot, hideHelmets) != jewelryOpen
+                    || (context.heldInventoryItem().active && !jewelryOpen))
                 {
                     continue;
                 }
 
-                if (context.heldInventoryItem().active && !target.jewelryOverlayOnly)
-                {
-                    continue;
-                }
-
-                const UiLayoutManager::LayoutElement *pLayout = context.findHudLayoutElement(target.pLayoutId);
+                const UiLayoutManager::LayoutElement *pLayout =
+                    context.findHudLayoutElement(target.layoutId(hideHelmets));
 
                 if (pLayout == nullptr)
                 {
@@ -3466,9 +3432,10 @@ void GameplayPartyOverlayInputController::handleCharacterOverlayInput(
                 }
 
                 const std::optional<GameplayResolvedHudLayoutElement> resolved =
-                    context.heldInventoryItem().active && !dynamicRect.has_value()
+                    context.heldInventoryItem().active
+                        && (!dynamicRect.has_value() || target.slot == EquipmentSlot::Helm)
                         ? context.resolveHudLayoutElement(
-                            target.pLayoutId,
+                            pLayout->id,
                             screenWidth,
                             screenHeight,
                             pLayout->width,
@@ -3485,7 +3452,7 @@ void GameplayPartyOverlayInputController::handleCharacterOverlayInput(
                 if ((!isReadOnlyAdventurersInnView && context.heldInventoryItem().active)
                     || (pActiveCharacter != nullptr && equippedId != 0))
                 {
-                    if (isReadOnlyAdventurersInnView)
+                    if (isReadOnlyAdventurersInnView && !canTakeInnItem)
                     {
                         continue;
                     }
@@ -3640,7 +3607,7 @@ void GameplayPartyOverlayInputController::handleCharacterOverlayInput(
                     {
                         const InventoryItem *pItem = pActiveCharacter->inventoryItemAt(gridX, gridY);
 
-                        if (pItem != nullptr && !isReadOnlyAdventurersInnView)
+                        if (pItem != nullptr && (!isReadOnlyAdventurersInnView || canTakeInnItem))
                         {
                             GameplayCharacterPointerTarget target = {};
                             target.type = GameplayCharacterPointerTargetType::InventoryItem;
@@ -3831,7 +3798,10 @@ void GameplayPartyOverlayInputController::handleCharacterOverlayInput(
     // The skills page names a hovered skill's raise cost when the rules show it; a pouch's button names what it holds.
     const Character *pShownCharacter = pParty != nullptr ? pParty->member(selectedPartyMemberIndex) : nullptr;
     context.setStatusBarHoverText(
-        hoveredCharacterTarget.type == GameplayCharacterPointerTargetType::SkillRow && pActiveCharacter != nullptr
+        canTakeInnItem && (hoveredCharacterTarget.type == GameplayCharacterPointerTargetType::InventoryItem
+            || hoveredCharacterTarget.type == GameplayCharacterPointerTargetType::EquipmentSlot)
+            ? Engine::tr("Move to your inventory")
+        : hoveredCharacterTarget.type == GameplayCharacterPointerTargetType::SkillRow && pActiveCharacter != nullptr
             ? skillRaiseCostHoverText(
                   *pActiveCharacter, hoveredCharacterTarget.skillName, gameRulesFor(context.partyReadOnly()).skills)
         : hoveredCharacterTarget.type == GameplayCharacterPointerTargetType::SkillSwitch && pActiveCharacter != nullptr
@@ -3911,18 +3881,25 @@ void GameplayPartyOverlayInputController::handleCharacterOverlayInput(
             }
         }
 
-        // A crafting material held over a worn item opens the Workbench with both in place, as over a pack item.
+        // Over a worn item, as over a pack item: a crafting material opens the Workbench with both in place, and a
+        // potion for equipment (Harden Item) is poured onto it.
         if (rightMousePressed
+            && !isReadOnlyAdventurersInnView
             && context.heldInventoryItem().active
             && !isInventorySpellTargetMode
-            && hoveredCharacterTarget.type == GameplayCharacterPointerTargetType::EquipmentSlot)
+            && (hoveredCharacterTarget.type == GameplayCharacterPointerTargetType::EquipmentSlot
+                || hoveredCharacterTarget.type == GameplayCharacterPointerTargetType::DollPanel))
         {
-            CraftItemRef wornTarget;
-            wornTarget.memberIndex = selectedPartyMemberIndex;
-            wornTarget.worn = true;
-            wornTarget.slot = hoveredCharacterTarget.equipmentSlot;
+            // With an item in hand the pointer target is the whole doll, or a jewellery socket.
+            std::optional<EquipmentSlot> wornSlot = wornItemAt(input.pointerX, input.pointerY);
 
-            if (context.itemService().openWorkbenchForHeldMaterial(context, wornTarget))
+            if (!wornSlot && hoveredCharacterTarget.type == GameplayCharacterPointerTargetType::EquipmentSlot)
+            {
+                wornSlot = hoveredCharacterTarget.equipmentSlot;
+            }
+
+            if (wornSlot
+                && context.itemService().tryUseHeldItemOnEquippedItem(context, selectedPartyMemberIndex, *wornSlot))
             {
                 return;
             }
@@ -3944,6 +3921,7 @@ void GameplayPartyOverlayInputController::handleCharacterOverlayInput(
          &clearPendingCharacterDismiss,
          &resolveCharacterInventoryGrid,
          isReadOnlyAdventurersInnView,
+         canTakeInnItem,
          selectedPartyMemberIndex,
          selectedPartyMemberCanAct,
          pKeyboardState](
@@ -4004,6 +3982,20 @@ void GameplayPartyOverlayInputController::handleCharacterOverlayInput(
             if (target.type != GameplayCharacterPointerTargetType::DismissButton)
             {
                 clearPendingCharacterDismiss();
+            }
+
+            if (isReadOnlyAdventurersInnView && (target.type == GameplayCharacterPointerTargetType::InventoryItem
+                || target.type == GameplayCharacterPointerTargetType::EquipmentSlot))
+            {
+                if (canTakeInnItem && !isInventorySpellTargetMode)
+                {
+                    const size_t innIndex = context.selectedCharacterScreenSourceIndex();
+                    const bool taken = target.type == GameplayCharacterPointerTargetType::InventoryItem
+                        ? pParty->takeAdventurersInnItem(innIndex, target.gridX, target.gridY)
+                        : pParty->takeAdventurersInnItem(innIndex, target.equipmentSlot);
+                    context.setStatusBarEvent(taken ? Engine::tr("Item taken.") : Engine::tr("Inventory full."));
+                }
+                return;
             }
 
             if (isInventorySpellTargetMode)
@@ -4123,7 +4115,7 @@ void GameplayPartyOverlayInputController::handleCharacterOverlayInput(
                 const size_t innIndex = context.characterScreenReadOnly().sourceIndex;
                 const AdventurersInnMember *pInnMember = pParty->adventurersInnMember(innIndex);
                 const std::string memberName =
-                    pInnMember != nullptr ? pInnMember->character.name : Engine::tr("Adventurer");
+                    pInnMember != nullptr ? pInnMember->character.displayName() : Engine::tr("Adventurer");
 
                 if (pParty->hireAdventurersInnMember(innIndex))
                 {
@@ -4183,12 +4175,13 @@ void GameplayPartyOverlayInputController::handleCharacterOverlayInput(
                     context.interactionState().pendingCharacterDismissMemberIndex = memberIndex;
                     context.interactionState().pendingCharacterDismissExpiresTicks = dismissClickTicks + CharacterDismissConfirmWindowMs;
                     context.setStatusBarEvent(
-                        Engine::tr("To confirm {name} dismissal press the button again...", {{"name", pMember->name}}),
+                        Engine::tr("To confirm {name} dismissal press the button again...",
+                            {{"name", pMember->displayName()}}),
                         2.0f);
                 }
                 else
                 {
-                    const std::string dismissedName = pMember->name;
+                    const std::string dismissedName = pMember->displayName();
                     clearPendingCharacterDismiss();
 
                     if (pParty->dismissMemberToAdventurersInn(memberIndex))
@@ -4269,7 +4262,7 @@ void GameplayPartyOverlayInputController::handleCharacterOverlayInput(
                             : ctrlHeld && shiftHeld ? Engine::tr("All bags of the party sorted")
                             : ctrlHeld              ? Engine::tr("All inventories have been sorted")
                             : shiftHeld             ? Engine::tr("All of {name}'s bags sorted",
-                                {{"name", pMember->name}})
+                                {{"name", pMember->displayName()}})
                                                     : Engine::tr("Inventory sorted"));
                     return;
                 }

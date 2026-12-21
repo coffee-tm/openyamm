@@ -13,7 +13,6 @@ namespace OpenYAMM::Game
 {
 namespace
 {
-constexpr size_t Mm9NativePartyMemberCount = 4;
 constexpr uint32_t StatReward = 2;
 constexpr uint32_t MaximumStat = 500;
 
@@ -121,7 +120,7 @@ Mm9BarrelResult useMm9Barrel(
     Mm9BarrelResult result = {};
     result.handled = true;
     const size_t memberIndex = party.activeMemberIndex();
-    Character *pMember = memberIndex < Mm9NativePartyMemberCount ? party.member(memberIndex) : nullptr;
+    Character *pMember = party.member(memberIndex);
     if (pMember == nullptr)
     {
         result.invalidCharacter = true;
@@ -140,7 +139,8 @@ Mm9BarrelResult useMm9Barrel(
     {
         result.statRaised = addMm9PermanentPrimaryStat(*pMember, *stat, StatReward, MaximumStat);
         result.statusMessage = Engine::tr("{name} gains +{amount} {stat}!",
-            {{"name", pMember->name}, {"amount", StatReward}, {"stat", Engine::tr(mm9PrimaryStatName(*stat))}});
+            {{"name", pMember->displayName()}, {"amount", StatReward},
+                {"stat", Engine::tr(mm9PrimaryStatName(*stat))}});
         result.soundName = "sounds/events/quest.wav";
         return result;
     }
@@ -159,8 +159,8 @@ Mm9BarrelResult useMm9Barrel(
         }
         // Protection from Magic or an immunity may stop the disease.
         result.statusMessage = result.diseaseApplied
-            ? Engine::tr("{name} becomes diseased, but gains an item!", {{"name", pMember->name}})
-            : Engine::tr("{name} gains an item!", {{"name", pMember->name}});
+            ? Engine::tr("{name} becomes diseased, but gains an item!", {{"name", pMember->displayName()}})
+            : Engine::tr("{name} gains an item!", {{"name", pMember->displayName()}});
         result.soundName = "sounds/events/quest.wav";
     }
     return result;

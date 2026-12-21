@@ -5,6 +5,7 @@
 #include "engine/net/LanDiscovery.h"
 #include "engine/net/LoopbackTransport.h"
 #include "engine/net/RendezvousClient.h"
+#include "engine/net/RendezvousProtocol.h"
 #include "engine/net/RendezvousServer.h"
 #include "game/coop/CoopInvitation.h"
 #include "game/coop/CharacterFile.h"
@@ -511,6 +512,50 @@ TEST_CASE("co-op net: a character file keeps the character, what its ruleset hol
     std::filesystem::remove_all(folder, fileError);
 }
 
+TEST_CASE("co-op net: Rise of Baa must match even when the host sets the difficulty")
+{
+    RulesetSelection game;
+    game.options.scenario = AdventureScenario::RiseOfBaa;
+    CHECK(coopRulesText(game) == "mmerge rise_of_baa");
+    const auto mismatch = coopRulesRefusal(coopRulesText(game), "mmerge");
+    REQUIRE(mismatch.has_value());
+    CHECK(mismatch->find("Adventure scenarios must match") != std::string::npos);
+    game.id = MawRulesetId;
+    game.options.soloRun = true;
+    game.options.doomfall.density = 3;
+    CHECK(coopRulesText(game) == "maw maw solo rise_of_baa density_horde");
+    CHECK(coopRulesRefusal("maw easy solo density_horde", coopRulesText(game)).has_value());
+    CHECK_FALSE(coopRulesRefusal("maw easy solo rise_of_baa density_horde", coopRulesText(game)).has_value());
+}
+
+TEST_CASE("co-op net: Rise of Baa and Doomfall fit LAN and lobby advertisements together")
+{
+    CHECK(coopRulesFromTag("maw#99111111") == "maw#99111111");
+    CHECK(coopRulesFromTag("maw#999") == "maw#999");
+    for (const char *id : {StandardRulesetId, MawRulesetId})
+    {
+        RulesetSelection game;
+        game.id = id;
+        CHECK(coopRulesFromTag(coopRulesTag(game)) == coopRulesText(game));
+        if (!game.isStandard())
+        {
+            REQUIRE(applyRulesetOptionIds("beyond_madness:solo", game.options));
+        }
+        REQUIRE(applyRulesetOptionIds("rise_of_baa:df_nightmare:density_horde:bosses_swarm:full_rewards",
+                                      game.options));
+        Engine::LanSessionInfo info;
+        info.ruleset = coopRulesText(game);
+        const auto truncated = Engine::decodeLanAnswer(Engine::encodeLanAnswer(1, info), 1);
+        REQUIRE(truncated.has_value());
+        CHECK(coopRulesRefusal(truncated->ruleset, info.ruleset).has_value());
+        info.ruleset = coopRulesTag(game);
+        CHECK(info.ruleset.size() <= Engine::MaxSessionTagLength);
+        const auto read = Engine::decodeLanAnswer(Engine::encodeLanAnswer(1, info), 1);
+        REQUIRE(read.has_value());
+        CHECK(coopRulesFromTag(read->ruleset) == coopRulesText(game));
+    }
+}
+
 TEST_CASE("co-op net: a joining game is told the first thing its content differs in")
 {
     const std::vector<std::string> host = {"package engine schema 4", "mod a 1.0", "mod b 2.0", "ruleset maw"};
@@ -530,6 +575,15 @@ TEST_CASE("co-op net: a joining game is told the first thing its content differs
     CHECK_FALSE(coopContentDifference(hard, guest).has_value());
     CHECK_FALSE(coopRulesRefusal("maw hard solo", "maw easy solo").has_value());
     CHECK_FALSE(coopRulesRefusal("mmerge", "mmerge").has_value());
+    RulesetSelection game;
+    game.options.doomfall.densityRewards = false;
+    CHECK(coopRulesText(game) == "mmerge");
+    game.options.doomfall.density = 3;
+    CHECK(coopRulesText(game) == "mmerge density_horde full_rewards");
+    CHECK(coopRulesRefusal("mmerge", "mmerge df_easy").has_value());
+    CHECK(coopRulesRefusal("maw hard bosses_many", "maw easy bosses_some").has_value());
+    CHECK(coopRulesRefusal("maw hard density_horde", "maw hard density_horde full_rewards").has_value());
+    CHECK_FALSE(coopRulesRefusal("maw hard df_doom bosses_many", "maw easy df_doom bosses_many").has_value());
 
     // Nightmare and the challenge modes are no exception: the guest plays by the host's.
     CHECK_FALSE(coopRulesRefusal("maw nightmare", "maw hard").has_value());
@@ -635,7 +689,9 @@ TEST_CASE("co-op net: a lobby lists a host's session and finds a joining game a 
     Engine::SessionInfo info;
     info.name = "The test world";
     info.world = "mm8";
-    info.ruleset = "mmerge";
+    RulesetSelection game;
+    REQUIRE(applyRulesetOptionIds("rise_of_baa:density_horde:bosses_many", game.options));
+    info.ruleset = coopRulesTag(game);
     Engine::NetAddress hostLocal = *Engine::parseNetAddress("127.0.0.1:1");
     hostLocal.port = hostSocket.localPort();
     pHost->startHosting(info, hostLocal);
@@ -647,6 +703,7 @@ TEST_CASE("co-op net: a lobby lists a host's session and finds a joining game a 
     REQUIRE(run([&pGuest]() { return pGuest->sessionList().has_value(); }));
     REQUIRE(pGuest->sessionList()->size() == 1);
     CHECK(pGuest->sessionList()->front().info.name == "The test world");
+    CHECK(coopRulesFromTag(pGuest->sessionList()->front().info.ruleset) == coopRulesText(game));
     CHECK(Engine::toString(pGuest->sessionList()->front().code) == code);
 
     Engine::NetAddress guestLocal = *Engine::parseNetAddress("127.0.0.1:1");
@@ -665,6 +722,31 @@ TEST_CASE("co-op net: a lobby lists a host's session and finds a joining game a 
     pGuest->startJoin(*Engine::parseSessionCode("ZZZZZZ"), guestLocal, false);
     REQUIRE(run([&pGuest]() { return pGuest->joinState() == Engine::JoinState::Failed; }));
     CHECK((pGuest->joinFailure() == Engine::JoinFailure::NoSuchSession));
+}
+
+TEST_CASE("co-op net: Assassin combo points earned on both games add up once and a finisher spends them")
+{
+    Party::Snapshot base = oneCharacter(60, 500);
+    base.members[0].rulesetState.runtime.comboPoints = 2;
+    Party::Snapshot host = base;
+    host.members[0].rulesetState.runtime.comboPoints += 0.5;
+    Party::Snapshot guest = base;
+    guest.members[0].rulesetState.runtime.comboPoints += 1;
+    const Party::Snapshot merged = mergeGuestCharacter(base, host, guest);
+    CHECK(merged.members[0].rulesetState.runtime.comboPoints == 3.5);
+
+    CharacterVitals vitals = takeCharacterVitals(merged);
+    REQUIRE(vitals.members.size() == 1);
+    CHECK(vitals.members[0].comboHalves == 7);
+    REQUIRE(applyCharacterVitals(guest, vitals));
+    CHECK(guest.members[0].rulesetState.runtime.comboPoints == 3.5);
+
+    host = merged;
+    host.members[0].rulesetState.runtime.comboPoints -= 3;
+    CHECK(mergeGuestCharacter(merged, host, guest).members[0].rulesetState.runtime.comboPoints == 0.5);
+    vitals.members[0].comboHalves = 11;
+    CHECK_FALSE(applyCharacterVitals(guest, vitals));
+    CHECK(guest.members[0].rulesetState.runtime.comboPoints == 3.5);
 }
 
 TEST_CASE("co-op net: a character's vitals travel alone and go back into the same character")
@@ -713,6 +795,59 @@ TEST_CASE("co-op net: a spell's cooldown seconds are vitals; the host's cooldown
     // Seconds for cooldowns the character has not got are refused.
     Party::Snapshot ready = oneCharacter(60, 500);
     CHECK_FALSE(applyCharacterVitals(ready, vitals));
+}
+
+TEST_CASE("co-op net: a Summoner's pets' HP, wards and timers and its Spirit Link are vitals")
+{
+    Party::Snapshot party = oneCharacter(60, 500);
+    SummonedPet pet;
+    pet.kind = SummonedPetKind::Swarm;
+    pet.monsterId = 85;
+    pet.maxHp = 200;
+    pet.currentHp = 150;
+    pet.wardHp = 30;
+    pet.remainingSeconds = 12.0f;
+    pet.wardSeconds = 20.0f;
+    pet.empowerSeconds = 40.0f;
+    pet.targetActorId = 77;
+    party.summonedPets.push_back(pet);
+    party.members[0].spiritLinkSeconds = 25.0f;
+    const CharacterVitals vitals = takeCharacterVitals(party);
+    REQUIRE(vitals.pets.size() == 1);
+    REQUIRE(vitals.spiritLinkSeconds.size() == 1);
+
+    // A fight and the clock change none of the character but its vitals: the guest's pet HUD runs on them.
+    Party::Snapshot later = party;
+    later.summonedPets[0].currentHp = 40;
+    later.summonedPets[0].wardHp = 0;
+    later.summonedPets[0].remainingSeconds = 2.0f;
+    later.summonedPets[0].wardSeconds = 0.0f;
+    later.summonedPets[0].empowerSeconds = 30.0f;
+    later.summonedPets[0].targetActorId = 0;
+    later.members[0].spiritLinkSeconds = 0.0f;
+    CHECK(SaveSections::encodeCharacters(withoutCharacterVitals(party))
+        == SaveSections::encodeCharacters(withoutCharacterVitals(later)));
+    REQUIRE(applyCharacterVitals(later, vitals));
+    CHECK(later.summonedPets[0].currentHp == 150);
+    CHECK(later.summonedPets[0].wardHp == 30);
+    CHECK(later.summonedPets[0].remainingSeconds == doctest::Approx(12.0f));
+    CHECK(later.summonedPets[0].wardSeconds == doctest::Approx(20.0f));
+    CHECK(later.summonedPets[0].empowerSeconds == doctest::Approx(40.0f));
+    CHECK(later.summonedPets[0].targetActorId == 77);
+    CHECK(later.members[0].spiritLinkSeconds == doctest::Approx(25.0f));
+
+    // Another pet is another character, and vitals for other pets are refused.
+    Party::Snapshot two = party;
+    two.summonedPets.push_back(pet);
+    CHECK(SaveSections::encodeCharacters(withoutCharacterVitals(party))
+        != SaveSections::encodeCharacters(withoutCharacterVitals(two)));
+    CHECK_FALSE(applyCharacterVitals(two, vitals));
+
+    // An older host's vitals carry no pets: the rest still applies.
+    CharacterVitals older = vitals;
+    older.pets.clear();
+    older.spiritLinkSeconds.clear();
+    CHECK(applyCharacterVitals(two, older));
 }
 
 TEST_CASE("co-op net: a guest tells its host only of the quest items its pouch holds beyond the host's")

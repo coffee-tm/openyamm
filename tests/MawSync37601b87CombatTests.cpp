@@ -1,4 +1,4 @@
-// The combat and model rows of the MAW 37601b87 sync (devdocs/maw/UPSTREAM_SYNC_37601b87.md): Carnage split by target
+// The combat and model rows of the MAW 37601b87 sync (docs/maw/UPSTREAM_SYNC_37601b87.md): Carnage split by target
 // count (B1, I2), legendary 29's speed stacks (B2), legendary 26's shared crit (B4), the hit tables, the model
 // statistic and order (B5, B6, B8, B9), monster HP x resistance factor (B7), sheet power per 100 ticks (B10), the
 // turn-based recovery floor (B11), the Spear stack (K1), the heal pick (K2), revive recovery (K3), legendary 36 (I1)
@@ -172,9 +172,9 @@ TEST_CASE("MAW sync 37601b87 B2: legendary 29's stack is the hit's speed, less f
     CHECK(mawLegendaryDamageTakenStack(rules, member, items, false, 0, true, false) == doctest::Approx(melee));
     CHECK(mawLegendaryDamageTakenStack(rules, member, items, false, 0, false, false) == doctest::Approx(bow * 0.5));
     CHECK(mawLegendaryDamageTakenStack(rules, member, items, false, 0, false, true) == doctest::Approx(bow * 0.25));
-    // A spell: MAW's 1.015^Learning, at the cast's share of 1 / 1.016^Learning (user, 2026-12-08).
+    // A spell scales with Learning's linear recovery penalty.
     CHECK(mawLegendaryDamageTakenStack(rules, member, items, false, 11, false, false)
-        == doctest::Approx(std::pow(1.015, 10) / std::pow(1.016, 10)));
+        == doctest::Approx(1.15));
 
     // A Death Knight's spell counts the melee speed.
     member.className = "DeathKnight";
@@ -271,17 +271,17 @@ TEST_CASE("MAW sync 37601b87 B5, B6: monster HP in hits and hits to kill a chara
 
 TEST_CASE("MAW sync 37601b87 B8: the caster's statistic, as MAW's Lua estimates it")
 {
-    // estimateStat(level) and estimateStat(level, true) at 37601b87, party of one, MAW difficulty (the balance-model
-    // harness, devdocs/maw/harness/mawmon/lua/harness.lua).
+    // estimateStat(level) and estimateStat(level, true) at 3c6c990f, party of one, MAW difficulty (the balance-model
+    // harness, docs/maw/harness/mawmon/lua/harness.lua).
     MawModelConfig config = difficultyConfig(3);
     config.partyCount = 1;
     MawBalanceModel model(config);
     CHECK(model.stat(50) == doctest::Approx(67.482837).epsilon(1e-6));
-    CHECK(model.stat(50, true) == doctest::Approx(68.476964).epsilon(1e-6));
-    CHECK(model.stat(150) == doctest::Approx(194.46729).epsilon(1e-6));
-    CHECK(model.stat(150, true) == doctest::Approx(200.10204).epsilon(1e-6));
-    CHECK(model.weaponLevelDamage(50, true, 0) == doctest::Approx(73.82388).epsilon(1e-6));
-    CHECK(model.weaponLevelDamage(150, true, 0) == doctest::Approx(263.65349).epsilon(1e-6));
+    CHECK(model.stat(50, true) == doctest::Approx(76.1442).epsilon(1e-5));
+    CHECK(model.stat(150) == doctest::Approx(192.709).epsilon(1e-5));
+    CHECK(model.stat(150, true) == doctest::Approx(227.232).epsilon(1e-5));
+    CHECK(model.weaponLevelDamage(50, true, 0) == doctest::Approx(151.625).epsilon(1e-5));
+    CHECK(model.weaponLevelDamage(150, true, 0) == doctest::Approx(582.118).epsilon(1e-5));
 }
 
 TEST_CASE("MAW sync 37601b87 B7: monster HP carries its row's resistance factor, kill experience does not")
@@ -315,6 +315,16 @@ TEST_CASE("MAW sync 37601b87 B7: monster HP carries its row's resistance factor,
     const double award = mawMemberKillExperience(rules, member, 1, 10, 500).award;
     REQUIRE(award > 0);
     CHECK(mawMemberKillExperience(rules, member, 1, 10, 1000, 2.0).award == doctest::Approx(award));
+
+    RulesetOptions options;
+    options.doomfall = {.difficulty = 4, .density = 3};
+    rules.setOptions(options);
+    CHECK(mawMemberKillExperience(rules, member, 1, 10, 2000, 2.0).award == doctest::Approx(award * 0.48));
+    options.doomfall.densityRewards = false;
+    rules.setOptions(options);
+    CHECK(mawMemberKillExperience(rules, member, 1, 10, 2000, 2.0).award == doctest::Approx(award * 1.2));
+    const double cappedXp = (member.level + 1) * 1000.0;
+    CHECK(mawMemberKillExperience(rules, member, 1, 1e9, 2000, 2.0).award == doctest::Approx(cappedXp * 1.2));
 }
 
 TEST_CASE("MAW sync 37601b87 B11, K3: the turn-based recovery floor and the recovery after a revive")

@@ -30,7 +30,7 @@ std::optional<HeldWeaponMount> parseMount(const std::string &kind)
     {
         return HeldWeaponMount::Crossbow;
     }
-    if (kind == "blaster")
+    if (kind == "blaster" || kind.starts_with("blaster_"))
     {
         return HeldWeaponMount::Gun;
     }
@@ -146,7 +146,7 @@ std::optional<Engine::ModelMatrix> heldWeaponMatrix(const Engine::ModelBounds &b
     else if (grip.mount == HeldWeaponMount::Gun)
     {
         // The muzzle out of the knuckles (+X), the handle down through the fist. Until 2026-11-14 the muzzle went to
-        // -X, which points it back at the eye (devdocs/solo_action/WEAPONS.md "Gun mount").
+        // -X, which points it back at the eye (docs/solo_action/WEAPONS.md "Gun mount").
         target[longAxis] = 0;
         sign[longAxis] = float(grip.head);
         target[edgeAxis] = 1;
@@ -295,6 +295,18 @@ bool parseHeldSkinRules(const std::string &text, const std::string &path, HeldSk
                     return false;
                 }
                 own.maxTier = uint8_t(maxTier);
+                if (entry.second["muzzle"])
+                {
+                    own.muzzle = entry.second["muzzle"].as<std::array<float, 3>>();
+                    for (float coordinate : *own.muzzle)
+                    {
+                        if (!std::isfinite(coordinate))
+                        {
+                            error = path + ": non-finite muzzle coordinate in " + own.file;
+                            return false;
+                        }
+                    }
+                }
                 parsed.kindTemplates[entry.first.as<std::string>()] = own;
             }
         }

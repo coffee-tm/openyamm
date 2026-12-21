@@ -10,6 +10,7 @@
 #include "game/app/GameSession.h"
 #include "game/ui/MinimapClusterLayout.h"
 #include "game/ui/SoloHudLayout.h"
+#include "game/ui/TouchHudLayout.h"
 #include "game/audio/SoundIds.h"
 #include "game/debug/GameplayDebugTrace.h"
 #include "game/gameplay/GameplayItemService.h"
@@ -32,6 +33,7 @@
 #include "game/party/SpellSchool.h"
 #include "game/StringUtils.h"
 #include "game/tables/MergedBaseTables.h"
+#include "game/tables/SpellTable.h"
 #include "game/ui/CombatFloatingText.h"
 #include "game/ui/EnemyHealthBarRenderer.h"
 #include "game/ui/GameplayJournalMapUi.h"
@@ -373,6 +375,9 @@ uint32_t speechSpeakerKey(size_t memberIndex, SpeechId speechId)
 constexpr uint32_t SpeechReactionCooldownMs = 900;
 constexpr uint32_t CombatSpeechReactionCooldownMs = 2500;
 constexpr uint64_t SpellFailSoundCooldownMs = 250;
+// Criticals within this time of the last one sounded are the same hit: a Cleave's monsters, a multishot's arrows.
+constexpr uint64_t CriticalHitSoundCooldownMs = 150;
+constexpr const char *CriticalHitSoundPath = "engine/audio/combat/critical_hit.wav";
 } // namespace
 
 GameplayScreenRuntime::GameplayScreenRuntime(GameSession &session)
@@ -405,6 +410,10 @@ void GameplayScreenRuntime::updateEnemyHealthBars(
     m_enemyHealthBars.advance(seconds);
     for (const GameplayCombatFeedbackEvent &event : events)
     {
+        if (event.petDamage != GameplayCombatFeedbackEvent::PetDamage::None)
+        {
+            continue;
+        }
         GameplayActorInspectState state;
         if (worldRuntime()->actorInspectState(event.actorIndex, 0, state))
         {
@@ -690,7 +699,7 @@ bool GameplayScreenRuntime::mobileFlightControlsAvailable() const
     const IGameplayWorldRuntime *pWorldRuntime = worldRuntime();
     const Party *pParty = pWorldRuntime != nullptr ? pWorldRuntime->party() : nullptr;
 
-    // On a ladder, or swimming in deep water (devdocs/mm9_rework/MM9_WATER_SWIMMING_DESIGN.md "Controls").
+    // On a ladder, or swimming in deep water (docs/mm9_rework/MM9_WATER_SWIMMING_DESIGN.md "Controls").
     if (pWorldRuntime != nullptr && (pWorldRuntime->partyClimbingLadder() || pWorldRuntime->partySwimming()))
     {
         return true;
@@ -795,7 +804,7 @@ std::vector<GameplayTouchControl> GameplayScreenRuntime::mobileTouchControls(int
     }
     // (A touch screen shows no command studs round the minimap: its menu ring holds them.)
     for (const char *pId : {"OutdoorTopBar", "ObsidianHeroBuffPanel", "ObsidianSkullBuffPanel",
-        "OutdoorMinimapFrame", "OutdoorFollowerToggle", "OutdoorGameplayBasebar",
+        "OutdoorMinimapFrame", "OutdoorGameplayBasebar",
         "OutdoorMobileSystemPanel", "OutdoorMobileActionPanel", "OutdoorMobileButtonQuickCast"})
     {
         append(pId);
@@ -809,14 +818,36 @@ std::vector<GameplayTouchControl> GameplayScreenRuntime::mobileTouchControls(int
         // right part would otherwise turn the camera.
         append("SoloUnitFrame");
     }
+    // The Summoner's pets: the Pet button (a tap is Attack, a long press the orders' ring) and a solo run's pet frames
+    // (a tap opens the ring) under the unit frame, as far down as three frames and the buff rows above them reach.
+    const Party *pParty = partyReadOnly();
+    if (pParty != nullptr && !pParty->summonedPets().empty())
+    {
+        append("OutdoorMobileButtonPet", GameplayTouchRole::HudLongPress);
+        const std::optional<ResolvedHudLayoutElement> unitFrame =
+            soloHud() ? resolveHudLayoutElement("SoloUnitFrame", width, height, 0, 0) : std::nullopt;
+        if (unitFrame)
+        {
+            const float scale = unitFrame->scale;
+            controls.push_back({GameplayTouchRole::HudLongPress, unitFrame->x + PetHud::SoloTouchFrameX * scale,
+                unitFrame->y + PetHud::SoloFrameY * scale, 134 * scale, (3 * PetHud::SoloFramePitch + 30) * scale});
+        }
+    }
+    if (pParty != nullptr && pParty->npcFollowersActive())
+    {
+        append("OutdoorFollowerToggle");
+    }
     if (interactionState().followerPanelOpen)
     {
         append("OutdoorFollowerPanel");
     }
-    // The MM9 world's formation button (world.yml formations).
     if (GameplayFormationBuilder::available(*this))
     {
         append("Mm9FormationButton");
+    }
+    if (combatLogPanelShown())
+    {
+        append("CombatLogToggle");
     }
     if (turnBasedCombatRuntime().active())
     {
@@ -933,6 +964,17 @@ bool GameplayScreenRuntime::soloHud() const
     return soloRun() || (m_pSettings != nullptr && m_pSettings->soloHudPreview);
 }
 
+bool GameplayScreenRuntime::petCompartmentShown() const
+{
+    const Party *pParty = partyReadOnly();
+    return pParty != nullptr && !pParty->summonedPets().empty() && !soloHud() && PetHud::barShown(petBarStyle());
+}
+
+PetHud::BarStyle GameplayScreenRuntime::petBarStyle() const
+{
+    return m_pSettings != nullptr ? m_pSettings->petBarStyle : PetHud::BarStyle::Compass;
+}
+
 bool GameplayScreenRuntime::firstPersonArmsShown() const
 {
     return soloHud() && !m_session.cinematicRuntime().takesOverView();
@@ -951,6 +993,11 @@ const SpecialItemEnchantTable *GameplayScreenRuntime::specialItemEnchantTable() 
 const ClassSkillTable *GameplayScreenRuntime::classSkillTable() const
 {
     return &m_session.data().classSkillTable();
+}
+
+const GameDataRepository &GameplayScreenRuntime::gameData() const
+{
+    return m_session.data();
 }
 
 const CharacterDollTable *GameplayScreenRuntime::characterDollTable() const
@@ -1528,8 +1575,12 @@ bool GameplayScreenRuntime::activeMemberHasSpellbookSchool(GameplayUiController:
 {
     const SpellbookSchoolUiDefinition *pDefinition = findSpellbookSchoolUiDefinition(school);
     const Character *pMember = partyReadOnly() != nullptr ? partyReadOnly()->activeMember() : nullptr;
+    const SpellTable *pSpells = spellTable();
 
-    if (pDefinition == nullptr || pMember == nullptr)
+    // A school whose spells this game does not load (a scenario layer's, outside it) has no page, whatever the
+    // member's skills (the test party's every school).
+    if (pDefinition == nullptr || pMember == nullptr
+        || (pSpells != nullptr && pSpells->findById(int(pDefinition->firstSpellId)) == nullptr))
     {
         return false;
     }
@@ -1542,7 +1593,20 @@ bool GameplayScreenRuntime::activeMemberHasSpellbookSchool(GameplayUiController:
     }
 
     const CharacterSkill *pSkill = pMember->findSkill(*skillName);
-    return pSkill != nullptr && pSkill->level > 0 && pSkill->mastery != SkillMastery::None;
+
+    if (pSkill == nullptr || pSkill->level == 0 || pSkill->mastery == SkillMastery::None)
+    {
+        return false;
+    }
+
+    // A layer may limit the book to the schools the member's class can learn, at any promotion.
+    if (gameData().spellbookShowsClassSchoolsOnly() && classSkillTable() != nullptr)
+    {
+        return classSkillTable()->getHighestPromotionEffectiveCap(pMember->className, pMember->raceId, *skillName)
+            != SkillMastery::None;
+    }
+
+    return true;
 }
 
 void GameplayScreenRuntime::setStatusBarEvent(
@@ -2158,6 +2222,23 @@ const std::vector<CoopHudPing> &GameplayScreenRuntime::coopHudPings() const
     return m_session.coopHudPings();
 }
 
+bool GameplayScreenRuntime::itemRarityGlowShown() const
+{
+    const std::string &mode = settingsSnapshot().rarityGlow;
+    if (mode == "auto")
+    {
+        return !m_session.ruleset().isStandard();
+    }
+
+    if (mode == "hold")
+    {
+        const GameplayInputFrame *pInput = currentGameplayInputFrame();
+        return pInput != nullptr && pInput->action(KeyboardAction::ShowItemRarity).held;
+    }
+
+    return mode == "always";
+}
+
 bool GameplayScreenRuntime::combatLogShown() const
 {
     if (m_pSettings == nullptr)
@@ -2177,6 +2258,11 @@ bool GameplayScreenRuntime::combatLogShown() const
 
     // The user (2026-11-06): hidden in the Standard ruleset and in the MM9 world unless switched on.
     return !m_session.ruleset().isStandard() && m_session.worldCombatLog();
+}
+
+bool GameplayScreenRuntime::mapProgressBarShown() const
+{
+    return !m_session.ruleset().isStandard() || (m_pSettings != nullptr && m_pSettings->mapProgressBar);
 }
 
 bool GameplayScreenRuntime::combatLogPanelShown() const
@@ -3173,7 +3259,9 @@ void GameplayScreenRuntime::closeUtilitySpellOverlayAfterSpellResolution(uint32_
         characterScreen().adventurersInnRosterOverlayOpen = false;
     }
 
-    if (isSpellId(spellId, SpellId::LloydsBeacon) || isSpellId(spellId, SpellId::TownPortal))
+    const uint32_t mechanicSpellId = castsAsSpellId(spellId);
+
+    if (isSpellId(mechanicSpellId, SpellId::LloydsBeacon) || isSpellId(mechanicSpellId, SpellId::TownPortal))
     {
         resetUtilitySpellOverlayInteractionState();
     }
@@ -3964,6 +4052,26 @@ void GameplayScreenRuntime::triggerSpellFailureFeedback(size_t casterMemberIndex
     setStatusBarEvent(statusText.empty() ? Engine::tr("Spell failed") : statusText);
 }
 
+void GameplayScreenRuntime::playCriticalHitSound()
+{
+    if (audioSystem() == nullptr || !settingsSnapshot().criticalHitSound)
+    {
+        return;
+    }
+
+    const uint64_t nowTicks = SDL_GetTicks();
+
+    if (m_lastCriticalHitSoundTicks != 0 && nowTicks >= m_lastCriticalHitSoundTicks
+        && nowTicks - m_lastCriticalHitSoundTicks < CriticalHitSoundCooldownMs)
+    {
+        return;
+    }
+
+    // Not placed in the world: an arrow's critical far off sounds as near as a blow's.
+    audioSystem()->playAssetInstance(CriticalHitSoundPath, GameAudioSystem::PlaybackGroup::World, std::nullopt, false);
+    m_lastCriticalHitSoundTicks = nowTicks;
+}
+
 void GameplayScreenRuntime::resetUtilitySpellOverlayInteractionState()
 {
     interactionState().utilitySpellClickLatch = false;
@@ -4142,6 +4250,10 @@ GameplayScreenRuntime::SharedUiBootstrapResult GameplayScreenRuntime::initialize
     }
 
     result.layoutsLoaded = ensureGameplayLayoutsLoaded();
+    if (config.loadingPump)
+    {
+        config.loadingPump();
+    }
     result.portraitRuntimeLoaded = ensurePortraitRuntimeLoaded();
 
     if (result.layoutsLoaded)
@@ -4431,6 +4543,89 @@ const std::vector<std::string> &GameplayScreenRuntime::sortedHudLayoutIdsForScre
     return uiRuntime().sortedHudLayoutIdsForScreen(screen);
 }
 
+namespace
+{
+// The thumb buttons of a party of six (touch_controls.yml): Cast stands above Attack, so that the wider party bar fits
+// beside them (user, 2026-12-18).
+const char *stackedTouchControl(std::string_view layoutId)
+{
+    static constexpr std::array<std::pair<std::string_view, const char *>, 6> Controls = {{
+        {"OutdoorMobileActionPanel", "OutdoorMobileStackedPanel"},
+        {"OutdoorMobileButtonAttack", "OutdoorMobileStackedAttack"},
+        {"OutdoorMobileButtonCast", "OutdoorMobileStackedCast"},
+        {"OutdoorMobileButtonQuickCast", "OutdoorMobileStackedQuickCast"},
+        {"OutdoorMobileButtonPet", "OutdoorMobileStackedPet"},
+        {"OutdoorMobileContextActionButton", "OutdoorMobileStackedContextAction"}}};
+
+    for (const std::pair<std::string_view, const char *> &control : Controls)
+    {
+        if (layoutId == control.first)
+        {
+            return control.second;
+        }
+    }
+
+    return nullptr;
+}
+
+// Full size takes five members; six shrink the bar further before the thumb buttons have to move above it.
+constexpr size_t ApprovedBarMembers = 5;
+constexpr float SmallestBarBesideButtons = 0.92f;
+constexpr float SmallestSixBesideButtons = 0.78f;
+}
+
+std::optional<GameplayScreenRuntime::ResolvedHudLayoutElement> GameplayScreenRuntime::fullSizePartyBar(
+    int screenWidth, int screenHeight, size_t count) const
+{
+    std::optional<ResolvedHudLayoutElement> bar =
+        uiRuntime().resolveHudLayoutElement("OutdoorGameplayBasebar", screenWidth, screenHeight, 0, 0);
+
+    if (!bar)
+    {
+        return bar;
+    }
+
+    const float unusedWidth = (float(ApprovedBarMembers) - float(count)) * PetHud::SlotPitch * bar->scale;
+    bar->x += unusedWidth * 0.5f;
+    bar->width -= unusedWidth;
+
+    if (!soloHud() && petCompartmentShown())
+    {
+        const float growth = PetHud::barGrowth(petBarStyle()) * bar->scale;
+        bar->x -= touchHudLayout() ? growth : growth * 0.5f;
+        bar->width += growth;
+    }
+
+    return bar;
+}
+
+GameplayHudCommon::PartyBarFit GameplayScreenRuntime::partyBarFit(
+    int screenWidth, int screenHeight, size_t count) const
+{
+    const std::optional<ResolvedHudLayoutElement> bar = fullSizePartyBar(screenWidth, screenHeight, count);
+
+    if (!bar || soloHud())
+    {
+        return {};
+    }
+
+    const float ornament = (GameplayUiSkin::PartyBasebarOrnamentReach + 2) * bar->scale;
+
+    if (!touchHudLayout())
+    {
+        return GameplayHudCommon::fitPartyBar(*bar, ornament, float(screenWidth), 1.0f, nullptr, nullptr);
+    }
+
+    const bool six = count > ApprovedBarMembers;
+    const std::optional<ResolvedHudLayoutElement> left =
+        uiRuntime().resolveHudLayoutElement("OutdoorMobileSystemPanel", screenWidth, screenHeight, 0, 0);
+    const std::optional<ResolvedHudLayoutElement> right = uiRuntime().resolveHudLayoutElement(
+        six ? "OutdoorMobileStackedPanel" : "OutdoorMobileActionPanel", screenWidth, screenHeight, 0, 0);
+    return GameplayHudCommon::fitPartyBar(*bar, ornament, float(screenWidth),
+        six ? SmallestSixBesideButtons : SmallestBarBesideButtons, left ? &*left : nullptr,
+        right ? &*right : nullptr);
+}
+
 std::optional<GameplayScreenRuntime::ResolvedHudLayoutElement> GameplayScreenRuntime::resolveHudLayoutElement(
     const std::string &layoutId,
     int screenWidth,
@@ -4438,16 +4633,49 @@ std::optional<GameplayScreenRuntime::ResolvedHudLayoutElement> GameplayScreenRun
     float fallbackWidth,
     float fallbackHeight) const
 {
+    const Party *pParty = partyReadOnly();
+    const size_t count = pParty != nullptr ? std::clamp(pParty->members().size(), size_t{1}, Party::MaxMembers)
+        : ApprovedBarMembers;
+    const bool six = count > ApprovedBarMembers;
+    if (six && layoutId.starts_with("OutdoorMobile"))
+    {
+        if (const char *pStacked = stackedTouchControl(layoutId);
+            pStacked != nullptr && findHudLayoutElement(pStacked) != nullptr)
+        {
+            return resolveHudLayoutElement(pStacked, screenWidth, screenHeight, fallbackWidth, fallbackHeight);
+        }
+    }
     std::optional<ResolvedHudLayoutElement> rect =
         uiRuntime().resolveHudLayoutElement(layoutId, screenWidth, screenHeight, fallbackWidth, fallbackHeight);
     if (!rect)
     {
         return rect;
     }
-    const Party *pParty = partyReadOnly();
-    const size_t count = pParty != nullptr ? std::clamp(pParty->members().size(), size_t{1}, size_t{5}) : 5;
     const bool solo = soloHud();
-    // A solo run (the user's left-bar layout, devdocs/solo_action/HUD.md): the unit frame in the top-left corner, the
+    // The sixth portrait on the fullscreen frame, and the sixth column of the quick reference: the same width, shared
+    // by six. The slots keep their size there; the columns narrow.
+    if (six && layoutId.starts_with("ObsidianOverlayPc"))
+    {
+        constexpr float SixSlotPitch = 77.0f;
+        constexpr float SixFirstSlot = 0.5f;
+        const HudLayoutElement *pFirst = findHudLayoutElement("ObsidianOverlayPc1");
+        const HudLayoutElement *pSecond = findHudLayoutElement("ObsidianOverlayPc2");
+        if (pFirst != nullptr && pSecond != nullptr)
+        {
+            const float slot = float(layoutId[std::string_view("ObsidianOverlayPc").size()] - '1');
+            rect->x += (SixFirstSlot + slot * (SixSlotPitch - (pSecond->gapX - pFirst->gapX))) * rect->scale;
+        }
+        return rect;
+    }
+    if (six && layoutId.starts_with("QuickReferenceMemberColumn"))
+    {
+        const float slot = float(layoutId.back() - '1');
+        const float width = rect->width * float(ApprovedBarMembers) / float(count);
+        rect->x -= slot * (rect->width - width);
+        rect->width = width;
+        return rect;
+    }
+    // A solo run (the user's left-bar layout, docs/solo_action/HUD.md): the unit frame in the top-left corner, the
     // action bar a column under it, the minimap cluster top right as in a party game, MAW's channel in the unit
     // frame's bottom band. The party frame is not drawn; its rect stays a one-member frame at the bottom
     // centre for what still measures from it (the potion popups' scale, the breath meter, an MM9 talk).
@@ -4499,12 +4727,48 @@ std::optional<GameplayScreenRuntime::ResolvedHudLayoutElement> GameplayScreenRun
         const HudLayoutElement *pSecond = findHudLayoutElement("ObsidianPc2");
         if (pFirst != nullptr && pSecond != nullptr)
         {
-            const float unusedWidth = (5 - count) * (pSecond->gapX - pFirst->gapX) * rect->scale;
+            const float unusedWidth =
+                (float(ApprovedBarMembers) - float(count)) * (pSecond->gapX - pFirst->gapX) * rect->scale;
             rect->x += unusedWidth * 0.5f;
             if (layoutId == "OutdoorGameplayBasebar" || layoutId == "MapProgressChannel")
             {
                 rect->width -= unusedWidth;
             }
+        }
+        // The pet orders' compartment (PetHudLayout.h) grows the bar while the party has a pet: at its right end, the
+        // grown bar centred again (the portraits keep their places on the bar); on touch screens at its left end, the
+        // portraits keeping their places on the screen.
+        if (!solo && petCompartmentShown())
+        {
+            const float growth = PetHud::barGrowth(petBarStyle()) * rect->scale;
+            const bool wholeBar = layoutId == "OutdoorGameplayBasebar" || layoutId == "MapProgressChannel";
+            if (touchHudLayout())
+            {
+                if (wholeBar)
+                {
+                    rect->x -= growth;
+                    rect->width += growth;
+                }
+            }
+            else
+            {
+                rect->x -= growth * 0.5f;
+                if (wholeBar)
+                {
+                    rect->width += growth;
+                }
+            }
+        }
+        if (!solo)
+        {
+            const GameplayHudCommon::PartyBarFit fit = partyBarFit(screenWidth, screenHeight, count);
+            const float centre = float(screenWidth) * 0.5f;
+            const float bottom = float(screenHeight);
+            rect->x = centre + (rect->x - centre) * fit.scale + fit.shift;
+            rect->y = bottom + (rect->y - bottom) * fit.scale;
+            rect->width *= fit.scale;
+            rect->height *= fit.scale;
+            rect->scale *= fit.scale;
         }
     }
     // The top bar and the clock plate round the minimap; off a solo run the buff panels and movement indicators too.
@@ -4513,9 +4777,7 @@ std::optional<GameplayScreenRuntime::ResolvedHudLayoutElement> GameplayScreenRun
         return placed;
     }
     // A solo run's movement indicators line up right of the unit frame's box, without gaps.
-    if (solo && (layoutId == "OutdoorFlyBuffIcon" || layoutId == "OutdoorLevitateBuffIcon"
-        || layoutId == "OutdoorWaterWalkBuffIcon" || layoutId == "OutdoorFleetFootBuffIcon"
-        || layoutId == "OutdoorLavaWalkBuffIcon"))
+    if (solo && findGameplayMovementIndicator(layoutId))
     {
         const std::optional<ResolvedHudLayoutElement> frame =
             resolveHudLayoutElement("SoloUnitFrame", screenWidth, screenHeight, 0, 0);
@@ -4540,16 +4802,28 @@ std::optional<GameplayScreenRuntime::ResolvedHudLayoutElement> GameplayScreenRun
     const HudLayoutElement *pElement = findHudLayoutElement(layoutId);
     while (pElement != nullptr)
     {
-        // The tabs under the minimap and their icons line up from the right edge without gaps.
-        if (const std::optional<float> shift = minimapTabShift(pElement->id, screenWidth, screenHeight))
+        // A solo run's turn plate and Pass button stand right of the action bar where the bar reaches the plate's
+        // corner (the desktop column at the left edge); the touch layout keeps them apart already.
+        if (solo && pElement->id == "ObsidianTurnDock")
         {
-            rect->x += *shift;
+            const std::optional<ResolvedHudLayoutElement> dock =
+                uiRuntime().resolveHudLayoutElement(pElement->id, screenWidth, screenHeight, 0, 0);
+            const std::optional<ResolvedHudLayoutElement> bar =
+                resolveHudLayoutElement("SoloActionBar", screenWidth, screenHeight, 0, 0);
+            if (dock && bar && bar->x < dock->x + dock->width && dock->x < bar->x + bar->width
+                && bar->y < dock->y + dock->height && dock->y < bar->y + bar->height)
+            {
+                rect->x += bar->x + bar->width + 6 * dock->scale - dock->x;
+            }
+            break;
+        }
+        if (placeMinimapTab(pElement->id, screenWidth, screenHeight, *rect))
+        {
             break;
         }
         if (pElement->id == "OutdoorMobileFlightPanel")
         {
-            // The tabs under the minimap (followers, formation, combat log) grow with the minimap's own size setting:
-            // the fly buttons keep below them.
+            // Reserve the original row's height so the flight controls stay put as buttons on the arc come and go.
             const std::optional<ResolvedHudLayoutElement> panel = uiRuntime().resolveHudLayoutElement(
                 pElement->id, screenWidth, screenHeight, 0, 0);
             const std::optional<ResolvedHudLayoutElement> tabs = uiRuntime().resolveHudLayoutElement(
@@ -4560,7 +4834,8 @@ std::optional<GameplayScreenRuntime::ResolvedHudLayoutElement> GameplayScreenRun
             }
             break;
         }
-        if (pElement->id == "OutdoorMobileActionPanel" || pElement->id == "OutdoorMobileSystemPanel")
+        if (pElement->id == "OutdoorMobileActionPanel" || pElement->id == "OutdoorMobileStackedPanel"
+            || pElement->id == "OutdoorMobileSystemPanel")
         {
             const std::optional<ResolvedHudLayoutElement> panel = uiRuntime().resolveHudLayoutElement(
                 pElement->id, screenWidth, screenHeight, 0, 0);
@@ -4570,7 +4845,9 @@ std::optional<GameplayScreenRuntime::ResolvedHudLayoutElement> GameplayScreenRun
                 solo ? "SoloActionBar" : "OutdoorGameplayBasebar", screenWidth, screenHeight, 0, 0);
             if (panel && basebar)
             {
-                rect->y += GameplayHudCommon::touchPanelVerticalOffset(*panel, *basebar);
+                rect->y += solo ? GameplayHudCommon::touchPanelVerticalOffset(*panel, *basebar)
+                    : GameplayHudCommon::touchPanelVerticalOffset(*panel, *basebar,
+                        GameplayUiSkin::PartyBasebarOrnamentReach + 2);
             }
             break;
         }
@@ -4581,13 +4858,24 @@ std::optional<GameplayScreenRuntime::ResolvedHudLayoutElement> GameplayScreenRun
         }
         pElement = pElement->parentId.empty() ? nullptr : findHudLayoutElement(pElement->parentId);
     }
+    // The touch Pet button stands over Spell where the context action's popup was: the popup rises above it.
+    if (layoutId == "OutdoorMobileContextActionButton" && touchHudLayout() && partyReadOnly() != nullptr
+        && !partyReadOnly()->summonedPets().empty())
+    {
+        if (const std::optional<ResolvedHudLayoutElement> pet =
+                resolveHudLayoutElement("OutdoorMobileButtonPet", screenWidth, screenHeight, 0, 0))
+        {
+            rect->y = std::min(rect->y, pet->y - rect->height - 4 * rect->scale);
+        }
+    }
     return rect;
 }
 
-std::optional<float> GameplayScreenRuntime::minimapTabShift(
+bool GameplayScreenRuntime::placeMinimapTab(
     const std::string &layoutId,
     int screenWidth,
-    int screenHeight) const
+    int screenHeight,
+    ResolvedHudLayoutElement &rect) const
 {
     // Right to left, each in the next slot while it is shown: the followers' head (worlds with MM6-MM8 followers),
     // the formation button (MM9, or every world with the setting) and the combat log's sword.
@@ -4597,7 +4885,7 @@ std::optional<float> GameplayScreenRuntime::minimapTabShift(
 
     if (tab == Tabs.end())
     {
-        return std::nullopt;
+        return false;
     }
 
     const Party *pParty = partyReadOnly();
@@ -4605,20 +4893,21 @@ std::optional<float> GameplayScreenRuntime::minimapTabShift(
         GameplayFormationBuilder::available(*this), combatLogPanelShown()};
     const std::optional<ResolvedHudLayoutElement> own =
         uiRuntime().resolveHudLayoutElement(layoutId, screenWidth, screenHeight, 0, 0);
-    const std::optional<ResolvedHudLayoutElement> edge =
-        uiRuntime().resolveHudLayoutElement(Tabs.front(), screenWidth, screenHeight, 0, 0);
+    const std::optional<ResolvedHudLayoutElement> frame =
+        uiRuntime().resolveHudLayoutElement("OutdoorMinimapFrame", screenWidth, screenHeight, 0, 0);
 
-    if (!own || !edge)
+    const size_t index = size_t(tab - Tabs.begin());
+    if (!shown[index] || !own || !frame)
     {
-        return std::nullopt;
+        return false;
     }
 
-    // Each slot is the followers' tab wide with a two-unit gap; a smaller button sits in its slot's middle.
-    const size_t index = size_t(tab - Tabs.begin());
     const size_t slot = size_t(std::count(shown.begin(), shown.begin() + index, true));
-    const float pitch = edge->width + 2 * edge->scale;
-    const float x = edge->x - float(slot) * pitch + (edge->width - own->width) * 0.5f;
-    return x - own->x;
+    const size_t count = size_t(std::count(shown.begin(), shown.end(), true));
+    const MinimapCluster::Rect button = MinimapCluster::lowerButton(slot, count, own->width / frame->scale);
+    rect.x += frame->x + button.x * frame->scale - own->x;
+    rect.y += frame->y + button.y * frame->scale - own->y;
+    return true;
 }
 
 std::optional<GameplayScreenRuntime::ResolvedHudLayoutElement> GameplayScreenRuntime::minimapClusterRect(
@@ -4645,9 +4934,6 @@ std::optional<GameplayScreenRuntime::ResolvedHudLayoutElement> GameplayScreenRun
             placed = MinimapCluster::commandIcon(i);
         }
     }
-    const bool movementIndicator = layoutId == "OutdoorFlyBuffIcon" || layoutId == "OutdoorLevitateBuffIcon"
-        || layoutId == "OutdoorWaterWalkBuffIcon" || layoutId == "OutdoorFleetFootBuffIcon"
-        || layoutId == "OutdoorLavaWalkBuffIcon";
     // A solo run shows party buffs in its unit frame's rows and its movement indicators beside the frame.
     const bool solo = soloHud();
     if (!placed && !solo && layoutId == "ObsidianSkullBuffPanel")
@@ -4667,7 +4953,7 @@ std::optional<GameplayScreenRuntime::ResolvedHudLayoutElement> GameplayScreenRun
     {
         placed = MinimapCluster::timeSegment();
     }
-    if (!placed && !solo && movementIndicator)
+    if (!placed && !solo && findGameplayMovementIndicator(layoutId))
     {
         // The shown indicators line up leftward from the plate without gaps (gameplayMovementIndicators).
         size_t slot = 0;
@@ -5230,6 +5516,11 @@ void GameplayScreenRuntime::renderPortraitFx(
 
 std::vector<GameplayKnownMapEntrance> GameplayScreenRuntime::knownMapEntrances() const
 {
+    if (!settingsSnapshot().entranceMarkers)
+    {
+        return {};
+    }
+
     const IGameplayWorldRuntime *pWorldRuntime = worldRuntime();
     GameplayMinimapState minimapState = {};
 
@@ -5486,8 +5777,22 @@ void GameplayScreenRuntime::renderHudTextRuns(
         return;
     }
 
-    uiRuntime().renderHudFontLayerRuns(*font, font->shadowLayer(), runs, fontScale);
-    uiRuntime().renderHudFontLayerRuns(*font, hudFontMainLayer(*font, colorAbgr), runs, fontScale);
+    renderHudTextRuns(*font, colorAbgr, runs, fontScale);
+}
+
+void GameplayScreenRuntime::renderHudTextRuns(
+    const HudFontHandle &font,
+    uint32_t colorAbgr,
+    std::span<const GameplayHudTextRun> runs,
+    float fontScale) const
+{
+    if (runs.empty())
+    {
+        return;
+    }
+
+    uiRuntime().renderHudFontLayerRuns(font, font.shadowLayer(), runs, fontScale);
+    uiRuntime().renderHudFontLayerRuns(font, hudFontMainLayer(font, colorAbgr), runs, fontScale);
 }
 
 void GameplayScreenRuntime::resetHudTransientState() const
@@ -5541,7 +5846,7 @@ std::string GameplayScreenRuntime::resolveEquippedItemHudTextureName(
     bool hasRightHandWeapon,
     EquipmentSlot slot)
 {
-    if (!isBodyEquipmentVisualSlot(slot))
+    if (!isBodyEquipmentVisualSlot(slot) || (slot == EquipmentSlot::Helm && settingsSnapshot().hideHelmets))
     {
         return itemDefinition.iconName;
     }
@@ -5638,6 +5943,17 @@ std::optional<GameplayResolvedHudLayoutElement> GameplayScreenRuntime::resolveCh
 
     const float iconWidth = static_cast<float>(texture.width) * resolved->scale;
     const float iconHeight = static_cast<float>(texture.height) * resolved->scale;
+
+    if (slot == EquipmentSlot::Helm && settingsSnapshot().hideHelmets)
+    {
+        const float fit = std::min({1.0f, 0.9f * resolved->width / iconWidth, 0.9f * resolved->height / iconHeight});
+        GameplayResolvedHudLayoutElement rect = *resolved;
+        rect.width = iconWidth * fit;
+        rect.height = iconHeight * fit;
+        rect.x += (resolved->width - rect.width) * 0.5f;
+        rect.y += (resolved->height - rect.height) * 0.5f;
+        return rect;
+    }
 
     if (isBodyEquipmentVisualSlot(slot))
     {

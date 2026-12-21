@@ -20,6 +20,7 @@
 
 #include "tests/RegressionGameData.h"
 #include "tests/PartySpellTestHarness.h"
+#include "tests/TestTempPath.h"
 
 #include <algorithm>
 #include <filesystem>
@@ -206,6 +207,47 @@ TEST_CASE("MMerge bounty hunt interaction creates map entry and hostile target")
     CHECK_EQ(worldRuntime.hostileSummonRequests().front().z, 666.0f);
 }
 
+TEST_CASE("A town's bounty differs between playthroughs and stays the same within one")
+{
+    std::vector<std::vector<std::string>> rows;
+
+    for (int id = 1; id <= 40; ++id)
+    {
+        rows.push_back(monsterStatsRow(id, "Monster " + std::to_string(id), 5));
+    }
+
+    MonsterTable monsterTable;
+    REQUIRE(monsterTable.loadStatsFromRows(rows));
+
+    const auto firstMonthTarget = [&monsterTable](uint32_t playthroughSeed) -> int32_t
+    {
+        Party party = makeOneMemberParty();
+        CampaignState::Snapshot campaign = party.campaign().snapshot();
+        campaign.houseStockSeed = playthroughSeed;
+        party.campaign().restoreSnapshot(campaign);
+        OpenYAMM::Tests::PartySpellTestWorldRuntime worldRuntime = {};
+        EventRuntimeState state = {};
+        worldRuntime.bindParty(&party);
+        worldRuntime.bindEventRuntimeState(&state);
+        worldRuntime.bindMonsterTable(&monsterTable);
+        worldRuntime.setMapName("New Sorpigal");
+        REQUIRE(performBountyHuntInteraction(worldRuntime, &party, true).succeeded);
+        return state.namedGlobalVars["MMerge.BountyHunt.New Sorpigal.MonsterId"];
+    };
+
+    std::vector<int32_t> targets;
+
+    for (uint32_t playthroughSeed = 1; playthroughSeed <= 16; ++playthroughSeed)
+    {
+        const int32_t target = firstMonthTarget(playthroughSeed);
+        CHECK_EQ(firstMonthTarget(playthroughSeed), target);
+        targets.push_back(target);
+    }
+
+    std::sort(targets.begin(), targets.end());
+    CHECK_GE(std::unique(targets.begin(), targets.end()) - targets.begin(), 6);
+}
+
 TEST_CASE("MMerge runtime bounty kill marker scans all active monthly entries")
 {
     MonsterTable monsterTable = makeBountyMonsterTable();
@@ -367,7 +409,7 @@ TEST_CASE("potion buffs survive a save and older saves still load")
     GameSaveData save;
     save.mapFileName = "out02.odm";
     save.party = party.snapshot();
-    const std::filesystem::path path = std::filesystem::temp_directory_path() / "openyamm_potion_buffs.oysav";
+    const std::filesystem::path path = OpenYAMM::Tests::processTempPath("openyamm_potion_buffs.oysav");
     std::string error;
     REQUIRE(saveGameDataToPath(path, save, error));
     const std::optional<GameSaveData> loaded = loadGameDataFromPath(path, error);
@@ -715,6 +757,27 @@ TEST_CASE("MMerge shop stealing integrates with stock and reputation")
     CHECK(serviceResult == HouseServiceRuntime::ShopItemServiceResult::Stolen);
     CHECK_EQ(party.inventoryItemCount(), initialInventoryCount + 1u);
     CHECK_EQ(worldRuntime.currentLocationReputation(), 1);
+
+    REQUIRE_FALSE(party.activeMember()->inventory.empty());
+    const InventoryItem stolen = party.activeMember()->inventory.back();
+    REQUIRE(stolen.stolen);
+    InventoryItem legal = stolen;
+    legal.stolen = false;
+    CHECK(HouseServiceRuntime::canSellItemToHouse(gameData.itemTable, *pHouseEntry, legal));
+    CHECK_FALSE(HouseServiceRuntime::canSellItemToHouse(gameData.itemTable, *pHouseEntry, stolen));
+    CHECK_FALSE(HouseServiceRuntime::canSellTrashItem(party, gameData.itemTable, *pHouseEntry, stolen));
+    CHECK_EQ(HouseServiceRuntime::sellPrice(party, gameData.itemTable, gameData.standardItemEnchantTable,
+        gameData.specialItemEnchantTable, *pHouseEntry, stolen), 0);
+    const int goldBefore = party.gold();
+    CHECK_FALSE(HouseServiceRuntime::trySellInventoryItem(party, gameData.itemTable,
+        gameData.standardItemEnchantTable, gameData.specialItemEnchantTable, *pHouseEntry,
+        0, stolen.gridX, stolen.gridY, statusText, &serviceResult));
+    CHECK(serviceResult == HouseServiceRuntime::ShopItemServiceResult::Unavailable);
+    CHECK_EQ(statusText, "I won't buy contraband.");
+    CHECK_EQ(statusText, HouseServiceRuntime::buildSellHoverText(party, gameData.itemTable,
+        gameData.standardItemEnchantTable, gameData.specialItemEnchantTable, *pHouseEntry, stolen));
+    CHECK_EQ(party.gold(), goldBefore);
+    CHECK_EQ(party.inventoryItemCount(), initialInventoryCount + 1u);
 
     // The stolen item leaves the shelf, so the slot cannot be stolen from again.
     const CampaignState::HouseStockState *pStockState = party.campaign().houseStockState(pHouseEntry->id);
@@ -1116,7 +1179,7 @@ TEST_CASE("hireling bonuses are rebuilt after a disk save and never applied twic
     GameSaveData save;
     save.mapFileName = "out02.odm";
     save.party = party.snapshot();
-    const std::filesystem::path path = std::filesystem::temp_directory_path() / "openyamm_hireling_bonuses.oysav";
+    const std::filesystem::path path = OpenYAMM::Tests::processTempPath("openyamm_hireling_bonuses.oysav");
     std::string error;
     REQUIRE(saveGameDataToPath(path, save, error));
     const std::optional<GameSaveData> loaded = loadGameDataFromPath(path, error);

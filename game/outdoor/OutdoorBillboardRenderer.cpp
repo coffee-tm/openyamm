@@ -43,7 +43,6 @@
 #include <optional>
 #include <thread>
 #include <unordered_map>
-#include <span>
 #include <vector>
 
 namespace OpenYAMM::Game
@@ -2391,6 +2390,7 @@ void OutdoorBillboardRenderer::renderActorPreviewBillboards(
         bool hasHealthBar = false;
         bool healthBarFocused = false;
         bool healthBarAttacking = false;
+        bool petHealthBar = false;
         uint16_t healthBarStandingFrame = 0;
         float questMarkerZ = 0.0f;
     };
@@ -2482,12 +2482,15 @@ void OutdoorBillboardRenderer::renderActorPreviewBillboards(
     const float actorViewVerticalTangent = std::tan(view.m_viewVerticalFovDegrees * Pi / 360.0f);
     const float actorViewHorizontalTangent = actorViewVerticalTangent * actorViewAspectRatio;
 
-    // Offers a hostile actor whose body is in view (its centre relative to the camera and half extents) a health bar.
+    // Offers a hostile actor or a Summoner's pet whose body is in view (its centre relative to the camera and half
+    // extents) a health bar.
     const auto considerActorHealthBar =
         [&](BillboardDrawItem &drawItem, const OutdoorWorldRuntime::MapActorState &actor, size_t actorIndex,
             const bx::Vec3 &centerDelta, float halfWidth, float halfHeight)
         {
-            if (!renderCombatActorHealthBars || !actor.hostileToParty || actor.currentHp <= 0 || actor.maxHp <= 0)
+            const bool pet = actor.petKind != SummonedPetKind::None;
+            if (!renderCombatActorHealthBars || (!actor.hostileToParty && !pet) || actor.currentHp <= 0
+                || actor.maxHp <= 0)
             {
                 return;
             }
@@ -2498,6 +2501,15 @@ void OutdoorBillboardRenderer::renderActorPreviewBillboards(
                 || std::abs(bx::dot(centerDelta, cameraRight)) > centerDepth * actorViewHorizontalTangent + halfWidth
                 || std::abs(bx::dot(centerDelta, cameraUp)) > centerDepth * actorViewVerticalTangent + halfHeight)
             {
+                return;
+            }
+
+            if (pet)
+            {
+                drawItem.hasHealthBar = petHealthBarShown(
+                    view.settingsSnapshot().enemyHealthBarMode, drawItem.distanceSquared);
+                drawItem.petHealthBar = drawItem.hasHealthBar;
+                drawItem.healthBarFocused = focusedActor == actorIndex;
                 return;
             }
 
@@ -3543,7 +3555,7 @@ void OutdoorBillboardRenderer::renderActorPreviewBillboards(
         {
             view.m_pendingEnemyHealthBars.push_back({item.actorIndex, {item.x, item.y, item.z},
                 {item.x, item.y, item.questMarkerZ + 26.0f}, item.distanceSquared,
-                item.healthBarFocused, item.healthBarAttacking});
+                item.healthBarFocused, item.healthBarAttacking, item.petHealthBar});
         }
         else if (item.hasHealthBar)
         {
@@ -3564,7 +3576,8 @@ void OutdoorBillboardRenderer::renderActorPreviewBillboards(
                 * (1.0f - pStandingTexture->opacityMask.opaqueTopNormalized());
             const float anchorZ = item.z + (standingTop * pStandingFrame->scale + 26.0f) * item.heightScale;
             view.m_pendingEnemyHealthBars.push_back({item.actorIndex, {item.x, item.y, item.z},
-                {item.x, item.y, anchorZ}, item.distanceSquared, item.healthBarFocused, item.healthBarAttacking});
+                {item.x, item.y, anchorZ}, item.distanceSquared, item.healthBarFocused, item.healthBarAttacking,
+                item.petHealthBar});
         }
     }
 
@@ -3582,33 +3595,19 @@ void OutdoorBillboardRenderer::renderActorPreviewBillboards(
         {Mm9QuestMarkerState::Trainer},
     }};
 
-    // House doors with a quest hand-in (QuestHandInMarkers.h), not in the water's reflection.
-    const std::span<const QuestMarkerDoor> doorMarkers = pReflection == nullptr
-        ? std::span<const QuestMarkerDoor>(view.m_gameSession.questMarkerDoors())
-        : std::span<const QuestMarkerDoor>();
-    const auto doorMarkerDistance = [&cameraPosition](const QuestMarkerDoor &marker)
-    {
-        return std::hypot(marker.door.x - cameraPosition.x, marker.door.y - cameraPosition.y,
-            marker.door.z - cameraPosition.z);
-    };
+    // Only actors carry a marker in the world; house doors with a hand-in show it on the journal map alone.
     const bool hasVisibleQuestMarker =
         view.settingsSnapshot().questMarkers
-        && (std::any_of(
-                drawItems.begin(),
-                drawItems.end(),
-                [&view](const BillboardDrawItem &drawItem)
-                {
-                    return drawItem.actor
-                        && drawItem.actorIndex != static_cast<size_t>(-1)
-                        && questMarkerAlpha(std::sqrt(drawItem.distanceSquared)) > 0
-                        && !questMarkerTextureName(view.m_gameSession.questMarkerForActor(drawItem.actorIndex))
-                                .empty();
-                })
-            || std::any_of(doorMarkers.begin(), doorMarkers.end(),
-                [&doorMarkerDistance](const QuestMarkerDoor &marker)
-                {
-                    return questMarkerAlpha(doorMarkerDistance(marker)) > 0;
-                }));
+        && std::any_of(
+            drawItems.begin(),
+            drawItems.end(),
+            [&view](const BillboardDrawItem &drawItem)
+            {
+                return drawItem.actor
+                    && drawItem.actorIndex != static_cast<size_t>(-1)
+                    && questMarkerAlpha(std::sqrt(drawItem.distanceSquared)) > 0
+                    && !questMarkerTextureName(view.m_gameSession.questMarkerForActor(drawItem.actorIndex)).empty();
+            });
 
     if (hasVisibleQuestMarker)
     {
@@ -3668,40 +3667,6 @@ void OutdoorBillboardRenderer::renderActorPreviewBillboards(
                 center,
                 right,
                 up,
-                0.0f,
-                1.0f,
-                makeAbgrAlpha(0, 0, 0, alpha));
-        }
-
-        for (const QuestMarkerDoor &marker : doorMarkers)
-        {
-            const float distance = doorMarkerDistance(marker);
-            const uint8_t alpha = questMarkerAlpha(distance);
-            const auto batchIterator = std::find_if(
-                questMarkerBatches.begin(),
-                questMarkerBatches.end(),
-                [&marker](const QuestMarkerBatch &batch)
-                {
-                    return batch.state == marker.state;
-                });
-
-            if (alpha == 0
-                || batchIterator == questMarkerBatches.end()
-                || batchIterator->pTexture == nullptr
-                || !bgfx::isValid(batchIterator->pTexture->textureHandle))
-            {
-                continue;
-            }
-
-            const float scale = questMarkerWorldScale(distance);
-            const float halfExtent = questMarkerHalfExtent(scale);
-            const GameplayWorldPoint point = questMarkerDoorPoint(marker.door, scale);
-            const bx::Vec3 center = {point.x, point.y, point.z};
-            appendLitBillboardVertices(
-                batchIterator->vertices,
-                center,
-                {cameraRight.x * halfExtent, cameraRight.y * halfExtent, cameraRight.z * halfExtent},
-                {cameraUp.x * halfExtent, cameraUp.y * halfExtent, cameraUp.z * halfExtent},
                 0.0f,
                 1.0f,
                 makeAbgrAlpha(0, 0, 0, alpha));

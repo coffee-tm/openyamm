@@ -23,6 +23,7 @@
 #include "game/tables/ItemTable.h"
 #include "game/gameplay/GameplayScreenRuntime.h"
 #include "game/ui/GameplayDialogueRenderer.h"
+#include "game/ui/GameplayHiveMind.h"
 #include "game/ui/GameplayHudOverlaySupport.h"
 #include "game/ui/GameplayJournalAuras.h"
 #include "game/ui/GameplayJournalProgress.h"
@@ -539,7 +540,7 @@ uint32_t nextPersonalJournalMapNoteId(const Party &party, const std::string &map
 
     for (const JournalMapNote &note : party.campaign().journalMapNotes())
     {
-        if (note.mapFileName == mapFileName && note.id >= id)
+        if (note.personal && note.mapFileName == mapFileName && note.id >= id)
         {
             id = note.id + 1;
         }
@@ -2811,7 +2812,7 @@ bool GameplayOverlayInputController::handleJournalOverlayInput(
     const std::vector<GameplayJournalMapPin> journalMapPins =
         journalScreen.view == GameplayUiController::JournalView::Map
         ? gameplayJournalMapPins(pJournalParty != nullptr ? &pJournalParty->campaign() : nullptr,
-            normalizedCurrentMapFileName, view.knownMapEntrances())
+            normalizedCurrentMapFileName, view.knownMapEntrances(), view.settingsSnapshot().entranceMarkers)
         : std::vector<GameplayJournalMapPin>();
 
     const auto resolveJournalTarget =
@@ -3753,12 +3754,13 @@ void GameplayOverlayInputController::handleDialogueOverlayInput(
 
     if (view.partyReadOnly() != nullptr && !mm9Talk)
     {
-        static constexpr SDL_Scancode PartySelectScancodes[5] = {
+        static constexpr SDL_Scancode PartySelectScancodes[Party::MaxMembers] = {
             SDL_SCANCODE_1,
             SDL_SCANCODE_2,
             SDL_SCANCODE_3,
             SDL_SCANCODE_4,
             SDL_SCANCODE_5,
+            SDL_SCANCODE_6,
         };
         // A shop's party inventory: a held bag key (by default 1-4, with Shift as bag_number_keys says) opens its bag
         // and selects no member.
@@ -5670,6 +5672,11 @@ bool GameplayOverlayInputController::handleQuickReferenceOverlayInput(
     if (input.screenWidth <= 0 || input.screenHeight <= 0)
     {
         return false;
+    }
+
+    if (view.quickReferenceScreenStateReadOnly().page == GameplayUiController::QuickReferencePage::HiveMind)
+    {
+        return GameplayHiveMind::handleInput(view, input);
     }
 
     // The Party page has Exit; the Statistics page its two tabs and Exit (statistics.yml).

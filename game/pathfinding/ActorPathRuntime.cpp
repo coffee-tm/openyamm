@@ -19,6 +19,36 @@ constexpr double WaypointBlockedSeconds = 2.0;
 constexpr float WaypointProgressEpsilon = 2.0f;
 constexpr float RecoverySourceReachDistance = 4.0f;
 constexpr float RecoveryBestReachDistance = 16.0f;
+// ShortSearch: how near its start or best point an actor, and how near its target the target, must stay for the same
+// search to be skipped, and the waits between repeats.
+constexpr float ShortSearchReuseDistance = 256.0f;
+constexpr double ShortSearchFirstBackoffSeconds = 2.0;
+constexpr double ShortSearchMaxBackoffSeconds = 8.0;
+
+// The planner's request for a resolve request: one builder for the calling thread and the workers, so both plan
+// alike (the workers once missed goalDistance: a script's walk ended short of its point only in headless runs).
+PathPlanRequest planRequestFor(const ActorPathResolveRequest &request)
+{
+    PathPlanRequest planRequest = {};
+    planRequest.actorIndex = request.actorIndex;
+    planRequest.source = request.source;
+    planRequest.target = request.target;
+    planRequest.object = request.object;
+    planRequest.preferredSourceFacetSourceId = request.preferredSourceFacetSourceId;
+    planRequest.nodeLimit = request.nodeLimit;
+    planRequest.mapRevision = static_cast<uint32_t>(request.mapRevision);
+    planRequest.sourceSnapDistance = request.sourceSnapDistance;
+    planRequest.goalDistance = request.goalDistance;
+    planRequest.preferredWallClearance = request.preferredWallClearance;
+    planRequest.allowDirect = request.allowDirect;
+    planRequest.allowPartialPath = request.allowPartialPath;
+    return planRequest;
+}
+
+PathObject straightLineObject(const ActorPathResolveRequest &request)
+{
+    return pathObjectForStraightLine(request.object, request.preferredWallClearance);
+}
 
 float distanceSquared2d(const PathPoint &from, const PathPoint &to)
 {
@@ -43,7 +73,7 @@ float distance2d(const PathPoint &from, const PathPoint &to)
 bool directCheckObjectMatchesRequest(const ActorPathState &state, const ActorPathResolveRequest &request)
 {
     const PathObject &previousObject = state.directCheckObject;
-    const PathObject &object = request.object;
+    const PathObject object = straightLineObject(request);
     return state.directCheckValid
         && previousObject.canFly == object.canFly
         && previousObject.radius == object.radius
@@ -68,7 +98,7 @@ void recordDirectCheck(ActorPathState &state, const ActorPathResolveRequest &req
     state.lastDirectReachable = reachable;
     state.directCheckSource = request.source;
     state.directCheckTarget = request.target;
-    state.directCheckObject = request.object;
+    state.directCheckObject = straightLineObject(request);
     state.lastDirectCheckSeconds = request.nowSeconds;
     state.mapRevision = static_cast<uint32_t>(request.mapRevision);
     state.nextDirectCheckSeconds = request.nowSeconds + std::max(0.01, request.directCheckIntervalSeconds);
@@ -197,6 +227,7 @@ void ActorPathRuntime::clear()
     }
 
     m_actorStates.clear();
+    m_shortSearches.clear();
     m_pendingReachabilityActors.clear();
     m_reachabilityQueued.clear();
     m_reachabilityGranted.clear();
@@ -258,6 +289,7 @@ void ActorPathRuntime::resetActor(size_t actorIndex)
     {
         m_actorStates[actorIndex] = {};
     }
+    discardPlans(actorIndex);
     if (actorIndex < m_reachabilityQueued.size())
     {
         m_reachabilityQueued[actorIndex] = false;
@@ -310,7 +342,7 @@ ActorPathResolveResult ActorPathRuntime::resolveWaypointInternal(
 
     if (!state.inProgress)
     {
-        discardCompletedPlans(request.actorIndex);
+        discardPlans(request.actorIndex);
     }
 
     if (distanceSquared3d(request.source, request.target) > planningRangeSquared)
@@ -353,11 +385,17 @@ ActorPathResolveResult ActorPathRuntime::resolveWaypointInternal(
     {
         if (consumeReachabilityCheck(request.actorIndex))
         {
-            const bool directReachable = pathMap.canReachDirectly(request.source, request.target, request.object);
+            const bool directReachable = canGoStraight(
+                pathMap, request.source, request.target, request.object, request.preferredWallClearance);
             result.directChecked = true;
             if (directReachable)
             {
                 state = {};
+
+                if (request.actorIndex < m_shortSearches.size())
+                {
+                    m_shortSearches[request.actorIndex] = {};
+                }
             }
             recordDirectCheck(state, request, directReachable);
         }
@@ -401,6 +439,14 @@ ActorPathResolveResult ActorPathRuntime::resolveWaypointInternal(
             result.deferred = true;
             return result;
         }
+        else if (shortSearchHolds(request))
+        {
+            if (!activePathBeforePlan)
+            {
+                result.cooldown = true;
+                return result;
+            }
+        }
         else if (!request.allowPlan || !actorPlanReady)
         {
             if (!activePathBeforePlan)
@@ -437,7 +483,8 @@ ActorPathResolveResult ActorPathRuntime::resolveWaypointInternal(
         {
             state.replanHeldRoute = false;
 
-            if (request.allowPlan && !state.inProgress && state.failedUntilSeconds <= request.nowSeconds)
+            if (request.allowPlan && !state.inProgress && state.failedUntilSeconds <= request.nowSeconds
+                && !shortSearchHolds(request))
             {
                 queuePlan(pathMap, pathMapSnapshot, state, request, result);
             }
@@ -529,6 +576,7 @@ bool ActorPathRuntime::installPlanResult(
     ActorPathResolveResult &result
 )
 {
+    recordSearchResult(request, planResult);
     result.planned = true;
     result.planStatus = planResult.status;
     result.planDebug = planResult.debug;
@@ -630,23 +678,11 @@ bool ActorPathRuntime::queuePlan(
     ActorPathResolveResult &result
 )
 {
-    PathPlanRequest planRequest = {};
-    planRequest.actorIndex = request.actorIndex;
-    planRequest.source = request.source;
-    planRequest.target = request.target;
-    planRequest.object = request.object;
-    planRequest.preferredSourceFacetSourceId = request.preferredSourceFacetSourceId;
-    planRequest.nodeLimit = request.nodeLimit;
-    planRequest.mapRevision = static_cast<uint32_t>(request.mapRevision);
-    planRequest.sourceSnapDistance = request.sourceSnapDistance;
-    planRequest.goalDistance = request.goalDistance;
-    planRequest.allowDirect = request.allowDirect;
-    planRequest.allowPartialPath = request.allowPartialPath;
     result.requested = true;
 
     if (m_workers.empty())
     {
-        const PathPlanResult planResult = m_planner.plan(pathMap, planRequest);
+        const PathPlanResult planResult = m_planner.plan(pathMap, planRequestFor(request));
         return installPlanResult(state, request, planResult, result);
     }
 
@@ -673,21 +709,69 @@ bool ActorPathRuntime::queuePlan(
     return true;
 }
 
-void ActorPathRuntime::discardCompletedPlans(size_t actorIndex)
+void ActorPathRuntime::discardPlans(size_t actorIndex)
 {
     std::lock_guard<std::mutex> lock(m_jobMutex);
-
-    for (auto it = m_completedPlanJobs.begin(); it != m_completedPlanJobs.end();)
+    // A plan still queued for an actor that no longer waits for it would only keep a worker busy (a crowd's 8000-node
+    // searches took a quarter of a second each), and the actor could queue another meanwhile.
+    std::erase_if(m_pendingPlanJobs, [actorIndex](const PendingPlanJob &job)
     {
-        if (it->request.actorIndex == actorIndex)
-        {
-            it = m_completedPlanJobs.erase(it);
-        }
-        else
-        {
-            ++it;
-        }
+        return job.request.actorIndex == actorIndex;
+    });
+    std::erase_if(m_completedPlanJobs, [actorIndex](const CompletedPlanJob &job)
+    {
+        return job.request.actorIndex == actorIndex;
+    });
+}
+
+bool ActorPathRuntime::shortSearchMatches(const ShortSearch &search, const ActorPathResolveRequest &request) const
+{
+    constexpr float ReuseSquared = ShortSearchReuseDistance * ShortSearchReuseDistance;
+    return search.valid
+        && search.mapRevision == static_cast<uint32_t>(request.mapRevision)
+        && distanceSquared3d(search.target, request.target) <= ReuseSquared
+        && (distanceSquared2d(search.source, request.source) <= ReuseSquared
+            || distanceSquared2d(search.bestPoint, request.source) <= ReuseSquared);
+}
+
+bool ActorPathRuntime::shortSearchHolds(const ActorPathResolveRequest &request) const
+{
+    return request.actorIndex < m_shortSearches.size()
+        && request.nowSeconds < m_shortSearches[request.actorIndex].retrySeconds
+        && shortSearchMatches(m_shortSearches[request.actorIndex], request);
+}
+
+void ActorPathRuntime::recordSearchResult(const ActorPathResolveRequest &request, const PathPlanResult &planResult)
+{
+    if (planResult.status == PathPlanStatus::NotRequested || planResult.status == PathPlanStatus::StaleRevision)
+    {
+        return;
     }
+
+    if (request.actorIndex >= m_shortSearches.size())
+    {
+        m_shortSearches.resize(request.actorIndex + 1);
+    }
+
+    ShortSearch &search = m_shortSearches[request.actorIndex];
+
+    if (planResult.status == PathPlanStatus::Success)
+    {
+        search = {};
+        return;
+    }
+
+    // A repeat of the last short search waits twice as long, up to the maximum; any other starts over.
+    const double backoffSeconds = shortSearchMatches(search, request)
+        ? std::min(search.backoffSeconds * 2.0, ShortSearchMaxBackoffSeconds)
+        : ShortSearchFirstBackoffSeconds;
+    search.valid = true;
+    search.mapRevision = static_cast<uint32_t>(request.mapRevision);
+    search.source = planResult.debug.requestSource;
+    search.bestPoint = planResult.debug.bestPoint;
+    search.target = request.target;
+    search.backoffSeconds = backoffSeconds;
+    search.retrySeconds = request.nowSeconds + backoffSeconds;
 }
 
 ActorPathState &ActorPathRuntime::stateForActor(size_t actorIndex)
@@ -836,7 +920,8 @@ size_t ActorPathRuntime::advanceShortcutWaypoints(
             return 0;
         }
         state.nextShortcutCheckSeconds = request.nowSeconds + intervalSeconds;
-        if (!pathMap.canReachDirectly(request.source, state.waypoints[index], request.object))
+        if (!canGoStraight(pathMap, request.source, state.waypoints[index], request.object,
+                request.preferredWallClearance))
         {
             continue;
         }
@@ -978,23 +1063,11 @@ void ActorPathRuntime::workerLoop()
             m_pendingPlanJobs.pop_front();
         }
 
-        PathPlanRequest planRequest = {};
-        planRequest.actorIndex = job.request.actorIndex;
-        planRequest.source = job.request.source;
-        planRequest.target = job.request.target;
-        planRequest.object = job.request.object;
-        planRequest.preferredSourceFacetSourceId = job.request.preferredSourceFacetSourceId;
-        planRequest.nodeLimit = job.request.nodeLimit;
-        planRequest.mapRevision = static_cast<uint32_t>(job.request.mapRevision);
-        planRequest.sourceSnapDistance = job.request.sourceSnapDistance;
-        planRequest.allowDirect = job.request.allowDirect;
-        planRequest.allowPartialPath = job.request.allowPartialPath;
-
         CompletedPlanJob completedJob = {};
         completedJob.jobId = job.jobId;
         completedJob.generation = job.generation;
         completedJob.request = job.request;
-        completedJob.result = planner.plan(*job.pathMap, planRequest);
+        completedJob.result = planner.plan(*job.pathMap, planRequestFor(job.request));
 
         {
             std::lock_guard<std::mutex> lock(m_jobMutex);

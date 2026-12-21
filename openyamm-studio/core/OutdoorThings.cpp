@@ -924,7 +924,8 @@ private:
                 return 0;
             }
 
-            event.body.push_back("evt.EnterHouse(" + std::to_string(static_cast<int>(number)) + ")");
+            event.house = static_cast<int>(number);
+            event.body.push_back("evt.EnterHouse(" + std::to_string(event.house) + ")");
         }
 
         if (into.IsDefined())
@@ -1491,7 +1492,9 @@ private:
         if (found == m_decorations.end())
         {
             add(m_path + ".decoration", "there is no decoration named " + (name.empty() ? "(nothing)" : name)
-                + " in engine/data_tables/decoration_data.txt; `oymap assets <text> --kind decoration` lists them");
+                + " in engine/data_tables/decoration_data.txt" + (m_mountRoot.empty() ? std::string(" (a content "
+                "mod's own: give --mount the mount `oymap mod stage` wrote)") : std::string(" of the mount"))
+                + "; `oymap assets <text> --kind decoration` lists them");
             return;
         }
 
@@ -1529,7 +1532,8 @@ private:
         m_decorationsLoaded = true;
         std::string text;
 
-        if (!readWorldTable(m_assetRoot, m_lowered.world, "decoration_data.txt", "decorations", text))
+        // A content mod's own decorations come with the mount `oymap mod stage` composed its rows into.
+        if (!readWorldTable(m_assetRoot, m_lowered.world, "decoration_data.txt", "decorations", text, m_mountRoot))
         {
             return false;
         }
@@ -4740,7 +4744,11 @@ private:
         }
 
         const double width = numberOr(node, "width", 256.0);
-        const double rise = numberOr(node, "rise", 256.0);
+        // `top` (F100, 2026-12-17): the top tread's height on the map, the rise taken from the land under the foot
+        // (a rise named alone assumed the foot's land and left the flight short of a terrace)
+        const bool topped = childOf(node, "top").IsDefined();
+        const double rise = topped ? numberOr(node, "top", 0.0) - (groundAt(line.front()) + numberOr(node, "raise", 0.0))
+            : numberOr(node, "rise", 256.0);
         const double tread = numberOr(node, "tread", 32.0);
         const double length = lengthOf(line.front(), line.back());
         const int steps = std::max(1, static_cast<int>(std::lround(rise / tread)));
@@ -4749,7 +4757,8 @@ private:
             || steps > 128)
         {
             add(m_path, "stairs have a `line` of two points (the foot, then the top), a `width` of at least 32, a "
-                "`rise` of 8 to 4096 and steps (`tread`) 8 to 64 high, at most 128 of them");
+                "`rise` of 8 to 4096 (or a `top` 8 to 4096 over the land under the foot) and steps (`tread`) 8 to 64 "
+                "high, at most 128 of them");
             return;
         }
 
@@ -7514,7 +7523,7 @@ private:
     }
 
     // sketch.yml `sounds` (E9: the beds of wind, sea and birds, X6's sand-falls): the scene's ambient sounds, read as
-    // objects.yml's indoors (devdocs/AMBIENT_SOUNDS.md): `at` in cells, `height` over the ground (default 64),
+    // objects.yml's indoors (docs/AMBIENT_SOUNDS.md): `at` in cells, `height` over the ground (default 64),
     // `radius` and `inner_radius` in game units, `volume`, `loop`, `wait`, `day_only`, `night_only`, `on`.
     void raiseSounds(const YAML::Node &sounds)
     {
@@ -7581,7 +7590,8 @@ private:
                 add(m_path + ".sound", "the world " + m_lowered.world + " has no sound file " + sound.sound
                     + " (looked in worlds/" + m_lowered.world + "/audio and engine/audio of the asset root"
                     + (m_mountRoot.empty() ? std::string() : " and of the mount") + ", with and without .wav): name a "
-                    ".wav file of those folders");
+                    ".wav file of those folders, or a content mod's own sound, staged with oymap mod stage and given "
+                    "with --mount");
                 continue;
             }
 

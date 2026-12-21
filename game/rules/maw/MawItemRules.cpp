@@ -10,6 +10,8 @@
 #include "game/items/ItemRuntime.h"
 #include "game/party/Party.h"
 #include "game/party/SkillData.h"
+#include "game/party/SpellIds.h"
+#include "game/party/SpellSchool.h"
 #include "game/rules/maw/MawAuras.h"
 #include "game/rules/maw/MawBalanceModel.h"
 #include "game/rules/maw/MawClassRules.h"
@@ -18,6 +20,7 @@
 #include "game/rules/maw/MawPotionRules.h"
 #include "game/rules/maw/MawRules.h"
 #include "game/rules/maw/MawTexts.h"
+#include "game/rules/ClassWeapons.h"
 #include "game/rules/RandomStreams.h"
 #include "game/tables/PotionEffectTable.h"
 #include "game/tables/HouseTable.h"
@@ -41,7 +44,6 @@ namespace
 constexpr int FirstSkillEnchant = 17;
 constexpr int LastSkillEnchant = 24;
 constexpr int ArmsmasterEnchant = 22;
-constexpr int DodgeEnchant = 23;
 constexpr int UnarmedEnchant = 24;
 constexpr int HitPointsEnchant = 8;
 constexpr int SpellPointsEnchant = 9;
@@ -64,6 +66,10 @@ constexpr uint16_t AscensionSpecial = 39;
 constexpr uint16_t LichSpecial = 40;
 constexpr uint16_t DarknessSpecial = 41;
 constexpr uint16_t DragonSpecial = 46;
+// OpenYAMM's school specials (Standard's 74 and 75) after MAW's class specials 74-80
+// (content/special_item_enchants_schools_patch.txt): a skill bonus as MAW's other schools (26-34).
+constexpr uint16_t ArcaneMagicSpecial = 81;
+constexpr uint16_t SummoningSpecial = 82;
 
 enum class LegendaryAffix : uint16_t
 {
@@ -121,63 +127,6 @@ bool isSkillEnchant(int type)
 bool isResistanceEnchant(int type)
 {
     return type >= FirstResistanceEnchant && type <= LastResistanceEnchant;
-}
-
-// A stat's colour in MAW's tooltips (itemStatName, zzMaw-Items.lua:1680-1706); skills are pale yellow.
-uint32_t mawStatColor(int type)
-{
-    switch (StandardItemEnchantKind(type))
-    {
-        case StandardItemEnchantKind::Might:
-            return 0xff0000;
-        case StandardItemEnchantKind::Intellect:
-            return 0xff8000;
-        case StandardItemEnchantKind::Personality:
-            return 0x007fff;
-        case StandardItemEnchantKind::Endurance:
-        case StandardItemEnchantKind::HitPoints:
-            return 0x00ff00;
-        case StandardItemEnchantKind::Accuracy:
-            return 0xffff00;
-        case StandardItemEnchantKind::Speed:
-            return 0x7f00ff;
-        case StandardItemEnchantKind::Luck:
-            return 0xffffff;
-        case StandardItemEnchantKind::SpellPoints:
-            return 0x0064ff;
-        case StandardItemEnchantKind::ArmorClass:
-            return 0xe6cc80;
-        case StandardItemEnchantKind::FireResistance:
-            return 0xff4646;
-        case StandardItemEnchantKind::AirResistance:
-            return 0xadd8e6;
-        case StandardItemEnchantKind::WaterResistance:
-            return 0x64b4ff;
-        case StandardItemEnchantKind::EarthResistance:
-            return 0x994c00;
-        case StandardItemEnchantKind::MindResistance:
-            return 0xc8c8ff;
-        case StandardItemEnchantKind::BodyResistance:
-            return 0xffc0cb;
-        default:
-            return 0xffff99;
-    }
-}
-
-// A stat line whose stat name is in the stat's colour, the rest in `color`.
-ItemInspectLine mawStatLine(std::string text, const std::string &stat, int type, uint32_t color)
-{
-    ItemInspectLine line {std::move(text), color};
-    const size_t at = stat.empty() ? std::string::npos : line.text.find(stat);
-
-    if (at != std::string::npos)
-    {
-        line.accentBegin = at;
-        line.accentLength = stat.size();
-        line.accentColor = mawStatColor(type);
-    }
-
-    return line;
 }
 
 int &resistanceField(CharacterResistanceSet &resistances, int type)
@@ -380,8 +329,16 @@ const MawSpecialStats *mawSpecialStats(uint16_t specialId)
     return it != Specials.end() ? &*it : nullptr;
 }
 
+// chargesStatMult: a special's stats are x min(1 + power / 25, 5); a Celestial item's are not held at x5 (DEVIATIONS
+// 221).
+double mawSpecialStatScale(int itemPower, bool celestial)
+{
+    const double scale = 1 + itemPower / 25.0;
+    return celestial ? scale : std::min(scale, 5.0);
+}
+
 // The amount the stat in place `index` of a special gives at an item power (as applyMawSpecial adds it).
-int mawSpecialStatAmount(uint16_t specialId, size_t index, int itemPower)
+int mawSpecialStatAmount(uint16_t specialId, size_t index, int itemPower, bool celestial)
 {
     const MawSpecialStats *pStats = mawSpecialStats(specialId);
 
@@ -390,12 +347,12 @@ int mawSpecialStatAmount(uint16_t specialId, size_t index, int itemPower)
         return 0;
     }
 
-    const double amount = pStats->stats[index].modifier * std::min(1 + itemPower / 25.0, 5.0);
+    const double amount = pStats->stats[index].modifier * mawSpecialStatScale(itemPower, celestial);
     return int(pStats->range ? std::floor(amount) : mawRound(amount));
 }
 
 // MAW's text of a special at an item power (checktext, IT:1835-1890); nothing for the specials that keep the table's.
-std::optional<std::string> mawSpecialText(uint16_t specialId, int itemPower)
+std::optional<std::string> mawSpecialText(uint16_t specialId, int itemPower, bool celestial)
 {
     static constexpr std::array<std::string_view, 9> Schools = {
         Engine::trNoop("Air"), Engine::trNoop("Body"), Engine::trNoop("Dark"), Engine::trNoop("Earth"),
@@ -405,18 +362,29 @@ std::optional<std::string> mawSpecialText(uint16_t specialId, int itemPower)
     const int school = itemPower / 4 + 5;
     const int meditation = itemPower * 3 / 20 + 3;
     // A stat special's line after a space, as MAW writes it: {amount} and {second} its stats, {meditation} its skill.
-    const auto plus = [itemPower, specialId, meditation](std::string_view pattern)
+    const auto plus = [itemPower, celestial, specialId, meditation](std::string_view pattern)
     {
         return " "
             + Engine::tr(pattern,
-                {{"amount", mawSpecialStatAmount(specialId, 0, itemPower)},
-                    {"second", mawSpecialStatAmount(specialId, 1, itemPower)}, {"meditation", meditation}});
+                {{"amount", mawSpecialStatAmount(specialId, 0, itemPower, celestial)},
+                    {"second", mawSpecialStatAmount(specialId, 1, itemPower, celestial)},
+                    {"meditation", meditation}});
     };
 
     if (specialId >= 26 && specialId <= 34)
     {
         return Engine::tr("{school} Magic Skill +{amount}",
             {{"school", Engine::tr(Schools[size_t(specialId - 26)])}, {"amount", school}});
+    }
+
+    if (specialId == ArcaneMagicSpecial)
+    {
+        return Engine::tr("{school} Magic Skill +{amount}", {{"school", Engine::tr("Arcane")}, {"amount", school}});
+    }
+
+    if (specialId == SummoningSpecial)
+    {
+        return Engine::tr("Summoning Skill +{amount}", {{"amount", school}});
     }
 
     switch (specialId)
@@ -507,6 +475,7 @@ void applyMawSpecial(
     const Character &wearer,
     uint16_t specialId,
     int itemPower,
+    bool celestial,
     const SpecialItemEnchantTable *pSpecialTable)
 {
     static const std::array<const char *, 9> Schools = {
@@ -519,8 +488,7 @@ void applyMawSpecial(
 
     if (const MawSpecialStats *pStats = mawSpecialStats(specialId))
     {
-        // chargesStatMult: x min(1 + power / 25, 5).
-        const double scale = std::min(1 + itemPower / 25.0, 5.0);
+        const double scale = mawSpecialStatScale(itemPower, celestial);
 
         for (const MawSpecialStat &stat : pStats->stats)
         {
@@ -535,6 +503,13 @@ void applyMawSpecial(
     if (specialId >= 26 && specialId <= 34)
     {
         addCappedSkillBonus(bonuses, wearer, Schools[size_t(specialId - 26)], itemPower / 4 + 5);
+        handled = true;
+    }
+
+    if (specialId == ArcaneMagicSpecial || specialId == SummoningSpecial)
+    {
+        addCappedSkillBonus(bonuses, wearer, specialId == ArcaneMagicSpecial ? "ArcaneMagic" : "Summoning",
+            itemPower / 4 + 5);
         handled = true;
     }
 
@@ -652,7 +627,7 @@ std::vector<std::string> artifactPowerLines(
         std::vector<CharacterCondition> conditions;
         std::string_view name;
     };
-    const std::array<Immunity, 9> immunities = {{
+    const std::array<Immunity, 11> immunities = {{
         {{CharacterCondition::Cursed}, Engine::trNoop("Curse")},
         {{CharacterCondition::Weak}, Engine::trNoop("Weakness")},
         {{CharacterCondition::Asleep}, Engine::trNoop("Sleep")},
@@ -664,6 +639,8 @@ std::vector<std::string> artifactPowerLines(
             Engine::trNoop("Disease")},
         {{CharacterCondition::Paralyzed}, Engine::trNoop("Paralysis")},
         {{CharacterCondition::Petrified}, Engine::trNoop("Stone")},
+        {{CharacterCondition::Dead}, Engine::trNoop("Death")},
+        {{CharacterCondition::Eradicated}, Engine::trNoop("Eradication")},
     }};
     std::vector<std::string> names;
 
@@ -759,6 +736,13 @@ std::string mawWeaponSkill(const Character &character, const ItemDefinition &ite
 {
     const std::string skill = canonicalSkillName(itemDefinition.skillGroup);
 
+    // A class whose blasters shoot as bows (the Marksman's maw_blaster, ClassWeapons.h) trains them on its skill.
+    if (skill == "Blaster")
+    {
+        const ClassMawBlaster *pBlaster = ClassWeapons::mawBlaster(character);
+        return pBlaster != nullptr ? pBlaster->skill : skill;
+    }
+
     if (skill != "Spear" || !mawIsHalberd(itemDefinition.itemId))
     {
         return skill;
@@ -817,7 +801,8 @@ namespace
 
 // The words items.yml gives an artifact's on-hit damage kind and the monsters it hurts more, translated where the
 // tooltip names them; Fire, Air and the other schools are marked with mawSpecialText's.
-[[maybe_unused]] constexpr std::array<std::string_view, 7> ArtifactHitWords = {Engine::trNoop("Physical"),
+[[maybe_unused]] constexpr std::array<std::string_view, 9> ArtifactHitWords = {Engine::trNoop("Physical"),
+    Engine::trNoop("Elements"), Engine::trNoop("Poison"),
     Engine::trNoop("Ogre"), Engine::trNoop("Dragon"), Engine::trNoop("Demon"), Engine::trNoop("Elemental"),
     Engine::trNoop("Elf"), Engine::trNoop("Undead")};
 
@@ -825,7 +810,8 @@ namespace
 std::string enchantSkillName(int type)
 {
     static const std::array<const char *, 8> Skills = {
-        "Alchemy", "RepairItem", "DisarmTraps", "IdentifyItem", "IdentifyMonster", "Armsmaster", "Dodging", "Unarmed",
+        "Alchemy", "RepairItem", "DisarmTraps", "IdentifyItem", "IdentifyMonster",
+        "Armsmaster", "Armsmaster", "Unarmed",
     };
     return isSkillEnchant(type) ? Skills[size_t(type - FirstSkillEnchant)] : std::string();
 }
@@ -1121,16 +1107,21 @@ bool isArcaneSpell(int spell)
     return spell >= FirstArcaneSpell && spell <= LastArcaneSpell;
 }
 
-// The spell (1-99, Arcane 133-143) a world's spellbook teaches (MM9's 10889+: mod1 "S<spell>"); 0 for any other item.
+// The spell a world's book teaches (MM9's 10881+ and each edition of the restored MM6 books).
 int worldBookSpell(const ItemDefinition &book)
 {
-    if (book.itemId < MawWorldItemRows || book.equipStat != "Book" || book.mod1.size() < 2 || book.mod1[0] != 'S')
+    if (book.equipStat != "Book" || book.mod1.size() < 2 || book.mod1[0] != 'S')
     {
         return 0;
     }
 
     const int spell = std::atoi(book.mod1.c_str() + 1);
-    return (spell >= 1 && spell <= 99) || isArcaneSpell(spell) ? spell : 0;
+    // The restored books are keyed by spell, regardless of which world's edition dropped.
+    if (spell > 0 && spellTierSlot(spell) != uint32_t(spell))
+    {
+        return spell;
+    }
+    return book.itemId >= MawWorldItemRows && ((spell >= 1 && spell <= 99) || isArcaneSpell(spell)) ? spell : 0;
 }
 
 // The book whose price a spellbook takes: a world's book costs what MAW asks for its own (MM8) book of the same spell,
@@ -1139,8 +1130,23 @@ int worldBookSpell(const ItemDefinition &book)
 const ItemDefinition &pricedBook(const ItemDefinition &book, const ItemTable *pItemTable)
 {
     const int spell = worldBookSpell(book);
-    const uint32_t mawBookId =
-        isArcaneSpell(spell) ? FirstArcaneBookId + uint32_t(spell - FirstArcaneSpell) : uint32_t(399 + spell);
+    uint32_t mawBookId = uint32_t(399 + spell);
+    if (isArcaneSpell(spell))
+    {
+        mawBookId = FirstArcaneBookId + uint32_t(spell - FirstArcaneSpell);
+    }
+    else if (spell > 0 && spellTierSlot(spell) != uint32_t(spell))
+    {
+        // The three engine editions already have their own MAW price patches.
+        if (book.itemId < MawWorldItemRows)
+        {
+            return book;
+        }
+
+        constexpr uint32_t FirstRestoredBookId = 2246;
+        mawBookId = FirstRestoredBookId + uint32_t(spell) - spellIdValue(SpellId::RingOfFire);
+    }
+
     const ItemDefinition *pMawBook = spell > 0 && pItemTable != nullptr ? pItemTable->get(mawBookId) : nullptr;
     return pMawBook != nullptr && pMawBook->equipStat == "Book" && pMawBook->mod1 == book.mod1 ? *pMawBook : book;
 }
@@ -1154,7 +1160,7 @@ int sealableBookSchool(const ItemDefinition &book)
 
     if (const int spell = worldBookSpell(book); spell > 0)
     {
-        return isArcaneSpell(spell) ? ArcaneBookSchool : (spell - 1) / 11 + 1;
+        return isArcaneSpell(spell) ? ArcaneBookSchool : (spellTierSlot(spell) - 1) / 11 + 1;
     }
 
     if (itemId >= FirstArcaneBookId && itemId <= LastArcaneBookId)
@@ -1197,7 +1203,7 @@ int spellbookTier(const ItemDefinition &book)
 
     if (const int spell = worldBookSpell(book); spell > 0)
     {
-        return isArcaneSpell(spell) ? spell - FirstArcaneSpell + 1 : (spell - 1) % 11 + 1;
+        return isArcaneSpell(spell) ? spell - FirstArcaneSpell + 1 : (spellTierSlot(spell) - 1) % 11 + 1;
     }
 
     if (itemId >= FirstArcaneBookId && itemId <= LastArcaneBookId)
@@ -1420,11 +1426,11 @@ void MawItemRules::rollEnchantments(
     const double dropLevel = request.dropLevel ? double(*request.dropLevel)
         : shop                                 ? ShopLevelShare * state.totalLevel()
                                                : m_rules.mapDropLevel();
-    // A dimension map raises the enchant tier from power 28 and the upgrade chances by its affixes; the Arena raises
-    // the tier by 20 (GetEnchantTierBonus, GetRarityMultiplier).
+    // Earn MAW's +20 Arena bonus one tier per three cleared levels (roughly 18 monster levels).
+    const int arenaBonus = m_rules.currentMap() == "d42.blv" ? std::clamp((m_rules.arenaLevel() - 1) / 3, 0, 20) : 0;
     const MawDimensionRun *pRun = m_rules.dimensionRun(m_rules.currentMap());
     const int tierBonus = (pRun != nullptr ? std::max((int(pRun->power) - 28) / 2, 0) : 0)
-        + (m_rules.currentMap() == "d42.blv" ? 20 : 0);
+        + arenaBonus + (request.upgradedAtCap ? 1 : 0);
     const int grade = std::clamp(request.treasureLevel, 1, 6);
     const int lootTier = mawLootTier(grade, dropLevel, request.boss, request.omnipotent, tierBonus, unitDraw(rng));
 
@@ -1518,19 +1524,13 @@ void MawItemRules::rollRarityEnchantments(
         type1 = rollEnchantType(ring, rng);
         strength1 = rollStrength();
 
-        // A tenth of first enchantments raise a skill instead; Dodge on chain or plate and Unarmed on a weapon other
-        // than a staff or a club become Armsmaster (IT:1175-1182).
+        // A tenth of first enchantments raise a skill. Both 22 and 23 now raise Armsmaster.
         if (uniform(rng, 1, 10) == 10)
         {
             type1 = uniform(rng, FirstSkillEnchant, LastSkillEnchant);
             const std::string skill = canonicalSkillName(itemDefinition.skillGroup);
 
-            if (type1 == DodgeEnchant && itemDefinition.equipStat == "Armor"
-                && (skill == "ChainArmor" || skill == "PlateArmor"))
-            {
-                type1 = ArmsmasterEnchant;
-            }
-            else if (type1 == UnarmedEnchant && isWeapon(itemDefinition) && skill != "Staff" && skill != "Club")
+            if (type1 == UnarmedEnchant && isWeapon(itemDefinition) && skill != "Staff" && skill != "Club")
             {
                 type1 = ArmsmasterEnchant;
             }
@@ -1662,15 +1662,18 @@ InventoryItem MawItemRules::celestialAtLevel(
     }
 
     const MawLootConfig config = m_rules.lootConfig();
-    const double level = celestialLevel(wearerLevel);
-    const double tier = level / 11 + 5;
-    const double strength = mawRound(std::ceil(mawEnchantStrengthCurve(tier, config.austerity) * config.enchantPower)
-        * 1.25 * mawEnchantSlotMultiplier(itemDefinition, *pBase));
+    const double tier = celestialLevel(wearerLevel) / 11 + 5;
+    const double strength =
+        mawRound(std::ceil(mawEnchantStrengthCurve(tier, config.austerity) * config.enchantPower) * 1.25
+            * mawEnchantSlotMultiplier(itemDefinition, *pBase));
     InventoryItem scaled = item;
-    scaled.rulesetFields.itemPower = uint16_t(mawItemPower(int(level), MawRarity::Celestial, 24));
-    scaled.standardEnchantPower =
-        uint16_t(isSkillEnchant(item.standardEnchantId) ? int(mawRound(strength / 10)) : int(strength));
-    scaled.rulesetFields.secondStandardEnchantPower = uint16_t(std::min(strength, 65535.0));
+    scaled.rulesetFields.itemPower = uint16_t(celestialPower(wearerLevel));
+    const auto power = [strength](int type)
+    {
+        return uint16_t(std::min(isSkillEnchant(type) ? mawRound(strength / 10) : strength, 65535.0));
+    };
+    scaled.standardEnchantPower = power(item.standardEnchantId);
+    scaled.rulesetFields.secondStandardEnchantPower = power(item.rulesetFields.secondStandardEnchantId);
     return scaled;
 }
 
@@ -1679,6 +1682,11 @@ double MawItemRules::celestialLevel(int wearerLevel) const
     const bool madness = m_rules.options().challengeMode == RulesetChallengeMode::BeyondMadness;
     const double level = std::min(double(wearerLevel), 1.2 * m_rules.state().totalLevel());
     return std::clamp(level, 0.0, double(madness ? MadnessCelestialLevelCap : CelestialLevelCap));
+}
+
+int MawItemRules::celestialPower(int wearerLevel) const
+{
+    return mawCelestialItemPower(celestialLevel(wearerLevel));
 }
 
 std::optional<MawWeaponDamage> MawItemRules::weaponDamage(
@@ -1705,17 +1713,17 @@ std::optional<MawWeaponDamage> MawItemRules::weaponDamage(
         return std::nullopt;
     }
 
-    int itemPower = fields.itemPower;
+    const double bolt = itemDefinition.hasContentFlag("ScatterBlaster") ? ScatterBoltShare : 1;
+    const double scale = quality * pBase->strength * bolt;
 
     if (MawRarity(fields.lootRarity) == MawRarity::Celestial)
     {
-        // A Celestial item grows with its wearer: Primordial power at the wearer's level.
-        itemPower = mawItemPower(int(celestialLevel(wearerLevel)), MawRarity::Celestial, 24);
+        // A Celestial item grows with its wearer at the Primordial rate.
+        return mawWeaponDamageAtPower(
+            celestialPower(wearerLevel), pBase->twoHanded, pBase->rung, pBase->diceCount, scale);
     }
 
-    const double bolt = itemDefinition.hasContentFlag("ScatterBlaster") ? ScatterBoltShare : 1;
-    return mawWeaponDamage(
-        itemPower * 5.0, pBase->twoHanded, pBase->rung, pBase->diceCount, quality * pBase->strength * bolt);
+    return mawWeaponDamage(fields.itemPower * 5.0, pBase->twoHanded, pBase->rung, pBase->diceCount, scale);
 }
 
 std::optional<int> MawItemRules::weaponGuardBase(
@@ -1757,13 +1765,8 @@ std::optional<int> MawItemRules::armorClass(
         return std::nullopt;
     }
 
-    int itemPower = fields.itemPower;
-
-    if (MawRarity(fields.lootRarity) == MawRarity::Celestial)
-    {
-        itemPower = mawItemPower(int(celestialLevel(wearerLevel)), MawRarity::Celestial, 24);
-    }
-
+    const int itemPower =
+        MawRarity(fields.lootRarity) == MawRarity::Celestial ? celestialPower(wearerLevel) : fields.itemPower;
     return mawArmorClass(pBase->baseArmorClass, pBase->referenceArmorClass, itemPower, quality * pBase->strength);
 }
 
@@ -1912,17 +1915,17 @@ void MawItemRules::applyItemEffects(
         return;
     }
 
-    // Legendaries 25 and 33: Ascension +10, every melee weapon skill +10, past the item skill cap (S:2598-2628).
+    // Legendaries 25 and 33 share the same twice-trained-rank ceiling as other skill bonuses.
     if (legendaryCarrier(wearer, LegendaryAffix::Ascension) == &runtimeState)
     {
-        bonuses.itemSkillBonuses["Learning"] += 10;
+        addCappedSkillBonus(bonuses, wearer, "Learning", 10);
     }
 
     if (legendaryCarrier(wearer, LegendaryAffix::MeleeSkills) == &runtimeState)
     {
         for (const char *pSkill : {"Staff", "Sword", "Dagger", "Axe", "Spear", "Mace"})
         {
-            bonuses.itemSkillBonuses[pSkill] += 10;
+            addCappedSkillBonus(bonuses, wearer, pSkill, 10);
         }
     }
 
@@ -1959,6 +1962,11 @@ void MawItemRules::applyItemEffects(
             bonuses.magicalBonuses.armorClass +=
                 itemDefinition.itemId == Galahad || itemDefinition.itemId == Pellinore ? 20 : 0;
             bonuses.itemSkillBonuses = skillsBefore;
+        }
+
+        if (itemDefinition.itemId == 1332)
+        {
+            bonuses.magicalConditionImmunities.set();
         }
 
         const MawArtifactBonuses budget = artifactBonuses(*pArtifact, itemDefinition, runtimeState.rulesetFields);
@@ -1998,6 +2006,7 @@ void MawItemRules::applyItemEffects(
     const MawBaseItem *pBase = data.baseItem(itemDefinition.itemId);
 
     const ItemRulesetFields &fields = runtimeState.rulesetFields;
+    const bool celestial = MawRarity(fields.lootRarity) == MawRarity::Celestial;
     applyStandardItemEffects(itemDefinition, runtimeState, pStandardTable, pSpecialTable, bonuses);
 
     if (pBase == nullptr)
@@ -2010,16 +2019,13 @@ void MawItemRules::applyItemEffects(
                 bonuses, pEntry->kind, std::max(1, int(runtimeState.standardEnchantPower)));
         }
 
-        applyMawSpecial(bonuses, wearer, runtimeState.specialEnchantId, fields.itemPower, pSpecialTable);
+        applyMawSpecial(bonuses, wearer, runtimeState.specialEnchantId, fields.itemPower, celestial, pSpecialTable);
         return;
     }
 
     // The item's own effects as Standard has them; the enchantments MAW's way.
     applyMawSpecial(bonuses, wearer, runtimeState.specialEnchantId,
-        MawRarity(fields.lootRarity) == MawRarity::Celestial
-            ? mawItemPower(int(celestialLevel(int(wearer.level))), MawRarity::Celestial, 24)
-            : fields.itemPower,
-        pSpecialTable);
+        celestial ? celestialPower(int(wearer.level)) : fields.itemPower, celestial, pSpecialTable);
 
     const bool ring = itemDefinition.equipStat == "Ring";
     const double multiplier = readSlotMultiplier(itemDefinition, *pBase);
@@ -2028,9 +2034,9 @@ void MawItemRules::applyItemEffects(
     int power1 = runtimeState.standardEnchantPower;
     int power2 = fields.secondStandardEnchantPower;
 
-    if (MawRarity(fields.lootRarity) == MawRarity::Celestial)
+    if (celestial)
     {
-        // A Celestial item's enchantments are those of a Primordial one at its wearer's level.
+        // A Celestial item's enchantments are those of a Primordial one at its wearer's level, past the curve's top.
         InventoryItem stored;
         stored.standardEnchantId = runtimeState.standardEnchantId;
         stored.rulesetFields = fields;
@@ -2041,7 +2047,7 @@ void MawItemRules::applyItemEffects(
 
     const auto applyEnchant = [&](int type, int power, bool first)
     {
-        if (type == 0 || (isSkillEnchant(type) && !first))
+        if (type == 0)
         {
             return;
         }
@@ -2111,6 +2117,8 @@ ItemWield MawItemRules::wield(const Character &character, const ItemDefinition &
         }
     }
 
+    // The class's own weapon rules (the Barbarian's two-handers, the Jarl's off-hand mace) over the race rules above.
+    ClassWeapons::applyWield(character, itemDefinition, wield);
     return wield;
 }
 
@@ -2298,16 +2306,6 @@ std::string MawItemRules::displayName(
     return name;
 }
 
-std::string MawItemRules::enchantDescription(
-    const InventoryItem &,
-    const ItemDefinition &,
-    const StandardItemEnchantTable *,
-    const SpecialItemEnchantTable *,
-    const Character *) const
-{
-    return {};
-}
-
 std::string MawItemRules::specialText(
     const InventoryItem &item,
     const ItemDefinition &itemDefinition,
@@ -2317,7 +2315,7 @@ std::string MawItemRules::specialText(
 {
     if (m_rules.itemData().baseItem(itemDefinition.itemId) == nullptr)
     {
-        return ItemRules::enchantDescription(item, itemDefinition, pStandardTable, pSpecialTable, pViewer);
+        return ItemInspectLine::enchantment(item, pStandardTable, pSpecialTable).text;
     }
 
     // Carnage tells the least share of the shot each monster of a crowd takes: 40 %, less on the denser difficulties;
@@ -2338,11 +2336,16 @@ std::string MawItemRules::specialText(
     // A damage enchantment shows the range it rolls at the item's level; stat, school and Meditation specials their
     // numbers at the item's power (checktext, IT:1801-1890).
     const int itemPower = item.rulesetFields.itemPower;
+    const bool celestial = MawRarity(item.rulesetFields.lootRarity) == MawRarity::Celestial;
 
     if (const MawDamageEnchant *pEnchant = mawDamageEnchant(item.specialEnchantId))
     {
-        const MawEnchantRange range = mawEnchantDamageRange(
-            m_rules.model(1).weaponLevelDamage(itemPower * 5.0, isTwoHanded(itemDefinition), 0),
+        MawBalanceModel &model = m_rules.model(1);
+        const double levelDamage = pEnchant->spellOnly && !model.config().austerity
+            ? model.spellHit(itemPower * 5.0) * MawBalanceModel::SpellEnchantShare
+                * (isTwoHanded(itemDefinition) ? 2 : 1)
+            : model.weaponLevelDamage(itemPower * 5.0, isTwoHanded(itemDefinition), 0, celestial);
+        const MawEnchantRange range = mawEnchantDamageRange(levelDamage,
             pEnchant->minimum, pEnchant->maximum, pEnchant->coefficient, isTwoHanded(itemDefinition));
         // The viewer's Legendary 19 is in the range (GetLegendary19Mult, IT:1817-1826).
         const double legendary = pViewer != nullptr && mawWearsLegendaryAffix(*pViewer, 19) ? 1.5 : 1;
@@ -2357,7 +2360,7 @@ std::string MawItemRules::specialText(
         if (pEnchant->spellOnly)
         {
             return Engine::tr("Adds {amount} to spell damage and +{intellect} Intellect and personality.",
-                {{"amount", amount}, {"intellect", mawSpecialStatAmount(39, 0, itemPower)}});
+                {{"amount", amount}, {"intellect", mawSpecialStatAmount(39, 0, itemPower, celestial)}});
         }
 
         if (pEnchant->weaponOnly)
@@ -2365,25 +2368,20 @@ std::string MawItemRules::specialText(
             return Engine::tr(itemDefinition.equipStat == "Missile"
                     ? "Adds {amount} points of Fire damage to Bow attacks and +{might} Might."
                     : "Adds {amount} points of Fire damage to Melee attacks and +{might} Might.",
-                {{"amount", amount}, {"might", mawSpecialStatAmount(46, 0, itemPower)}});
+                {{"amount", amount}, {"might", mawSpecialStatAmount(46, 0, itemPower, celestial)}});
         }
 
         return Engine::tr("Adds {amount} points of {kind} damage.", {{"amount", amount}, {"kind", Engine::tr(kind)}});
     }
 
-    if (const std::optional<std::string> text = mawSpecialText(item.specialEnchantId, itemPower))
+    if (const std::optional<std::string> text = mawSpecialText(item.specialEnchantId, itemPower, celestial))
     {
         return *text;
     }
 
     InventoryItem special = item;
     special.standardEnchantId = 0;
-    return ItemEnchantRuntime::buildEnchantDescription(special, pStandardTable, pSpecialTable);
-}
-
-bool MawItemRules::glowsItemRarity() const
-{
-    return true;
+    return ItemInspectLine::enchantment(special, pStandardTable, pSpecialTable).text;
 }
 
 bool MawItemRules::inventorySearch() const
@@ -2396,9 +2394,9 @@ std::optional<uint32_t> MawItemRules::nameColor(const InventoryItem &item) const
     switch (mawNameRarity(item, m_rules.itemData()))
     {
         case MawRarity::Uncommon:
-            return 0x1eff00;
+            return SingleEnchantColor;
         case MawRarity::Rare:
-            return 0x0096ff;
+            return DoubleEnchantColor;
         case MawRarity::Epic:
             return 0xa335ee;
         case MawRarity::Ancient:
@@ -2427,7 +2425,8 @@ ItemInspectLine MawItemRules::enchantLine(
 
     if (pBase == nullptr)
     {
-        return mawStatLine(Engine::tr("{stat} +{amount}", {{"stat", stat}, {"amount", power}}), stat, type, 0xffffff);
+        return ItemInspectLine::statLine(
+            Engine::tr("{stat} +{amount}", {{"stat", stat}, {"amount", power}}), stat, type);
     }
 
     const bool ring = itemDefinition.equipStat == "Ring";
@@ -2442,12 +2441,12 @@ ItemInspectLine MawItemRules::enchantLine(
         const double percent = mawRound((1 - 1 / (points / 100 + 1)) * 1000) / 10;
         std::ostringstream text;
         text << percent;
-        return mawStatLine(
-            Engine::tr("{stat} +{percent}%", {{"stat", stat}, {"percent", text.str()}}), stat, type, 0xffffff);
+        return ItemInspectLine::statLine(
+            Engine::tr("{stat} +{percent}%", {{"stat", stat}, {"percent", text.str()}}), stat, type);
     }
 
     const int shown = readEnchantment(type, power, first, itemDefinition, *pBase, ring);
-    return mawStatLine(Engine::tr("{stat} +{amount}", {{"stat", stat}, {"amount", shown}}), stat, type, 0xffffff);
+    return ItemInspectLine::statLine(Engine::tr("{stat} +{amount}", {{"stat", stat}, {"amount", shown}}), stat, type);
 }
 
 std::vector<ItemInspectLine> MawItemRules::inspectLines(
@@ -2563,12 +2562,14 @@ std::vector<ItemInspectLine> MawItemRules::inspectLines(
                 // MAW's immunity value reads as such (Tooltip.lua tooltipArtifactScaling).
                 if (amount >= 65000)
                 {
-                    lines.push_back(mawStatLine(Engine::tr("{stat}: Immune", {{"stat", stat}}), stat, type, 0xffffff));
+                    lines.push_back(ItemInspectLine::statLine(
+                        Engine::tr("{stat}: Immune", {{"stat", stat}}), stat, type));
                 }
                 else if (amount != 0)
                 {
-                    lines.push_back(mawStatLine(Engine::tr(amount > 0 ? "{stat} +{amount}" : "{stat} {amount}",
-                                                    {{"stat", stat}, {"amount", amount}}),
+                    lines.push_back(ItemInspectLine::statLine(
+                        Engine::tr(amount > 0 ? "{stat} +{amount}" : "{stat} {amount}",
+                            {{"stat", stat}, {"amount", amount}}),
                         stat, type, amount > 0 ? 0xffffffu : 0xff6464u));
                 }
             }
@@ -2579,18 +2580,18 @@ std::vector<ItemInspectLine> MawItemRules::inspectLines(
             if (amount != 0)
             {
                 const std::string name = Engine::localize(displaySkillName(skill), "skill");
-                lines.push_back(mawStatLine(Engine::tr(amount > 0 ? "{stat} +{amount}" : "{stat} {amount}",
-                                                {{"stat", name}, {"amount", amount}}),
+                lines.push_back(ItemInspectLine::statLine(
+                    Engine::tr(amount > 0 ? "{stat} +{amount}" : "{stat} {amount}",
+                        {{"stat", name}, {"amount", amount}}),
                     name, FirstSkillEnchant, amount > 0 ? 0xffffffu : 0xff6464u));
             }
         }
 
-        // Mordred and Spiritslayer, MAW's vampiric artifacts, hit for no extra damage: their line reads "Vampiric", as
-        // MAW's MawArtifactOnHitText has it (OY-428); Snake hits for none either and only slows.
         const std::optional<std::pair<int, int>> hit = pViewer != nullptr && pArtifact->onHitDamage > 0
             ? mawArtifactHitOnWeapon(m_rules, *pViewer, itemDefinition, item)
             : std::nullopt;
 
+        // A zero damage coefficient denotes a pure on-hit effect.
         if (!pArtifact->onHitType.empty() && pArtifact->onHitDamage <= 0)
         {
             lines.push_back({Engine::tr(pArtifact->onHitSlow ? "Slows its target on hit" : "Vampiric"), 0xffbe5a});
@@ -2629,6 +2630,25 @@ std::vector<ItemInspectLine> MawItemRules::inspectLines(
         }
 
         // Its lasting powers (MawArtifactOnHitText, zzzMaw_Artifacts.lua:410-460): read off what wearing it does.
+        switch (itemDefinition.itemId)
+        {
+            case 528:
+                lines.push_back({Engine::tr("Ignores physical resistance"), 0xffbe5a});
+                break;
+            case 534:
+                lines.push_back({Engine::tr("Permanent Protection from Magic for the party"), 0xffbe5a});
+                break;
+            case 536:
+                lines.push_back({Engine::tr("Permanent Fate for the party"), 0xffbe5a});
+                break;
+            case 1324:
+                lines.push_back({Engine::tr("Sets maximum Hit Points to 1"), 0xff3232});
+                break;
+            case 1332:
+                lines.push_back({Engine::tr("Immune to all status effects"), 0xffbe5a});
+                break;
+        }
+
         for (const std::string &power : artifactPowerLines(itemDefinition, pStandardTable, pSpecialTable))
         {
             lines.push_back({power, 0x96c8ff});
@@ -2777,10 +2797,28 @@ std::vector<ItemInspectLine> MawItemRules::inspectLines(
     if (isWeapon(itemDefinition))
     {
         // A halberd's pace is that of the skill the viewer would wield it with (Tooltip.lua:709-716).
-        const std::string skill = pViewer != nullptr ? mawWeaponSkill(*pViewer, itemDefinition)
-                                                     : canonicalSkillName(itemDefinition.skillGroup);
+        std::string skill = pViewer != nullptr ? mawWeaponSkill(*pViewer, itemDefinition)
+                                               : canonicalSkillName(itemDefinition.skillGroup);
+
+        // A class blaster paces as the bow it shoots as (ClassMawBlaster::paceSkill).
+        if (const ClassMawBlaster *pPaced = pViewer != nullptr ? ClassWeapons::mawBlaster(*pViewer) : nullptr;
+            pPaced != nullptr && canonicalSkillName(itemDefinition.skillGroup) == "Blaster")
+        {
+            skill = pPaced->paceSkill();
+        }
+
         const bool twoHanded = pBase->twoHanded;
-        const int recovery = mawItemRecovery(weaponBaseRecovery(skill), fields.itemPower * 5, twoHanded);
+        int recovery = mawItemRecovery(weaponBaseRecovery(skill), fields.itemPower * 5, twoHanded);
+
+        // A class whose blasters shoot as bows (the Marksman's): one bolt from Master, quicker by the divisor.
+        if (const ClassMawBlaster *pClassBlaster = pViewer != nullptr ? ClassWeapons::mawBlaster(*pViewer) : nullptr;
+            pClassBlaster != nullptr && canonicalSkillName(itemDefinition.skillGroup) == "Blaster"
+            && pViewer->findSkill(pClassBlaster->skill) != nullptr
+            && pViewer->findSkill(pClassBlaster->skill)->mastery >= SkillMastery::Master)
+        {
+            recovery = int(mawRound(recovery / double(pClassBlaster->masterDelayDivisor)));
+        }
+
         lines.push_back({Engine::tr("Attack speed: {speed}", {{"speed", formatSpeed(recovery)}}), 0xffffff});
     }
 
@@ -3038,9 +3076,8 @@ void MawItemRules::adjustShopStock(
         else
         {
             std::discrete_distribution<size_t> bonus(bonusWeights.begin(), bonusWeights.end());
-            const int tier = 1 + std::min(int(std::floor(bankedLevel / 25)) + int(bonus(rng)),
-                crafting.gemDropMaxTier() - 1);
-            replacement = crafting.gemItemId(tier);
+            const int tier = 1 + int(std::floor(crafting.gemLevel(bankedLevel) / 25)) + int(bonus(rng));
+            replacement = crafting.droppedGem(bankedLevel, tier);
         }
 
         if (itemTable.get(replacement) != nullptr)
@@ -3369,6 +3406,7 @@ bool MawItemRules::gathersItem(const InventoryItem &item) const
 {
     constexpr uint32_t DimensionMapItemId = 290;
     return (item.objectDescriptionId >= 1041 && item.objectDescriptionId <= 1070)
+        || m_rules.craftingData().gemTier(item.objectDescriptionId) > 0
         || item.objectDescriptionId == DimensionMapItemId;
 }
 
@@ -3391,7 +3429,7 @@ std::optional<ItemPouch> MawItemRules::pouch(const ItemDefinition &definition) c
     }
 
     if ((definition.itemId >= 1041 && definition.itemId <= 1070)
-        || (mapItemId != 0 && definition.itemId == mapItemId))
+        || m_rules.craftingData().gemTier(definition.itemId) > 0 || (mapItemId != 0 && definition.itemId == mapItemId))
     {
         return ItemPouch::Crafting;
     }
@@ -3859,9 +3897,9 @@ std::vector<ItemInspectLine> MawItemRules::comparisonLines(
     const InventoryItem &item,
     const ItemDefinition &itemDefinition) const
 {
-    static constexpr std::array<const char *, 12> Wearable = {
+    static constexpr std::array<const char *, 13> Wearable = {
         "Weapon", "Weapon2", "Weapon1or2", "Missile", "Armor", "Shield", "Helm", "Belt", "Cloak", "Gauntlets", "Boots",
-        "Ring"};
+        "Ring", "Amulet"};
     const Character *pMember = party.member(memberIndex);
 
     if (pMember == nullptr || party.itemTable() == nullptr
@@ -3920,6 +3958,17 @@ std::vector<ItemInspectLine> MawItemRules::comparisonLines(
     };
     addLine(Engine::trNoop("Power"), powerBefore, powerAfter);
     addLine(Engine::trNoop("Vitality"), before.vitality, after.vitality);
+
+    // A blaster in the hands of a class that shoots it as a bow (the Marksman's): the shot it would fire.
+    if (const std::optional<MawClassBlasterShot> shot = mawClassBlasterShot(m_rules, *trial.member(memberIndex),
+            *trial.itemTable(), trial.standardItemEnchantTable(), trial.specialItemEnchantTable()))
+    {
+        lines.push_back({Engine::tr("Your shot: {minimum}-{maximum} damage, recovery {recovery}",
+                             {{"minimum", shot->minimum}, {"maximum", shot->maximum},
+                                 {"recovery", formatSpeed(shot->delay)}}),
+            0xffffff});
+    }
+
     return lines;
 }
 
@@ -3954,7 +4003,7 @@ std::optional<std::string> MawItemRules::itemDescription(const InventoryItem &it
         if (const ItemDefinition *pDefinition = pItemTable->get(item.objectDescriptionId))
         {
             // Looked up whole, then cut: the translations are of the whole text.
-            return mawArtifactDescription(pDefinition->notes, Engine::localize(pDefinition->notes));
+            return mawArtifactDescription(pDefinition->notes, ItemRuntime::localizedDescription(*pDefinition));
         }
     }
 

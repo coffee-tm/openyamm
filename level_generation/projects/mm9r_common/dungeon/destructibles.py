@@ -1,4 +1,4 @@
-"""MM9's destructible brushes and props as the scene's `destructibles` (devdocs/INDOOR_DESTRUCTIBLES.md).
+"""MM9's destructible brushes and props as the scene's `destructibles` (docs/INDOOR_DESTRUCTIBLES.md).
 
 A DestructableBrush whose faces stay static gets a face cog of its own (COG_BASE + its DAT object index, unless a map
 hook gave its faces one); a DestructableProp's decoration gets a SetSprite key (the same number, unless a map hook gave
@@ -98,6 +98,11 @@ def build_breakables(build) -> None:
             polygons = build.source.polygons(name)
             points = np.concatenate([p.points for p in polygons])
             owner = room_id(build.rooms.owner(rule.get("owner_lt", (points.min(0) + points.max(0)) / 2)))
+            # the room across the brush is its faces' room behind, as a door's (movers.room_across): Training Hall's
+            # breakable wall in the west hall's doorway was a hole from the hall
+            from .movers import room_across
+            across = room_across(points, owner, build.rooms)
+            across = across if across in getattr(build, "present", ()) else None
             click = rule.get("click", True)
             event = 0
             if click is True and not properties.get("TriggerDestroyOnly"):
@@ -108,12 +113,15 @@ def build_breakables(build) -> None:
             for polygon in polygons:
                 polygon.notes["cog"] = cog
                 invisible = polygon.role == "invisible"
-                node = f"TRIGGER_cog{cog}{'i' if invisible else ''}_{owner[5:]}"
+                back = across if not invisible else None
+                node = f"TRIGGER_cog{cog}{'i' if invisible else ''}_{back[5:] + '_' if back else ''}{owner[5:]}"
                 build.package.add_polygon(node, polygon, build.stats)
                 if node not in build.package.room_nodes[owner]:
                     build.package.room_nodes[owner].append(node)
                     surface = {"id": node[8:], "source_node": node, "flags": ["invisible"] if invisible else [],
                                "cog_number": cog}
+                    if back:
+                        surface["back_room"] = back
                     if event:
                         surface["trigger"] = {"event_id": event, "type": "click"}
                     build.package.metadata["surfaces"].append(surface)
@@ -296,7 +304,10 @@ def scene_entries(build, scene: dict) -> list[dict]:
         source = build.source.objects[index]
         # a prop is about a man's height; its centre half that above its feet
         centre = (position[0], position[1], position[2] + 48)
-        out.append(entry(source, 0, cog, centre, 96.0, events.get(source["name"], (0, 0)), prop=True))
+        # its box colliders (prop_colliders.add), where it has them, are faces with its key as their cog
+        boxed = cog in build.content.report.get("prop_colliders", {}).get("breakable", ())
+        out.append(entry(source, cog if boxed else 0, cog, centre, 96.0, events.get(source["name"], (0, 0)),
+                         prop=True))
     # Props whose MM9 script takes hits without breaking (OnDamage: Thjorgard's racing boat): `unbreakable` entries
     # whose every hit runs the map event, a map hook's `damage_targets(build)` -> {DAT name: (SetSprite key, event)}
     targets = getattr(build.hooks, "damage_targets", None)
@@ -315,6 +326,6 @@ def scene_entries(build, scene: dict) -> list[dict]:
         print(f"destructible {passage['name']} seals rooms {passage['rooms']} (native {passage['centre_native']}): "
               "no portal over it, so its hole stays a wall once broken; give it `motion: break, doorway: true`",
               flush=True)
-    build.stats["destructible_brushes"] = sum(1 for record in out if "cog" in record)
+    build.stats["destructible_brushes"] = sum(1 for record in out if "decoration_cog" not in record)
     build.stats["destructible_props"] = sum(1 for record in out if "decoration_cog" in record)
     return sorted(out, key=lambda record: record["id"])

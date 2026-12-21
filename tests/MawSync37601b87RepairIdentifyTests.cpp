@@ -14,6 +14,7 @@
 #include "game/tables/ItemTable.h"
 #include "tests/RegressionGameData.h"
 #include "tests/SaveIndoorResetCarryCuts.h"
+#include "tests/TestTempPath.h"
 
 #include <algorithm>
 #include <bit>
@@ -29,7 +30,7 @@
 
 using namespace OpenYAMM::Game;
 
-// Austerity's repair and identify by skill rolls (devdocs/maw/UPSTREAM_SYNC_37601b87.md: E4, E5; MAW
+// Austerity's repair and identify by skill rolls (docs/maw/UPSTREAM_SYNC_37601b87.md: E4, E5; MAW
 // zzzzzzMaw_RepairIdentify.lua), save version 208 and its Endless Potion migration (I7). The tick that passes the
 // elapsed regeneration ticks needs a world: MawSync37601b87RepairIdentifyRuntimeTests.cpp.
 namespace
@@ -156,7 +157,7 @@ std::vector<uint8_t> readBytes(const std::filesystem::path &path)
 std::vector<uint8_t> savedBytes(const GameSaveData &save, const std::string &name)
 {
     const std::filesystem::path path =
-        std::filesystem::temp_directory_path() / ("openyamm_repair_identify_" + name + ".oysav");
+        OpenYAMM::Tests::processTempPath("openyamm_repair_identify_" + name + ".oysav");
     std::string error;
     REQUIRE_MESSAGE(saveGameDataToPath(path, save, error), error);
     std::vector<uint8_t> bytes = readBytes(path);
@@ -232,7 +233,7 @@ std::vector<size_t> timeStopOffsets(const GameSaveData &save, const std::vector<
 std::optional<GameSaveData> loadBytes(const std::vector<uint8_t> &bytes, const std::string &name)
 {
     const std::filesystem::path path =
-        std::filesystem::temp_directory_path() / ("openyamm_repair_identify_" + name + ".oysav");
+        OpenYAMM::Tests::processTempPath("openyamm_repair_identify_" + name + ".oysav");
     {
         std::ofstream file(path, std::ios::binary);
         file.write(reinterpret_cast<const char *>(bytes.data()), std::streamsize(bytes.size()));
@@ -558,6 +559,7 @@ TEST_CASE("Save version 208 keeps an item's repair and identify failures; a 207 
         bytes.erase(bytes.begin() + std::ptrdiff_t(offset));
     }
 
+    SaveIndoorResetCarryCuts::eraseDoomfall(save, bytes);
     const uint32_t previousVersion = 207;
     std::memcpy(bytes.data() + 8, &previousVersion, sizeof(previousVersion));
     const std::optional<GameSaveData> old = loadBytes(bytes, "207_load");

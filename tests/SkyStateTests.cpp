@@ -1,6 +1,9 @@
 #include "doctest/doctest.h"
 
+#include "engine/AssetFileSystem.h"
+#include "engine/AssetScaleTier.h"
 #include "game/StringUtils.h"
+#include "game/content/ContentModManifest.h"
 #include "game/maps/OutdoorSceneYml.h"
 #include "game/outdoor/OutdoorDistantSea.h"
 #include "game/outdoor/OutdoorGeometryUtils.h"
@@ -11,7 +14,9 @@
 #include "game/render/SkyState.h"
 
 #include <algorithm>
+#include <chrono>
 #include <cmath>
+#include <cstdint>
 #include <filesystem>
 #include <fstream>
 #include <iterator>
@@ -674,6 +679,140 @@ TEST_CASE("a world adds its own skies to the library and redefines none")
     }
 }
 
+TEST_CASE("a content mod's sky gives its own new maps new themes and changes nothing of the game's")
+{
+    const std::string engineText = readSourceFile("assets_dev/engine/rendering/sky/sky.yml");
+    const auto modSky = [](const std::string &text)
+    {
+        SkyLibraryModText mod;
+        mod.modId = "isle";
+        mod.path = "rendering/sky.yml";
+        mod.text = text;
+        mod.ownMaps = {"isle_keep.odm", "isle_keep.blv"};
+        return mod;
+    };
+    const std::vector<std::pair<std::string, std::string>> worlds = {
+        {"world", "version: 1\nthemes: {world_dusk: {saturation: 0.6}}\n"}};
+    std::string composed;
+    std::string error;
+
+    // A mod's map row with a theme of its own over an engine preset, and an engine theme: composed after the worlds.
+    REQUIRE_MESSAGE(composeSkyLibraryYaml(engineText, worlds, composed, error,
+        {modSky("version: 1\n"
+                "presets:\n"
+                "  isle_red: {inherits: base, moon_texture: night_sky, clouds: [{texture: legacy/sky01}]}\n"
+                "themes:\n"
+                "  isle_blood: {preset: isle_red, sky_tint: [1.2, 0.6, 0.55]}\n"
+                "maps: {Isle_Keep.odm: isle_blood}\n")}), error);
+    SkyPresetLibrary library;
+    REQUIRE_MESSAGE(library.loadFromYaml(composed, error), error);
+    REQUIRE(library.themeForMap("isle_keep.odm") != nullptr);
+    CHECK(library.themeForMap("isle_keep.odm")->name == "isle_blood");
+    CHECK(library.findTheme("world_dusk") != nullptr);
+    REQUIRE(composeSkyLibraryYaml(engineText, {}, composed, error,
+        {modSky("version: 1\nmaps: {isle_keep.odm: ashen}\n")}));
+    REQUIRE(library.loadFromYaml(composed, error));
+    CHECK(library.themeForMap("isle_keep.odm")->name == "ashen");
+
+    const auto refusal = [&](const std::string &text)
+    {
+        std::string reason;
+        std::string ignored;
+        CHECK_FALSE(composeSkyLibraryYaml(engineText, worlds, ignored, reason, {modSky(text)}));
+        return reason;
+    };
+
+    // A shipped map, or another mod's, is no map of this mod's: its theme would be a patch.
+    CHECK(refusal("version: 1\nmaps: {out09.odm: ashen}\n")
+        == "content mod isle (rendering/sky.yml): maps out09.odm is not one of the mod's new maps; a mod gives a sky "
+           "theme only to its own maps");
+    CHECK(refusal("version: 1\nmaps: {other_isle.odm: ashen}\n").find("not one of the mod's new maps")
+        != std::string::npos);
+    // A theme of the engine's or a world's is not redefined, in any case.
+    CHECK(refusal("version: 1\nthemes: {ashen: {saturation: 0.2}}\n")
+        == "content mod isle (rendering/sky.yml): themes ashen is defined already");
+    CHECK(refusal("version: 1\nthemes: {Ashen: {saturation: 0.2}}\n").find("defined already") != std::string::npos);
+    CHECK(refusal("version: 1\nthemes: {world_dusk: {saturation: 0.2}}\n").find("defined already")
+        != std::string::npos);
+    CHECK(refusal("version: 1\npresets: {base: {inherits: base}}\n").find("defined already") != std::string::npos);
+    // No aliases (the map tables never see them), no library settings, the library's version, engine textures only.
+    CHECK(refusal("version: 1\naliases: {islesky: base}\n").find("a mod adds only presets, themes and maps, not "
+        "aliases") != std::string::npos);
+    CHECK(refusal("version: 1\nfallback: base\n").find("not fallback") != std::string::npos);
+    CHECK(refusal("maps: {isle_keep.odm: ashen}\n").find("must be a map with the engine library's version")
+        != std::string::npos);
+    CHECK(refusal("version: 1\npresets: {isle_red: {inherits: base, moon_texture: worlds/hesper/rendering/sky/"
+        "hh_ring_brim}}\n").find("engine's sky textures") != std::string::npos);
+    CHECK(refusal("version: 1\npresets: {isle_red: {inherits: base, stars: {texture: ../../mods/isle/stars}}}\n")
+        .find("engine's sky textures") != std::string::npos);
+}
+
+TEST_CASE("the content mods' sky files are read from their bindings and refused by the mod that breaks the library")
+{
+    using namespace OpenYAMM::Engine;
+    const std::filesystem::path sourceRoot = OPENYAMM_SOURCE_DIR;
+    const uint64_t tickCount = static_cast<uint64_t>(std::chrono::steady_clock::now().time_since_epoch().count());
+    const std::filesystem::path modsRoot =
+        std::filesystem::temp_directory_path() / ("openyamm_sky_mods_" + std::to_string(tickCount));
+    const auto writeSky = [&modsRoot](const std::string &text)
+    {
+        std::filesystem::create_directories(modsRoot / "isle" / "rendering");
+        std::ofstream file(modsRoot / "isle" / "rendering" / "sky.yml", std::ios::binary);
+        file << text;
+    };
+    ContentModManifest mod;
+    mod.id = "isle";
+    mod.maps = {{"mm7", "isle_keep.odm", std::string(ContentModMapKindNew), {}, {}, {}},
+        {"mm7", "out09.odm", std::string(ContentModMapKindOverlay), "maps/out09.yml", {}, {}}};
+    mod.bindings = {{"sky", "rendering/sky.yml"}};
+    ContentModManifest plain;
+    plain.id = "plain";
+
+    const auto read = [&](std::string &error)
+    {
+        InstalledContentOptions options;
+        options.modsRoot = modsRoot;
+        AssetFileSystem assets;
+        REQUIRE(assets.initialize(sourceRoot, sourceRoot / "assets_dev", AssetScaleTier::X1,
+            createUniformAssetScaleProfile(AssetScaleTier::X1), "mm7", options));
+        REQUIRE(assets.setPrivateMods({{"isle", {"rendering/sky.yml"}, {}}}));
+        std::optional<std::vector<SkyLibraryModText>> texts = readContentModSkyTexts(assets, {plain, mod}, error);
+
+        if (texts)
+        {
+            // The renderer's path: the same texts composed into the library it loads.
+            const std::optional<std::string> composed = readSkyLibraryYaml(assets, error, *texts);
+            SkyPresetLibrary library;
+            REQUIRE(composed);
+            REQUIRE(library.loadFromYaml(*composed, error));
+            const SkyTheme *pTheme = library.themeForMap("isle_keep.odm");
+            REQUIRE(pTheme != nullptr);
+            CHECK(pTheme->name == "isle_blood");
+        }
+
+        return texts;
+    };
+
+    writeSky("version: 1\nthemes: {isle_blood: {sky_tint: [1.2, 0.6, 0.55]}}\nmaps: {isle_keep.odm: isle_blood}\n");
+    std::string error;
+    const std::optional<std::vector<SkyLibraryModText>> texts = read(error);
+    REQUIRE_MESSAGE(texts, error);
+    REQUIRE(texts->size() == 1);
+    CHECK(texts->front().modId == "isle");
+    // Only the new map is the mod's own: an overlay map stays the game's.
+    CHECK(texts->front().ownMaps == std::vector<std::string>{"isle_keep.odm"});
+
+    // A theme with a preset nobody defines composes but would not load: refused by the mod, not a sky gone dark.
+    writeSky("version: 1\nthemes: {isle_blood: {preset: nowhere}}\nmaps: {isle_keep.odm: isle_blood}\n");
+    CHECK_FALSE(read(error));
+    CHECK(error.find("content mod isle: the sky library does not load with rendering/sky.yml") != std::string::npos);
+
+    writeSky("version: 1\nmaps: {out09.odm: ashen}\n");
+    CHECK_FALSE(read(error));
+    CHECK(error.find("maps out09.odm is not one of the mod's new maps") != std::string::npos);
+    std::filesystem::remove_all(modsRoot);
+}
+
 TEST_CASE("sky repository themes name real outdoor maps")
 {
     const SkyPresetLibrary library = loadRepositoryLibrary();
@@ -1085,6 +1224,60 @@ TEST_CASE("terrain.void rectangles parse into the map's void cells, and bad ones
     REQUIRE(classicMap);
     MapDeltaData classicState;
     CHECK_FALSE(buildOutdoorMapStateFromScene(*outside, *classicMap, classicState, error));
+}
+
+TEST_CASE("a scene overlay's terrain.tiles repaint tile ids (bad ones stop the load), minimap_texture names the map")
+{
+    const auto read = [](const char *pPath)
+    {
+        std::ifstream file(std::filesystem::path(OPENYAMM_SOURCE_DIR) / pPath, std::ios::binary);
+        return std::string((std::istreambuf_iterator<char>(file)), std::istreambuf_iterator<char>());
+    };
+    const std::string text = read("assets_dev/worlds/mm8/maps/out04.scene.yml");
+    const std::string geometry = read("assets_dev/worlds/mm8/maps/out04.odm");
+    REQUIRE_FALSE(text.empty());
+    const auto overlay = [](const std::string &tiles)
+    {
+        return "format_version: 1\nkind: outdoor_scene_overlay\nsource:\n  geometry_file: \"out04.odm\"\n"
+               "terrain:\n  tiles: " + tiles + "\n";
+    };
+    const OutdoorSceneYmlLoader loader = {};
+    std::string error;
+    std::optional<OutdoorSceneData> scene = loader.loadFromText(text, error);
+    REQUIRE_MESSAGE(scene.has_value(), error);
+    CHECK(scene->terrainTileRects.empty());
+    REQUIRE_MESSAGE(loader.applyOverlayFromText(*scene, overlay("[[10, 20, 12, 20, 91], [11, 20, 11, 21, 7]]"),
+        error), error);
+    REQUIRE(scene->terrainTileRects.size() == 2);
+    REQUIRE_MESSAGE(loader.applyOverlayFromText(*scene, "format_version: 1\nkind: outdoor_scene_overlay\n"
+        "source:\n  geometry_file: \"out04.odm\"\nminimap_texture: painted_map\n", error), error);
+    CHECK(scene->minimapTextureName == "painted_map");
+
+    std::optional<OutdoorSceneData> refused = loader.loadFromText(text, error);
+    REQUIRE(refused.has_value());
+    CHECK_FALSE(loader.applyOverlayFromText(*refused, overlay("[[3, 0, 2, 0, 90]]"), error));
+    CHECK_FALSE(loader.applyOverlayFromText(*refused, overlay("[[0, 0, 1, 1, 256]]"), error));
+    CHECK_FALSE(loader.applyOverlayFromText(*refused, overlay("[[0, 0, 1, 1]]"), error));
+
+    const std::vector<uint8_t> bytes(geometry.begin(), geometry.end());
+    std::optional<OutdoorMapData> map = OutdoorMapDataLoader{}.loadFromBytes(bytes);
+    std::optional<OutdoorMapData> original = OutdoorMapDataLoader{}.loadFromBytes(bytes);
+    REQUIRE(map);
+    REQUIRE(original);
+    MapDeltaData state;
+    REQUIRE_MESSAGE(buildOutdoorMapStateFromScene(*scene, *map, state, error), error);
+    const auto tile = [](const OutdoorMapData &data, int x, int y)
+    {
+        return data.tileMap[size_t(y) * size_t(data.terrainSide) + size_t(x)];
+    };
+    CHECK(tile(*map, 10, 20) == 91);
+    CHECK(tile(*map, 12, 20) == 91);
+    CHECK(tile(*map, 11, 20) == 7);
+    CHECK(tile(*map, 11, 21) == 7);
+    CHECK(tile(*map, 13, 20) == tile(*original, 13, 20));
+    CHECK(tile(*map, 10, 21) == tile(*original, 10, 21));
+    CHECK(map->minimapTextureName == "painted_map");
+    CHECK(original->minimapTextureName.empty());
 }
 
 TEST_CASE("a sky preset's and a theme's void block set the space below the horizon over the void")

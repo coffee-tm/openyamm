@@ -7,6 +7,7 @@
 #include "game/StringUtils.h"
 #include "game/party/SpellSchool.h"
 #include "game/rules/ClassRules.h"
+#include "game/rules/ClassWeapons.h"
 #include "game/rules/GameRules.h"
 #include "game/rules/ItemRules.h"
 #include "game/tables/CharacterDollTable.h"
@@ -842,16 +843,30 @@ bool generateAndEquipBySkill(
     const std::string &skillName,
     std::optional<EquipmentSlot> slot)
 {
+    // A class line with its own starting weapon for the skill (class_weapons.yml starter_weapons: the Barbarian's
+    // two-handers) is hired with a weapon of the same hold.
+    std::string requiredEquipStat;
+
+    if (const std::optional<uint32_t> starterId = ClassWeapons::starterWeapon(character, skillName);
+        starterId && tables.pItemTable != nullptr)
+    {
+        if (const ItemDefinition *pStarter = tables.pItemTable->get(*starterId))
+        {
+            requiredEquipStat = pStarter->equipStat;
+        }
+    }
+
     const std::optional<InventoryItem> item = generateEquipmentItem(
         tables,
         itemQuality,
         party,
         rng,
-        [&skillName](const ItemDefinition &definition)
+        [&skillName, &requiredEquipStat](const ItemDefinition &definition)
         {
             return canonicalSkillName(definition.skillGroup) == skillName
                 && definition.equipStat != "0"
-                && !definition.equipStat.empty();
+                && !definition.equipStat.empty()
+                && (requiredEquipStat.empty() || definition.equipStat == requiredEquipStat);
         });
 
     if (!item || tables.pItemTable == nullptr)
@@ -1074,6 +1089,12 @@ EventRuntimeState::GeneratedMercenaryRecruit generateMercenary(
     character.role = character.className;
     character.sexId = pDoll != nullptr ? pDoll->defaultSex : 0;
     character.raceId = pDoll != nullptr && pDoll->raceId >= 0 ? static_cast<uint32_t>(pDoll->raceId) : 0;
+
+    if (tables.pCharacterSelectionTable != nullptr)
+    {
+        tables.pCharacterSelectionTable->applyRaceBaseResistances(character.raceId, character.baseResistances);
+    }
+
     character.voiceId = pDoll != nullptr ? static_cast<int32_t>(pDoll->defaultVoiceId) : -1;
     character.portraitPictureId = pDoll != nullptr && pDoll->id > 0 ? pDoll->id - 1 : 0;
     character.portraitTextureName = portraitTextureNameForDoll(pDoll);

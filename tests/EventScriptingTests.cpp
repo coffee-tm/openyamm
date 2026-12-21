@@ -12,6 +12,7 @@
 #include "game/maps/SaveGame.h"
 #include "game/party/Party.h"
 #include "game/party/PartySpellSystem.h"
+#include "game/party/SpellIds.h"
 #include "game/rules/maw/MawRules.h"
 #include "game/ui/GameplayUiController.h"
 #include "tests/PartySpellTestHarness.h"
@@ -444,6 +445,56 @@ TEST_CASE("evt.SetSectorAmbient overrides a sector's ambient level until a negat
     CHECK_FALSE(eventRuntime.executeEventById(std::nullopt, program, 9006, runtimeState, nullptr));
     CHECK(capture.text.str().find("SetSectorAmbient") != std::string::npos);
     CHECK_EQ(IndoorLightingRuntime::sectorAmbientLevel(map, &runtimeState, 2), 16);
+}
+
+TEST_CASE("evt.GetDoorState reads a door's state as the world runs it, the map delta's until the door is touched")
+{
+    // A scene whose map delta has door 7 shut.
+    class DoorScene : public MissileScene
+    {
+    public:
+        MapDeltaData delta = {};
+
+        const MapDeltaData *mapDeltaData() const override
+        {
+            return &delta;
+        }
+        MapDeltaData *mapDeltaData() override
+        {
+            return &delta;
+        }
+    };
+
+    const std::string source = eventSupportText() + "\n"
+        "RegisterGlobalEvent(9030, \"Click\", function()\n"
+        "    assert(evt.GetDoorState(7) == MechanismState.Closed)\n"
+        "    assert(evt.GetDoorState(99) == nil)\n"
+        "    evt.SetDoorState(7, DoorAction.Trigger)\n"
+        "    assert(evt.GetDoorState(7) == MechanismState.Opening)\n"
+        "end)\n"
+        "RegisterGlobalEvent(9031, \"Shut?\", function()\n"
+        "    assert(evt.GetDoorState(7) == MechanismState.Closed)\n"
+        "end)\n";
+    std::string error;
+    const std::optional<ScriptedEventProgram> program =
+        ScriptedEventProgram::loadFromLuaText(source, "@door_state_test.lua", ScriptedEventScope::Global, error);
+    REQUIRE_MESSAGE(program.has_value(), error.c_str());
+    DoorScene scene;
+    MapDeltaDoor door = {};
+    door.doorId = 7;
+    door.moveLength = 100;
+    door.openSpeed = 50;
+    door.closeSpeed = 50;
+    door.state = static_cast<uint16_t>(EvtMechanismState::Closed);
+    scene.delta.doors.push_back(door);
+    EventRuntime eventRuntime = {};
+    EventRuntimeState runtimeState = {};
+
+    REQUIRE(eventRuntime.executeEventById(std::nullopt, program, 9030, runtimeState, nullptr, &scene));
+    CHECK_EQ(runtimeState.mechanisms.at(7).state, static_cast<uint16_t>(EvtMechanismState::Opening));
+    // The world shuts the door by itself (an auto-close): the script sees it shut.
+    runtimeState.mechanisms.at(7).state = static_cast<uint16_t>(EvtMechanismState::Closed);
+    CHECK(eventRuntime.executeEventById(std::nullopt, program, 9031, runtimeState, nullptr, &scene));
 }
 
 TEST_CASE("evt.FireMissile hands the scene its missile; evt.AimDecoration and evt.RecoilDecoration pose a decoration")
@@ -1182,6 +1233,63 @@ TEST_CASE("evt.AddStatUntilRest adds or takes a primary stat of the selected mem
     CHECK_EQ(party.member(0)->temporaryEventBonuses.intellect, 0);
     CHECK_EQ(actual(0, ActualMight), 20);
     CHECK_EQ(actual(0, ActualIntellect), 30);
+}
+
+TEST_CASE("the event variable ActualMight counts an equipped item's and a spell's bonus once each, as the sheet")
+{
+    REQUIRE_MESSAGE(OpenYAMM::Tests::regressionGameDataLoaded(), OpenYAMM::Tests::regressionGameDataFailure().c_str());
+    const OpenYAMM::Tests::RegressionGameData &gameData = OpenYAMM::Tests::regressionGameData();
+    const std::string source = eventSupportText() + "\n"
+        "RegisterGlobalEvent(9050, \"Strong\", function()\n"
+        "    evt.ForPlayer(Players.Member0)\n"
+        "    local results = {}\n"
+        "    for _, value in ipairs({19, 20, 29, 30}) do\n"
+        "        results[#results + 1] = IsAtLeast(ActualMight, value) and \"y\" or \"n\"\n"
+        "    end\n"
+        "    evt.StatusText(table.concat(results))\n"
+        "end)\n";
+    std::string error;
+    const std::optional<ScriptedEventProgram> program =
+        ScriptedEventProgram::loadFromLuaText(source, "@actual_might_test.lua", ScriptedEventScope::Global, error);
+    REQUIRE_MESSAGE(program.has_value(), error.c_str());
+    Party party = OpenYAMM::Tests::makeSpellRegressionParty(gameData);
+    REQUIRE_EQ(party.member(0)->might, 14u);
+    const auto statusAfterEvent = [&]()
+    {
+        EventRuntime eventRuntime = {};
+        EventRuntimeState runtimeState = {};
+        REQUIRE(eventRuntime.executeEventById(std::nullopt, program, 9050, runtimeState, &party));
+        REQUIRE_FALSE(runtimeState.statusMessages.empty());
+        return runtimeState.statusMessages.back();
+    };
+    const auto actualMight = [&]()
+    {
+        return GameMechanics::resolveCharacterDisplayedActualPrimaryStat(*party.member(0), 0x27, &gameData.itemTable,
+            &gameData.standardItemEnchantTable, &gameData.specialItemEnchantTable);
+    };
+    const auto sheetMight = [&]()
+    {
+        return GameMechanics::buildCharacterSheetSummary(*party.member(0), &gameData.itemTable,
+            &gameData.standardItemEnchantTable, &gameData.specialItemEnchantTable).might.actual;
+    };
+
+    // An amulet of Might +5: 14 + 5, not 14 + 5 + 5.
+    InventoryItem amulet;
+    amulet.objectDescriptionId = 147;
+    amulet.standardEnchantId = 1;
+    amulet.standardEnchantPower = 5;
+    REQUIRE_EQ(gameData.itemTable.get(147)->equipStat, "Amulet");
+    REQUIRE(party.forceEquippedItem(0, EquipmentSlot::Amulet, amulet));
+    CHECK_EQ(actualMight(), 19);
+    CHECK_EQ(sheetMight(), 19);
+    CHECK_EQ(statusAfterEvent(), "ynnn");
+
+    // Day of the Gods +10 on top: each bonus once.
+    party.applyPartyBuff(PartyBuffId::DayOfGods, 3600.0f, 10, spellIdValue(SpellId::DayOfGods), 10,
+        SkillMastery::Master, 0);
+    CHECK_EQ(actualMight(), 29);
+    CHECK_EQ(sheetMight(), 29);
+    CHECK_EQ(statusAfterEvent(), "yyyn");
 }
 
 namespace

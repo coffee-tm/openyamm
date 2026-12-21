@@ -1160,6 +1160,12 @@ void GameplayDialogueRenderer::updateHouseShopHoverTopicText(
             return;
         }
     }
+
+    // With no item under the pointer the side panel says when the stock turns over, as the Ledger's footer does.
+    if (!view.inventoryNestedOverlay().active)
+    {
+        hoveredHouseServiceTopicText = GameplayHouseShopLedgerRenderer::restockText(view, *pHouseEntry);
+    }
 }
 
 void GameplayDialogueRenderer::renderHouseShopOverlay(
@@ -1698,7 +1704,8 @@ void GameplayDialogueRenderer::renderDialogueEventPanel(
                     ? view.activeEventDialog().title
                     : (!view.activeEventDialog().houseTitle.empty()
                         ? view.activeEventDialog().houseTitle
-                        : Engine::localize(pHostHouseEntry->name, "house"));
+                        : Engine::localizeRecord(
+                            pHostHouseEntry->name, "house", pHostHouseEntry->id, "name", "house"));
             const float renderedTitleHeight =
                 renderWrappedCenteredDialogueTitle(
                     view,

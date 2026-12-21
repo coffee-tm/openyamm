@@ -21,6 +21,7 @@
 #include "game/ui/GameplayUiController.h"
 #include "game/ui/GameplayUiRuntime.h"
 #include "game/ui/UiLayoutManager.h"
+#include "game/ui/PetHudLayout.h"
 
 #include <bgfx/bgfx.h>
 
@@ -35,6 +36,7 @@
 
 namespace OpenYAMM::Game
 {
+class GameDataRepository;
 class GameSession;
 class PlayerCommands;
 class PlaythroughStatistics;
@@ -87,6 +89,8 @@ public:
         const Engine::AssetFileSystem *pAssetFileSystem = nullptr;
         size_t portraitMemberCount = 0;
         bool initializeHouseVideoPlayer = false;
+        // Keeps the loading screen moving.
+        std::function<void()> loadingPump;
     };
     struct SharedUiBootstrapResult
     {
@@ -132,14 +136,20 @@ public:
     bool soloRun() const;
     // Whether the solo HUD replaces the party frame: a solo run, or the [debug] solo_hud preview on any game.
     bool soloHud() const;
+    // Whether the party basebar carries the pet orders' compartment (PetHudLayout.h): while the party has a pet, off a
+    // solo HUD; and the style chosen in Settings, Interface, Pet orders.
+    bool petCompartmentShown() const;
+    PetHud::BarStyle petBarStyle() const;
     // Whether the first-person arms and what they hold are drawn: with the solo HUD, and never while a cinematic
     // draws the frame from its own camera (an ambient one keeps the party's view and the arms).
     bool firstPersonArmsShown() const;
-    // The talents' gate: a solo run under MAW (devdocs/solo_action/TALENTS.md).
+    // The talents' gate: a solo run under MAW (docs/solo_action/TALENTS.md).
     bool soloTalents() const;
     const StandardItemEnchantTable *standardItemEnchantTable() const;
     const SpecialItemEnchantTable *specialItemEnchantTable() const;
     const ClassSkillTable *classSkillTable() const;
+    // The session's tables (the class view builds a race card from several).
+    const GameDataRepository &gameData() const;
     const CharacterDollTable *characterDollTable() const;
     const CharacterInspectTable *characterInspectTable() const;
     const RosterTable *rosterTable() const;
@@ -394,6 +404,9 @@ public:
         const PartySpellCastRequest &request,
         const std::string &spellName);
     void triggerSpellFailureFeedback(size_t casterMemberIndex, const std::string &statusText);
+    // The critical hit sound (the critical_hit_sound setting) of a weapon's or non-spell missile's critical, at most
+    // once per hit: criticals within 0.15 s of the last one sounded stay silent.
+    void playCriticalHitSound();
     void resetUtilitySpellOverlayInteractionState();
     void resetInventoryNestedOverlayInteractionState();
     void resetLootOverlayInteractionState();
@@ -408,12 +421,16 @@ public:
     CombatActorHealthBarRuntime &enemyHealthBars() const;
     void updateEnemyHealthBars(float seconds, std::span<const GameplayCombatFeedbackEvent> events) const;
     const GameSettings &settingsSnapshot() const;
+    bool itemRarityGlowShown() const;
     // Whether the combat log's button and panel show and the log records: the combat_log setting On, or Auto in a
     // ruleset other than Standard in a world that shows it (world.yml combatLog; MM9 does not).
     bool combatLogShown() const;
     // Whether the log's button and docked panel are there: while the log is shown, and in a co-op session, where
     // the panel is the players' chat (alone, when the log itself is not shown: GameplayCombatLogPanel).
     bool combatLogPanelShown() const;
+    // Whether the map progress bar may show: always in a ruleset other than Standard (MAW's rewards hang on it), in
+    // Standard while the map_progress_bar setting is on.
+    bool mapProgressBarShown() const;
     GameplayUiRuntime &gameplayUiRuntime() const;
     SharedUiBootstrapResult initializeSharedUiRuntime(const SharedUiBootstrapConfig &config);
     void bindAssetFileSystem(const Engine::AssetFileSystem *pAssetFileSystem);
@@ -459,10 +476,13 @@ public:
         int screenHeight,
         float fallbackWidth,
         float fallbackHeight) const;
+    // The party bar of `count` members at full size, with the pets' compartment, and how it fits the screen.
+    std::optional<ResolvedHudLayoutElement> fullSizePartyBar(int screenWidth, int screenHeight, size_t count) const;
+    GameplayHudCommon::PartyBarFit partyBarFit(int screenWidth, int screenHeight, size_t count) const;
     std::optional<ResolvedHudLayoutElement> resolvePartyPortraitRect(int width, int height, size_t memberIndex) const;
-    // How far a tab under the minimap moves from its layout place (OutdoorFollowerToggle, Mm9FormationButton,
-    // CombatLogToggle): the shown ones line up from the right edge without gaps; none for any other element.
-    std::optional<float> minimapTabShift(const std::string &layoutId, int screenWidth, int screenHeight) const;
+    // Apply the same translation to a lower minimap button and its children.
+    bool placeMinimapTab(const std::string &layoutId, int screenWidth, int screenHeight,
+        ResolvedHudLayoutElement &rect) const;
     // Where the status cluster round the minimap (game/ui/MinimapClusterLayout.h) puts a top bar element or the clock
     // plate, and off a solo run a buff panel or a movement indicator; none for any other element.
     std::optional<ResolvedHudLayoutElement> minimapClusterRect(const std::string &layoutId, int screenWidth,
@@ -579,6 +599,12 @@ public:
         uint32_t colorAbgr,
         std::span<const GameplayHudTextRun> runs,
         float fontScale) const;
+    // The same with a face found by findHudFont (one rasterized at its drawn size draws at scale 1, crisp).
+    void renderHudTextRuns(
+        const HudFontHandle &font,
+        uint32_t colorAbgr,
+        std::span<const GameplayHudTextRun> runs,
+        float fontScale) const;
 
     void resetHudTransientState() const;
     void addRenderedInspectableHudItem(const GameplayRenderedInspectableHudItem &item) const;
@@ -636,6 +662,7 @@ public:
         bool meleeSwings = false;
         uint32_t swingSerial = 0;
         bool swingWaiting = false;
+        bool turnBasedShot = false;
         // A solo run's weapon cycling (KeyboardAction::NextWeapon and PreviousWeapon, the action bar's swap slot): the
         // bow is drawn instead of the melee weapon and Attack shoots, even at melee range. Transient: a loaded game
         // starts with the melee weapon. The tick of the last change keeps one turn of the wheel to one change.
@@ -650,9 +677,12 @@ public:
         std::optional<std::array<float, 2>> blowDirection;
         uint32_t actionSerial = 0;
         ViewModelAction action = ViewModelAction::Melee;
-        // A solo run's talent the arms show (cleave, whirlwind, charge, blink ...): FirstPersonViewModel plays its clip.
+        // A solo run's talent the arms show (cleave, whirlwind, charge, blink ...): FirstPersonViewModel plays its clip,
+        // talentRepeats times in a row at talentRate (a turn-based Whirlwind's spins; 1 and 1 otherwise).
         uint32_t talentSerial = 0;
         std::string talentClip;
+        uint32_t talentRepeats = 1;
+        float talentRate = 1.0f;
         // A talent whose strike waits for its clip's blow as a swing does (swingWaiting): Cleave lands mid-swing, at
         // the blow's release (GameplayInteractionController).
         std::optional<uint32_t> talentAtBlow;
@@ -662,6 +692,8 @@ public:
         bool waitIsCast = false;
         bool castSelf = false;
         std::string castSchool;
+        // Finger of Death binds at the press. The release may never execute a different monster.
+        std::optional<size_t> fingerTarget;
         // A quick or action-bar cast waiting for that release, and which spell it casts then (GameplayInputController).
         bool quickCastWaiting = false;
         std::optional<size_t> quickCastExtraSlot;
@@ -683,9 +715,11 @@ public:
     {
         return m_viewModelLink;
     }
-    void noteViewModelTalent(const std::string &clip)
+    void noteViewModelTalent(const std::string &clip, uint32_t repeats = 1, float rate = 1.0f)
     {
         m_viewModelLink.talentClip = clip;
+        m_viewModelLink.talentRepeats = repeats;
+        m_viewModelLink.talentRate = rate;
         ++m_viewModelLink.talentSerial;
     }
     void noteViewModelAction(ViewModelAction action)
@@ -733,6 +767,7 @@ private:
     std::optional<EventDialogAction> m_dialogActionOverride;
     std::optional<DelayedSpeechReaction> m_delayedSpeechReaction;
     uint64_t m_lastSpellFailSoundTicks = 0;
+    uint64_t m_lastCriticalHitSoundTicks = 0;
     mutable std::optional<std::string> m_resolvedInteractiveAssetName;
     mutable IGameplayWorldRuntime *m_pCachedMinimapWorldRuntime = nullptr;
     mutable uint32_t m_cachedMinimapLineMilliseconds = 0;

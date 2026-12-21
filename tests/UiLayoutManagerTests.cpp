@@ -1,5 +1,6 @@
 #include "doctest/doctest.h"
 
+#include "game/ui/CharacterDollLayout.h"
 #include "game/ui/UiLayoutManager.h"
 
 #include <yaml-cpp/yaml.h>
@@ -21,6 +22,28 @@ std::string loadLayoutSource(const std::filesystem::path &relativePath)
     text << input.rdbuf();
     return text.str();
 }
+}
+
+TEST_CASE("only a free Lizardfolk hand uses the open paperdoll layer and its anchor")
+{
+    using namespace OpenYAMM::Game;
+    CharacterDollEntry entry;
+    entry.leftHandClosedAsset = "lzm4lhd";
+    entry.leftHandOpenAsset = "lzm4lho";
+    entry.raceId = 11;
+    CharacterDollTypeEntry type;
+    type.leftHandClosedX = 132;
+    type.leftHandFingersX = 138;
+
+    const CharacterDollLayout::HandLayer freeHand = CharacterDollLayout::restingLeftHand(entry, type, false);
+    CHECK(freeHand.asset == "lzm4lho");
+    CHECK(freeHand.x == 138);
+    const CharacterDollLayout::HandLayer shield = CharacterDollLayout::restingLeftHand(entry, type, true);
+    CHECK(shield.asset == "lzm4lhd");
+    CHECK(shield.x == 132);
+
+    entry.raceId = 0;
+    CHECK(CharacterDollLayout::restingLeftHand(entry, type, false).asset == entry.leftHandClosedAsset);
 }
 
 TEST_CASE("menu settings catalog has complete native layout controls")
@@ -100,7 +123,7 @@ TEST_CASE("shared Obsidian gameplay layout preserves command and follower owners
     const auto *clock = manager.findElement("ObsidianMinimapClock");
     REQUIRE(clock != nullptr);
     CHECK(clock->parentId == "OutdoorMinimapFrame");
-    for (const char *id : {"OutdoorFlyBuffIcon", "OutdoorWaterWalkBuffIcon"})
+    for (const char *id : {"OutdoorFlyBuffIcon", "OutdoorWaterWalkBuffIcon", "OutdoorGuardianAngelBuffIcon"})
     {
         const auto *movement = manager.findElement(id);
         REQUIRE(movement != nullptr);
@@ -248,6 +271,37 @@ TEST_CASE("Obsidian layout rejects invalid arc geometry")
     }
 }
 
+TEST_CASE("character doll shows a single helmet in the chosen view")
+{
+    using namespace OpenYAMM::Game;
+    UiLayoutManager manager;
+    REQUIRE(manager.loadLayoutText("character.yml", loadLayoutSource("assets_dev/engine/ui/gameplay/character.yml")));
+    const auto *pDoll = manager.findElement("CharacterDollHelmetSlot");
+    const auto *pJewelry = manager.findElement("CharacterDollJewelryHelmetSlot");
+    REQUIRE(pDoll);
+    REQUIRE(pJewelry);
+    for (bool hideHelmets : {false, true})
+    {
+        for (const CharacterDollLayout::Slot &target : CharacterDollLayout::Slots)
+        {
+            const auto *pLayout = manager.findElement(target.layoutId(hideHelmets));
+            REQUIRE(pLayout);
+            CHECK(CharacterDollLayout::visibleSlot(pLayout->normalizedId, true, hideHelmets) == target.slot);
+            if (target.pLayoutWithHelmet != nullptr)
+            {
+                CHECK_FALSE(CharacterDollLayout::visibleSlot(pLayout->normalizedId, true, !hideHelmets));
+            }
+        }
+        for (bool jewelryOpen : {false, true})
+        {
+            const auto doll = CharacterDollLayout::visibleSlot(pDoll->normalizedId, jewelryOpen, hideHelmets);
+            const auto jewelry = CharacterDollLayout::visibleSlot(pJewelry->normalizedId, jewelryOpen, hideHelmets);
+            CHECK((doll == EquipmentSlot::Helm) == !hideHelmets);
+            CHECK((jewelry == EquipmentSlot::Helm) == (hideHelmets && jewelryOpen));
+        }
+    }
+}
+
 TEST_CASE("character doll boots render above armor")
 {
     const std::string characterLayout = loadLayoutSource("assets_dev/engine/ui/gameplay/character.yml");
@@ -272,6 +326,26 @@ TEST_CASE("character doll boots render above armor")
     REQUIRE(armorIterator != layoutIds.end());
     REQUIRE(bootsIterator != layoutIds.end());
     CHECK(armorIterator < bootsIterator);
+}
+
+TEST_CASE("character and creature inspection share resistance colours")
+{
+    OpenYAMM::Game::UiLayoutManager manager;
+    REQUIRE(manager.loadLayoutText("character.yml", loadLayoutSource("assets_dev/engine/ui/gameplay/character.yml")));
+    REQUIRE(manager.loadLayoutText("actor_inspect.yml",
+        loadLayoutSource("assets_dev/engine/ui/gameplay/actor_inspect.yml")));
+    const auto *pMight = manager.findElement("CharacterStatMightLabel");
+    REQUIRE(pMight);
+    CHECK_EQ(pMight->textColorAbgr, 0xff0000ffu);
+    for (const std::string element : {"Fire", "Air", "Water", "Earth", "Mind", "Body"})
+    {
+        CAPTURE(element);
+        const auto *pStat = manager.findElement("CharacterStat" + element + "ResistanceLabel");
+        const auto *pInspect = manager.findElement("ActorInspectResistance" + element + "Label");
+        REQUIRE(pStat);
+        REQUIRE(pInspect);
+        CHECK_EQ(pStat->textColorAbgr, pInspect->textColorAbgr);
+    }
 }
 
 TEST_CASE("character inspect layout provides a skill bonus row")

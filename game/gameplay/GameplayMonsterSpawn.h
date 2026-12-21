@@ -11,6 +11,25 @@
 
 namespace OpenYAMM::Game
 {
+struct ActorRulesetFacts;
+struct DoomfallOptions;
+struct MapDeltaActor;
+class Party;
+
+// Additional members join after all regular encounters to preserve the original actors' indices.
+using PackCandidates = std::array<std::array<float, 2>, 24>;
+PackCandidates packCandidates(size_t index, float x, float y, float radius);
+constexpr size_t PackPopulationLimit = 1500;
+
+struct DoomfallPack
+{
+    size_t wanted = 0;
+    PackCandidates candidates;
+};
+
+DoomfallPack doomfallPack(const DoomfallOptions &options, const MonsterTable::MonsterStatsEntry &stats,
+    const MapDeltaActor *pPlacement, size_t index, size_t population, float x, float y, float radius);
+
 // A scripted spawn: monsters of one family placed around a point (MAW's pseudoSpawnpoint, its ambushes, arena waves
 // and bounties).
 struct GameplayMonsterSpawnRequest
@@ -25,6 +44,8 @@ struct GameplayMonsterSpawnRequest
     float z = 0.0f;
     // Monsters stand at random points within this distance of the centre.
     float radius = 256.0f;
+    // Instead of x, y, z and radius, require a free spot beside this map actor.
+    std::optional<size_t> nearActor;
     uint32_t group = 0;
     // A place_mon.txt name (0: the monster's own).
     int32_t uniqueNameIndex = 0;
@@ -33,6 +54,8 @@ struct GameplayMonsterSpawnRequest
     // lineups). Without it a monster not made hostile keeps its row's hostility, as a placed one (an aggressive row
     // attacks on sight).
     bool peaceful = false;
+    // A one-time event encounter stays outside the dungeon population that Nightmare can revive.
+    bool transient = false;
     // The rules' numbers: health times this and the level raised by this (MAW); a boss rolls its affix.
     float healthMultiplier = 1.0f;
     int levelBonus = 0;
@@ -63,4 +86,7 @@ int16_t gameplaySpawnMonsterId(
 // A random point within the request's radius of its centre.
 std::array<float, 2> gameplaySpawnOffset(const GameplayMonsterSpawnRequest &request, std::mt19937_64 &rng);
 std::mt19937_64 gameplaySpawnRng(const GameplayMonsterSpawnRequest &request);
+// True when the script or a hatching boss changed the actor's rolls and it must be resolved again.
+bool applySpawnRules(const GameplayMonsterSpawnRequest &request, const Party *pParty,
+    const MonsterTable::MonsterStatsEntry *pStats, ActorRulesetFacts &facts, uint64_t seed);
 }

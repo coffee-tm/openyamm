@@ -44,6 +44,12 @@ settings:
   name: Melee impact feedback
   type: toggle
   desc: Impact sounds by what was struck, and a brief pause of the struck creature.
+- id: critical_hit_sound
+  section: gameplay
+  group: Combat
+  name: Critical hit sound
+  type: toggle
+  desc: An impact sound on a critical hit by a weapon or missile (not a spell), once per hit.
 - id: melee_camera_kick
   section: gameplay
   group: Combat
@@ -204,6 +210,12 @@ settings:
   name: Floating combat text
   type: toggle
   desc: Show damage numbers and combat messages in the world.
+- id: pet_combat_text
+  section: interface
+  group: Combat messages
+  name: Pet damage numbers
+  type: toggle
+  desc: Include damage dealt and taken by pets in floating combat text.
 - id: combat_log
   section: interface
   group: Combat messages
@@ -261,6 +273,12 @@ settings:
   name: Quest markers
   type: toggle
   desc: Mark characters with quests to offer or complete, where the world has them.
+- id: entrance_markers
+  section: interface
+  group: Exploration
+  name: Entrance markers
+  type: toggle
+  desc: Mark discovered buildings and dungeon entrances on the map and minimap.
 - id: map_style
   section: interface
   group: Exploration
@@ -286,6 +304,13 @@ settings:
   name: Context action menu
   type: toggle
   desc: Offer actions for the object under the pointer.
+- id: map_progress_bar
+  section: interface
+  group: Exploration
+  name: Map progress bar
+  type: toggle
+  desc: The party frame shows how many of the map's monsters are slain. A cleared map's loot is the gather key's either way.
+  game_ruleset: standard
 - id: party_frame
   section: interface
   group: Party
@@ -304,6 +329,16 @@ settings:
   name: Quick item rings
   type: toggle
   desc: A button at each portrait opens its ring of six quick slots; the Potions key opens the ring, not the list.
+- id: pet_bar_style
+  section: interface
+  group: Party
+  name: Pet orders
+  type: select
+  options:
+  - [compass, Compass]
+  - [grid, Grid]
+  - [hidden, Hidden]
+  desc: The Summoner's pet orders at the end of the party frame, while the party has a pet. The compass puts Attack in the middle; the grid is narrower; Hidden leaves them to the keys.
 - id: potion_expiry_warnings
   section: interface
   group: Party
@@ -316,11 +351,11 @@ settings:
   name: Item rarity glow
   type: select
   options:
+  - [auto, MAW games]
   - ['off', 'Off']
   - [hold, Hold key]
   - [always, Always]
-  desc: Outline items in their rarity colour (rulesets with rarities, such as MAW).
-  game_ruleset: maw
+  desc: Outline items by enchantment or rarity.
 - id: craft_preview
   section: interface
   group: Items
@@ -338,12 +373,27 @@ settings:
   name: Sparkle on all loot
   type: toggle
   desc: Every item on the ground glints faintly white, so small finds show in tall grass. Valuable items keep their colours.
+- id: hide_helmets
+  section: interface
+  group: Items
+  name: Hide helmets
+  type: toggle
+  desc: Show equipped helmets in the jewelry view instead of on the character.
 - id: shop_list_view
   section: interface
   group: Items
   name: Shops as lists
   type: toggle
   desc: The shops of the older games sell from Might and Magic IX's list, one row per kind of item with tabs, instead of the shelves.
+- id: solo_weapon_scale
+  section: interface
+  group: Solo run
+  name: First-person weapon scale
+  type: range
+  min: 25
+  max: 100
+  unit: '%'
+  desc: Adjust the size of your arms and weapons on screen. This keeps your reach and field of view unchanged.
 - id: update_now
   section: updates
   group: Version
@@ -701,7 +751,7 @@ settings:
   max: 9
   unit: / 9
   desc: Spoken character reactions and dialogue. Zero mutes.
-# [audio] map_music: whether a map's song repeats (MapMusicMode; world.yml music repeat, re_mm8/MUSIC.md).
+# [audio] map_music: whether a map's song repeats (MapMusicMode; world.yml music repeat, docs/reverse_engineering/MUSIC.md).
 - id: map_music
   section: audio
   group: Music
@@ -789,14 +839,14 @@ settings:
   - [bag, Open bag]
   desc: 'Number keys on the inventory page and in shops and chests; Shift with a number does the other. A party of one opens bags.'
   game_ruleset: maw
-# The gamepad ([gamepad] in settings.ini; devdocs/GAMEPAD.md). Its buttons are on the Keyboard tab's Gamepad list.
+# The gamepad ([gamepad] in settings.ini; docs/GAMEPAD.md), on desktop and Android. Its buttons are on the Keyboard
+# tab's Gamepad list.
 - id: gamepad
   section: controls
   group: Gamepad
   name: Gamepad
   type: toggle
   desc: Play with an Xbox, PlayStation or Switch pad. Assign its buttons on the Keyboard tab.
-  desktop_only: true
 - id: gamepad_prompts
   section: controls
   group: Gamepad
@@ -809,7 +859,6 @@ settings:
   - [nintendo, Nintendo Switch]
   depends: gamepad
   desc: 'Which pad''s button names the menus show: the connected pad''s, or a family of your choice.'
-  desktop_only: true
 - id: gamepad_look_speed
   section: controls
   group: Gamepad
@@ -820,7 +869,6 @@ settings:
   unit: '%'
   depends: gamepad
   desc: How fast the right stick turns the view.
-  desktop_only: true
 - id: gamepad_pointer_speed
   section: controls
   group: Gamepad
@@ -831,7 +879,6 @@ settings:
   unit: '%'
   depends: gamepad
   desc: How fast the right stick moves the pointer on screens.
-  desktop_only: true
 - id: gamepad_invert_look_y
   section: controls
   group: Gamepad
@@ -839,7 +886,6 @@ settings:
   type: toggle
   depends: gamepad
   desc: Push the right stick up to look down, and down to look up.
-  desktop_only: true
 - id: gamepad_dead_zone
   section: controls
   group: Gamepad
@@ -850,7 +896,6 @@ settings:
   unit: '%'
   depends: gamepad
   desc: How far a stick moves before it counts. Raise it for a worn stick that drifts.
-  desktop_only: true
 - id: gamepad_swap_ab
   section: controls
   group: Gamepad
@@ -858,7 +903,6 @@ settings:
   type: toggle
   depends: gamepad
   desc: Trades the A and B buttons, for a pad that prints them the other way round. The button names follow.
-  desktop_only: true
 - id: gamepad_rumble
   section: controls
   group: Gamepad
@@ -866,7 +910,6 @@ settings:
   type: toggle
   depends: gamepad
   desc: The pad shakes when the party takes a blow, harder the bigger the blow.
-  desktop_only: true
 - id: ruleset_name
   section: game
   group: Ruleset
@@ -1053,6 +1096,27 @@ bindings:
 - id: pass
   name: Pass turn (turn-based)
   group: Combat
+- id: pet_attack
+  name: Pets attack the target (Summoner)
+  group: Combat
+- id: pet_defend
+  name: "Pets: Defend the party; again for Aggressive (Summoner)"
+  group: Combat
+- id: pet_aggressive
+  name: "Pets: Aggressive, go after what fights the party (Summoner)"
+  group: Combat
+- id: pet_move
+  name: "Pets: Move To (Shift + right-click, Summoner)"
+  group: Combat
+- id: pet_stay
+  name: "Pets: Stay where they stand (Summoner)"
+  group: Combat
+- id: pet_follow
+  name: "Pets: Follow, never fight (Summoner)"
+  group: Combat
+- id: pet_recall
+  name: Recall the pets to their summoners (Summoner)
+  group: Combat
 - id: use
   name: Use / interact
   group: Interaction
@@ -1065,6 +1129,10 @@ bindings:
 - id: inspect
   name: Inspect (hold; for a right mouse button bound to another action)
   group: Interaction
+# Every ruleset loots a cleared map's corpses at once with it; MAW also brings the kills and crafting items near.
+- id: gather_loot
+  name: 'Loot all on a cleared map (MAW: also gather corpses and crafting items)'
+  group: Interaction
 - id: char_cycle
   name: Next character
   group: Party & books
@@ -1073,6 +1141,10 @@ bindings:
   group: Party & books
 - id: show_item_states
   name: Show unidentified items (hold, inventory)
+  group: Party & books
+  context: inventory
+- id: show_item_rarity
+  name: Show item rarity (hold)
   group: Party & books
   context: inventory
 - id: held_item_to_pouch
@@ -1178,7 +1250,7 @@ bindings:
   name: Action bar slot 10
   group: Solo run
   context: solo_bar
-# MAW's keys (devdocs/maw/GAPS.md §11 D.18): listed only in a MAW game's pause menu. `context` is the page a key acts
+# MAW's keys (docs/maw/GAPS.md §11 D.18): listed only in a MAW game's pause menu. `context` is the page a key acts
 # on; keys of different contexts may share a key.
 - id: unstuck
   name: Get unstuck
@@ -1186,10 +1258,6 @@ bindings:
   ruleset: maw
 - id: open_workbench
   name: Open Workbench
-  group: MAW
-  ruleset: maw
-- id: gather_loot
-  name: Gather corpses and crafting items
   group: MAW
   ruleset: maw
 - id: skill_cover
@@ -1216,11 +1284,6 @@ bindings:
   name: Knight Charge (a lone Knight)
   group: MAW
   ruleset: maw
-- id: show_item_rarity
-  name: Show item rarity (hold)
-  group: MAW
-  ruleset: maw
-  context: inventory
 - id: show_craftable_stats
   name: Show craftable stats (hold)
   group: MAW
@@ -1261,6 +1324,9 @@ bindings:
   ruleset: maw
 - id: quick_item_wheel
   name: Potions (the potion list; the active member's ring with the quick item rings on)
+  group: Potions
+- id: potion_popup
+  name: Potion list (also with the quick item rings on)
   group: Potions
 - id: scroll_popup
   name: Scrolls (the scroll list)

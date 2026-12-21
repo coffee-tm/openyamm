@@ -57,7 +57,7 @@ std::vector<GameplayKnownMapEntrance> gameplayKnownMapEntrances(
 
         if (revealed)
         {
-            known.push_back({index, entrance.x, entrance.y, entrance.name});
+            known.push_back({index, entrance.x, entrance.y, entrance.name, entrance.targetMapFileName});
         }
     }
 
@@ -85,7 +85,8 @@ std::string gameplayJournalMapNoteDisplayText(const std::string &text)
 std::vector<GameplayJournalMapPin> gameplayJournalMapPins(
     const CampaignState *pCampaign,
     const std::string &normalizedMapFileName,
-    const std::vector<GameplayKnownMapEntrance> &knownEntrances)
+    const std::vector<GameplayKnownMapEntrance> &knownEntrances,
+    bool showEntranceMarkers)
 {
     std::vector<GameplayJournalMapPin> pins;
 
@@ -93,8 +94,35 @@ std::vector<GameplayJournalMapPin> gameplayJournalMapPins(
     {
         for (const JournalMapNote &note : pCampaign->journalMapNotes())
         {
-            if (!note.mapFileName.empty()
-                && gameplayJournalNormalizeMapFileName(note.mapFileName) == normalizedMapFileName)
+            if (note.mapFileName.empty()
+                || (!showEntranceMarkers && (isTransitionJournalMapNote(note.id) || isHouseJournalMapNote(note.id)))
+                || gameplayJournalNormalizeMapFileName(note.mapFileName) != normalizedMapFileName)
+            {
+                continue;
+            }
+
+            if (isTransitionJournalMapNote(note.id))
+            {
+                // The world's own entrance marker for this doorway once the party has explored it.
+                const std::string target = gameplayJournalNormalizeMapFileName(note.text);
+                const bool marked = std::any_of(knownEntrances.begin(), knownEntrances.end(),
+                    [&note, &target](const GameplayKnownMapEntrance &entrance)
+                    {
+                        return entrance.targetMapFileName == target
+                            && std::hypot(entrance.x - float(note.x), entrance.y - float(note.y))
+                                < MapTransitionMergeDistance;
+                    });
+
+                if (!marked)
+                {
+                    pins.push_back({note.id, note.x, note.y, note.text, false, false});
+                }
+            }
+            else if (isHouseJournalMapNote(note.id))
+            {
+                pins.push_back({note.id, note.x, note.y, Engine::localize(note.text, "house"), false, false});
+            }
+            else
             {
                 pins.push_back({note.id, note.x, note.y,
                     note.personal ? note.text : gameplayJournalMapNoteDisplayText(note.text), note.personal, false});
@@ -103,6 +131,11 @@ std::vector<GameplayJournalMapPin> gameplayJournalMapPins(
 
         std::sort(pins.begin(), pins.end(),
             [](const GameplayJournalMapPin &left, const GameplayJournalMapPin &right) { return left.id < right.id; });
+    }
+
+    if (!showEntranceMarkers)
+    {
+        return pins;
     }
 
     for (const GameplayKnownMapEntrance &entrance : knownEntrances)

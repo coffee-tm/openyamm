@@ -1,11 +1,12 @@
 #pragma once
 
+#include <cstdint>
 #include <string>
 #include <unordered_map>
 
 namespace OpenYAMM::Game
 {
-// A character's transient special-skill (talent) state in a MAW solo run (devdocs/solo_action/TALENTS.md): the
+// A character's transient special-skill (talent) state in a MAW solo run (docs/solo_action/TALENTS.md): the
 // actives' cooldowns and the timed effects they leave. Saved with the character (SaveGame.cpp, from save 187), so a
 // load resumes cooldowns, Onslaught's stacks, rage and every effect where the save left them. The learned ranks and
 // bound keystones are saved separately (Character::talentRanks).
@@ -13,7 +14,7 @@ struct SoloTalentState
 {
     // Seconds left before each active (by talent id) may be used again.
     std::unordered_map<std::string, float> cooldownSeconds;
-    // The Arms path's rage (0 to the table's maximum; devdocs/solo_action/ARCHETYPES_RESEARCH.md §3.5), and the
+    // The Arms path's rage (0 to the table's maximum; docs/solo_action/ARCHETYPES_RESEARCH.md §3.5), and the
     // running second of its limit: what was gained in it and how much of it is left (not saved).
     float rage = 0.0f;
     float rageSecondGained = 0.0f;
@@ -46,5 +47,13 @@ struct SoloTalentState
     // saved: it lasts a fraction of a second).
     int areaManaLeechHits = 0;
     float areaManaLeechSeconds = 0.0f;
+    // The Command path (docs/hotn/CLASSES.md "Solo: the Command path"), none of it saved: the bond meter (0 to the
+    // table's maximum) and what it gained in the rage limit's running second; Feeding Frenzy's seconds left on the
+    // pets; Mark Prey's monster (its actor id) and its seconds left. Last Stand's cooldown is saved, in cooldownSeconds.
+    float bond = 0.0f;
+    float bondSecondGained = 0.0f;
+    float frenzySeconds = 0.0f;
+    uint32_t markActorId = 0;
+    float markSeconds = 0.0f;
 };
 }

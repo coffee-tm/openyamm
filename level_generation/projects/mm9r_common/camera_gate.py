@@ -1,6 +1,6 @@
 #!/usr/bin/env python3
 """
-The cinematics' camera gate (devdocs/mm9_rework/MM9_CUTSCENES.md section 9): every camera of a map's cinematics checked
+The cinematics' camera gate (docs/mm9_rework/MM9_CUTSCENES.md section 9): every camera of a map's cinematics checked
 against the compiled BLV it will play in.
 
 For each shot (a fixed camera) and each moving shot sampled every quarter second, the eye must be:
@@ -27,8 +27,10 @@ from __future__ import annotations
 import base64
 import json
 import math
+import os
 import struct
 import sys
+import tempfile
 from pathlib import Path
 
 import numpy as np
@@ -391,7 +393,13 @@ def gate_installed(stem: str, yml: Path, blv: Path, scene: Path | None, override
             cinema.letterbox_seconds = body.get("letterbox_seconds")
             rebuilt.append(cinema)
         text = cinematics_module.to_yaml(rebuilt, source=data.get("source", ""))
-        Path(yml).write_text(text) if not Path(yml).is_symlink() else None
+        if not Path(yml).is_symlink():
+            # a new file, never written through: a review root's file can be a hard link of assets_dev's
+            handle, temporary = tempfile.mkstemp(dir=Path(yml).parent, prefix=f".{Path(yml).name}.")
+            with os.fdopen(handle, "w") as stream:
+                stream.write(text)
+            os.chmod(temporary, 0o644)
+            os.replace(temporary, yml)
         return report + [f"{stem}: moved cameras written to {yml}"]
     return report
 

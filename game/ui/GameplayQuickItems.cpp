@@ -14,6 +14,7 @@
 #include "game/party/Party.h"
 #include "game/party/SkillData.h"
 #include "game/party/SpellSchool.h"
+#include "game/rules/ClassResources.h"
 #include "game/rules/GameRules.h"
 #include "game/rules/ItemRules.h"
 #include "game/tables/ItemTable.h"
@@ -251,7 +252,7 @@ std::vector<PickerRow> pickerRows(GameplayScreenRuntime &context, const Party &p
         row.power = kind.power;
         row.count = kind.count;
         row.scroll = kind.scroll;
-        row.name = Engine::localize(pDefinition->name);
+        row.name = Engine::localizeRecord(pDefinition->name, "item", pDefinition->itemId, "name");
         row.icon = pDefinition->iconName;
 
         for (size_t carrier : kind.carriers)
@@ -700,7 +701,8 @@ std::vector<PopupEntry> popupEntries(GameplayScreenRuntime &context, const Party
             continue;
         }
 
-        entries.push_back({item.itemId, item.power, item.count, Engine::localize(pDefinition->name),
+        entries.push_back({item.itemId, item.power, item.count,
+            Engine::localizeRecord(pDefinition->name, "item", pDefinition->itemId, "name"),
             pDefinition->iconName, item.carriers});
     }
 
@@ -769,7 +771,7 @@ std::vector<UpkeepRow> upkeepRows(GameplayScreenRuntime &context, const Party &p
         UpkeepRow row;
         row.orderIndex = index;
         row.itemId = order.potionItemId;
-        row.name = Engine::localize(pDefinition->name);
+        row.name = Engine::localizeRecord(pDefinition->name, "item", pDefinition->itemId, "name");
         row.icon = pDefinition->iconName;
         row.enabled = order.enabled;
         row.carried = PotionUpkeep::carriedDrinks(party, *pPotion, effects, order.brewPower);
@@ -1178,7 +1180,7 @@ void renderUpkeepView(GameplayScreenRuntime &context, const Party &party, const 
         float y = layout.list.y + 10 * k;
 
         for (const std::string &line : {
-                 Engine::tr("No potions in {name}'s upkeep.", {{"name", member.name}}),
+                 Engine::tr("No potions in {name}'s upkeep.", {{"name", member.displayName()}}),
                  Engine::tr("Right-click a potion in the Potions list and choose Upkeep, or add them in Battle Orders.")})
         {
             paint.text(TextFont, 14 * k, Muted, paint.fitted(TextFont, 14 * k, line, layout.list.width - 16 * k),
@@ -1289,10 +1291,14 @@ void renderPopup(GameplayScreenRuntime &context, const Party &party, int width, 
     paint.fill(panel, PanelFill);
     paint.frame(panel, std::max(1.0f, k), Brass);
 
-    // Header: title, the member, their HP and SP, Close.
-    paint.text("Fondamento", 30 * k, Ivory, potions ? Engine::tr("Potions") : Engine::tr("Scrolls"), panel.x + 16 * k,
-        panel.y + 15 * k);
+    // Header: title, the member, their HP and SP, Close. A translated title longer than the room before the member
+    // chip gets a smaller size instead of running under the chip.
     const Box &chip = layout->memberChip;
+    const std::string title = potions ? Engine::tr("Potions") : Engine::tr("Scrolls");
+    const float titleRoom = chip.x - panel.x - 24 * k;
+    const float titleWidth = paint.width("Fondamento", 30 * k, title);
+    const float titleSize = titleWidth > titleRoom ? 30 * k * titleRoom / titleWidth : 30 * k;
+    paint.text("Fondamento", titleSize, Ivory, title, panel.x + 16 * k, panel.y + 15 * k + (30 * k - titleSize) / 2);
     paint.fill(chip, abgr(0x0d1716));
     paint.frame(chip, std::max(1.0f, k), ChipBorder);
 
@@ -1303,8 +1309,9 @@ void renderPopup(GameplayScreenRuntime &context, const Party &party, int width, 
             34 * k, 40 * k);
     }
 
-    paint.text("Fondamento", 19 * k, Label, paint.fitted("Fondamento", 19 * k, pMember->name, chip.width - 52 * k),
-        chip.x + 46 * k, chip.y + 4 * k);
+    paint.text("Fondamento", 19 * k, Label,
+        paint.fitted("Fondamento", 19 * k, pMember->displayName(), chip.width - 52 * k), chip.x + 46 * k,
+        chip.y + 4 * k);
     paint.text(TextFont, 11 * k, Muted,
         (potions ? Engine::tr("drinks") : Engine::tr("reads")) + "  \xB7  "
             + hubState(context, party, state.quickItemPopupMember),
@@ -1327,8 +1334,17 @@ void renderPopup(GameplayScreenRuntime &context, const Party &party, int width, 
     const Box &bars = layout->bars;
     renderPopupBar(paint, {bars.x, bars.y, bars.width, 12 * k}, pMember->health,
         Party::effectiveMaximumHealth(*pMember), preview.healthGain, HealthFill, HealthGhost, k);
-    renderPopupBar(paint, {bars.x, bars.y + 17 * k, bars.width, 12 * k}, pMember->spellPoints,
-        Party::effectiveMaximumSpellPoints(*pMember), preview.spellPointGain, ManaFill, ManaGhost, k);
+    // A class whose bar replaces spell points (ClassResources.h): that bar in its colour; no potion fills it.
+    if (const ClassResourceDefinition *pClassBar = classResourceOf(*pMember))
+    {
+        renderPopupBar(paint, {bars.x, bars.y + 17 * k, bars.width, 12 * k}, int(pMember->classResource),
+            int(pClassBar->maximum), 0, abgr(pClassBar->colors[1]), ManaGhost, k);
+    }
+    else
+    {
+        renderPopupBar(paint, {bars.x, bars.y + 17 * k, bars.width, 12 * k}, pMember->spellPoints,
+            Party::effectiveMaximumSpellPoints(*pMember), preview.spellPointGain, ManaFill, ManaGhost, k);
+    }
 
     const Box &close = layout->close;
     paint.fill(close, ChipFill);
@@ -1524,7 +1540,7 @@ void renderPopup(GameplayScreenRuntime &context, const Party &party, int width, 
     if (!hovered)
     {
         paint.text(TextFont, 13 * k, Muted,
-            Engine::tr("Point at a potion to see what it does for {name}", {{"name", pMember->name}}),
+            Engine::tr("Point at a potion to see what it does for {name}", {{"name", pMember->displayName()}}),
             footer.x + 16 * k, footer.y + 32 * k);
         return;
     }
@@ -1536,7 +1552,7 @@ void renderPopup(GameplayScreenRuntime &context, const Party &party, int width, 
     const Character *pSource = source ? party.member(source->memberIndex) : nullptr;
     paint.text("Fondamento", 19 * k, Label, entry.name, footer.x + 16 * k, footer.y + 12 * k);
     paint.text(TextFont, 13 * k, Muted, Engine::tr("strength {power}", {{"power", int64_t(entry.power)}})
-            + (pSource != nullptr ? "  \xB7  " + Engine::tr("from {name}'s pack", {{"name", pSource->name}})
+            + (pSource != nullptr ? "  \xB7  " + Engine::tr("from {name}'s pack", {{"name", pSource->displayName()}})
                                   : std::string()),
         footer.x + 24 * k + paint.width("Fondamento", 19 * k, entry.name), footer.y + 17 * k);
     float x = footer.x + 16 * k;
@@ -1549,13 +1565,13 @@ void renderPopup(GameplayScreenRuntime &context, const Party &party, int width, 
 
     if (preview.noEffectNow())
     {
-        say(Engine::tr("No effect on {name} now", {{"name", pMember->name}}), Warn);
+        say(Engine::tr("No effect on {name} now", {{"name", pMember->displayName()}}), Warn);
         return;
     }
 
     if (preview.healthGain > 0)
     {
-        say(pMember->name + " ", Body);
+        say(pMember->displayName() + " ", Body);
         say(Engine::tr("+{gain} HP", {{"gain", int64_t(preview.healthGain)}}), Good);
         say(Engine::tr(" ({from} to {to} of {maximum})", {{"from", int64_t(preview.healthBefore)},
                 {"to", int64_t(preview.healthBefore + preview.healthGain)},
@@ -1566,7 +1582,7 @@ void renderPopup(GameplayScreenRuntime &context, const Party &party, int width, 
 
     if (preview.spellPointGain > 0)
     {
-        say(preview.healthGain > 0 ? "" : pMember->name + " ", Body);
+        say(preview.healthGain > 0 ? "" : pMember->displayName() + " ", Body);
         say(Engine::tr("+{gain} SP", {{"gain", int64_t(preview.spellPointGain)}}), Good);
         say(Engine::tr(" ({from} to {to} of {maximum})", {{"from", int64_t(preview.spellPointsBefore)},
                 {"to", int64_t(preview.spellPointsBefore + preview.spellPointGain)},
@@ -1587,11 +1603,13 @@ void renderPopup(GameplayScreenRuntime &context, const Party &party, int width, 
     {
         const ItemDefinition *pDefinition = pItemTable->get(entry.itemId);
         // The item's description, without its inventory hint ("(To drink, pick the potion up ...)").
-        std::string notes = pDefinition != nullptr ? Engine::localize(pDefinition->notes) : std::string();
+        std::string notes = pDefinition != nullptr
+            ? Engine::localizeRecord(pDefinition->notes, "item", pDefinition->itemId, "description")
+            : std::string();
         notes = notes.substr(0, notes.find("  (To "));
         notes = notes.substr(0, notes.find(" (To "));
         say(!notes.empty() ? paint.fitted(TextFont, 13 * k, notes, footer.width - 48 * k)
-                             : Engine::tr("{name} drinks it", {{"name", pMember->name}}),
+                             : Engine::tr("{name} drinks it", {{"name", pMember->displayName()}}),
             Body);
     }
 }
@@ -1724,7 +1742,7 @@ bool handlePopupInput(GameplayScreenRuntime &context, const GameplayInputFrame &
             {
                 std::erase_if(upkeep, [itemId](const BattleOrder &order)
                     { return order.kind == BattleOrderKind::Potion && order.potionItemId == itemId; });
-                context.setStatusBarEvent(Engine::tr("Taken out of {name}'s upkeep", {{"name", member.name}}));
+                context.setStatusBarEvent(Engine::tr("Taken out of {name}'s upkeep", {{"name", member.displayName()}}));
             }
             else if (upkeep.size() >= BattleOrderLimit)
             {
@@ -1734,7 +1752,7 @@ bool handlePopupInput(GameplayScreenRuntime &context, const GameplayInputFrame &
             else if (context.mergedPotionSettingTable() != nullptr)
             {
                 upkeep.push_back(PotionUpkeep::newOrder(itemId, context.mergedPotionSettingTable()->effects()));
-                context.setStatusBarEvent(Engine::tr("Added to {name}'s upkeep", {{"name", member.name}}));
+                context.setStatusBarEvent(Engine::tr("Added to {name}'s upkeep", {{"name", member.displayName()}}));
             }
 
             return true;
@@ -1830,7 +1848,7 @@ bool handlePopupInput(GameplayScreenRuntime &context, const GameplayInputFrame &
     }
 
     // A portrait chooses who drinks or reads.
-    for (size_t index = 0; index < std::min<size_t>(5, party.members().size()); ++index)
+    for (size_t index = 0; index < std::min(Party::MaxMembers, party.members().size()); ++index)
     {
         const std::optional<GameplayResolvedHudLayoutElement> face = faceRect(context, width, height, index);
 
@@ -1951,7 +1969,7 @@ void GameplayQuickItems::renderHud(GameplayScreenRuntime &context, int width, in
 
     const Painter paint(context);
     const GameplayOverlayInteractionState &state = context.interactionState();
-    const size_t members = std::min<size_t>(5, pParty->members().size());
+    const size_t members = std::min(Party::MaxMembers, pParty->members().size());
     renderItemButtons(context, *pParty, width, height);
 
     if (state.quickItemPopup != QuickItemPopupKind::None)
@@ -2063,7 +2081,7 @@ void GameplayQuickItems::renderHud(GameplayScreenRuntime &context, int width, in
 
     paint.disc(layout->hub, abgr(0x0d1716));
     paint.ring(layout->hub, 3.0f, false);
-    paint.text("Fondamento", 19 * unit, Label, pMember->name, layout->hub.x, layout->hub.y - 16 * unit, 1);
+    paint.text("Fondamento", 19 * unit, Label, pMember->displayName(), layout->hub.x, layout->hub.y - 16 * unit, 1);
     const std::string stateText = hubState(context, *pParty, state.quickItemRingMember);
     paint.text("Lucida", 11 * unit, stateText == Engine::tr("nobody ready") ? Warn : Muted, stateText, layout->hub.x,
         layout->hub.y + 8 * unit, 1);
@@ -2098,7 +2116,7 @@ bool GameplayQuickItems::handleHudInput(GameplayScreenRuntime &context, const Ga
         state.quickItemClickLatch = false;
     }
 
-    const size_t members = std::min<size_t>(5, pParty->members().size());
+    const size_t members = std::min(Party::MaxMembers, pParty->members().size());
     const auto hoveredSlot = [&]() -> std::optional<size_t>
     {
         const std::optional<RingLayout> layout = ringLayout(context, width, height, state.quickItemRingMember);
@@ -2119,8 +2137,8 @@ bool GameplayQuickItems::handleHudInput(GameplayScreenRuntime &context, const Ga
     const bool escapePressed = escape && !state.quickItemEscapeHeld;
     state.quickItemEscapeHeld = escape;
 
-    // The Potions key opens the potion popup (the active member's ring with the quick item rings on), the Scrolls key
-    // the scroll popup; each closes its own.
+    // The Potions key opens the potion popup (the active member's ring with the quick item rings on), the Potion List
+    // key the potion popup always, the Scrolls key the scroll popup; each closes its own.
     const GameplayButtonInputState &wheel = input.action(KeyboardAction::QuickItemWheel);
     const bool rings = context.settingsSnapshot().quickItemRings;
 
@@ -2128,7 +2146,7 @@ bool GameplayQuickItems::handleHudInput(GameplayScreenRuntime &context, const Ga
     {
         togglePopup(context, *pParty, QuickItemPopupKind::Scrolls);
     }
-    else if (!rings && wheel.pressed)
+    else if (input.action(KeyboardAction::PotionPopup).pressed || (!rings && wheel.pressed))
     {
         togglePopup(context, *pParty, QuickItemPopupKind::Potions);
     }

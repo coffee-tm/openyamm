@@ -12,7 +12,7 @@ namespace OpenYAMM::Game
 class MawRules;
 struct MawAuraSource;
 
-// MAW's spell costs, cast times and heals (devdocs/maw/CLASSES_SPELLS_SPEC.md §1-2): Ascension (the Learning skill)
+// MAW's spell costs, cast times and heals (docs/maw/CLASSES_SPELLS_SPEC.md §1-2): Ascension (the Learning skill)
 // makes damage, healing and crowd-control spells dearer and slower, its mastery and the caster's Personality make
 // them cheaper; heals follow MAW's heal table.
 class MawSpellRules : public SpellRules
@@ -27,14 +27,13 @@ public:
     std::optional<AuraCastResult> castAura(Party &party, size_t casterIndex, uint32_t spellId) const override;
     // Shrinking Ray takes one more monster within 512 per mastery above Novice (SP:1659-1732).
     SpellSplash spellSplash(uint32_t spellId, SkillMastery mastery) const override;
-    // Unstoppable bosses (zzMaw-Spells.lua:1680-1684).
-    bool ignoresCrowdControl(const ActorRulesetFacts &target) const override;
     // Scrolls, pedestals and temples hold the buff as a fixed aura of skill 7 at Master for level 40 (vars.mawbuff
     // holds the map's name or "Temple", getSpecialBuffSkill); a hireling's buff is wiped by the aura pass, so it does
     // nothing. A member's own hold stays.
     bool castSourceBuff(Party &party, uint32_t spellId, BuffSource source) const override;
     // Immolation burns as its holder's spell: 10 + 1-30 per point of the aura's skill with Ascension, through the
     // spell damage rules (the spells patch; Party.SpellBuffs[10].Caster names the holder, SP:2946-2951).
+    bool immolationRequiresSight() const override;
     std::optional<int> auraDamage(const Party &party, uint32_t spellId) const override;
     // Invisibility lasts (15 + s) x 1.5 game minutes at Master, (30 + 2 s) x 1.5 at Grandmaster (SP:711-718); a solo
     // party's Fly scroll seven hours (SP:1109-1117).
@@ -89,6 +88,9 @@ public:
     // CLASSES_SPELLS_SPEC.md §4: durations by mastery, Ascension and resistance, twice as long solo; diminishing
     // returns per monster for fear and control and for paralysis, bosses half as long; Stun rolls 30 / (30 + L / 4).
     std::optional<float> crowdControlSeconds(const CrowdControlCast &cast) const override;
+    float classAbilityHoldSeconds(const CrowdControlCast &cast, float seconds, int group) const override;
+    std::optional<float> classAbilityInterruptCooldown(
+        const CrowdControlCast &cast, float standardCooldownSeconds, float mawSeconds) const override;
     // R releases every aura, the scroll, pedestal and temple ones too; the next update ends their buffs (SP:22-27).
     std::optional<std::string> removeAllBuffs(Party &party) const override;
     // The held auras with their holders' strengths: each effect against the party's other auras at their strengths
@@ -104,6 +106,7 @@ public:
     bool quickCastSpreadsDebuff(uint32_t spellId) const override;
     size_t extraPermanentWisps(SkillMastery mastery) const override;
     bool protectionFromMagicRaisesResistances() const override;
+    PetBuffs petBuffs(const Party &party, size_t memberIndex, int maxHp) const override;
     bool fireSpikeReplacesOldest() const override;
     int powerDrawRefundCap(int manaCost) const override;
     // The auras a party has in effect now, by spell id: those of its conscious holders and its fixed ones with time
@@ -125,11 +128,14 @@ private:
     // What holding the aura would cost the member, as castAura reckons it.
     AuraReservationCost auraCost(const Party &party, size_t memberIndex, uint32_t spellId) const;
     // The recovery before a dimension map's affix.
-    int baseRecoveryTicks(const CharacterSpellCast &cast, int tableTicks) const;
+    double baseRecoveryTicks(const CharacterSpellCast &cast, int tableTicks) const;
     // The recovery a member's cast of the spell takes now, at their school's skill and mastery; 0 for an unknown spell.
     int castRecoveryTicks(const Party &party, const Character &caster, uint32_t spellId, const SpellTable &spellTable)
         const;
 
     MawRules &m_rules;
 };
+
+// The spells' names as the member's class calls them, in the player's language, joined by commas.
+std::string mawSpellNames(const MawRules &rules, const Character &member, const std::vector<uint32_t> &spellIds);
 }
