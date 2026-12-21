@@ -69,7 +69,7 @@ constexpr const char *PreviewPackages[] = {"hesper"};
 constexpr const char *PreviewSetting = "include_preview_worlds";
 
 // Bumped whenever this file changes so a log can be matched to an NRO build.
-constexpr const char *BootstrapTag = "bootstrap-2026-12-21-a";
+constexpr const char *BootstrapTag = "bootstrap-2026-12-22-compat-a";
 // The download worker gets its own stack: std::thread inherits newlib's default,
 // which is far too small for curl + TLS + the JSON parse (a silent overflow).
 constexpr size_t WorkerStackSize = 512 * 1024;
@@ -806,7 +806,8 @@ bool downloadPack(const std::string &url, const std::filesystem::path &target,
     return false;
 }
 
-void runDownload(std::filesystem::path assetRoot, DownloadState *pState, bool includePreview)
+void runDownload(std::filesystem::path assetRoot, DownloadState *pState, bool includePreview,
+                 const std::string &preloadedManifest)
 {
     std::string error;
 
@@ -822,30 +823,35 @@ void runDownload(std::filesystem::path assetRoot, DownloadState *pState, bool in
         return;
     }
 
-    const std::string manifestUrl = std::string(UpdateBaseUrl) + ManifestRelativePath;
     std::string manifestText;
-    std::string signatureText;
 
-    blog("fetching %s", manifestUrl.c_str());
-
-    if (!httpGetText(manifestUrl, manifestText, error) || !httpGetText(manifestUrl + ".sig", signatureText, error))
+    if (preloadedManifest.empty())
     {
-        blog("manifest download failed: %s", error.c_str());
-        fail(*pState, "Cannot reach the content server. Connect the console to the internet and start again.",
-             error);
-        return;
+        const std::string manifestUrl = std::string(UpdateBaseUrl) + ManifestRelativePath;
+        std::string signatureText;
+        blog("fetching %s", manifestUrl.c_str());
+        if (!httpGetText(manifestUrl, manifestText, error) || !httpGetText(manifestUrl + ".sig", signatureText, error))
+        {
+            blog("manifest download failed: %s", error.c_str());
+            fail(*pState, "Cannot reach the content server. Connect the console to the internet and start again.",
+                 error);
+            return;
+        }
+        blog("manifest downloaded (%zu bytes) + signature (%zu bytes)", manifestText.size(), signatureText.size());
+        if (!Engine::verifyManifestSignature(manifestText, signatureText, Engine::releaseManifestPublicKeys(), error))
+        {
+            blog("manifest signature rejected: %s", error.c_str());
+            fail(*pState, "The content list did not verify; the download was stopped.", error);
+            return;
+        }
+        blog("manifest signature verified");
     }
-
-    blog("manifest downloaded (%zu bytes) + signature (%zu bytes)", manifestText.size(), signatureText.size());
-
-    if (!Engine::verifyManifestSignature(manifestText, signatureText, Engine::releaseManifestPublicKeys(), error))
+    else
     {
-        blog("manifest signature rejected: %s", error.c_str());
-        fail(*pState, "The content list did not verify; the download was stopped.", error);
-        return;
+        manifestText = preloadedManifest;
+        blog("using preselected content manifest (%zu bytes), verified by the compatibility bootstrap",
+             manifestText.size());
     }
-
-    blog("manifest signature verified");
 
     std::optional<Engine::ReleaseManifest> manifest = Engine::parseReleaseManifest(manifestText, error);
 
@@ -1062,11 +1068,705 @@ std::vector<std::string> wrapText(const std::string &text, size_t columns)
     return lines;
 }
 
+
 void drawLine(SDL_Renderer *pRenderer, float x, float y, float scale, const std::string &text)
 {
     SDL_SetRenderScale(pRenderer, scale, scale);
     SDL_RenderDebugText(pRenderer, x / scale, y / scale, text.c_str());
     SDL_SetRenderScale(pRenderer, 1.0f, 1.0f);
+}
+
+// Compatibility path for a console whose NRO is older than the channel's latest content.
+// The channel itself only has the newest signed manifest; history manifests are in
+// updates/history/<release>/android-arm64.json. Newly published ones carry a .sig; old
+// ones were published unsigned, so their exact bytes are pinned in this binary. Only
+// releases retained by the server (the first three in releases.json) are offered, and
+// a target never goes above the build's own upstream version.
+struct PinnedHistoryManifest
+{
+    const char *release;
+    const char *sha256;
+};
+
+constexpr PinnedHistoryManifest PinnedHistoryManifests[] = {
+    {"3.28", "640c215117f8baca4e7d606c172ce15727415e542eac8249501e2166ca3c520f"},
+    {"3.27", "698fd30370c144a7b5a4a536475befa163ef2df08ae7273ffbff9d6de0c10ec7"},
+    {"3.26", "f38adedf856bae5c6e8fe437ff8831e1364089d81f300d10cfc1cc8e5d2430a0"},
+};
+
+constexpr const char *ContentTargetMarkerFile = "content_target.txt";
+
+struct ContentTargetOption
+{
+    std::string release;
+    std::string manifestText;
+    size_t packCount = 0;
+    uint64_t downloadBytes = 0;
+    bool matchesBuild = false;
+};
+
+struct ContentTargetResolution
+{
+    bool ok = false;
+    bool needsUpdate = false;
+    bool blocked = false;
+    std::string installedRelease;
+    std::string channelRelease;
+    std::string defaultRelease;
+    std::string defaultManifest;
+    std::vector<ContentTargetOption> options;
+    std::string reason;
+};
+
+int compareVersions(const std::string &left, const std::string &right)
+{
+    const std::optional<int> comparison = Engine::compareReleaseVersions(left, right);
+    if (comparison)
+    {
+        return *comparison;
+    }
+    return left.compare(right);
+}
+
+std::string readContentTargetMarker(const std::filesystem::path &userDataRoot, const std::string &buildVersion)
+{
+    std::ifstream input(userDataRoot / ContentTargetMarkerFile);
+    if (!input)
+    {
+        return {};
+    }
+    std::string line;
+    std::getline(input, line);
+    line = trimSetting(line);
+    const size_t separator = line.find('|');
+    if (separator == std::string::npos || line.substr(0, separator) != buildVersion)
+    {
+        return {};
+    }
+    return line.substr(separator + 1);
+}
+
+bool writeContentTargetMarker(const std::filesystem::path &userDataRoot, const std::string &buildVersion,
+                              const std::string &release)
+{
+    std::error_code error;
+    std::filesystem::create_directories(userDataRoot, error);
+    std::ofstream output(userDataRoot / ContentTargetMarkerFile, std::ios::binary | std::ios::trunc);
+    output << buildVersion << "|" << release << "\n";
+    return bool(output);
+}
+
+bool isPinnedHistoryManifest(const std::string &release, const std::string &manifestText, std::string &error)
+{
+    for (const PinnedHistoryManifest &entry : PinnedHistoryManifests)
+    {
+        if (release != entry.release)
+        {
+            continue;
+        }
+        const std::string digest = Engine::sha256Hex(manifestText.data(), manifestText.size());
+        if (digest == entry.sha256)
+        {
+            return true;
+        }
+        error = "pinned history manifest hash mismatch for " + release;
+        return false;
+    }
+    error = "history manifest for " + release + " is not pinned in this build";
+    return false;
+}
+
+std::vector<std::string> parseHistoryReleaseList(const std::string &text)
+{
+    std::vector<std::string> releases;
+    size_t position = 0;
+    while (true)
+    {
+        const size_t quote = text.find('"', position);
+        if (quote == std::string::npos)
+        {
+            break;
+        }
+        const size_t endQuote = text.find('"', quote + 1);
+        if (endQuote == std::string::npos)
+        {
+            break;
+        }
+        const std::string token = text.substr(quote + 1, endQuote - quote - 1);
+        position = endQuote + 1;
+        if (token.size() < 3 || token.find('.') == std::string::npos)
+        {
+            continue;
+        }
+        bool versionName = true;
+        for (const char c : token)
+        {
+            if ((c < '0' || c > '9') && c != '.')
+            {
+                versionName = false;
+                break;
+            }
+        }
+        if (versionName)
+        {
+            releases.push_back(token);
+        }
+    }
+    return releases;
+}
+
+std::vector<std::string> fetchRetainedHistoryReleases(std::string &error)
+{
+    std::string text;
+    if (!httpGetText(std::string(UpdateBaseUrl) + "history/releases.json", text, error))
+    {
+        blog("history releases list unavailable: %s", error.c_str());
+        return {};
+    }
+    std::vector<std::string> all = parseHistoryReleaseList(text);
+    if (all.size() > 3)
+    {
+        all.resize(3);
+    }
+    return all;
+}
+
+bool fetchVerifiedHistoryManifest(const std::string &release, std::string &manifestText,
+                                  Engine::ReleaseManifest &outManifest, std::string &error)
+{
+    const std::string url = std::string(UpdateBaseUrl) + "history/" + release + "/" + ManifestPlatform + ".json";
+    if (!httpGetText(url, manifestText, error))
+    {
+        blog("history manifest %s unavailable: %s", release.c_str(), error.c_str());
+        return false;
+    }
+
+    bool verified = false;
+    std::string signatureText;
+    std::string signatureError;
+    if (httpGetText(url + ".sig", signatureText, signatureError)
+        && Engine::verifyManifestSignature(manifestText, signatureText, Engine::releaseManifestPublicKeys(), signatureError))
+    {
+        verified = true;
+        blog("history manifest %s verified by signature", release.c_str());
+    }
+    if (!verified)
+    {
+        std::string pinError;
+        if (!isPinnedHistoryManifest(release, manifestText, pinError))
+        {
+            error = pinError;
+            blog("history manifest %s rejected: %s", release.c_str(), pinError.c_str());
+            return false;
+        }
+        verified = true;
+        blog("history manifest %s verified by pinned SHA-256", release.c_str());
+    }
+
+    std::string parseError;
+    const std::optional<Engine::ReleaseManifest> parsed = Engine::parseReleaseManifest(manifestText, parseError);
+    if (!parsed || parsed->release != release || parsed->platform != ManifestPlatform)
+    {
+        error = "history manifest " + release + " is malformed or for another platform";
+        blog("%s", error.c_str());
+        return false;
+    }
+    if (parsed->contentFormat != Engine::SupportedContentFormat)
+    {
+        error = "history manifest " + release + " uses an unsupported content format";
+        blog("%s", error.c_str());
+        return false;
+    }
+    if (parsed->packUrls.size() != parsed->packs.size())
+    {
+        error = "history manifest " + release + " has a pack URL count mismatch";
+        blog("%s", error.c_str());
+        return false;
+    }
+    outManifest = *parsed;
+    return true;
+}
+
+void countTargetPacks(const Engine::ReleaseManifest &manifest, const Engine::AssetPackIndex *pInstalled,
+                      const std::filesystem::path &assetRoot, bool includePreview, size_t &packCount,
+                      uint64_t &downloadBytes)
+{
+    packCount = 0;
+    downloadBytes = 0;
+    const std::filesystem::path storeRoot = assetRoot / StoreDirectoryName;
+    std::error_code fileError;
+
+    for (const Engine::AssetPackRecord &pack : manifest.packs)
+    {
+        if (!pack.language.empty() || !wantsPackage(pack.package, includePreview))
+        {
+            continue;
+        }
+        const Engine::AssetPackRecord *pOld = findInstalledPack(pInstalled, pack.id);
+        if (pOld == nullptr || pOld->file != pack.file || pOld->sha256 != pack.sha256)
+        {
+            ++packCount;
+            const std::filesystem::path target = storeRoot / pack.file;
+            const uintmax_t size = std::filesystem::file_size(target, fileError);
+            const bool upToDate = !fileError && size == pack.size
+                && (pOld == nullptr || pOld->sha256 == pack.sha256);
+            if (!upToDate)
+            {
+                downloadBytes += pack.size;
+            }
+        }
+    }
+}
+
+ContentTargetResolution resolveContentTargets(const std::filesystem::path &assetRoot,
+                                              const std::string &buildUpstreamVersion)
+{
+    ContentTargetResolution resolution;
+    std::string indexError;
+    const std::optional<Engine::AssetPackIndex> installed =
+        Engine::loadAssetPackIndex(assetRoot / Engine::AssetPackIndexFileName, indexError);
+    if (!installed)
+    {
+        blog("content target: no usable installed index (%s)", indexError.c_str());
+    }
+    else
+    {
+        resolution.installedRelease = installed->release;
+    }
+
+    const std::string channelUrl = std::string(UpdateBaseUrl) + ManifestRelativePath;
+    std::string channelText;
+    std::string channelSignature;
+    std::string error;
+    if (!httpGetText(channelUrl, channelText, error)
+        || !httpGetText(channelUrl + ".sig", channelSignature, error))
+    {
+        resolution.reason = "cannot reach the content server (" + error + ")";
+        blog("content target: %s", resolution.reason.c_str());
+        return resolution;
+    }
+    if (!Engine::verifyManifestSignature(channelText, channelSignature, Engine::releaseManifestPublicKeys(), error))
+    {
+        resolution.reason = "the signed channel manifest did not verify (" + error + ")";
+        blog("content target: %s", resolution.reason.c_str());
+        return resolution;
+    }
+    std::string parseError;
+    const std::optional<Engine::ReleaseManifest> channel =
+        Engine::parseReleaseManifest(channelText, parseError);
+    if (!channel || channel->platform != ManifestPlatform)
+    {
+        resolution.reason = "the channel manifest is unreadable (" + parseError + ")";
+        blog("content target: %s", resolution.reason.c_str());
+        return resolution;
+    }
+
+    resolution.channelRelease = channel->release;
+    const std::optional<int> againstBuild = Engine::compareReleaseVersions(channel->release, buildUpstreamVersion);
+    if (!againstBuild)
+    {
+        resolution.reason = "release name is not numeric";
+        blog("content target: %s", resolution.reason.c_str());
+        return resolution;
+    }
+
+    const bool includePreview = previewWorldsEnabled(assetRoot.parent_path());
+
+    if (*againstBuild <= 0)
+    {
+        resolution.ok = true;
+        resolution.defaultRelease = channel->release;
+        resolution.defaultManifest = channelText;
+
+        size_t packCount = 0;
+        uint64_t bytes = 0;
+        countTargetPacks(*channel, installed ? &*installed : nullptr, assetRoot, includePreview, packCount, bytes);
+        if (!resolution.installedRelease.empty())
+        {
+            const int againstInstalled = compareVersions(channel->release, resolution.installedRelease);
+            if (againstInstalled < 0)
+            {
+                resolution.reason = "the card's content is newer than the channel publishes";
+                resolution.defaultRelease.clear();
+                resolution.defaultManifest.clear();
+                blog("content target: %s", resolution.reason.c_str());
+                return resolution;
+            }
+            if (againstInstalled == 0)
+            {
+                resolution.reason = "the card already has the channel release";
+                blog("content target: %s", resolution.reason.c_str());
+                return resolution;
+            }
+        }
+        if (packCount > 0)
+        {
+            ContentTargetOption option;
+            option.release = channel->release;
+            option.manifestText = channelText;
+            option.packCount = packCount;
+            option.downloadBytes = bytes;
+            option.matchesBuild = compareVersions(channel->release, buildUpstreamVersion) == 0;
+            resolution.options.push_back(option);
+            resolution.needsUpdate = true;
+        }
+        resolution.reason = "channel is compatible with this build";
+        blog("content target: %s (channel %s, default %s)", resolution.reason.c_str(), channel->release.c_str(),
+             resolution.defaultRelease.c_str());
+        return resolution;
+    }
+
+    // The channel is newer than this NRO. Look for a retained historical release that is
+    // not newer than the build, with a signed manifest or one pinned in this binary.
+    std::string releasesError;
+    std::vector<std::string> retained = fetchRetainedHistoryReleases(releasesError);
+    std::vector<std::string> candidates;
+    for (const PinnedHistoryManifest &entry : PinnedHistoryManifests)
+    {
+        const std::string release = entry.release;
+        if (compareVersions(release, buildUpstreamVersion) > 0)
+        {
+            continue;
+        }
+        if (!retained.empty()
+            && std::find(retained.begin(), retained.end(), release) == retained.end())
+        {
+            continue;
+        }
+        candidates.push_back(release);
+    }
+    std::sort(candidates.begin(), candidates.end(), [](const std::string &left, const std::string &right)
+    {
+        return compareVersions(left, right) > 0;
+    });
+
+    if (candidates.empty())
+    {
+        resolution.ok = true;
+        resolution.reason = "no retained compatible content release is pinned for this build; update the NRO";
+        resolution.blocked = resolution.installedRelease.empty()
+            || compareVersions(resolution.installedRelease, buildUpstreamVersion) < 0;
+        blog("content target: %s", resolution.reason.c_str());
+        return resolution;
+    }
+
+    const std::string preferred = readContentTargetMarker(assetRoot.parent_path(), buildUpstreamVersion);
+    bool haveDefault = false;
+    bool preferredMatched = false;
+    for (const std::string &release : candidates)
+    {
+        std::string manifestText;
+        Engine::ReleaseManifest manifest;
+        std::string manifestError;
+        if (!fetchVerifiedHistoryManifest(release, manifestText, manifest, manifestError))
+        {
+            continue;
+        }
+        size_t packCount = 0;
+        uint64_t bytes = 0;
+        countTargetPacks(manifest, installed ? &*installed : nullptr, assetRoot, includePreview, packCount, bytes);
+
+        ContentTargetOption option;
+        option.release = release;
+        option.manifestText = manifestText;
+        option.packCount = packCount;
+        option.downloadBytes = bytes;
+        option.matchesBuild = compareVersions(release, buildUpstreamVersion) == 0;
+
+        const bool newerThanInstalled = resolution.installedRelease.empty()
+            || compareVersions(release, resolution.installedRelease) > 0;
+        const bool downgradeToBuild = !resolution.installedRelease.empty()
+            && compareVersions(resolution.installedRelease, release) > 0 && option.matchesBuild;
+        if ((newerThanInstalled || downgradeToBuild) && packCount > 0)
+        {
+            resolution.options.push_back(option);
+        }
+
+        if (!haveDefault && (option.matchesBuild || resolution.installedRelease.empty()
+                             || compareVersions(release, resolution.installedRelease) >= 0))
+        {
+            resolution.defaultRelease = release;
+            resolution.defaultManifest = manifestText;
+            haveDefault = true;
+        }
+
+        if (!preferred.empty() && preferred == release && !resolution.installedRelease.empty()
+            && compareVersions(preferred, resolution.installedRelease) == 0)
+        {
+            preferredMatched = true;
+            resolution.defaultRelease = release;
+            resolution.defaultManifest = manifestText;
+        }
+    }
+
+    if (preferredMatched)
+    {
+        resolution.ok = true;
+        resolution.needsUpdate = false;
+        resolution.options.clear();
+        resolution.reason = "card content matches the player's saved target " + preferred;
+        blog("content target: %s", resolution.reason.c_str());
+        return resolution;
+    }
+
+    resolution.ok = true;
+    resolution.needsUpdate = !resolution.options.empty();
+    if (!resolution.needsUpdate && !haveDefault)
+    {
+        resolution.blocked = resolution.installedRelease.empty()
+            || compareVersions(resolution.installedRelease, buildUpstreamVersion) < 0;
+    }
+    if (resolution.installedRelease.empty())
+    {
+        resolution.reason = "first install: compatible content available from the channel history";
+    }
+    else if (resolution.needsUpdate)
+    {
+        resolution.reason = "the channel is newer than this build; compatible releases are offered below";
+    }
+    else
+    {
+        resolution.reason = "the card already has a compatible release";
+    }
+    blog("content target: %s (installed %s, channel %s, options %zu, default %s)", resolution.reason.c_str(),
+         resolution.installedRelease.c_str(), resolution.channelRelease.c_str(), resolution.options.size(),
+         resolution.defaultRelease.c_str());
+    return resolution;
+}
+
+int chooseContentTarget(const ContentTargetResolution &resolution)
+{
+    if (resolution.options.empty())
+    {
+        return -1;
+    }
+
+    int selected = 0;
+    for (size_t i = 0; i < resolution.options.size(); ++i)
+    {
+        if (resolution.options[i].release == resolution.defaultRelease)
+        {
+            selected = int(i);
+            break;
+        }
+    }
+
+    GamepadSet pads;
+    bool uiReady = SDL_InitSubSystem(SDL_INIT_VIDEO);
+    SDL_Window *pWindow = nullptr;
+    SDL_Renderer *pRenderer = nullptr;
+
+    if (!uiReady)
+    {
+        blog("target selection: SDL_INIT_VIDEO failed: %s", SDL_GetError());
+    }
+    else
+    {
+        if (!SDL_InitSubSystem(SDL_INIT_GAMEPAD))
+        {
+            blog("target selection: SDL_INIT_GAMEPAD failed: %s", SDL_GetError());
+        }
+        else
+        {
+            int count = 0;
+            SDL_JoystickID *pIds = SDL_GetGamepads(&count);
+            for (int i = 0; i < count; ++i)
+            {
+                openGamepad(pads, pIds[i]);
+            }
+            if (pIds != nullptr)
+            {
+                SDL_free(pIds);
+            }
+        }
+        if (!SDL_GL_LoadLibrary(nullptr))
+        {
+            blog("target selection: SDL_GL_LoadLibrary failed: %s", SDL_GetError());
+        }
+        pWindow = SDL_CreateWindow("OpenYAMM", ScreenWidth * 2, ScreenHeight * 2, 0);
+        if (pWindow != nullptr)
+        {
+            pRenderer = SDL_CreateRenderer(pWindow, "opengles2");
+            if (pRenderer == nullptr)
+            {
+                pRenderer = SDL_CreateRenderer(pWindow, nullptr);
+            }
+        }
+        uiReady = pRenderer != nullptr;
+        if (uiReady)
+        {
+            SDL_SetRenderLogicalPresentation(pRenderer, ScreenWidth, ScreenHeight,
+                                             SDL_LOGICAL_PRESENTATION_LETTERBOX);
+        }
+        else
+        {
+            blog("target selection: no renderer: %s", SDL_GetError());
+        }
+    }
+
+    int result = -1;
+    bool done = false;
+    PadState pad;
+    padInitializeDefault(&pad);
+    int loops = 0;
+
+    while (!done)
+    {
+        if (uiReady)
+        {
+            SDL_Event event;
+            while (SDL_PollEvent(&event))
+            {
+                if (event.type == SDL_EVENT_GAMEPAD_BUTTON_DOWN)
+                {
+                    const SDL_GamepadButton button = event.gbutton.button;
+                    if (button == SDL_GAMEPAD_BUTTON_EAST)
+                    {
+                        result = selected;
+                        done = true;
+                    }
+                    else if (button == SDL_GAMEPAD_BUTTON_SOUTH)
+                    {
+                        result = -1;
+                        done = true;
+                    }
+                    else if (button == SDL_GAMEPAD_BUTTON_DPAD_UP || button == SDL_GAMEPAD_BUTTON_DPAD_LEFT)
+                    {
+                        selected = (selected + int(resolution.options.size()) - 1) % int(resolution.options.size());
+                    }
+                    else if (button == SDL_GAMEPAD_BUTTON_DPAD_DOWN || button == SDL_GAMEPAD_BUTTON_DPAD_RIGHT)
+                    {
+                        selected = (selected + 1) % int(resolution.options.size());
+                    }
+                }
+                else if (event.type == SDL_EVENT_KEY_DOWN)
+                {
+                    const SDL_Keycode key = event.key.key;
+                    if (key == SDLK_RETURN)
+                    {
+                        result = selected;
+                        done = true;
+                    }
+                    else if (key == SDLK_ESCAPE)
+                    {
+                        result = -1;
+                        done = true;
+                    }
+                    else if (key == SDLK_UP || key == SDLK_LEFT)
+                    {
+                        selected = (selected + int(resolution.options.size()) - 1) % int(resolution.options.size());
+                    }
+                    else if (key == SDLK_DOWN || key == SDLK_RIGHT)
+                    {
+                        selected = (selected + 1) % int(resolution.options.size());
+                    }
+                }
+                else if (event.type == SDL_EVENT_GAMEPAD_ADDED)
+                {
+                    openGamepad(pads, event.gdevice.which);
+                }
+                else if (event.type == SDL_EVENT_GAMEPAD_REMOVED)
+                {
+                    closeGamepad(pads, event.gdevice.which);
+                }
+                else if (event.type == SDL_EVENT_QUIT)
+                {
+                    result = -1;
+                    done = true;
+                }
+            }
+        }
+        else
+        {
+            if (loops > 10)
+            {
+                padUpdate(&pad);
+                const uint64_t down = padGetButtonsDown(&pad);
+                if ((down & HidNpadButton_A) != 0)
+                {
+                    result = selected;
+                    done = true;
+                }
+                else if ((down & HidNpadButton_B) != 0)
+                {
+                    result = -1;
+                    done = true;
+                }
+                else if ((down & (HidNpadButton_Up | HidNpadButton_Left)) != 0)
+                {
+                    selected = (selected + int(resolution.options.size()) - 1) % int(resolution.options.size());
+                }
+                else if ((down & (HidNpadButton_Down | HidNpadButton_Right)) != 0)
+                {
+                    selected = (selected + 1) % int(resolution.options.size());
+                }
+            }
+            svcSleepThread(50000000ull);
+        }
+
+        if (uiReady && !done)
+        {
+            SDL_SetRenderDrawColor(pRenderer, 10, 10, 13, 255);
+            SDL_RenderClear(pRenderer);
+            SDL_SetRenderDrawColor(pRenderer, 214, 178, 106, 255);
+            drawLine(pRenderer, Margin, Margin, 1.4f, "OpenYAMM content compatibility");
+
+            SDL_SetRenderDrawColor(pRenderer, 232, 226, 210, 255);
+            float y = Margin + 34.0f;
+            std::string buildVersionText = "unknown";
+#if defined(OPENYAMM_SWITCH_VERSION)
+            buildVersionText = OPENYAMM_SWITCH_VERSION;
+#endif
+            drawLine(pRenderer, Margin, y, 1.0f,
+                     "Card: " + (resolution.installedRelease.empty() ? std::string("none") : resolution.installedRelease)
+                         + "   Latest channel: " + resolution.channelRelease
+                         + "   This build: " + buildVersionText);
+            y += GlyphSize + 6.0f;
+            const std::string note = "Latest channel content needs a newer NRO. Choose a compatible target:";
+            for (const std::string &line : wrapText(note, 70))
+            {
+                drawLine(pRenderer, Margin, y, 1.0f, line);
+                y += GlyphSize + 6.0f;
+            }
+            y += GlyphSize;
+
+            for (size_t i = 0; i < resolution.options.size(); ++i)
+            {
+                const ContentTargetOption &option = resolution.options[i];
+                const bool active = int(i) == selected;
+                std::string row = (active ? "> " : "  ") + option.release;
+                if (option.matchesBuild)
+                {
+                    row += "  (matches this build, recommended)";
+                }
+                else
+                {
+                    row += "  (older release)";
+                }
+                row += "  packs " + std::to_string(option.packCount) + "  " + amountText(option.downloadBytes);
+                SDL_SetRenderDrawColor(pRenderer, active ? 214 : 200, active ? 178 : 196, active ? 106 : 184, 255);
+                drawLine(pRenderer, Margin, y, 1.0f, row);
+                y += GlyphSize + 8.0f;
+            }
+
+            SDL_SetRenderDrawColor(pRenderer, 170, 166, 158, 255);
+            drawLine(pRenderer, Margin, float(ScreenHeight) - Margin - GlyphSize, 1.0f,
+                     "A: download selected version   B: exit to hbmenu");
+            SDL_RenderPresent(pRenderer);
+        }
+
+        ++loops;
+        SDL_Delay(50);
+    }
+
+    if (uiReady)
+    {
+        closeGamepads(pads);
+        SDL_DestroyRenderer(pRenderer);
+        SDL_DestroyWindow(pWindow);
+        SDL_QuitSubSystem(SDL_INIT_VIDEO | SDL_INIT_GAMEPAD);
+    }
+    return result;
 }
 }
 
@@ -1094,6 +1794,7 @@ struct DownloadRequest
     std::filesystem::path assetRoot;
     DownloadState *pState = nullptr;
     bool includePreview = false;
+    std::string manifestText;
 };
 
 // The card's index says which release its content is ("3.9"); the channel says which release it publishes
@@ -1219,7 +1920,7 @@ ContentUpdateCheck switchCheckForContentUpdate(const std::filesystem::path &asse
 void runDownloadEntry(void *pArgument)
 {
     auto *pRequest = static_cast<DownloadRequest *>(pArgument);
-    runDownload(pRequest->assetRoot, pRequest->pState, pRequest->includePreview);
+    runDownload(pRequest->assetRoot, pRequest->pState, pRequest->includePreview, pRequest->manifestText);
 }
 
 // The same downloader the first-start installer uses, without its window: the game shows the progress itself, in
@@ -1256,6 +1957,7 @@ void switchUpdateContentInBackground(const std::filesystem::path &assetRoot, con
     request.assetRoot = assetRoot;
     request.pState = &state;
     request.includePreview = includePreview;
+    request.manifestText.clear();
 
     state.doneBytes.store(0);
     state.totalBytes.store(0);
@@ -1327,37 +2029,90 @@ bool switchBootstrapContent(const std::filesystem::path &assetRoot)
     const bool bootable = contentReady(assetRoot);
     const bool wantsTopUp = topUpRequested(assetRoot.parent_path());
     bool contentUpdateRequired = false;
+    std::string selectedTargetRelease;
+    std::string selectedTargetManifest;
 
-    if (contentCoversGames(assetRoot, includePreview))
-    {
 #if defined(OPENYAMM_SWITCH_VERSION)
-        // Prefer the newer channel content even when every world is already present. The
-        // world-presence shortcut alone let a 3.27 build mount 3.15's UI layout, which lacks
-        // menu actions the newer build expects, so the game crashed before the in-game update
-        // screen could observe the release mismatch.
+    {
+        // When the channel is newer than this NRO, its content cannot be used to determine
+        // compatibility. Resolve a retained historical content release whose release is no
+        // newer than this build, and let the player pick the target before the menu starts.
         std::string networkError;
         if (ensureNetworkServices(networkError))
         {
-            const ContentUpdateCheck check = switchCheckForContentUpdate(assetRoot, OPENYAMM_SWITCH_VERSION);
-            contentUpdateRequired = check.available;
-            if (contentUpdateRequired)
+            const ContentTargetResolution resolution =
+                resolveContentTargets(assetRoot, OPENYAMM_SWITCH_VERSION);
+            blog("content target resolve: installed=%s channel=%s default=%s options=%zu needsUpdate=%d blocked=%d reason=%s",
+                 resolution.installedRelease.c_str(), resolution.channelRelease.c_str(),
+                 resolution.defaultRelease.c_str(), resolution.options.size(),
+                 resolution.needsUpdate ? 1 : 0, resolution.blocked ? 1 : 0, resolution.reason.c_str());
+            if (!resolution.ok)
             {
-                blog("content update required before game start: card %s, channel %s (%zu packs)",
-                     check.installedRelease.c_str(), check.channelRelease.c_str(), check.packCount);
+                const bool matchesBuild = !resolution.installedRelease.empty()
+                    && compareVersions(resolution.installedRelease, OPENYAMM_SWITCH_VERSION) == 0;
+                if (bootable && matchesBuild)
+                {
+                    blog("content compatibility check unavailable; card already matches this build");
+                }
+                else
+                {
+                    blog("content compatibility check failed; refusing to start with mismatched content");
+                    return false;
+                }
+            }
+            else if (resolution.blocked)
+            {
+                blog("no compatible content release is available for this build; refusing to enter menu");
+                return false;
+            }
+            else if (resolution.needsUpdate && !resolution.options.empty())
+            {
+                const int choice = chooseContentTarget(resolution);
+                if (choice < 0)
+                {
+                    blog("content target selection cancelled by the player; returning to hbmenu");
+                    return false;
+                }
+                const ContentTargetOption &option = resolution.options[size_t(choice)];
+                selectedTargetRelease = option.release;
+                selectedTargetManifest = option.manifestText;
+                contentUpdateRequired = true;
+                writeContentTargetMarker(assetRoot.parent_path(), OPENYAMM_SWITCH_VERSION, option.release);
+                blog("content update target selected before game start: card %s, target %s, channel %s, packs %zu, bytes %llu",
+                     resolution.installedRelease.c_str(), option.release.c_str(),
+                     resolution.channelRelease.c_str(), option.packCount,
+                     static_cast<unsigned long long>(option.downloadBytes));
+            }
+            else
+            {
+                selectedTargetRelease = resolution.defaultRelease;
+                selectedTargetManifest = resolution.defaultManifest;
+                blog("content target resolved without update: target %s", selectedTargetRelease.c_str());
             }
         }
         else
         {
-            blog("content update check skipped: %s", networkError.c_str());
+            blog("content compatibility check skipped: %s", networkError.c_str());
+            std::string indexError;
+            const std::optional<Engine::AssetPackIndex> installed =
+                Engine::loadAssetPackIndex(assetRoot / Engine::AssetPackIndexFileName, indexError);
+            const bool matchesBuild = installed
+                && compareVersions(installed->release, OPENYAMM_SWITCH_VERSION) == 0;
+            if (!bootable || !matchesBuild)
+            {
+                blog("cannot verify content compatibility without network; refusing to start mismatched content");
+                return false;
+            }
         }
+    }
 #else
-        blog("content update check skipped: this build names no upstream version");
+    blog("content update check skipped: this build names no upstream version");
 #endif
-        if (!contentUpdateRequired)
-        {
-            blog("every wanted world is installed; nothing to do");
-            return true;
-        }
+
+    if (!contentUpdateRequired && contentCoversGames(assetRoot, includePreview))
+    {
+        blog("every wanted world is installed and compatible; nothing to do");
+        return true;
     }
 
     if (bootable && !wantsTopUp && !contentUpdateRequired)
@@ -1394,6 +2149,7 @@ bool switchBootstrapContent(const std::filesystem::path &assetRoot)
 
     DownloadState state;
     DownloadRequest request{assetRoot, &state, includePreview};
+    request.manifestText = selectedTargetManifest;
 
     // A raw libnx thread so the stack size is ours: newlib's default is too small
     // for curl's TLS handshake plus the manifest parse.
