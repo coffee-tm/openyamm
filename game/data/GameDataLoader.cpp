@@ -7498,13 +7498,15 @@ bool GameDataLoader::loadMergedBaseTables(const Engine::AssetFileSystem &assetFi
         return true;
     };
 
-    // dimension_doors.yml with the mounted worlds' doors and screens (tableContributions `dimension_doors`, mode
-    // append): new keys, places and door counts.
+    // dimension_doors.yml with the installed worlds' doors and screens (tableContributions `dimension_doors`, mode
+    // append): new keys, places and door counts. Installed, not mounted: a release opens the active world's archives
+    // only (AssetFileSystem::mountContentPacks), so mountedWorldManifests holds that one world and xeen's own door
+    // and five-door screen (tpglobal5) never joined the table the pedestals and the spell draw.
     const auto loadDimensionDoorTable = [this, &assetFileSystem]() -> bool
     {
         const std::string enginePath = engineDataTablePath("dimension_doors.yml");
         const std::optional<std::string> engineText = readRulesetDataFile(assetFileSystem, enginePath);
-        const std::vector<WorldManifest> *pManifests = mountedWorldManifests(assetFileSystem);
+        const std::vector<WorldManifest> *pManifests = installedWorldManifests(assetFileSystem);
         std::string error = "cannot read " + enginePath;
 
         if (!engineText || pManifests == nullptr || !m_mergedDimensionDoorTable.loadFromYaml(*engineText, error))
@@ -7539,12 +7541,13 @@ bool GameDataLoader::loadMergedBaseTables(const Engine::AssetFileSystem &assetFi
         return true;
     };
 
-    // The Web of Worlds: only the mounted worlds' planets (tableContributions `web_of_worlds`, mode append); no
-    // contribution, no table and no Town Portal tab.
+    // The Web of Worlds: every installed world's planets (tableContributions `web_of_worlds`, mode append); no
+    // contribution, no table and no Town Portal tab. Installed, not mounted, for the same reason as dimension_doors:
+    // hesper's planet is the one the tab is for, and a release does not keep hesper's archives open in another world.
     const auto loadWebOfWorldsTable = [this, &assetFileSystem]() -> bool
     {
         m_webOfWorldsTable = {};
-        const std::vector<WorldManifest> *pManifests = mountedWorldManifests(assetFileSystem);
+        const std::vector<WorldManifest> *pManifests = installedWorldManifests(assetFileSystem);
 
         for (size_t index = 0; pManifests != nullptr && index < pManifests->size(); ++index)
         {

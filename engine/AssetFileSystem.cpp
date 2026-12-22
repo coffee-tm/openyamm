@@ -2013,6 +2013,37 @@ bool AssetFileSystem::mountContentPacks(
         }
     }
 
+    // Every other installed world's icon art, and the ui art of a world that contributes a Dimension Door screen.
+    // The cross-world pages list every installed world (the Town Portal chart's six maps and their town marks, the
+    // Web of Worlds' planet discs), and an icon request names the package whose pack holds it (engine/icons_x2,
+    // worlds/mm9/icons_x2, worlds/xeen/icons_x2...), so a picture that only a world's own icon pack has (mm9's
+    // tpchedian, xeen's tpcloudside/tpdarkside, hesper's hh_web_planet_*) was not found while that world's archives
+    // stayed closed; xeen's five-door Dimension Door screen (tpglobal5 and its doors) lives in its ui pack for the
+    // same reason. Only the archives are opened here, as for the tables packs; a picture is read when a page asks.
+    for (const AssetPackRecord &pack : index.packs)
+    {
+        if (!pack.language.empty() || pack.package.empty() || pack.package == "engine"
+            || pack.package == normalizedWorldId)
+        {
+            continue;
+        }
+
+        const std::string mount = normalizeVirtualPath(pack.mount);
+        const bool iconsPack = mount == "worlds/" + pack.package + "/icons_x2";
+        const bool uiPack = mount == "worlds/" + pack.package + "/ui"
+            && resolveExistingFilePath("worlds/" + pack.package + "/data_tables/dimension_doors.yml").has_value();
+
+        if (!iconsPack && !uiPack)
+        {
+            continue;
+        }
+
+        if (!mountTimed(pack, true))
+        {
+            return false;
+        }
+    }
+
     // The interface language's fonts, sounds and videos in front of the game's (they replace files of the packs
     // above); the other languages' stay unmounted. A language whose packs were never downloaded has none here.
     const std::string &languageId = m_installedContentOptions.languageId;
