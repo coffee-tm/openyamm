@@ -1941,12 +1941,177 @@ bool AssetFileSystem::mountContentPacks(
     };
 
     // Packs of one package never overlap, so only the order between packages matters: the active world first (as a
-    // single world archive was), then the engine.
-    for (const AssetPackRecord &pack : index.packs)
+    // single world archive was), then the worlds it borrows from, then the engine.
+    //
+    // A world's world.yml names the other worlds it borrows from (`dependencies:`), and a switch to such a world has
+    // to mount those worlds' packs too. Before this only the active world's packs were opened and the other worlds
+    // were mounted tables-only, so a manifest naming a dependency met "mounted content package 'xeen' requires
+    // missing package 'mm6'" on the switch: the tables were refused and the session was left half switched (build
+    // 208, a trip to Xeen). The active world's dependency closure is opened in full, ahead of the engine and the
+    // other worlds' tables packs, so every package its manifest names is mounted and every file it borrows
+    // resolves. Only the archives are opened, as for the active world's own packs: content is read on demand.
+    std::vector<std::string> fullWorldIds;
+    const auto parseWorldDependencies = [](const std::string &text)
     {
-        if (pack.language.empty() && pack.package == normalizedWorldId && !mountTimed(pack, false))
+        std::vector<std::string> dependencies;
+        const std::string key = "dependencies:";
+        bool readingBlockList = false;
+        std::size_t lineBegin = 0;
+
+        while (lineBegin < text.size())
+        {
+            const std::size_t lineEnd = text.find('\n', lineBegin);
+            std::string line = text.substr(lineBegin,
+                lineEnd == std::string::npos ? std::string::npos : lineEnd - lineBegin);
+            lineBegin = lineEnd == std::string::npos ? text.size() : lineEnd + 1;
+
+            if (!line.empty() && line.back() == '\r')
+            {
+                line.pop_back();
+            }
+
+            const std::size_t firstNonSpace = line.find_first_not_of(" \t");
+            if (firstNonSpace == std::string::npos || line[firstNonSpace] == '#')
+            {
+                continue;
+            }
+
+            const std::string trimmed = line.substr(firstNonSpace);
+
+            if (readingBlockList)
+            {
+                if (!trimmed.empty() && trimmed[0] == '-'
+                    && (trimmed.size() == 1 || trimmed[1] == ' ' || trimmed[1] == '\t'))
+                {
+                    std::string item = trimmed.substr(1);
+                    const std::size_t itemBegin = item.find_first_not_of(" \t\"'");
+                    const std::size_t itemEnd = item.find_last_not_of(" \t\"'");
+                    if (itemBegin != std::string::npos)
+                    {
+                        dependencies.push_back(item.substr(itemBegin, itemEnd - itemBegin + 1));
+                    }
+                    continue;
+                }
+
+                if (firstNonSpace == 0 || trimmed.find(':') != std::string::npos)
+                {
+                    readingBlockList = false;
+                }
+                else
+                {
+                    continue;
+                }
+            }
+
+            if (trimmed.rfind(key, 0) != 0)
+            {
+                continue;
+            }
+
+            std::string rest = trimmed.substr(key.size());
+            const std::size_t comment = rest.find('#');
+            if (comment != std::string::npos)
+            {
+                rest.erase(comment);
+            }
+
+            const std::size_t open = rest.find('[');
+            const std::size_t close = rest.find(']');
+            if (open != std::string::npos && close != std::string::npos && close > open)
+            {
+                std::string body = rest.substr(open + 1, close - open - 1);
+                std::size_t itemBegin = 0;
+                while (itemBegin <= body.size())
+                {
+                    const std::size_t comma = body.find(',', itemBegin);
+                    std::string item = body.substr(itemBegin,
+                        comma == std::string::npos ? std::string::npos : comma - itemBegin);
+                    const std::size_t begin = item.find_first_not_of(" \t\"'");
+                    const std::size_t end = item.find_last_not_of(" \t\"'");
+                    if (begin != std::string::npos)
+                    {
+                        dependencies.push_back(item.substr(begin, end - begin + 1));
+                    }
+                    if (comma == std::string::npos)
+                    {
+                        break;
+                    }
+                    itemBegin = comma + 1;
+                }
+            }
+            else if (rest.find("[]") == std::string::npos)
+            {
+                readingBlockList = true;
+            }
+        }
+
+        return dependencies;
+    };
+
+    const auto mountFullWorld = [&](const std::string &worldId, bool inFront) -> bool
+    {
+        if (std::find(fullWorldIds.begin(), fullWorldIds.end(), worldId) != fullWorldIds.end())
+        {
+            return true;
+        }
+
+        bool anyPack = false;
+        for (const AssetPackRecord &pack : index.packs)
+        {
+            if (pack.language.empty() && pack.package == worldId && pack.package != "engine")
+            {
+                anyPack = true;
+                if (!mountTimed(pack, !inFront))
+                {
+                    return false;
+                }
+            }
+        }
+
+        if (anyPack)
+        {
+            fullWorldIds.push_back(worldId);
+        }
+        return true;
+    };
+
+    std::vector<std::string> pendingWorlds = {normalizedWorldId};
+    std::vector<std::string> visitedWorlds;
+
+    while (!pendingWorlds.empty())
+    {
+        const std::string worldId = pendingWorlds.front();
+        pendingWorlds.erase(pendingWorlds.begin());
+
+        if (std::find(visitedWorlds.begin(), visitedWorlds.end(), worldId) != visitedWorlds.end())
+        {
+            continue;
+        }
+        visitedWorlds.push_back(worldId);
+
+        if (!mountFullWorld(worldId, worldId == normalizedWorldId))
         {
             return false;
+        }
+
+        // A dependency that is not installed has no pack to open; loadWorldManifests names it in its refusal, which
+        // is a message a player can act on by installing the world.
+        const std::optional<std::string> worldYaml = readTextFile("worlds/" + worldId + "/world.yml");
+        if (!worldYaml)
+        {
+            continue;
+        }
+
+        for (const std::string &dependency : parseWorldDependencies(*worldYaml))
+        {
+            const std::string normalizedDependency = normalizePackageId(dependency, "");
+            if (normalizedDependency.empty() || normalizedDependency == "engine"
+                || normalizedDependency == worldId
+                || std::find(pendingWorlds.begin(), pendingWorlds.end(), normalizedDependency) != pendingWorlds.end())
+            {
+                continue;
+            }
+            pendingWorlds.push_back(normalizedDependency);
         }
     }
 
@@ -1984,7 +2149,7 @@ bool AssetFileSystem::mountContentPacks(
     for (const AssetPackRecord &pack : index.packs)
     {
         if (!pack.language.empty() || pack.package.empty() || pack.package == "engine"
-            || pack.package == normalizedWorldId)
+            || std::find(fullWorldIds.begin(), fullWorldIds.end(), pack.package) != fullWorldIds.end())
         {
             continue;
         }
@@ -2023,7 +2188,7 @@ bool AssetFileSystem::mountContentPacks(
     for (const AssetPackRecord &pack : index.packs)
     {
         if (!pack.language.empty() || pack.package.empty() || pack.package == "engine"
-            || pack.package == normalizedWorldId)
+            || std::find(fullWorldIds.begin(), fullWorldIds.end(), pack.package) != fullWorldIds.end())
         {
             continue;
         }

@@ -692,6 +692,12 @@ double loadingClockSeconds()
 
 bool mapLoadTimingEnabled()
 {
+    // [logging] enabled=false switches the stage timing off, not only its lines: a player who turns logging off gets
+    // the probe cost back too. This check comes before the build-wide probe default on purpose.
+    if (!Engine::diagnosticsEnabled())
+    {
+        return false;
+    }
 #if defined(OPENYAMM_SWITCH_MEMORY_PROBE)
     // 197: the switch probe build always prints the [MapLoadTiming] stage deltas, so the next load log shows which
     // stage owns the tens of seconds the loading bar cannot attribute on its own.
@@ -12521,8 +12527,11 @@ void GameApplication::loadOrCreateSettings()
     m_config.windowMode = engineWindowModeForSettings(m_settings.windowMode);
     m_config.verticalSync = m_settings.verticalSync;
     m_config.maxAnisotropy = textureAnisotropyLevel(m_settings);
-    m_config.fpsTrace = m_settings.fpsTrace;
-    m_config.performanceTrace = m_settings.performanceTrace;
+    // The ini's trace switches are requests, not orders: [logging] enabled=false switches every probe off and the
+    // frame diagnostics in particular, so these three can only ever turn a probe on in a run that keeps logging.
+    const bool probesEnabled = Engine::diagnosticsEnabled();
+    m_config.fpsTrace = probesEnabled && m_settings.fpsTrace;
+    m_config.performanceTrace = probesEnabled && m_settings.performanceTrace;
     m_engineApplication.setConfiguration(m_config);
     configureGameplayDebugTrace(m_settings.gameplayTrace, m_settings.gameplayTraceFile, m_settings.gameplayTraceAppend);
     configureGameplayCombatTrace(m_settings.combatTrace, m_settings.combatTraceFile, m_settings.combatTraceAppend);
@@ -12556,7 +12565,7 @@ void GameApplication::loadOrCreateSettings()
     // its own delta ([MapLoadTiming], read through mapLoadTimingEnabled in this file). The switch is the one that
     // already means "I want to know where the time went", so a run asking for a performance trace gets the stage
     // deltas as well; setenv without overwrite keeps a value someone set explicitly.
-    if (m_settings.performanceTrace)
+    if (Engine::diagnosticsEnabled() && m_settings.performanceTrace)
     {
         ::setenv("OPENYAMM_MAP_LOAD_TIMING", "1", 0);
     }
@@ -13359,6 +13368,73 @@ bool GameApplication::activateWorldForMap(const MapStatsEntry &map)
     const std::string currentWorldId = normalizeWorldId(m_pAssetFileSystem->getActiveWorldId());
     MapLoadTimingLogger timingLogger(map.fileName, "world_activation");
 
+    const bool switchingWorld = currentWorldId != targetWorldId;
+    const WorldManifest previousWorldManifest = m_activeWorldManifest;
+    const std::string previousStartWorldId = m_settings.startWorldId;
+
+    // Anything that fails after switchActiveWorld has to put the previous world back before returning. The packs
+    // are already remounted for the target and either its tables were dropped or another world's were composed; the
+    // frame loop, meanwhile, keeps drawing the old map until the caller does something else with a false return.
+    // Build 208 returned false with the filesystem on the target world and no tables behind it, and the next frame
+    // read freed table memory. Restoring the active world and its tables makes a refused trip a no-op that leaves
+    // the session it refused in.
+    const auto restorePreviousWorld = [&]()
+    {
+        if (!switchingWorld)
+        {
+            return;
+        }
+
+        if (!m_pAssetFileSystem->switchActiveWorld(currentWorldId))
+        {
+            std::cerr << "GameApplication: failed to restore active world " << currentWorldId
+                      << " after a failed switch to " << targetWorldId << '\n';
+            return;
+        }
+
+        m_config.activeWorldId = currentWorldId;
+        m_activeWorldManifest = previousWorldManifest;
+        Engine::setLocalizationWorld(currentWorldId);
+        m_mapMusicAreas = nullptr;
+        m_gameDataLoader.setActiveWorldId(currentWorldId);
+        m_gameDataLoader.setInitialMapFileName(previousWorldManifest.start.mapFileName);
+
+        if (m_settings.startWorldId != previousStartWorldId)
+        {
+            m_settings.startWorldId = previousStartWorldId;
+            std::string settingsError;
+
+            if (!saveSettings(m_settings, settingsError))
+            {
+                std::cerr << "GameApplication: could not restore remembered world " << previousStartWorldId
+                          << ": " << settingsError << '\n';
+            }
+        }
+
+        m_commonGameDataLoaded = false;
+        m_commonGameDataLoadFailed = false;
+
+        if (ensureCommonGameDataLoaded())
+        {
+            if (!m_gameDataLoader.loadWorldScopedTables(*m_pAssetFileSystem))
+            {
+                std::cerr << "GameApplication: failed to restore the world tables of " << currentWorldId << '\n';
+            }
+
+            m_gameDataRepository.bind(m_gameDataLoader);
+            m_gameAudioSystem.setContentModMusicTracks(m_gameDataLoader.contentModMusicPaths());
+
+            if (m_gameSession.partyState())
+            {
+                bindPartyDependencies(*m_gameSession.partyState());
+            }
+        }
+        else
+        {
+            std::cerr << "GameApplication: failed to restore the gameplay tables of " << currentWorldId << '\n';
+        }
+    };
+
     if (currentWorldId != targetWorldId)
     {
 #if defined(OPENYAMM_SWITCH_MEMORY_PROBE)
@@ -13403,6 +13479,7 @@ bool GameApplication::activateWorldForMap(const MapStatsEntry &map)
     if (!manifestError.empty())
     {
         std::cerr << manifestError << '\n';
+        restorePreviousWorld();
         return false;
     }
 
@@ -13411,6 +13488,7 @@ bool GameApplication::activateWorldForMap(const MapStatsEntry &map)
         std::cerr
             << "world.yml id '" << targetManifest.id
             << "' does not match active world '" << targetWorldId << "'\n";
+        restorePreviousWorld();
         return false;
     }
 
@@ -13463,6 +13541,7 @@ bool GameApplication::activateWorldForMap(const MapStatsEntry &map)
         if (!ensureCommonGameDataLoaded())
         {
             std::cerr << "GameApplication: failed to compose the tables of " << targetWorldId << '\n';
+            restorePreviousWorld();
             return false;
         }
         timingLogger.stage("common game data recomposed");
@@ -13470,6 +13549,7 @@ bool GameApplication::activateWorldForMap(const MapStatsEntry &map)
         if (!m_gameDataLoader.loadWorldScopedTables(*m_pAssetFileSystem))
         {
             std::cerr << "GameApplication: failed to load the world tables of " << targetWorldId << '\n';
+            restorePreviousWorld();
             return false;
         }
 
@@ -19167,7 +19247,7 @@ void GameApplication::renderFrame(int width, int height, float mouseWheelDelta, 
     setGameplayProfilingEnabled(gameplayLoaded);
     updatePlaythroughStatistics(realDeltaSeconds, gameplayLoaded);
 
-    const bool collectFrameDiagnostics = m_config.performanceTrace;
+    const bool collectFrameDiagnostics = Engine::diagnosticsEnabled() && m_config.performanceTrace;
     const uint64_t frameBeginTickCount = collectFrameDiagnostics ? SDL_GetTicksNS() : 0;
     std::optional<FramePerformanceDiagnostics> frameDiagnosticsAtStart;
 
@@ -19189,6 +19269,11 @@ void GameApplication::renderFrame(int width, int height, float mouseWheelDelta, 
     const auto recordFrameDiagnostics =
         [&](uint64_t &field, uint64_t beginTickCount, const char *pPhaseName)
     {
+        // With [logging] enabled=false there is no frame diagnostics consumer: skip the clock read as well.
+        if (!collectFrameDiagnostics)
+        {
+            return;
+        }
         const uint64_t endTickCount = SDL_GetTicksNS();
         if (collectFrameDiagnostics)
         {

@@ -34,6 +34,8 @@ if (OPENYAMM_SWITCH)
         "Build number of this NRO: the CI run number that produced it.")
     set(OPENYAMM_SWITCH_SHA "unknown" CACHE STRING
         "Commit this NRO was built from.")
+    set(OPENYAMM_SWITCH_RUN "1" CACHE STRING
+        "CI run attempt of this NRO: 1 for a first attempt, higher for a re-run of the same build number.")
     # The version a console compares: the upstream OpenYAMM release this port tracks, plus this port's own revision
     # of it, both read from switch-version.txt. The build number above is a label only, so rebuilding the same commit
     # cannot make every console see a new version.

@@ -31,6 +31,7 @@
 #include "game/tables/LiquidTable.h"
 #include "game/tables/TextureFrameTable.h"
 #include "engine/AssetScaleTier.h"
+#include "engine/Diagnostics.h"
 #include "engine/ImageAssetLoader.h"
 #include "engine/ParallelFor.h"
 #include "engine/SpriteAtlas.h"
@@ -101,6 +102,10 @@ double millisecondsFromNanoseconds(uint64_t nanoseconds)
 
 bool mapLoadTimingEnabled()
 {
+    if (!Engine::diagnosticsEnabled())
+    {
+        return false;
+    }
 #if defined(OPENYAMM_SWITCH_MEMORY_PROBE)
     // The Switch probe always prints the [MapLoadTiming] asset_load stage deltas (see GameDataLoader).
     return true;

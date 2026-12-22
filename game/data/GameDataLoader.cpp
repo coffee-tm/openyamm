@@ -72,6 +72,10 @@ double millisecondsFromNanoseconds(uint64_t nanoseconds)
 
 bool mapLoadTimingEnabled()
 {
+    if (!Engine::diagnosticsEnabled())
+    {
+        return false;
+    }
 #if defined(OPENYAMM_SWITCH_MEMORY_PROBE)
     // The Switch probe always prints the [MapLoadTiming] stage deltas: only stdout reaches the run's log, and the
     // stage timings are what attribute the tens of seconds of a map load to a particular table or asset.

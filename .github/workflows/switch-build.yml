@@ -654,6 +654,7 @@ jobs:
             -DOPENYAMM_BUILD_DESKTOP_EXECUTABLE=OFF \
             -DPKG_CONFIG_VERSION=1 \
             -DOPENYAMM_SWITCH_BUILD="${{ github.run_number }}" \
+            -DOPENYAMM_SWITCH_RUN="${{ github.run_attempt }}" \
             -DOPENYAMM_SWITCH_SHA="${{ steps.source.outputs.sha }}"
 
           echo "==> [3/5] Patch fetched bx/bgfx sources for devkitPro Switch"

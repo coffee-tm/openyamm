@@ -8,6 +8,7 @@
 #include "game/app/GameSession.h"
 #include "game/content/WorldDecorations.h"
 #include "engine/BgfxContext.h"
+#include "engine/Diagnostics.h"
 #include "engine/SaveTrace.h"
 #include "engine/SwitchMemoryProbe.h"
 #include "game/debug/GameplayDebugTrace.h"
@@ -92,6 +93,10 @@ double millisecondsFromNanoseconds(uint64_t nanoseconds)
 
 bool mapLoadTimingEnabled()
 {
+    if (!Engine::diagnosticsEnabled())
+    {
+        return false;
+    }
     const char *pValue = std::getenv("OPENYAMM_MAP_LOAD_TIMING");
     return pValue != nullptr && std::string_view(pValue) != "0" && std::string_view(pValue) != "false";
 }

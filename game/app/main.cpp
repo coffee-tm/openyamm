@@ -42,12 +42,34 @@ extern "C"
 #include <system_error>
 #include <vector>
 
+#if defined(OPENYAMM_SWITCH)
+// Defined by SwitchMain.cpp: the address of the port's fault handler, printed by the [build] line so a crash log and a
+// run's log can be paired without depending on the module's load address.
+extern "C" const void *openyammSwitchExceptionHandlerAnchor();
+#endif
+
 namespace OpenYAMM::Game
 {
 namespace
 {
 // Written to the user data folder, next to settings.ini and the saves.
 constexpr const char *LogFileName = "openyamm.log";
+
+#if defined(OPENYAMM_SWITCH) && defined(OPENYAMM_SWITCH_BUILD)
+// First line of a run's log: the port identity, CI run, commit and the crash handler's anchor, so a card on a desk can
+// be tied to a build without trusting its filename. A build that turns logging off keeps no log and prints nothing.
+void logBuildInfo()
+{
+    const void *pAnchor = openyammSwitchExceptionHandlerAnchor();
+    std::cout << "[build] v" << OPENYAMM_SWITCH_VERSION << "-r" << OPENYAMM_SWITCH_REVISION
+              << " run=" << OPENYAMM_SWITCH_RUN
+              << " build=" << OPENYAMM_SWITCH_BUILD
+              << " anchor=0x" << std::hex << reinterpret_cast<uintptr_t>(pAnchor) << std::dec
+              << " name=__libnx_exception_handler"
+              << " sha=" << OPENYAMM_SWITCH_SHA
+              << '\n' << std::flush;
+}
+#endif
 
 #if defined(OPENYAMM_SWITCH)
 // libnx virtual mounts are absolute paths for the console even though the host's std::filesystem treats them as
@@ -623,6 +645,9 @@ int runGame(int argc, char **argv, OpenYAMM::Engine::LogFile &logFile)
     }
     else
     {
+#if defined(OPENYAMM_SWITCH) && defined(OPENYAMM_SWITCH_BUILD)
+        logBuildInfo();
+#endif
         // Windows: a crash adds its exception, module and call stack to the log and writes a minidump beside it.
         OpenYAMM::Engine::installCrashHandler(LogFileName);
     }

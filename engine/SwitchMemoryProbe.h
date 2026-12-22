@@ -1,5 +1,6 @@
 #pragma once
 
+#include "engine/Diagnostics.h"
 #include "engine/SwitchTrace.h"
 
 // Switch bring-up diagnostics. Remove together with OPENYAMM_SWITCH_TRACE.
@@ -76,6 +77,13 @@ inline void noteTextureUpload(uint64_t bytes)
 // call site. A load that spends its time uploading says so here; one that does not leaves the intervals small.
 inline void reportTexture(const char *pWhat, uint64_t width, uint64_t height, uint64_t levels, uint64_t bytes)
 {
+    // [logging] enabled=false switches the probe off, not just its write: a player who turns logging off does not pay
+    // for the clock read or the formatting either.
+    if (!diagnosticsEnabled())
+    {
+        return;
+    }
+
     static uint64_t lastUploadNanoseconds = 0;
     const uint64_t nowNanoseconds =
         static_cast<uint64_t>(std::chrono::duration_cast<std::chrono::nanoseconds>(
@@ -96,6 +104,10 @@ inline void reportTexture(const char *pWhat, uint64_t width, uint64_t height, ui
 // ceiling or has room to spare.
 inline uint64_t processMemoryUsed()
 {
+    if (!diagnosticsEnabled())
+    {
+        return 0;
+    }
 #if defined(OPENYAMM_SWITCH_APPLET_KIND)
     uint64_t value = 0;
     if (R_SUCCEEDED(svcGetInfo(&value, InfoType_UsedMemorySize, CUR_PROCESS_HANDLE, 0)))
@@ -108,6 +120,10 @@ inline uint64_t processMemoryUsed()
 
 inline uint64_t processMemoryTotal()
 {
+    if (!diagnosticsEnabled())
+    {
+        return 0;
+    }
 #if defined(OPENYAMM_SWITCH_APPLET_KIND)
     uint64_t value = 0;
     if (R_SUCCEEDED(svcGetInfo(&value, InfoType_TotalMemorySize, CUR_PROCESS_HANDLE, 0)))
@@ -171,6 +187,10 @@ inline int &frameTraceFramesLeft()
 // lines into a timeline. Relative, not wall clock: the origin is the first line that asked, which is early in startup.
 inline uint64_t elapsedMilliseconds()
 {
+    if (!diagnosticsEnabled())
+    {
+        return 0;
+    }
     static const auto origin = std::chrono::steady_clock::now();
     const auto now = std::chrono::steady_clock::now();
     return static_cast<uint64_t>(std::chrono::duration_cast<std::chrono::milliseconds>(now - origin).count());
@@ -186,6 +206,10 @@ inline uint64_t &lastStageMilliseconds()
 
 inline void reportStage(const char *pWhat)
 {
+    if (!diagnosticsEnabled())
+    {
+        return;
+    }
     // The ceiling is fixed for the life of the process, and asking the kernel for it costs a system call per stage.
     static const uint64_t total = processMemoryTotal();
     const uint64_t nowMilliseconds = elapsedMilliseconds();
@@ -221,6 +245,10 @@ inline void reportStage(const char *pWhat)
 inline void reportWorldSwitch(const char *pEvent, const char *pFromWorld, const char *pToWorld,
                               uint64_t liveTextureBytes)
 {
+    if (!diagnosticsEnabled())
+    {
+        return;
+    }
     driverTextureBytes() = liveTextureBytes;
     std::cout << "[world] " << pEvent
               << " from=" << pFromWorld << " to=" << pToWorld
@@ -250,7 +278,7 @@ inline const char *appletKind()
 // A pass breadcrumb that stays silent unless a load is in progress; see passTraceEnabled().
 inline void reportPassStage(const char *pWhat)
 {
-    if (passTraceEnabled())
+    if (passTraceEnabled() && diagnosticsEnabled())
     {
         reportStage(pWhat);
     }

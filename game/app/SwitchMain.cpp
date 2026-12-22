@@ -124,6 +124,14 @@ void __libnx_exception_handler(ThreadExceptionDump *pDump)
 {
     recordCrash("exception", pDump);
 }
+
+// The [build] line in the log prints this address as its anchor, so a crash log (pc/lr/sp) and the log of the same run
+// can be tied to the same binary even when the module base differs between launches. Kept here because this is the
+// only file that may see the handler's declaration.
+const void *openyammSwitchExceptionHandlerAnchor()
+{
+    return reinterpret_cast<const void *>(&__libnx_exception_handler);
+}
 }
 
 namespace

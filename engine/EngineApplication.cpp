@@ -1,4 +1,5 @@
 #include "engine/BgfxContext.h"
+#include "engine/Diagnostics.h"
 #include "engine/EngineApplication.h"
 #include "engine/ImageAssetLoader.h"
 #include "engine/SaveTrace.h"
@@ -693,9 +694,13 @@ int EngineApplication::run() const
     bool isRunning = true;
     bool refreshRenderWindow = false;
     uint64_t lastFrameTickCount = SDL_GetTicksNS();
-    const bool logFps = m_config.fpsTrace;
-    const bool collectPerformanceDiagnostics = m_config.performanceTrace;
-    const bool logFrameHitches = m_config.hitchTrace;
+    // [logging] enabled=false switches every probe off, not just the file: the per-frame timers and the sampling the
+    // [FramePerf]/[GpuFrameResources]/[FrameHitch] lines are built from are what cost a frame, so the ini switch
+    // gates the collection here as well as the writes.
+    const bool probesEnabled = diagnosticsEnabled();
+    const bool logFps = probesEnabled && m_config.fpsTrace;
+    const bool collectPerformanceDiagnostics = probesEnabled && m_config.performanceTrace;
+    const bool logFrameHitches = probesEnabled && m_config.hitchTrace;
     const bool collectFrameTimings = collectPerformanceDiagnostics || logFrameHitches;
     const bool sampleFrames = logFps || collectPerformanceDiagnostics;
     const uint64_t hitchThresholdNanoseconds =

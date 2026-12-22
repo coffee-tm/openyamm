@@ -739,6 +739,16 @@ endif()
 target_link_libraries(openyamm_game PRIVATE libzstd_static)
 
 if (OPENYAMM_SWITCH)
+    # The build identity reaches the game library too: main.cpp prints the [build] line at the head of a run's log
+    # (port revision, CI run and attempt, build number, commit and the crash handler's anchor).
+    target_compile_definitions(openyamm_game PRIVATE
+        "OPENYAMM_SWITCH_BUILD=${OPENYAMM_SWITCH_BUILD}"
+        "OPENYAMM_SWITCH_RUN=${OPENYAMM_SWITCH_RUN}"
+        "OPENYAMM_SWITCH_VERSION=\"${OPENYAMM_SWITCH_VERSION}\""
+        "OPENYAMM_SWITCH_REVISION=${OPENYAMM_SWITCH_REVISION}"
+        "OPENYAMM_SWITCH_SHA=\"${OPENYAMM_SWITCH_SHA}\""
+    )
+
     # libnx headers for the libraries, not just the executable: the memory probe reads the applet type and the
     # memory the console charges this process, and both live in <switch.h>. Without this include path every
     # translation unit outside app/SwitchMain.cpp sees no switch.h and the probe silently reports nothing.
