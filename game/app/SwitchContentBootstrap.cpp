@@ -1619,7 +1619,7 @@ int chooseContentTarget(const ContentTargetResolution &resolution)
             {
                 if (event.type == SDL_EVENT_GAMEPAD_BUTTON_DOWN)
                 {
-                    const SDL_GamepadButton button = event.gbutton.button;
+                    const SDL_GamepadButton button = static_cast<SDL_GamepadButton>(event.gbutton.button);
                     if (button == SDL_GAMEPAD_BUTTON_EAST)
                     {
                         result = selected;
