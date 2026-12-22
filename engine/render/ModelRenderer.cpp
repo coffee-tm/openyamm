@@ -963,7 +963,7 @@ bool ModelRenderer::ensureEmissivePrograms()
             {
                 if (bgfx::isValid(handle))
                 {
-                    bgfx::destroy(handle);
+                    BgfxContext::releaseProgramHandle(handle);
                 }
             }
             programs = {};
@@ -2171,7 +2171,7 @@ bool ModelRenderer::initialize(bgfx::ProgramHandle programHandle, bgfx::ProgramH
     }
     else if (bgfx::isValid(skinnedInstancedProgramHandle))
     {
-        bgfx::destroy(skinnedInstancedProgramHandle);
+        BgfxContext::releaseProgramHandle(skinnedInstancedProgramHandle);
     }
     m_shadowSampler = bgfx::createUniform("s_sunShadow", bgfx::UniformType::Sampler);
     m_shadowMatricesUniformHandle = bgfx::createUniform("u_sunShadowMatrices", bgfx::UniformType::Mat4,
@@ -2252,7 +2252,7 @@ bool ModelRenderer::initializeStatic(bgfx::ProgramHandle programHandle, bgfx::Pr
         {
             if (bgfx::isValid(handle))
             {
-                bgfx::destroy(handle);
+                BgfxContext::releaseProgramHandle(handle);
             }
         }
         return false;
@@ -2268,7 +2268,7 @@ void ModelRenderer::setStaticCoverageProgram(bgfx::ProgramHandle programHandle)
 {
     if (bgfx::isValid(m_staticCoverageProgramHandle))
     {
-        bgfx::destroy(m_staticCoverageProgramHandle);
+        BgfxContext::releaseProgramHandle(m_staticCoverageProgramHandle);
     }
     m_staticCoverageProgramHandle = programHandle;
     m_staticCoverageProgramAttempted = true;
@@ -2398,11 +2398,11 @@ void ModelRenderer::shutdown(bool destroyGpu)
         }
         if (bgfx::isValid(m_programHandle))
         {
-            bgfx::destroy(m_programHandle);
+            BgfxContext::releaseProgramHandle(m_programHandle);
         }
         if (bgfx::isValid(m_shadowProgramHandle))
         {
-            bgfx::destroy(m_shadowProgramHandle);
+            BgfxContext::releaseProgramHandle(m_shadowProgramHandle);
         }
         if (bgfx::isValid(m_shieldShellUniformHandle))
         {
@@ -2416,7 +2416,7 @@ void ModelRenderer::shutdown(bool destroyGpu)
         {
             if (bgfx::isValid(handle))
             {
-                bgfx::destroy(handle);
+                BgfxContext::releaseProgramHandle(handle);
             }
         }
         if (bgfx::isValid(m_staticUniformHandle))

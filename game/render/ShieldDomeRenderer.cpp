@@ -1,4 +1,5 @@
 #include "game/render/ShieldDomeRenderer.h"
+#include "engine/BgfxContext.h"
 
 #include "game/render/RuntimeShader.h"
 
@@ -80,7 +81,7 @@ void ShieldDomeRenderer::shutdown(bool destroyGpu)
 
         if (bgfx::isValid(m_program))
         {
-            bgfx::destroy(m_program);
+            Engine::BgfxContext::releaseProgramHandle(m_program);
         }
 
         if (bgfx::isValid(m_vertices))

@@ -1,5 +1,7 @@
 #include "game/render/RuntimeShader.h"
 
+#include "engine/BgfxContext.h"
+#include "engine/SwitchMemoryProbe.h"
 #include "engine/SwitchTrace.h"
 
 #include <SDL3/SDL.h>
@@ -9,6 +11,8 @@
 #include <fstream>
 #include <iostream>
 #include <iterator>
+#include <map>
+#include <string>
 #include <system_error>
 #include <vector>
 
@@ -64,6 +68,51 @@ void reportShaderCacheIfChanged(const char *pWhen)
               << (files == 0 ? " (nothing written: every map compiles from scratch)" : "") << std::endl;
 }
 #endif
+
+// Compiled programs live for the process, not for one view: every map load builds the same ~45 outdoor programs, and
+// Mesa compiles their GLSL on the render thread again for each new program object (the card's disk cache never grew:
+// [shader-cache] reported files=0 after every compile). Keying by the shader pair means a switch back to a map, or a
+// second view of the same map, gets the linked program straight back. The cache owns the handles; views release
+// theirs through BgfxContext::releaseProgramHandle(), which leaves retained handles alone.
+std::map<std::string, bgfx::ProgramHandle> g_cachedPrograms;
+bool g_programCacheHookRegistered = false;
+
+void clearCachedProgramsOnBgfxShutdown()
+{
+    g_cachedPrograms.clear();
+    g_programCacheHookRegistered = false;
+}
+
+template <typename Loader>
+bgfx::ProgramHandle loadCachedProgram(
+    const char *pVertexShaderName, const char *pFragmentShaderName, Loader &&loadUncached)
+{
+    if (!g_programCacheHookRegistered)
+    {
+        Engine::BgfxContext::setRetainedProgramReleaseHook(&clearCachedProgramsOnBgfxShutdown);
+        g_programCacheHookRegistered = true;
+    }
+    const std::string key = std::string(pVertexShaderName) + '+' + pFragmentShaderName;
+    const auto found = g_cachedPrograms.find(key);
+    if (found != g_cachedPrograms.end() && bgfx::isValid(found->second))
+    {
+#if defined(OPENYAMM_SWITCH_MEMORY_PROBE)
+        std::cout << "[prog-cache] hit " << key << std::endl;
+#endif
+        return found->second;
+    }
+
+    const bgfx::ProgramHandle program = loadUncached();
+    if (bgfx::isValid(program))
+    {
+        Engine::BgfxContext::retainProgramHandle(program);
+        g_cachedPrograms[key] = program;
+#if defined(OPENYAMM_SWITCH_MEMORY_PROBE)
+        std::cout << "[prog-cache] miss " << key << " handle=" << program.idx << std::endl;
+#endif
+    }
+    return program;
+}
 }
 
 std::filesystem::path getShaderPath(bgfx::RendererType::Enum rendererType, const char *pShaderName)
@@ -161,83 +210,142 @@ std::filesystem::path getShaderPath(bgfx::RendererType::Enum rendererType, const
 
 bgfx::ProgramHandle loadRuntimeProgram(const char *pVertexShaderName, const char *pFragmentShaderName)
 {
-    // The two halves of a load cost very different things: createShader is where the driver compiles the GLSL text
-    // (Mesa's frontend and NIR on the console), createProgram is where it links the pair. Timing them together would
-    // hide a 2 s compile behind a 10 ms link, so both are kept.
-    const auto loadShader = [](const char *pName, uint64_t &bytesLoaded, int64_t &compileMilliseconds) -> bgfx::ShaderHandle
+    return loadCachedProgram(pVertexShaderName, pFragmentShaderName, [&]() -> bgfx::ProgramHandle
     {
-        const std::filesystem::path path = getShaderPath(bgfx::getRendererType(), pName);
-        std::ifstream stream(path, std::ios::binary);
-        const std::vector<char> bytes((std::istreambuf_iterator<char>(stream)), std::istreambuf_iterator<char>());
-        if (bytes.empty())
+        // The two halves of a load cost very different things: createShader is where the driver compiles the GLSL text
+        // (Mesa's frontend and NIR on the console), createProgram is where it links the pair. Timing them together would
+        // hide a 2 s compile behind a 10 ms link, so both are kept.
+        const auto loadShader = [](const char *pName, uint64_t &bytesLoaded, int64_t &compileMilliseconds) -> bgfx::ShaderHandle
         {
-            std::cerr << "Failed to read shader: " << path << '\n';
+            const std::filesystem::path path = getShaderPath(bgfx::getRendererType(), pName);
+            std::ifstream stream(path, std::ios::binary);
+            const std::vector<char> bytes((std::istreambuf_iterator<char>(stream)), std::istreambuf_iterator<char>());
+            if (bytes.empty())
+            {
+                std::cerr << "Failed to read shader: " << path << '\n';
+                return BGFX_INVALID_HANDLE;
+            }
+            bytesLoaded = uint64_t(bytes.size());
+#if defined(OPENYAMM_SWITCH) && OPENYAMM_SWITCH_TRACE
+            // Printed before the driver sees the source: on the Switch build the ESSL programs are GLSL text that the
+            // driver compiles at createShader, and that compiler is the deepest call chain in the load, so the last line
+            // here names the shader whose compilation did not come back.
+            std::cout << "[shader] " << pName << " " << bytes.size() << " B" << std::endl;
+#endif
+            const auto compileBegin = std::chrono::steady_clock::now();
+            const bgfx::ShaderHandle handle = bgfx::createShader(bgfx::copy(bytes.data(), uint32_t(bytes.size())));
+#if defined(OPENYAMM_SWITCH)
+            compileMilliseconds = std::chrono::duration_cast<std::chrono::milliseconds>(
+                std::chrono::steady_clock::now() - compileBegin).count();
+#else
+            (void)compileBegin;
+#endif
+            return handle;
+        };
+#if defined(OPENYAMM_SWITCH) && OPENYAMM_SWITCH_TRACE
+        std::cout << "[prog] " << pVertexShaderName << '+' << pFragmentShaderName << std::endl;
+#endif
+#if defined(OPENYAMM_SWITCH)
+        // The reading before this program: the pair of lines around a compile is what says whether the card's cache grew.
+        reportShaderCacheIfChanged("before");
+#endif
+        const auto programBegin = std::chrono::steady_clock::now();
+        uint64_t vertexBytes = 0;
+        uint64_t fragmentBytes = 0;
+        int64_t vertexCompileMilliseconds = 0;
+        int64_t fragmentCompileMilliseconds = 0;
+        const bgfx::ShaderHandle vertex = loadShader(pVertexShaderName, vertexBytes, vertexCompileMilliseconds);
+        const bgfx::ShaderHandle fragment = loadShader(pFragmentShaderName, fragmentBytes, fragmentCompileMilliseconds);
+        if (!bgfx::isValid(vertex) || !bgfx::isValid(fragment))
+        {
+            if (bgfx::isValid(vertex))
+            {
+                bgfx::destroy(vertex);
+            }
+            if (bgfx::isValid(fragment))
+            {
+                bgfx::destroy(fragment);
+            }
             return BGFX_INVALID_HANDLE;
         }
-        bytesLoaded = uint64_t(bytes.size());
+        const auto linkBegin = std::chrono::steady_clock::now();
+        const bgfx::ProgramHandle program = bgfx::createProgram(vertex, fragment, true);
+        const int64_t linkMilliseconds = std::chrono::duration_cast<std::chrono::milliseconds>(
+            std::chrono::steady_clock::now() - linkBegin).count();
 #if defined(OPENYAMM_SWITCH) && OPENYAMM_SWITCH_TRACE
-        // Printed before the driver sees the source: on the Switch build the ESSL programs are GLSL text that the
-        // driver compiles at createShader, and that compiler is the deepest call chain in the load, so the last line
-        // here names the shader whose compilation did not come back.
-        std::cout << "[shader] " << pName << " " << bytes.size() << " B" << std::endl;
-#endif
-        const auto compileBegin = std::chrono::steady_clock::now();
-        const bgfx::ShaderHandle handle = bgfx::createShader(bgfx::copy(bytes.data(), uint32_t(bytes.size())));
-#if defined(OPENYAMM_SWITCH)
-        compileMilliseconds = std::chrono::duration_cast<std::chrono::milliseconds>(
-            std::chrono::steady_clock::now() - compileBegin).count();
-#else
-        (void)compileBegin;
-#endif
-        return handle;
-    };
-#if defined(OPENYAMM_SWITCH) && OPENYAMM_SWITCH_TRACE
-    std::cout << "[prog] " << pVertexShaderName << '+' << pFragmentShaderName << std::endl;
+        std::cout << "[prog] ok " << pVertexShaderName << '+' << pFragmentShaderName
+                  << " valid=" << (bgfx::isValid(program) ? 1 : 0) << std::endl;
 #endif
 #if defined(OPENYAMM_SWITCH)
-    // The reading before this program: the pair of lines around a compile is what says whether the card's cache grew.
-    reportShaderCacheIfChanged("before");
+        // One line per program, always, because the total is what decides whether a map's first load is worth attacking:
+        // 40 programs at 300 ms each is twelve seconds that no draw-call work can reach. The four numbers separate a
+        // compile (cache miss) from a link, and a second run of the same map that still reports large vs_ms/fs_ms is a
+        // cache that is not being read.
+        const int64_t totalMilliseconds = std::chrono::duration_cast<std::chrono::milliseconds>(
+            std::chrono::steady_clock::now() - programBegin).count();
+        std::cout << "[shader-cost] " << pVertexShaderName << '+' << pFragmentShaderName
+                  << " vs_bytes=" << vertexBytes << " fs_bytes=" << fragmentBytes
+                  << " vs_ms=" << vertexCompileMilliseconds << " fs_ms=" << fragmentCompileMilliseconds
+                  << " link_ms=" << linkMilliseconds << " total_ms=" << totalMilliseconds << std::endl;
+        reportShaderCacheIfChanged("after");
 #endif
-    const auto programBegin = std::chrono::steady_clock::now();
-    uint64_t vertexBytes = 0;
-    uint64_t fragmentBytes = 0;
-    int64_t vertexCompileMilliseconds = 0;
-    int64_t fragmentCompileMilliseconds = 0;
-    const bgfx::ShaderHandle vertex = loadShader(pVertexShaderName, vertexBytes, vertexCompileMilliseconds);
-    const bgfx::ShaderHandle fragment = loadShader(pFragmentShaderName, fragmentBytes, fragmentCompileMilliseconds);
-    if (!bgfx::isValid(vertex) || !bgfx::isValid(fragment))
+        return program;
+    });
+}
+
+bgfx::ProgramHandle loadOutdoorRuntimeProgram(const char *pVertexShaderName, const char *pFragmentShaderName)
+{
+    return loadCachedProgram(pVertexShaderName, pFragmentShaderName, [&]() -> bgfx::ProgramHandle
     {
-        if (bgfx::isValid(vertex))
+        const auto loadShaderHandle = [](const char *pShaderName) -> bgfx::ShaderHandle
         {
-            bgfx::destroy(vertex);
-        }
-        if (bgfx::isValid(fragment))
+            const std::filesystem::path shaderPath = getShaderPath(bgfx::getRendererType(), pShaderName);
+            if (shaderPath.empty())
+            {
+                return BGFX_INVALID_HANDLE;
+            }
+            std::ifstream stream(shaderPath, std::ios::binary);
+            const std::vector<uint8_t> shaderBytes((std::istreambuf_iterator<char>(stream)),
+                std::istreambuf_iterator<char>());
+            if (shaderBytes.empty())
+            {
+                std::cerr << "Failed to read shader: " << shaderPath << '\n';
+                return BGFX_INVALID_HANDLE;
+            }
+            const bgfx::Memory *pShaderMemory =
+                bgfx::copy(shaderBytes.data(), static_cast<uint32_t>(shaderBytes.size()));
+#if defined(OPENYAMM_SWITCH_MEMORY_PROBE)
+            // These programs are built on the way into the first world frame, and unlike the water program they printed
+            // nothing. On the Switch build the ESSL pair is GLSL text that Mesa compiles inside createShader/createProgram,
+            // which is the deepest call chain here, so the last line names the program whose compile did not come back.
+            std::cout << "[prog] " << pShaderName << ' ' << shaderBytes.size() << " B tid=0x" << std::hex
+                      << static_cast<uint64_t>(Engine::SwitchProbe::threadId()) << std::dec << std::endl;
+#endif
+            return bgfx::createShader(pShaderMemory);
+        };
+        const bgfx::ShaderHandle vertexShaderHandle = loadShaderHandle(pVertexShaderName);
+        const bgfx::ShaderHandle fragmentShaderHandle = loadShaderHandle(pFragmentShaderName);
+        if (!bgfx::isValid(vertexShaderHandle) || !bgfx::isValid(fragmentShaderHandle))
         {
-            bgfx::destroy(fragment);
+            std::cerr << "Failed to create outdoor shaders: " << pVertexShaderName << " ("
+                      << bgfx::isValid(vertexShaderHandle) << ") + " << pFragmentShaderName << " ("
+                      << bgfx::isValid(fragmentShaderHandle) << ")\n";
+            if (bgfx::isValid(vertexShaderHandle))
+            {
+                bgfx::destroy(vertexShaderHandle);
+            }
+            if (bgfx::isValid(fragmentShaderHandle))
+            {
+                bgfx::destroy(fragmentShaderHandle);
+            }
+            return bgfx::ProgramHandle{bgfx::kInvalidHandle};
         }
-        return BGFX_INVALID_HANDLE;
-    }
-    const auto linkBegin = std::chrono::steady_clock::now();
-    const bgfx::ProgramHandle program = bgfx::createProgram(vertex, fragment, true);
-    const int64_t linkMilliseconds = std::chrono::duration_cast<std::chrono::milliseconds>(
-        std::chrono::steady_clock::now() - linkBegin).count();
-#if defined(OPENYAMM_SWITCH) && OPENYAMM_SWITCH_TRACE
-    std::cout << "[prog] ok " << pVertexShaderName << '+' << pFragmentShaderName
-              << " valid=" << (bgfx::isValid(program) ? 1 : 0) << std::endl;
-#endif
-#if defined(OPENYAMM_SWITCH)
-    // One line per program, always, because the total is what decides whether a map's first load is worth attacking:
-    // 40 programs at 300 ms each is twelve seconds that no draw-call work can reach. The four numbers separate a
-    // compile (cache miss) from a link, and a second run of the same map that still reports large vs_ms/fs_ms is a
-    // cache that is not being read.
-    const int64_t totalMilliseconds = std::chrono::duration_cast<std::chrono::milliseconds>(
-        std::chrono::steady_clock::now() - programBegin).count();
-    std::cout << "[shader-cost] " << pVertexShaderName << '+' << pFragmentShaderName
-              << " vs_bytes=" << vertexBytes << " fs_bytes=" << fragmentBytes
-              << " vs_ms=" << vertexCompileMilliseconds << " fs_ms=" << fragmentCompileMilliseconds
-              << " link_ms=" << linkMilliseconds << " total_ms=" << totalMilliseconds << std::endl;
-    reportShaderCacheIfChanged("after");
-#endif
-    return program;
+        const bgfx::ProgramHandle program = bgfx::createProgram(vertexShaderHandle, fragmentShaderHandle, true);
+        if (!bgfx::isValid(program))
+        {
+            std::cerr << "Failed to link outdoor shaders: " << pVertexShaderName << " + " << pFragmentShaderName << '\n';
+        }
+        return program;
+    });
 }
 }

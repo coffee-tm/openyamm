@@ -801,7 +801,7 @@ void CinematicGrading::shutdown()
     {
         if (bgfx::isValid(*pHandle))
         {
-            bgfx::destroy(*pHandle);
+            Engine::BgfxContext::releaseProgramHandle(*pHandle);
         }
         *pHandle = BGFX_INVALID_HANDLE;
     }
@@ -821,7 +821,7 @@ void CinematicGrading::shutdown()
     {
         if (bgfx::isValid(handle))
         {
-            bgfx::destroy(handle);
+            Engine::BgfxContext::releaseProgramHandle(handle);
         }
     }
     for (bgfx::UniformHandle handle : {m_depthSampler, m_aoSampler, m_aoLinearDepthSampler, m_aoRay,
@@ -867,7 +867,7 @@ void CinematicGrading::shutdown()
     m_noBloom = BGFX_INVALID_HANDLE;
     if (bgfx::isValid(m_program))
     {
-        bgfx::destroy(m_program);
+        Engine::BgfxContext::releaseProgramHandle(m_program);
     }
     if (bgfx::isValid(m_sceneSampler))
     {

@@ -46,6 +46,14 @@ public:
     static bool isBgfxInitialized();
     static std::optional<ScreenshotCapture> consumeScreenshot(const std::string &token);
 
+    // Shader programs kept alive between map loads: a cached program outlives the view that draws with it, so every
+    // owner releases it through releaseProgramHandle() instead of bgfx::destroy(). Handles registered with
+    // retainProgramHandle() are left alone by releaseProgramHandle(); the cache callback registered here is invoked
+    // from BgfxContext::shutdown() before bgfx tears the handles down, so a re-initialised context starts empty.
+    static void retainProgramHandle(bgfx::ProgramHandle handle);
+    static bool releaseProgramHandle(bgfx::ProgramHandle handle);
+    static void setRetainedProgramReleaseHook(void (*hook)());
+
 private:
     class Callback;
 

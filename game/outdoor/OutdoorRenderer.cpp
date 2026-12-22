@@ -3006,31 +3006,9 @@ bgfx::ShaderHandle OutdoorRenderer::loadShaderHandle(const char *pShaderName)
 
 bgfx::ProgramHandle OutdoorRenderer::loadProgramHandle(const char *pVertexShaderName, const char *pFragmentShaderName)
 {
-    const bgfx::ShaderHandle vertexShaderHandle = loadShaderHandle(pVertexShaderName);
-    const bgfx::ShaderHandle fragmentShaderHandle = loadShaderHandle(pFragmentShaderName);
-
-    if (!bgfx::isValid(vertexShaderHandle) || !bgfx::isValid(fragmentShaderHandle))
-    {
-        std::cerr << "Failed to create outdoor shaders: " << pVertexShaderName << " ("
-                  << bgfx::isValid(vertexShaderHandle) << ") + " << pFragmentShaderName << " ("
-                  << bgfx::isValid(fragmentShaderHandle) << ")\n";
-        if (bgfx::isValid(vertexShaderHandle))
-        {
-            bgfx::destroy(vertexShaderHandle);
-        }
-        if (bgfx::isValid(fragmentShaderHandle))
-        {
-            bgfx::destroy(fragmentShaderHandle);
-        }
-        return bgfx::ProgramHandle{bgfx::kInvalidHandle};
-    }
-
-    const bgfx::ProgramHandle program = bgfx::createProgram(vertexShaderHandle, fragmentShaderHandle, true);
-    if (!bgfx::isValid(program))
-    {
-        std::cerr << "Failed to link outdoor shaders: " << pVertexShaderName << " + " << pFragmentShaderName << '\n';
-    }
-    return program;
+    // Compiled through the shared process-wide program cache: the ~45 outdoor programs are built once and reused by
+    // every later view/map load instead of being compiled again by Mesa on the render thread.
+    return loadOutdoorRuntimeProgram(pVertexShaderName, pFragmentShaderName);
 }
 
 void OutdoorRenderer::createBModelTextureBatches(

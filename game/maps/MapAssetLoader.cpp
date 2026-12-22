@@ -101,8 +101,13 @@ double millisecondsFromNanoseconds(uint64_t nanoseconds)
 
 bool mapLoadTimingEnabled()
 {
+#if defined(OPENYAMM_SWITCH_MEMORY_PROBE)
+    // The Switch probe always prints the [MapLoadTiming] asset_load stage deltas (see GameDataLoader).
+    return true;
+#else
     const char *pValue = std::getenv("OPENYAMM_MAP_LOAD_TIMING");
     return pValue != nullptr && std::string_view(pValue) != "0" && std::string_view(pValue) != "false";
+#endif
 }
 
 void updateBitmapAlphaInfo(OutdoorBitmapTexture &texture, const std::vector<uint8_t> &pixels)
@@ -136,7 +141,8 @@ public:
     {
         if (m_enabled)
         {
-            std::cerr << "[MapLoadTiming] map=" << m_mapFileName << " begin=asset_load\n";
+            std::cout << "[MapLoadTiming] map=" << m_mapFileName
+                      << " scope=asset_load begin=asset_load" << std::endl;
         }
     }
 
@@ -152,12 +158,13 @@ public:
         const uint64_t totalNanoseconds = nowNanoseconds - m_startTickNanoseconds;
         m_lastTickNanoseconds = nowNanoseconds;
 
-        std::cerr
+        std::cout
             << "[MapLoadTiming] map=" << m_mapFileName
+            << " scope=asset_load"
             << " stage=\"" << stageName << "\""
             << " delta_ms=" << millisecondsFromNanoseconds(stageNanoseconds)
             << " total_ms=" << millisecondsFromNanoseconds(totalNanoseconds)
-            << '\n';
+            << std::endl;
     }
 
 private:

@@ -1,4 +1,5 @@
 #include "game/outdoor/OutdoorTerrainMaterials.h"
+#include "engine/BgfxContext.h"
 #include "engine/PumpedTask.h"
 
 #include "engine/ImageAssetLoader.h"
@@ -313,6 +314,14 @@ void OutdoorTerrainMaterials::shutdown(bool destroyResources)
         }
         handle.idx = bgfx::kInvalidHandle;
     };
+    const auto releaseProgram = [destroyResources](bgfx::ProgramHandle &handle)
+    {
+        if (destroyResources && bgfx::isValid(handle))
+        {
+            Engine::BgfxContext::releaseProgramHandle(handle);
+        }
+        handle.idx = bgfx::kInvalidHandle;
+    };
     for (Chunk &chunk : m_chunks)
     {
         release(chunk.vertices);
@@ -343,11 +352,11 @@ void OutdoorTerrainMaterials::shutdown(bool destroyResources)
     release(m_foliageSampler);
     release(m_foliageUniform);
     release(m_noFoliage);
-    release(m_program);
-    release(m_shadowProgram);
-    release(m_singleProgram);
-    release(m_singleShadowProgram);
-    release(m_depthProgram);
+    releaseProgram(m_program);
+    releaseProgram(m_shadowProgram);
+    releaseProgram(m_singleProgram);
+    releaseProgram(m_singleShadowProgram);
+    releaseProgram(m_depthProgram);
     m_stats = {};
     m_mapCells = OutdoorMapData::TerrainWidth;
     m_smoothing = 0.0f;

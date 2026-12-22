@@ -454,7 +454,7 @@ void EffectRenderer::shutdown(bool destroyGpu)
         }
         if (bgfx::isValid(m_ribbonProgram))
         {
-            bgfx::destroy(m_ribbonProgram);
+            Engine::BgfxContext::releaseProgramHandle(m_ribbonProgram);
         }
         // A shared cache is destroyed by the last renderer that still holds it.
         if (m_pTextureCache.use_count() == 1)

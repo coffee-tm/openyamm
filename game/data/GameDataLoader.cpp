@@ -1,4 +1,9 @@
 #include "game/data/GameDataLoader.h"
+#include "game/maps/SaveGame.h"
+#include "game/data/GameDataRepository.h"
+#include "game/rules/maw/MawRules.h"
+#include "game/rules/maw/MawRulesFactory.h"
+#include "game/gameplay/GenericActorDialog.h"
 #include "engine/PumpedTask.h"
 #include "game/data/MapScriptSources.h"
 #include "game/render/SkyPresets.h"
@@ -10,6 +15,7 @@
 #include "engine/models/GltfModelLoader.h"
 #include "game/FaceEnums.h"
 #include "game/content/ContentManifest.h"
+#include "game/content/ContentModBehaviors.h"
 #include "game/content/ContentModCharacters.h"
 #include "game/content/ContentModMaw.h"
 #include "game/content/ContentModMedia.h"
@@ -66,9 +72,65 @@ double millisecondsFromNanoseconds(uint64_t nanoseconds)
 
 bool mapLoadTimingEnabled()
 {
+#if defined(OPENYAMM_SWITCH_MEMORY_PROBE)
+    // The Switch probe always prints the [MapLoadTiming] stage deltas: only stdout reaches the run's log, and the
+    // stage timings are what attribute the tens of seconds of a map load to a particular table or asset.
+    return true;
+#else
     const char *pValue = std::getenv("OPENYAMM_MAP_LOAD_TIMING");
     return pValue != nullptr && std::string_view(pValue) != "0" && std::string_view(pValue) != "false";
+#endif
 }
+
+class MapLoadTimingLogger
+{
+public:
+    MapLoadTimingLogger(const std::string &mapFileName, const std::string &scope)
+        : m_enabled(mapLoadTimingEnabled())
+        , m_mapFileName(mapFileName)
+        , m_scope(scope)
+        , m_startTime(std::chrono::steady_clock::now())
+        , m_lastTime(m_startTime)
+    {
+        if (m_enabled)
+        {
+            // stdout, not stderr: on the Switch only stdout reaches the log the run is diagnosed from, so the cerr
+            // stage timings added earlier were never visible.
+            std::cout << "[MapLoadTiming] map=" << m_mapFileName << " scope=" << m_scope
+                      << " begin=" << m_scope << std::endl;
+        }
+    }
+
+    void stage(const std::string &stageName)
+    {
+        if (!m_enabled)
+        {
+            return;
+        }
+
+        const std::chrono::steady_clock::time_point now = std::chrono::steady_clock::now();
+        const uint64_t stageNanoseconds =
+            static_cast<uint64_t>(std::chrono::duration_cast<std::chrono::nanoseconds>(now - m_lastTime).count());
+        const uint64_t totalNanoseconds =
+            static_cast<uint64_t>(std::chrono::duration_cast<std::chrono::nanoseconds>(now - m_startTime).count());
+        m_lastTime = now;
+
+        std::cout
+            << "[MapLoadTiming] map=" << m_mapFileName
+            << " scope=" << m_scope
+            << " stage=\"" << stageName << "\""
+            << " delta_ms=" << millisecondsFromNanoseconds(stageNanoseconds)
+            << " total_ms=" << millisecondsFromNanoseconds(totalNanoseconds)
+            << std::endl;
+    }
+
+private:
+    bool m_enabled = false;
+    std::string m_mapFileName;
+    std::string m_scope;
+    std::chrono::steady_clock::time_point m_startTime;
+    std::chrono::steady_clock::time_point m_lastTime;
+};
 
 void updateBitmapAlphaInfo(OutdoorBitmapTexture &texture, const std::vector<uint8_t> &pixels)
 {
@@ -90,55 +152,6 @@ void updateBitmapAlphaInfo(OutdoorBitmapTexture &texture, const std::vector<uint
     }
 }
 
-class GameDataLoadTimingLogger
-{
-public:
-    GameDataLoadTimingLogger(const std::string &mapFileName, const std::string &scope)
-        : m_enabled(mapLoadTimingEnabled())
-        , m_mapFileName(mapFileName)
-        , m_scope(scope)
-        , m_startTime(std::chrono::steady_clock::now())
-        , m_lastTime(m_startTime)
-    {
-        if (m_enabled)
-        {
-            std::cerr
-                << "[MapLoadTiming] map=" << m_mapFileName
-                << " begin=" << m_scope
-                << '\n';
-        }
-    }
-
-    void stage(const std::string &stageName)
-    {
-        if (!m_enabled)
-        {
-            return;
-        }
-
-        const std::chrono::steady_clock::time_point now = std::chrono::steady_clock::now();
-        const uint64_t stageNanoseconds =
-            static_cast<uint64_t>(std::chrono::duration_cast<std::chrono::nanoseconds>(now - m_lastTime).count());
-        const uint64_t totalNanoseconds =
-            static_cast<uint64_t>(std::chrono::duration_cast<std::chrono::nanoseconds>(now - m_startTime).count());
-        m_lastTime = now;
-
-        std::cerr
-            << "[MapLoadTiming] map=" << m_mapFileName
-            << " scope=" << m_scope
-            << " stage=\"" << stageName << "\""
-            << " delta_ms=" << millisecondsFromNanoseconds(stageNanoseconds)
-            << " total_ms=" << millisecondsFromNanoseconds(totalNanoseconds)
-            << '\n';
-    }
-
-private:
-    bool m_enabled = false;
-    std::string m_mapFileName;
-    std::string m_scope;
-    std::chrono::steady_clock::time_point m_startTime;
-    std::chrono::steady_clock::time_point m_lastTime;
-};
 
 bool readPhysicalTextFile(const std::filesystem::path &path, std::string &text)
 {
@@ -1271,6 +1284,10 @@ void GameDataLoader::setContentMods(std::vector<ContentModManifest> mods)
         {
             m_contentModSaveRecord.mods.push_back(
                 {mod.id, mod.versionText, mod.apiMajor, mod.apiMinor, mod.saveSchema, mod.gameplayFingerprint});
+            for (const ContentIdClaim &claim : contentModFixedClaims(mod))
+            {
+                m_contentModSaveRecord.owners.push_back({claim.domain, mod.id, claim.id});
+            }
         }
     }
 }
@@ -3903,9 +3920,9 @@ bool GameDataLoader::loadForHeadlessGameplay(const Engine::AssetFileSystem &asse
 bool GameDataLoader::loadInternal(
     const Engine::AssetFileSystem &assetFileSystem,
     MapLoadPurpose mapLoadPurpose,
-    bool loadInitialMap)
+    bool loadInitialMap, const std::string &world)
 {
-    m_activeWorldId = normalizeWorldId(assetFileSystem.getActiveWorldId());
+    m_activeWorldId = normalizeWorldId(world.empty() ? assetFileSystem.getActiveWorldId() : world);
     m_mountedWorldManifests.reset();
     m_installedWorldManifests.reset();
     m_loadedTables.clear();
@@ -5328,7 +5345,7 @@ bool GameDataLoader::loadPlacedMonsterNames(const Engine::AssetFileSystem &asset
     return true;
 }
 
-bool GameDataLoader::loadContentModTables(const Engine::AssetFileSystem &assetFileSystem)
+bool GameDataLoader::loadContentModTables(const Engine::AssetFileSystem &assetFileSystem, bool full)
 {
     // Every table a content mod can contribute to, through the function that loads it in play. A table none of the
     // mods touches is not read.
@@ -5373,6 +5390,7 @@ bool GameDataLoader::loadContentModTables(const Engine::AssetFileSystem &assetFi
                 {
                     return binding.kind == "actor_models" || binding.kind == "actor_sounds"
                         || binding.kind == "relations" || binding.kind == "modifiers" || binding.kind == "shields"
+                        || binding.kind == "behaviors"
                         || binding.kind == "maw_items" || binding.kind == "maw_balance"
                         || binding.kind == "item_models";
                 });
@@ -5398,7 +5416,8 @@ bool GameDataLoader::loadContentModTables(const Engine::AssetFileSystem &assetFi
     // Their items and MAW files are checked under MAW too, whichever ruleset this is (checkContentModMaw).
     const auto loadWhole = [this, &assetFileSystem]()
     {
-        return loadCommonForGameplay(assetFileSystem) && checkContentMapEvents(assetFileSystem)
+        return loadInternal(assetFileSystem, MapLoadPurpose::FullGameplay, false, m_activeWorldId)
+            && checkContentMapEvents(assetFileSystem)
             && checkContentModActorModels(assetFileSystem) && checkContentModMaw(assetFileSystem);
     };
 
@@ -5413,7 +5432,7 @@ bool GameDataLoader::loadContentModTables(const Engine::AssetFileSystem &assetFi
                 && table != "placed_monster_names";
         });
     };
-    if (touchesMonsters || std::any_of(m_contentMods.begin(), m_contentMods.end(), needsGameplay))
+    if (full || touchesMonsters || std::any_of(m_contentMods.begin(), m_contentMods.end(), needsGameplay))
     {
         return loadWhole();
     }
@@ -5498,7 +5517,7 @@ bool GameDataLoader::preflightContentMods(
     const Engine::AssetFileSystem &assetFileSystem,
     const RulesetDefinition &ruleset,
     AdventureScenario scenario,
-    std::vector<std::string> &problems) const
+    std::vector<std::string> &problems, const GameSaveData *pSave) const
 {
     if (m_contentMods.empty())
     {
@@ -5508,7 +5527,8 @@ bool GameDataLoader::preflightContentMods(
     // A loader of its own with this one's selection: what it loads is thrown away with it. Its selection is set
     // field by field, because setActiveRuleset also renames the skills of the running game.
     const std::unique_ptr<GameDataLoader> pCandidate = std::make_unique<GameDataLoader>();
-    pCandidate->m_activeWorldId = m_activeWorldId;
+    const MapStatsEntry *pMap = pSave ? m_mapStats.findByFileName(pSave->mapFileName) : nullptr;
+    pCandidate->m_activeWorldId = pMap ? pMap->worldId : m_activeWorldId;
     pCandidate->m_namedMods = m_namedMods;
     pCandidate->m_contentMods = m_contentMods;
     pCandidate->m_activeRuleset = ruleset;
@@ -5520,8 +5540,76 @@ bool GameDataLoader::preflightContentMods(
         return false;
     }
 
-    if (pCandidate->loadContentModTables(assetFileSystem))
+    if (pCandidate->loadContentModTables(assetFileSystem, pSave != nullptr))
     {
+        std::string error;
+        if (pSave && !validateRequiredContentPackages(*pSave, pCandidate->getItemTable(), pCandidate->getHouseTable(),
+                pCandidate->getLoadedContentPackageSchemas(), error))
+        {
+            problems.push_back(error);
+            return false;
+        }
+        if (pSave)
+        {
+            const MapStats &maps = pCandidate->getMapStats();
+            const auto known = [&](const std::string &key)
+            {
+                const std::string id = key.substr(0, key.find('#'));
+                return maps.findByFileName(id) || std::ranges::find(maps.getEntries(), id, &MapStatsEntry::canonicalId)
+                    != maps.getEntries().end();
+            };
+            const auto validBeacons = [&](const Character &member)
+            {
+                return std::ranges::all_of(member.lloydsBeacons, [&](const std::optional<LloydBeacon> &beacon)
+                    { return !beacon || known(beacon->mapName); });
+            };
+            for (const HiredNpcFollower &follower : pSave->party.hiredNpcFollowers)
+            {
+                if (!isGeneratedNpcSlot(follower.npcId) && !pCandidate->getNpcDialogTable().getNpc(follower.npcId))
+                {
+                    problems.push_back("missing follower " + std::to_string(follower.npcId));
+                    return false;
+                }
+            }
+            // enterMap updates MAW's current map, rift origin and monster levels. Keep those changes local.
+            GameDataRepository tables;
+            std::unique_ptr<MawRules> maw;
+            const DoomfallOptions &doomfall = pSave->currentSceneKind == SceneKind::Indoor
+                ? pSave->indoorScene.doomfall : pSave->outdoorWorld.doomfall;
+            if (ruleset.id == MawRulesetId)
+            {
+                tables.bindTables(*pCandidate);
+                RulesetOptions options = pSave->ruleset.options;
+                options.doomfall = doomfall;
+                maw = createMawRules(tables, options);
+                if (!maw)
+                {
+                    problems.push_back("the saved MAW rules are unavailable");
+                    return false;
+                }
+                maw->setMapInstanceId(pSave->mapInstanceId);
+                if (pSave->mawState)
+                {
+                    maw->setState(*pSave->mawState);
+                }
+            }
+            const GameRules &rules = maw ? maw->gameRules() : standardGameRules();
+            const auto validMap = [&](const auto &entry) { return known(entry.first); };
+            const auto target = pCandidate->m_mapRegistry.findByFileName(pSave->mapFileName);
+            if (!pMap || !target || target->worldId != pMap->worldId || !ruleset.supportsWorld(target->worldId)
+                || (!pSave->party.lastOutdoorMapFileName.empty() && !known(pSave->party.lastOutdoorMapFileName))
+                || !std::ranges::all_of(pSave->outdoorWorldStates, validMap)
+                || !std::ranges::all_of(pSave->indoorSceneStates, validMap)
+                || !std::ranges::all_of(pSave->party.members, validBeacons)
+                || !std::ranges::all_of(pSave->party.adventurersInnMembers, validBeacons,
+                    &AdventurersInnMember::character)
+                || !pCandidate->loadSelectedMap(assetFileSystem, target->id, MapLoadPurpose::FullGameplay, {},
+                    doomfall.density, &rules.monsters))
+            {
+                problems.push_back("a map or beacon destination in this save is unavailable");
+                return false;
+            }
+        }
         return true;
     }
 
@@ -5790,6 +5878,21 @@ bool GameDataLoader::loadMonsterTable(const Engine::AssetFileSystem &assetFileSy
             else if (!loadAddOn(binding.kind, *text, mod.id, pRange->begin, pRange->end, addOnError))
             {
                 addOnProblems.push_back(mod.id + " " + binding.path + ": " + addOnError);
+            }
+        }
+
+        if (mod.findBinding("behaviors") != nullptr)
+        {
+            const std::vector<std::string> behaviorProblems = contentModBehaviorProblems(mod,
+                [&assetFileSystem, &mod](const std::string &path)
+                {
+                    return assetFileSystem.readTextFile(Engine::AssetFileSystem::privateModPath(mod.id, path));
+                },
+                assetFileSystem.readTextFile("engine/behaviors/behavior.lua").value_or(std::string()));
+
+            for (const std::string &problem : behaviorProblems)
+            {
+                addOnProblems.push_back(mod.id + " " + problem);
             }
         }
     }
@@ -8783,7 +8886,7 @@ bool GameDataLoader::loadSpellTable(const Engine::AssetFileSystem &assetFileSyst
 
     const std::string spellsPath = engineDataTablePath("spells.txt");
 
-    if (!loadTextTableRows(assetFileSystem, spellsPath, rows))
+    if (!loadTextTableRows(assetFileSystem, spellsPath, rows) || !applyContentModTables(spellsPath, rows))
     {
         return false;
     }
@@ -9001,6 +9104,10 @@ bool GameDataLoader::loadItemTable(const Engine::AssetFileSystem &assetFileSyste
     }
 
     std::vector<std::vector<std::string>> itemSetRows;
+    if (contentModsTouch("item_sets") && !applyContentModTable(*findContentModTable("item_sets"), itemSetRows))
+    {
+        return false;
+    }
     std::vector<std::vector<std::string>> workshopModRows;
     std::vector<std::vector<std::string>> itemAliasRows;
     std::vector<std::vector<std::string>> implantRows;
@@ -9096,8 +9203,17 @@ bool GameDataLoader::loadItemTable(const Engine::AssetFileSystem &assetFileSyste
         return false;
     }
 
-    if (!m_itemTable.loadItemSetRows(itemSetRows, compositionError)
-        || !m_itemTable.loadWorkshopModRows(workshopModRows, compositionError)
+    if (!m_itemTable.loadItemSetRows(itemSetRows, compositionError))
+    {
+        if (contentModsTouch("item_sets"))
+        {
+            m_contentModProblems.push_back("item_sets: " + compositionError);
+        }
+        std::cerr << "Failed to parse item sets: " << compositionError << '\n';
+        return false;
+    }
+
+    if (!m_itemTable.loadWorkshopModRows(workshopModRows, compositionError)
         || !m_itemTable.loadImplantRows(implantRows, compositionError)
         || !m_itemTable.loadSourceAliasRows(itemAliasRows, compositionError))
     {
@@ -10362,9 +10478,19 @@ bool GameDataLoader::loadSelectedMap(
     int mapId,
     MapLoadPurpose mapLoadPurpose,
     const MapLoadProgressPump &progressPump,
-    uint8_t doomfallDensity
+    uint8_t doomfallDensity,
+    const MonsterRules *pMonsterRules
 )
 {
+    std::optional<MapStatsEntry> selectedMap = m_mapRegistry.findById(mapId);
+
+    if (!selectedMap)
+    {
+        std::cerr << "Failed to select map from map registry: id=" << mapId << '\n';
+        return false;
+    }
+
+    MapLoadTimingLogger timingLogger(selectedMap->fileName, "game_data_loader");
     m_selectedMap.reset();
     m_monsterTable.clearMapFactionRelations();
     m_selectedMapRenderSourcePixelsReleased = false;
@@ -10375,28 +10501,23 @@ bool GameDataLoader::loadSelectedMap(
     {
         return false;
     }
-
-    std::optional<MapStatsEntry> selectedMap = m_mapRegistry.findById(mapId);
-
-    if (!selectedMap)
-    {
-        std::cerr << "Failed to select map from map registry: id=" << mapId << '\n';
-        return false;
-    }
+    timingLogger.stage("decoration rows ensured");
 
     m_selectedMapRulesVariant = 0;
 
     if (mapLoadPurpose == MapLoadPurpose::FullGameplay || mapLoadPurpose == MapLoadPurpose::HeadlessGameplay)
     {
-        boundGameRules().monsters.enterMap(*selectedMap, m_monsterTable);
-        m_selectedMapRulesVariant = boundGameRules().monsters.mapAssetVariant(selectedMap->fileName);
+        const MonsterRules &rules = pMonsterRules ? *pMonsterRules : boundGameRules().monsters;
+        rules.enterMap(*selectedMap, m_monsterTable);
+        m_selectedMapRulesVariant = rules.mapAssetVariant(selectedMap->fileName);
     }
+    timingLogger.stage("map rules bound");
 
-    GameDataLoadTimingLogger timingLogger(selectedMap->fileName, "game_data_loader");
     if (!ensureActorModelManifest(assetFileSystem, progressPump))
     {
         return false;
     }
+    timingLogger.stage("actor model manifest ensured");
     // D-55: a world whose glow is content draws it with Surface materials off.
     std::vector<std::string> surfaceGlowWorlds;
     if (!m_surfaceMaterials)

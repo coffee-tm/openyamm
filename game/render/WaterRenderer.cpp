@@ -780,19 +780,19 @@ void WaterRenderer::shutdown()
     m_reflectionCount = 0;
     if (rendererAvailable && bgfx::isValid(m_rippleProgram))
     {
-        bgfx::destroy(m_rippleProgram);
+        Engine::BgfxContext::releaseProgramHandle(m_rippleProgram);
     }
     m_rippleProgram = BGFX_INVALID_HANDLE;
     if (rendererAvailable && bgfx::isValid(m_mirrorProgram))
     {
-        bgfx::destroy(m_mirrorProgram);
+        Engine::BgfxContext::releaseProgramHandle(m_mirrorProgram);
     }
     m_mirrorProgram = BGFX_INVALID_HANDLE;
     if (bgfx::isValid(m_program))
     {
         if (rendererAvailable)
         {
-            bgfx::destroy(m_program);
+            Engine::BgfxContext::releaseProgramHandle(m_program);
         }
         m_program = BGFX_INVALID_HANDLE;
     }

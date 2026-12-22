@@ -1,4 +1,5 @@
 #include "game/render/SpellAreaMarkerRenderer.h"
+#include "engine/BgfxContext.h"
 
 #include "game/render/RuntimeShader.h"
 
@@ -178,7 +179,7 @@ void SpellAreaMarkerRenderer::shutdown(bool destroyGpu)
 
         if (bgfx::isValid(m_program))
         {
-            bgfx::destroy(m_program);
+            Engine::BgfxContext::releaseProgramHandle(m_program);
         }
     }
 

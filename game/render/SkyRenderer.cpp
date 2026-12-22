@@ -290,7 +290,7 @@ void SkyRenderer::shutdown()
 
     if (bgfx::isValid(m_upscaleProgram))
     {
-        bgfx::destroy(m_upscaleProgram);
+        Engine::BgfxContext::releaseProgramHandle(m_upscaleProgram);
         m_upscaleProgram = BGFX_INVALID_HANDLE;
     }
 
@@ -305,7 +305,7 @@ void SkyRenderer::shutdown()
 
     if (bgfx::isValid(m_program))
     {
-        bgfx::destroy(m_program);
+        Engine::BgfxContext::releaseProgramHandle(m_program);
         m_program = BGFX_INVALID_HANDLE;
     }
 

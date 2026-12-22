@@ -1,4 +1,5 @@
 #include "game/render/SpriteAtlasCache.h"
+#include "engine/BgfxContext.h"
 
 #include "engine/Diagnostics.h"
 #include "engine/ImageAssetLoader.h"
@@ -792,11 +793,11 @@ void SpriteAtlasCache::clear(bool destroyGpu)
         }
         if (bgfx::isValid(m_outlineProgram))
         {
-            bgfx::destroy(m_outlineProgram);
+            Engine::BgfxContext::releaseProgramHandle(m_outlineProgram);
         }
         if (bgfx::isValid(m_program))
         {
-            bgfx::destroy(m_program);
+            Engine::BgfxContext::releaseProgramHandle(m_program);
         }
     }
     m_packages.clear();

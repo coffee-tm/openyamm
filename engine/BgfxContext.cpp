@@ -24,6 +24,7 @@
 #include <mutex>
 #include <optional>
 #include <string>
+#include <unordered_set>
 #include <utility>
 #include <vector>
 
@@ -38,6 +39,10 @@ constexpr size_t ScreenshotCaptureLimit = 8;
 std::vector<BgfxContext::ScreenshotCapture> g_screenshotCaptures;
 bool g_bgfxInitialized = false;
 NativeWindowResolver g_nativeWindowResolver = nullptr;
+// Program handles owned by the game's shader cache (registered with retainProgramHandle). Their owner releasing them
+// during a view shutdown must not destroy the GPU object, because the next map load hands the same handle out again.
+std::unordered_set<uint16_t> g_retainedPrograms;
+void (*g_retainedProgramReleaseHook)() = nullptr;
 
 #if defined(OPENYAMM_SWITCH)
 // Written from the renderer thread when a GL call fails, read from the game thread right after it submits the call.
@@ -376,6 +381,13 @@ void BgfxContext::shutdown()
         return;
     }
 
+    if (g_retainedProgramReleaseHook != nullptr)
+    {
+        void (*hook)() = g_retainedProgramReleaseHook;
+        g_retainedProgramReleaseHook = nullptr;
+        hook();
+    }
+    g_retainedPrograms.clear();
     bgfx::shutdown();
 #if defined(__APPLE__)
     if (m_pMetalView != nullptr)
@@ -399,6 +411,34 @@ bool BgfxContext::isInitialized() const
 bool BgfxContext::isBgfxInitialized()
 {
     return g_bgfxInitialized;
+}
+
+void BgfxContext::retainProgramHandle(bgfx::ProgramHandle handle)
+{
+    if (bgfx::isValid(handle))
+    {
+        g_retainedPrograms.insert(handle.idx);
+    }
+}
+
+bool BgfxContext::releaseProgramHandle(bgfx::ProgramHandle handle)
+{
+    if (!bgfx::isValid(handle))
+    {
+        return false;
+    }
+    if (g_retainedPrograms.find(handle.idx) != g_retainedPrograms.end())
+    {
+        // The cache still owns it; the next load looks it up by shader pair and reuses the compiled program.
+        return true;
+    }
+    bgfx::destroy(handle);
+    return false;
+}
+
+void BgfxContext::setRetainedProgramReleaseHook(void (*hook)())
+{
+    g_retainedProgramReleaseHook = hook;
 }
 
 bgfx::RendererType::Enum BgfxContext::getRendererType() const

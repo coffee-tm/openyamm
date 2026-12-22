@@ -979,25 +979,71 @@ GameplayHudTextureData cookedHudTextureData(
     texture.width = Engine::scalePhysicalPixelsToLogical(contentWidth, tier);
     texture.height = Engine::scalePhysicalPixelsToLogical(contentHeight, tier);
     texture.assetScaleTier = tier;
-    texture.uScale = float(contentWidth) / float(cellWidth);
-    texture.vScale = float(contentHeight) / float(cellHeight);
     texture.cookedSource = cooked;
-    texture.cookedCellX = cellX;
-    texture.cookedCellY = cellY;
-    texture.cookedCellWidth = cellWidth;
-    texture.cookedCellHeight = cellHeight;
+
+    int regionX = cellX;
+    int regionY = cellY;
+    int regionWidth = cellWidth;
+    int regionHeight = cellHeight;
     if (cellX == 0 && cellY == 0 && cellWidth == cooked->width && cellHeight == cooked->height)
     {
-        texture.textureHandle = createCookedTexture2D(*cooked, profile, BGFX_SAMPLER_U_CLAMP | BGFX_SAMPLER_V_CLAMP);
+        // 197: a whole-image HUD texture is cooked padded to whole 4x4 blocks (2048x2048 for a 1254x1254 page) with
+        // a mip chain for the padded layout. The HUD only ever samples the content rectangle, and on the Switch
+        // driver a compressed upload decodes every mip level on the CPU into RGBA8 (the 16 MB 2048^2 base that
+        // failed at the journal open, 12 mip levels), so the padding is ~3.4x the pixels and memory of the content.
+        // Upload only the content's block-aligned rectangle at level 0; uScale/vScale cut the padding like a cell.
+        // 198: round the rectangle UP to the 4x4 block grid, clamped to the cooked (already padded) page. 197 rounded
+        // it down: a 1254x1254 page uploaded 1252x1252 (2 columns/rows cropped, uScale > 1 sampling past the region,
+        // and hudTexturePixels read each row past the decoded cell), and a whole-image texture whose content is 1-3
+        // pixels wide or tall (a white pixel, a 2 px separator) rounded to 0 and threw in cookedTextureRegionBlocks
+        // during the first HUD preload, aborting the map load. Rounding up keeps region >= content (uScale <= 1) and
+        // at least one block, so every content size has a valid region.
+        const int cookedAlignedWidth = (cooked->width + 3) / 4 * 4;
+        const int cookedAlignedHeight = (cooked->height + 3) / 4 * 4;
+        const int contentRectWidth = contentWidth > 0 ? contentWidth : cellWidth;
+        const int contentRectHeight = contentHeight > 0 ? contentHeight : cellHeight;
+        regionX = 0;
+        regionY = 0;
+        regionWidth = std::max(4, std::min(cookedAlignedWidth, (contentRectWidth + 3) / 4 * 4));
+        regionHeight = std::max(4, std::min(cookedAlignedHeight, (contentRectHeight + 3) / 4 * 4));
     }
-    else
+    texture.uScale = float(contentWidth) / float(regionWidth);
+    texture.vScale = float(contentHeight) / float(regionHeight);
+    texture.cookedCellX = regionX;
+    texture.cookedCellY = regionY;
+    texture.cookedCellWidth = regionWidth;
+    texture.cookedCellHeight = regionHeight;
+
+    Engine::CookedTexture cell = {};
+    cell.codec = cooked->codec;
+    cell.width = uint16_t(regionWidth);
+    cell.height = uint16_t(regionHeight);
+    cell.levels = 1;
+    try
     {
-        Engine::CookedTexture cell = {};
-        cell.codec = cooked->codec;
-        cell.width = uint16_t(cellWidth);
-        cell.height = uint16_t(cellHeight);
-        cell.blocks = Engine::cookedTextureRegionBlocks(*cooked, cellX, cellY, cellWidth, cellHeight);
-        texture.textureHandle = createCookedTexture2D(cell, profile, BGFX_SAMPLER_U_CLAMP | BGFX_SAMPLER_V_CLAMP);
+        cell.blocks = Engine::cookedTextureRegionBlocks(*cooked, regionX, regionY, regionWidth, regionHeight);
+    }
+    catch (const std::exception &exception)
+    {
+        // 198 diagnostic: name the one HUD texture and rectangle if a region is ever rejected again, so the log
+        // shows the culprit instead of only the exception text.
+        std::fprintf(stderr, "[hudtex-fail] name=%s content=%dx%d region=%dx%d+%d+%d cooked=%ux%u: %s\n",
+            textureName.c_str(), contentWidth, contentHeight, regionWidth, regionHeight, regionX, regionY,
+            unsigned(cooked->width), unsigned(cooked->height), exception.what());
+        std::fflush(stderr);
+        throw;
+    }
+    texture.textureHandle = createCookedTexture2D(cell, profile, BGFX_SAMPLER_U_CLAMP | BGFX_SAMPLER_V_CLAMP);
+    if (cooked->width >= 1024 || cooked->height >= 1024 || regionWidth >= 1024 || regionHeight >= 1024)
+    {
+        // 194 diagnostic: the name and cooked layout of every large HUD texture handed to bgfx, so the slow
+        // [gltex-slow] creations can be tied to the UI page that asked for them and repeated rebuilds are visible.
+        // 197: gpu= is now the uploaded content rectangle (not the padded cooked page) and levels is always 1.
+        std::printf("[hudtex] name=%s gpu=%ux%u content=%dx%d levels=%u cell=%dx%d+%d+%d blocks=%zu handle=%u\n",
+            textureName.c_str(), unsigned(regionWidth), unsigned(regionHeight), contentWidth, contentHeight,
+            1u, regionWidth, regionHeight, regionX, regionY, cell.blocks.size(),
+            unsigned(texture.textureHandle.idx));
+        std::fflush(stdout);
     }
     if (!bgfx::isValid(texture.textureHandle))
     {
@@ -1031,11 +1077,15 @@ const std::vector<uint8_t> &GameplayHudCommon::hudTexturePixels(const GameplayHu
     }
     const std::vector<uint8_t> cell = Engine::decodeCookedTextureRegionBgra(*source,
         texture.cookedCellX, texture.cookedCellY, texture.cookedCellWidth, texture.cookedCellHeight);
-    texture.bgraPixels.resize(size_t(texture.physicalWidth) * texture.physicalHeight * 4);
-    for (int y = 0; y < texture.physicalHeight; ++y)
+    // 198: with the region rounded up to the block grid cookedCellWidth/Height >= physicalWidth/Height; zero-fill
+    // and clamp the copy anyway so a source that does not match the stored cell can never read past a row.
+    texture.bgraPixels.assign(size_t(texture.physicalWidth) * texture.physicalHeight * 4, 0);
+    const int copyWidth = std::min(texture.physicalWidth, texture.cookedCellWidth);
+    const int copyHeight = std::min(texture.physicalHeight, texture.cookedCellHeight);
+    for (int y = 0; y < copyHeight; ++y)
     {
         std::memcpy(texture.bgraPixels.data() + size_t(y) * texture.physicalWidth * 4,
-            cell.data() + size_t(y) * texture.cookedCellWidth * 4, size_t(texture.physicalWidth) * 4);
+            cell.data() + size_t(y) * texture.cookedCellWidth * 4, size_t(copyWidth) * 4);
     }
     return texture.bgraPixels;
 }

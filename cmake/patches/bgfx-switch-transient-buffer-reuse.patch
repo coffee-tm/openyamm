@@ -1,0 +1,30 @@
+diff --git a/src/renderer_gl.h b/src/renderer_gl.h
+--- a/src/renderer_gl.h
++++ b/src/renderer_gl.h
+@@ -1367,9 +1367,11 @@
+ 
+ 			if (_discard)
+ 			{
+-				// orphan buffer...
+-				destroy();
+-				create(m_size, NULL, m_flags);
++				// Switch: orphaning here (destroy + create) rebuilt the whole transient index buffer every frame:
++				// the 195 log shows that churn as 35.8 GB / 5,829 BOs at nouveau_mm_allocate and as the 4-8 MB
++				// holes the driver could not satisfy before the 2048x2048 upload failures. The transient buffer is
++				// rewritten from offset 0 every frame anyway, so keep the storage and let the glBufferSubData below
++				// overwrite it; Mesa waits if the frame the GPU is running still reads this BO.
+ 			}
+ 
+ 			GL_CHECK(glBindBuffer(GL_ELEMENT_ARRAY_BUFFER, m_id) );
+@@ -1415,9 +1417,8 @@
+ 
+ 			if (_discard)
+ 			{
+-				// orphan buffer...
+-				destroy();
+-				create(m_size, NULL, m_layoutHandle, 0);
++				// Switch: same as IndexBufferGL::update above: keep the storage and overwrite it in place instead of
++				// orphaning the transient vertex buffer every frame.
+ 			}
+ 
+ 			GL_CHECK(glBindBuffer(m_target, m_id) );

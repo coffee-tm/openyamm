@@ -1,4 +1,5 @@
 #include "game/outdoor/TerrainDecorationRenderer.h"
+#include "engine/BgfxContext.h"
 
 #include "engine/ImageAssetLoader.h"
 #include "game/outdoor/OutdoorLightingRuntime.h"
@@ -245,13 +246,13 @@ void TerrainDecorationRenderer::shutdown(bool destroyResources)
     {
         if (bgfx::isValid(m_program))
         {
-            bgfx::destroy(m_program);
+            Engine::BgfxContext::releaseProgramHandle(m_program);
         }
         for (const bgfx::ProgramHandle handle : {m_shadowProgram, m_coverageProgram, m_coverageShadowProgram})
         {
             if (bgfx::isValid(handle))
             {
-                bgfx::destroy(handle);
+                Engine::BgfxContext::releaseProgramHandle(handle);
             }
         }
         if (bgfx::isValid(m_instances))
@@ -454,7 +455,7 @@ void TerrainDecorationRenderer::setCoveragePrograms(bgfx::ProgramHandle program,
     {
         if (bgfx::isValid(handle))
         {
-            bgfx::destroy(handle);
+            Engine::BgfxContext::releaseProgramHandle(handle);
         }
     }
     m_coverageProgram = program;

@@ -38,7 +38,7 @@ void WorldFxRenderResources::shutdown()
 
     if (bgfx::isValid(m_particleProgramHandle))
     {
-        bgfx::destroy(m_particleProgramHandle);
+        Engine::BgfxContext::releaseProgramHandle(m_particleProgramHandle);
     }
 
     if (bgfx::isValid(m_particleParamsUniformHandle))

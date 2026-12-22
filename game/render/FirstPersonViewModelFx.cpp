@@ -469,7 +469,7 @@ void FirstPersonViewModelFx::shutdown()
         }
         if (bgfx::isValid(m_program))
         {
-            bgfx::destroy(m_program);
+            Engine::BgfxContext::releaseProgramHandle(m_program);
         }
     }
     m_dotTexture = m_starTexture = m_trailTexture = BGFX_INVALID_HANDLE;

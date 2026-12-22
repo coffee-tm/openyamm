@@ -509,6 +509,12 @@ function(openyamm_fetch_bgfx_stack)
     # can be attributed to it.
     openyamm_patch_bgfx("${bgfxSourceDir}" bgfx-render-thread-stack)
     openyamm_patch_bgfx("${bgfxSourceDir}" bgfx-metal-msaa-store)
+    # Switch: the transient vertex/index buffers are rewritten with discard every frame. Orphaning them there
+    # (destroy + create) churned 35.8 GB / 5,829 BOs at nouveau_mm_allocate in the 195 log and left the 4-8 MB
+    # holes that failed the 2048x2048 uploads; keep the GL storage and overwrite it in place instead.
+    if (OPENYAMM_SWITCH)
+        openyamm_patch_bgfx("${bgfxSourceDir}" bgfx-switch-transient-buffer-reuse)
+    endif()
 
     if (NOT TARGET openyamm_bgfx_headers)
         add_library(openyamm_bgfx_headers INTERFACE)

@@ -1,4 +1,5 @@
 #include "game/render/WeatherRenderer.h"
+#include "engine/BgfxContext.h"
 
 #include "game/render/RuntimeShader.h"
 
@@ -230,7 +231,7 @@ void WeatherRenderer::shutdown()
     {
         if (bgfx::isValid(*pProgram))
         {
-            bgfx::destroy(*pProgram);
+            Engine::BgfxContext::releaseProgramHandle(*pProgram);
         }
 
         *pProgram = BGFX_INVALID_HANDLE;

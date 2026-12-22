@@ -319,6 +319,8 @@ void GameSession::clear()
     m_currentIndoorSceneState.reset();
     m_indoorSceneStates.clear();
     m_currentMapLayoutIdentity = 0;
+    m_currentModRevision = 0;
+    m_currentModPlacements = 0;
     m_currentIndoorPlacedActorCount = 0;
     m_namedGlobalVars.clear();
     m_gameMinutes = 9.0f * 60.0f;
@@ -3551,6 +3553,10 @@ void GameSession::applyNamedGlobalVarsToRuntime(EventRuntimeState &runtimeState)
     for (const auto &[name, value] : m_namedGlobalVars)
     {
         runtimeState.namedGlobalVars[name] = value;
+        if ((value == 1 || value == 2) && name.starts_with("mod_ending:"))
+        {
+            runtimeState.checkModEndings = true;
+        }
     }
 }
 
@@ -3689,6 +3695,8 @@ void GameSession::captureOutdoorRuntimeState(
     OutdoorWorldRuntime::Snapshot normalizedWorldSnapshot = worldSnapshot;
     normalizedWorldSnapshot.gameMinutes = m_gameMinutes;
     normalizedWorldSnapshot.mapLayoutIdentity = m_currentMapLayoutIdentity;
+    normalizedWorldSnapshot.modRevision = m_currentModRevision;
+    normalizedWorldSnapshot.modPlacements = m_currentModPlacements;
     normalizedWorldSnapshot.doomfall = m_mapDoomfall;
     if (normalizedWorldSnapshot.eventRuntimeState)
     {
@@ -3717,6 +3725,8 @@ void GameSession::captureIndoorRuntimeState(
     IndoorSceneRuntime::Snapshot normalizedSnapshot = snapshot;
     normalizedSnapshot.worldRuntime.gameMinutes = m_gameMinutes;
     normalizedSnapshot.mapLayoutIdentity = m_currentMapLayoutIdentity;
+    normalizedSnapshot.modRevision = m_currentModRevision;
+    normalizedSnapshot.modPlacements = m_currentModPlacements;
     normalizedSnapshot.doomfall = m_mapDoomfall;
     normalizedSnapshot.placedActorCount = m_currentIndoorPlacedActorCount;
     if (normalizedSnapshot.eventRuntimeState)
@@ -3729,8 +3739,11 @@ void GameSession::captureIndoorRuntimeState(
     m_indoorSceneStates[currentMapStateKey(mapFileName)] = normalizedSnapshot;
 }
 
-void GameSession::setCurrentMapLayoutIdentity(uint64_t identity, uint32_t indoorPlacedActorCount)
+void GameSession::setCurrentMapLayoutIdentity(uint64_t identity, uint32_t indoorPlacedActorCount,
+    uint64_t modRevision, uint64_t modPlacements)
 {
+    m_currentModRevision = modRevision;
+    m_currentModPlacements = modPlacements;
     m_currentMapLayoutIdentity = identity;
     m_currentIndoorPlacedActorCount = indoorPlacedActorCount;
 }
@@ -3804,7 +3817,7 @@ std::optional<GameSaveData> GameSession::buildSaveData() const
     // snapshot, is built here.
     if (m_pDataRepository != nullptr && m_pDataRepository->isBound())
     {
-        saveData.contentMods = m_pDataRepository->contentModSaveRecord();
+        saveData.contentMods = m_pDataRepository->contentModSaveRecord(saveData);
     }
 
     if (m_outdoorPartyState && m_currentOutdoorWorldState)

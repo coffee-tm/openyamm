@@ -3610,7 +3610,7 @@ void OutdoorGameView::shutdown()
         OutdoorRenderer::invalidateSkyResources(*this);
         screenRuntime.releaseHudGpuResources(false);
         m_interactiveDecorationBindings.clear();
-        screenRuntime.clearSharedUiRuntime();
+        screenRuntime.clearSharedUiRuntime(true);
         resetRuntimeState();
         return;
     }
@@ -3628,37 +3628,37 @@ void OutdoorGameView::shutdown()
 
     if (bgfx::isValid(m_screenTintProgramHandle))
     {
-        bgfx::destroy(m_screenTintProgramHandle);
+        Engine::BgfxContext::releaseProgramHandle(m_screenTintProgramHandle);
         m_screenTintProgramHandle = BGFX_INVALID_HANDLE;
     }
 
     if (bgfx::isValid(m_programHandle))
     {
-        bgfx::destroy(m_programHandle);
+        Engine::BgfxContext::releaseProgramHandle(m_programHandle);
         m_programHandle = BGFX_INVALID_HANDLE;
     }
 
     if (bgfx::isValid(m_texturedTerrainProgramHandle))
     {
-        bgfx::destroy(m_texturedTerrainProgramHandle);
+        Engine::BgfxContext::releaseProgramHandle(m_texturedTerrainProgramHandle);
         m_texturedTerrainProgramHandle = BGFX_INVALID_HANDLE;
     }
 
     if (bgfx::isValid(m_hudTintedProgramHandle))
     {
-        bgfx::destroy(m_hudTintedProgramHandle);
+        Engine::BgfxContext::releaseProgramHandle(m_hudTintedProgramHandle);
         m_hudTintedProgramHandle = BGFX_INVALID_HANDLE;
     }
 
     if (bgfx::isValid(m_hudDrawListProgramHandle))
     {
-        bgfx::destroy(m_hudDrawListProgramHandle);
+        Engine::BgfxContext::releaseProgramHandle(m_hudDrawListProgramHandle);
         m_hudDrawListProgramHandle = BGFX_INVALID_HANDLE;
     }
 
     if (bgfx::isValid(m_outdoorLitBillboardProgramHandle))
     {
-        bgfx::destroy(m_outdoorLitBillboardProgramHandle);
+        Engine::BgfxContext::releaseProgramHandle(m_outdoorLitBillboardProgramHandle);
         m_outdoorLitBillboardProgramHandle = BGFX_INVALID_HANDLE;
     }
 
@@ -3672,19 +3672,19 @@ void OutdoorGameView::shutdown()
     {
         if (bgfx::isValid(*pProgram))
         {
-            bgfx::destroy(*pProgram);
+            Engine::BgfxContext::releaseProgramHandle(*pProgram);
             *pProgram = BGFX_INVALID_HANDLE;
         }
     }
     if (bgfx::isValid(m_outdoorTexturedFogProgramHandle))
     {
-        bgfx::destroy(m_outdoorTexturedFogProgramHandle);
+        Engine::BgfxContext::releaseProgramHandle(m_outdoorTexturedFogProgramHandle);
         m_outdoorTexturedFogProgramHandle = BGFX_INVALID_HANDLE;
     }
 
     if (bgfx::isValid(m_outdoorBModelLightmapProgramHandle))
     {
-        bgfx::destroy(m_outdoorBModelLightmapProgramHandle);
+        Engine::BgfxContext::releaseProgramHandle(m_outdoorBModelLightmapProgramHandle);
         m_outdoorBModelLightmapProgramHandle = BGFX_INVALID_HANDLE;
     }
 
