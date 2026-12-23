@@ -1402,8 +1402,13 @@ constexpr const char *DefaultStartupMapFile = "out01.odm";
 constexpr int MainMenuMusicTrack = 14;
 constexpr int LoadingOverlayBackgroundCount = 5;
 constexpr uint32_t DungeonTransitionOverlayFrameMilliseconds = 16;
-// Two display frames at 60 Hz: the previous frame has been shown by then, so a frame of the bar never waits for VSync.
-constexpr uint32_t LoadingBarFrameMilliseconds = 33;
+// The loading bar is redrawn from inside the load, one pump per tick: the pump draws the whole overlay screen and
+// ends in bgfx::frame(), which waits for the renderer thread and presents. Measured on the console (209 log), one
+// pump costs about 15-20 ms of the load's own time even when nothing else is running (a cycle of ~45 ms with a 33 ms
+// throttle), and a world switch or map load pumps several hundred times (271 pumps in the xeen map load alone, 219 in
+// a reload of oute3): roughly two to three seconds of map load are spent drawing the bar that advances it.
+// Ten ticks a second still moves a progress bar smoothly and cuts that overhead to a third.
+constexpr uint32_t LoadingBarFrameMilliseconds = 100;
 constexpr uint32_t BronzeRingItemId = 137;
 constexpr uint32_t GoldRingItemId = 138;
 constexpr uint32_t PotionBottleItemId = 220;
