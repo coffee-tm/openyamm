@@ -43,6 +43,7 @@ NativeWindowResolver g_nativeWindowResolver = nullptr;
 // during a view shutdown must not destroy the GPU object, because the next map load hands the same handle out again.
 std::unordered_set<uint16_t> g_retainedPrograms;
 void (*g_retainedProgramReleaseHook)() = nullptr;
+void (*g_retainedTextureReleaseHook)() = nullptr;
 
 #if defined(OPENYAMM_SWITCH)
 // Written from the renderer thread when a GL call fails, read from the game thread right after it submits the call.
@@ -381,6 +382,12 @@ void BgfxContext::shutdown()
         return;
     }
 
+    if (g_retainedTextureReleaseHook != nullptr)
+    {
+        void (*hook)() = g_retainedTextureReleaseHook;
+        g_retainedTextureReleaseHook = nullptr;
+        hook();
+    }
     if (g_retainedProgramReleaseHook != nullptr)
     {
         void (*hook)() = g_retainedProgramReleaseHook;
@@ -439,6 +446,11 @@ bool BgfxContext::releaseProgramHandle(bgfx::ProgramHandle handle)
 void BgfxContext::setRetainedProgramReleaseHook(void (*hook)())
 {
     g_retainedProgramReleaseHook = hook;
+}
+
+void BgfxContext::setRetainedTextureReleaseHook(void (*hook)())
+{
+    g_retainedTextureReleaseHook = hook;
 }
 
 bgfx::RendererType::Enum BgfxContext::getRendererType() const

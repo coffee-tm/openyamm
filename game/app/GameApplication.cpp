@@ -2,6 +2,7 @@
 
 #include "engine/Diagnostics.h"
 #include "engine/SwitchMemoryProbe.h"
+#include "engine/render/ModelRenderer.h"
 
 #include "game/coop/CoopBodies.h"
 #include "game/coop/CoopLobbyBrowser.h"
@@ -13442,6 +13443,11 @@ bool GameApplication::activateWorldForMap(const MapStatsEntry &map)
 
     if (currentWorldId != targetWorldId)
     {
+        // The retained model textures belong to the world being left: nothing is kept across the switch, and holding
+        // the old world's textures while the new one loads would only add to its peak.
+        Engine::ModelRenderer::releaseRetainedTextures(true);
+        Engine::ModelRenderer::setRetainedTexturesEnabled(false);
+        Engine::ModelRenderer::reportRetainedTextures("world switch");
 #if defined(OPENYAMM_SWITCH_MEMORY_PROBE)
         // Bracket the remount in the log with the driver's pool at each end. The switch is one synchronous call
         // inside a frame and bgfx publishes the counter on submit, so both numbers usually match; the pair is the
@@ -14878,6 +14884,10 @@ bool GameApplication::loadCurrentSessionMap(bool initializeView)
     timingLogger.beginStage("renderer shutdown");
     shutdownRenderer();
     timingLogger.stage("renderer shutdown");
+    // Textures the previous map released were kept by ModelRenderer for the next map of this world; a world switch
+    // disables that before its own shutdownRenderer, so only same-world loads inherit them.
+    Engine::ModelRenderer::setRetainedTexturesEnabled(true);
+    Engine::ModelRenderer::reportRetainedTextures("after map unload");
 
     if (!selectedMapMatchesSession || forceReloadSelectedMap)
     {

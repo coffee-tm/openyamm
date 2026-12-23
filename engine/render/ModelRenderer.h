@@ -196,6 +196,16 @@ public:
         m_creatureContour = enabled;
     }
     void shutdown(bool destroyGpu);
+    // Model textures whose last asset went away (a map unload) are kept alive instead of destroyed, up to a byte
+    // budget with the least recently reused evicted first, so loading the same map again - or another map of the same
+    // world - reuses the driver objects instead of paying the upload again. Loading a map uploads its textures on
+    // the render thread inside bgfx::frame(), where the 209 log measures 150-240 ms per compressed texture; a reload
+    // of oute3 re-sent all 278 of them. A world switch and a bgfx shutdown release the cache; while
+    // setRetainedTexturesEnabled(false) the next unload destroys its textures outright (the switch discards the old
+    // world's, and holding them would only add to the next world's peak).
+    static void setRetainedTexturesEnabled(bool enabled);
+    static void releaseRetainedTextures(bool destroyGpu);
+    static void reportRetainedTextures(const char *pWhen);
     void preload(const ModelInstanceSystem &instances);
     void beginFrame();
     // Draws each cascade into its tile of the shadow atlas (views firstViewId onwards). worldCasters submits world
@@ -601,6 +611,8 @@ private:
     {
         bgfx::TextureHandle handle = BGFX_INVALID_HANDLE;
         uint32_t references = 0;
+        // Uploaded bytes of the texture (cooked blocks, or RGBA pixels), charged to the retained-texture budget.
+        uint32_t bytes = 0;
     };
     std::unordered_map<uint64_t, SharedTexture> m_sharedTextures;
 };

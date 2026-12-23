@@ -53,6 +53,9 @@ public:
     static void retainProgramHandle(bgfx::ProgramHandle handle);
     static bool releaseProgramHandle(bgfx::ProgramHandle handle);
     static void setRetainedProgramReleaseHook(void (*hook)());
+    // The same lifetime for game-owned textures kept across map loads (see ModelRenderer's retained textures): the
+    // hook runs before bgfx::shutdown() and must forget its handles without touching the context being torn down.
+    static void setRetainedTextureReleaseHook(void (*hook)());
 
 private:
     class Callback;

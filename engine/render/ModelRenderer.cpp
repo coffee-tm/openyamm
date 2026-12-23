@@ -364,6 +364,143 @@ uint64_t sharedTextureKey(const ModelImage &image, const MaterialImageUse &use)
         + (uint64_t(use.semantic) << 56) + (uint64_t(use.alphaCutoff) << 48) + (use.mips ? 1ull << 47 : 0) + 1;
 }
 
+// ---- Retained model textures ------------------------------------------------------------------------------------
+// A map load hands its textures to the driver on the render thread, inside bgfx::frame(): the 209 log shows 144-251
+// compressed textures per map costing 22-59 s there (150-240 ms each, while RGBA8 uploads run at tens of MB/s), and
+// loading the same map again uploads all of them again (the reload of oute3 re-sent all 278). When the last asset
+// using a shared texture goes away (a map unload) the handle is kept here instead of destroyed, up to a byte budget
+// with the least recently reused evicted first, and prepare() takes it back: a reload or another map of the same
+// world then pays neither the decode nor the upload. A world switch and a bgfx shutdown drop the cache (see
+// setRetainedTexturesEnabled and releaseRetainedTextures). Main thread only, like prepare() and destroy().
+struct RetainedTexture
+{
+    bgfx::TextureHandle handle = BGFX_INVALID_HANDLE;
+    uint32_t bytes = 0;
+    uint64_t lastUse = 0;
+};
+
+// One oute3 map's model textures measure about 85 MB of cooked blocks (66 MB before warm, 105 MB after loading);
+// 160 MB holds a whole map's set so its reload hits, and evicts an older map's leftovers first. Reached, the least
+// recently reused entries are destroyed, so what stays resident is bounded whatever the play order.
+constexpr uint64_t RetainedTextureBudgetBytes = 160ull * 1024ull * 1024ull;
+std::unordered_map<uint64_t, RetainedTexture> g_retainedTextures;
+uint64_t g_retainedTextureBytes = 0;
+uint64_t g_retainedTextureClock = 0;
+bool g_retainedTexturesEnabled = true;
+bool g_retainedTextureHookRegistered = false;
+uint64_t g_retainedTextureHits = 0;
+uint64_t g_retainedTextureUploads = 0;
+
+void discardRetainedTexture(const RetainedTexture &texture, bool destroyGpu)
+{
+    if (destroyGpu && bgfx::isValid(texture.handle) && BgfxContext::isBgfxInitialized())
+    {
+        bgfx::destroy(texture.handle);
+    }
+}
+
+void forgetRetainedTextures(bool destroyGpu)
+{
+    for (const auto &entry : g_retainedTextures)
+    {
+        discardRetainedTexture(entry.second, destroyGpu);
+    }
+    g_retainedTextures.clear();
+    g_retainedTextureBytes = 0;
+}
+
+void clearRetainedTexturesOnBgfxShutdown()
+{
+    // The GL context is about to go: releasing names would only enqueue work for a renderer being torn down.
+    forgetRetainedTextures(false);
+    g_retainedTextureHookRegistered = false;
+}
+
+void evictRetainedTextures()
+{
+    while (g_retainedTextureBytes > RetainedTextureBudgetBytes && !g_retainedTextures.empty())
+    {
+        auto oldest = g_retainedTextures.begin();
+        for (auto it = g_retainedTextures.begin(); it != g_retainedTextures.end(); ++it)
+        {
+            if (it->second.lastUse < oldest->second.lastUse)
+            {
+                oldest = it;
+            }
+        }
+        g_retainedTextureBytes -= oldest->second.bytes;
+        discardRetainedTexture(oldest->second, true);
+        g_retainedTextures.erase(oldest);
+    }
+}
+
+void retainTexture(uint64_t key, bgfx::TextureHandle handle, uint32_t bytes)
+{
+    if (!g_retainedTexturesEnabled || !bgfx::isValid(handle) || !BgfxContext::isBgfxInitialized())
+    {
+        if (bgfx::isValid(handle) && BgfxContext::isBgfxInitialized())
+        {
+            bgfx::destroy(handle);
+        }
+        return;
+    }
+    if (!g_retainedTextureHookRegistered)
+    {
+        BgfxContext::setRetainedTextureReleaseHook(&clearRetainedTexturesOnBgfxShutdown);
+        g_retainedTextureHookRegistered = true;
+    }
+    const auto existing = g_retainedTextures.find(key);
+    if (existing != g_retainedTextures.end())
+    {
+        g_retainedTextureBytes -= existing->second.bytes;
+        discardRetainedTexture(existing->second, true);
+        g_retainedTextures.erase(existing);
+    }
+    g_retainedTextures.emplace(key, RetainedTexture{handle, bytes, ++g_retainedTextureClock});
+    g_retainedTextureBytes += bytes;
+    evictRetainedTextures();
+}
+
+bgfx::TextureHandle takeRetainedTexture(uint64_t key, uint32_t &bytes)
+{
+    const auto found = g_retainedTextures.find(key);
+    if (found == g_retainedTextures.end())
+    {
+        return BGFX_INVALID_HANDLE;
+    }
+    if (!bgfx::isValid(found->second.handle))
+    {
+        g_retainedTextureBytes -= found->second.bytes;
+        g_retainedTextures.erase(found);
+        return BGFX_INVALID_HANDLE;
+    }
+    const RetainedTexture texture = found->second;
+    g_retainedTextureBytes -= texture.bytes;
+    g_retainedTextures.erase(found);
+    bytes = texture.bytes;
+    return texture.handle;
+}
+
+bool hasRetainedTexture(uint64_t key)
+{
+    const auto found = g_retainedTextures.find(key);
+    return found != g_retainedTextures.end() && bgfx::isValid(found->second.handle);
+}
+
+uint32_t preparedTextureBytes(const PreparedModelTexture &prepared)
+{
+    if (prepared.cooked)
+    {
+        return uint32_t(prepared.cooked->blocks.size());
+    }
+    size_t bytes = 0;
+    for (const BgraMipLevel &level : prepared.levels)
+    {
+        bytes += level.pixels.size();
+    }
+    return uint32_t(bytes);
+}
+
 // One row per colour region (mask channel order), 16 stops, sRGB-encoded so the sampler decodes and interpolates.
 bgfx::TextureHandle createRampTexture(const std::vector<ModelColorRamp> &ramps)
 {
@@ -2316,6 +2453,31 @@ void ModelRenderer::preloadStatic(const std::vector<ModelStaticGroup> &groups)
 #endif
 }
 
+void ModelRenderer::setRetainedTexturesEnabled(bool enabled)
+{
+    g_retainedTexturesEnabled = enabled;
+}
+
+void ModelRenderer::releaseRetainedTextures(bool destroyGpu)
+{
+    forgetRetainedTextures(destroyGpu && BgfxContext::isBgfxInitialized());
+}
+
+void ModelRenderer::reportRetainedTextures(const char *pWhen)
+{
+#if defined(OPENYAMM_SWITCH_MEMORY_PROBE)
+    if (!diagnosticsEnabled())
+    {
+        return;
+    }
+    std::cout << "[tex-cache] " << pWhen << " retained=" << g_retainedTextures.size()
+              << " mb=" << (g_retainedTextureBytes >> 20) << " hits=" << g_retainedTextureHits
+              << " uploads=" << g_retainedTextureUploads << std::endl;
+#else
+    (void)pWhen;
+#endif
+}
+
 void ModelRenderer::shutdown(bool destroyGpu)
 {
     destroySunShadows(destroyGpu);
@@ -3450,8 +3612,9 @@ ModelRenderer::PreparedTextures ModelRenderer::prepareTextures(
                 const ModelImage &image = asset->images[size_t(use.imageIndex)];
                 const uint64_t key = sharedTextureKey(image, use);
                 const auto shared = m_sharedTextures.find(key);
-                if ((shared == m_sharedTextures.end() || !bgfx::isValid(shared->second.handle))
-                    && requested.insert(key).second)
+                const bool resident = (shared != m_sharedTextures.end() && bgfx::isValid(shared->second.handle))
+                    || hasRetainedTexture(key);
+                if (!resident && requested.insert(key).second)
                 {
                     requests.push_back({key, &image, use});
                 }
@@ -3525,18 +3688,31 @@ const ModelRenderer::AssetResources *ModelRenderer::prepare(std::shared_ptr<cons
         SharedTexture &shared = m_sharedTextures[key];
         if (!bgfx::isValid(shared.handle))
         {
-            std::optional<PreparedModelTexture> prepared;
-            if (pPrepared != nullptr)
+            shared.handle = takeRetainedTexture(key, shared.bytes);
+            if (bgfx::isValid(shared.handle))
             {
-                const auto found = pPrepared->byKey.find(key);
-                if (found != pPrepared->byKey.end())
-                {
-                    prepared = std::move(found->second);
-                    pPrepared->byKey.erase(found);
-                }
+                ++g_retainedTextureHits;
             }
-            shared.handle = uploadTexture(prepared ? *prepared
-                : prepareTexture(image, use.semantic, use.alphaCutoff, use.mips));
+            else
+            {
+                std::optional<PreparedModelTexture> prepared;
+                if (pPrepared != nullptr)
+                {
+                    const auto found = pPrepared->byKey.find(key);
+                    if (found != pPrepared->byKey.end())
+                    {
+                        prepared = std::move(found->second);
+                        pPrepared->byKey.erase(found);
+                    }
+                }
+                if (!prepared)
+                {
+                    prepared = prepareTexture(image, use.semantic, use.alphaCutoff, use.mips);
+                }
+                shared.bytes = preparedTextureBytes(*prepared);
+                shared.handle = uploadTexture(*prepared);
+                ++g_retainedTextureUploads;
+            }
         }
         ++shared.references;
         resources.textures.push_back({use.imageIndex, int(use.semantic), use.alphaCutoff, use.mips, shared.handle,
@@ -3712,7 +3888,7 @@ void ModelRenderer::destroy(AssetResources &resources)
             const auto shared = m_sharedTextures.find(texture.sharedKey);
             if (shared != m_sharedTextures.end() && --shared->second.references == 0)
             {
-                bgfx::destroy(shared->second.handle);
+                retainTexture(texture.sharedKey, shared->second.handle, shared->second.bytes);
                 m_sharedTextures.erase(shared);
             }
         }
