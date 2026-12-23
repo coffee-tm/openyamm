@@ -10,6 +10,7 @@
 
 #include "game/arcomage/ArcomageLoader.h"
 #include "engine/Diagnostics.h"
+#include "engine/SwitchMemoryProbe.h"
 #include "engine/ImageAssetLoader.h"
 #include "engine/TextTable.h"
 #include "engine/models/GltfModelLoader.h"
@@ -3942,15 +3943,32 @@ bool GameDataLoader::loadInternal(
     m_contentModProvenance.clear();
     m_contentModProblems.clear();
 
+    // Where the common data reload spent its seconds: a world switch rebuilds every table, and until this line each
+    // stage was silent, so the tens of seconds belonged to "common game data recomposed" as one lump.
+    const bool reportCommonDataTimings = Engine::diagnosticsEnabled();
+    const std::chrono::steady_clock::time_point commonDataBegin = std::chrono::steady_clock::now();
+    const auto reportCommonDataStage = [reportCommonDataTimings, commonDataBegin](const char *pStage)
+    {
+        if (!reportCommonDataTimings)
+        {
+            return;
+        }
+        const double elapsedMilliseconds = std::chrono::duration<double, std::milli>(
+            std::chrono::steady_clock::now() - commonDataBegin).count();
+        std::cout << "[common-data] " << pStage << " elapsed_ms=" << elapsedMilliseconds << std::endl;
+    };
+
     if (!loadLayers(assetFileSystem) || !loadClassRegistry(assetFileSystem))
     {
         return false;
     }
+    reportCommonDataStage("layers + classes");
 
     if (!loadMapStats(assetFileSystem))
     {
         return false;
     }
+    reportCommonDataStage("map_stats");
 
     if (!loadMonsterTable(assetFileSystem) || !checkContentMapActors())
     {
@@ -3978,6 +3996,7 @@ bool GameDataLoader::loadInternal(
     {
         return false;
     }
+    reportCommonDataStage("monsters + objects + spells + items");
 
     if (!loadItemEnchantTables(assetFileSystem))
     {
@@ -4088,6 +4107,7 @@ bool GameDataLoader::loadInternal(
     {
         return false;
     }
+    reportCommonDataStage("character tables + mod checks");
 
     m_npcDialogTable.resolveSpecialTopics(m_rosterTable);
 
@@ -4097,11 +4117,13 @@ bool GameDataLoader::loadInternal(
     {
         return false;
     }
+    reportCommonDataStage("merged base tables + mod checks");
 
     if (!applyMergedRuntimeTables())
     {
         return false;
     }
+    reportCommonDataStage("merged runtime tables");
 
     // The content mods under MAW, once the items, houses, routes and maps are known.
     if (m_mawMapLevels && m_mawItemData)
@@ -4158,6 +4180,7 @@ bool GameDataLoader::loadInternal(
     {
         return false;
     }
+    reportCommonDataStage("map entrance + trainers");
 
     if (!loadArcomageLibrary(assetFileSystem))
     {
@@ -4187,6 +4210,8 @@ bool GameDataLoader::loadInternal(
 
         m_loadedTables.push_back({tablePath, dataRowCount, columnCount});
     }
+
+    reportCommonDataStage("tables tail (arcomage + txt tables)");
 
     if constexpr (VerboseMapLoadLogging)
     {
@@ -10525,6 +10550,9 @@ bool GameDataLoader::loadSelectedMap(
         return false;
     }
     timingLogger.stage("actor model manifest ensured");
+#if defined(OPENYAMM_SWITCH_MEMORY_PROBE)
+    Engine::SwitchProbe::reportStage("map load: actor model manifest ensured");
+#endif
     // D-55: a world whose glow is content draws it with Surface materials off.
     std::vector<std::string> surfaceGlowWorlds;
     if (!m_surfaceMaterials)
@@ -10585,6 +10613,9 @@ bool GameDataLoader::loadSelectedMap(
     }
 
     timingLogger.stage("map assets loaded");
+#if defined(OPENYAMM_SWITCH_MEMORY_PROBE)
+    Engine::SwitchProbe::reportStage("map load: map assets loaded");
+#endif
     if (progressPump)
     {
         progressPump();
@@ -10759,6 +10790,9 @@ bool GameDataLoader::loadSelectedMap(
         }
     }
     timingLogger.stage("global lua loaded");
+#if defined(OPENYAMM_SWITCH_MEMORY_PROBE)
+    Engine::SwitchProbe::reportStage("map load: global lua loaded");
+#endif
 
     normalizeMapFaceHintOnlyAttributes(
         *m_selectedMap,
@@ -10845,6 +10879,9 @@ bool GameDataLoader::loadSelectedMap(
         m_selectedMap->eventRuntimeState = std::move(runtimeState);
     }
     timingLogger.stage("event runtime state built");
+#if defined(OPENYAMM_SWITCH_MEMORY_PROBE)
+    Engine::SwitchProbe::reportStage("map load: event runtime state built");
+#endif
 
     if constexpr (VerboseMapLoadLogging)
     {
@@ -11032,6 +11069,9 @@ bool GameDataLoader::loadSelectedMap(
     }
 
     timingLogger.stage("selected map data load complete");
+#if defined(OPENYAMM_SWITCH_MEMORY_PROBE)
+    Engine::SwitchProbe::reportStage("map load: selected map data load complete");
+#endif
     return true;
 }
 

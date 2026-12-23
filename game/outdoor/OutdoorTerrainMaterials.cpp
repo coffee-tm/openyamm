@@ -4,6 +4,7 @@
 
 #include "engine/ImageAssetLoader.h"
 #include "engine/ParallelFor.h"
+#include "engine/SwitchMemoryProbe.h"
 #include "engine/render/CookedTexture.h"
 #include "game/outdoor/OutdoorGeometryUtils.h"
 #include "game/outdoor/OutdoorLightingData.h"
@@ -254,6 +255,9 @@ bool OutdoorTerrainMaterials::initialize(const Engine::AssetFileSystem &assets, 
     {
         return loadSourceImages(assets, config, renderedWater, m_mapCells);
     });
+#if defined(OPENYAMM_SWITCH_MEMORY_PROBE)
+    Engine::SwitchProbe::reportStage("terrain: source images loaded");
+#endif
     // Between the steps below, which create the textures and meshes.
     const auto pumped = [&pump]()
     {
@@ -264,11 +268,7 @@ bool OutdoorTerrainMaterials::initialize(const Engine::AssetFileSystem &assets, 
         return true;
     };
     error = images.error;
-    if (!error.empty() || !m_materials.create(images.materials, config, error) || !pumped()
-        || !createCellTextures(map, tiles) || !createBakedNormals(map, pBakedLighting) || !pumped()
-        || !createShore(images, config, renderedWater, error) || !pumped()
-        || !createMesh(map, tiles, config, subdivision,
-            m_shoreDistance.empty() ? std::nullopt : config.shore))
+    const auto terrainFailed = [&]()
     {
         if (error.empty())
         {
@@ -276,7 +276,36 @@ bool OutdoorTerrainMaterials::initialize(const Engine::AssetFileSystem &assets, 
         }
         shutdown();
         return false;
+    };
+    if (!error.empty() || !m_materials.create(images.materials, config, error) || !pumped())
+    {
+        return terrainFailed();
     }
+#if defined(OPENYAMM_SWITCH_MEMORY_PROBE)
+    Engine::SwitchProbe::reportStage("terrain: material arrays created");
+#endif
+    if (!createCellTextures(map, tiles) || !createBakedNormals(map, pBakedLighting) || !pumped())
+    {
+        return terrainFailed();
+    }
+#if defined(OPENYAMM_SWITCH_MEMORY_PROBE)
+    Engine::SwitchProbe::reportStage("terrain: cell textures and baked normals");
+#endif
+    if (!createShore(images, config, renderedWater, error) || !pumped())
+    {
+        return terrainFailed();
+    }
+#if defined(OPENYAMM_SWITCH_MEMORY_PROBE)
+    Engine::SwitchProbe::reportStage("terrain: shore");
+#endif
+    if (!createMesh(map, tiles, config, subdivision,
+            m_shoreDistance.empty() ? std::nullopt : config.shore))
+    {
+        return terrainFailed();
+    }
+#if defined(OPENYAMM_SWITCH_MEMORY_PROBE)
+    Engine::SwitchProbe::reportStage("terrain: mesh");
+#endif
     m_stats.gpuBytes += m_materials.gpuBytes();
     const char *samplerNames[] = {"s_terrainCells", "s_terrainBakedNormals", "s_terrainShore"};
     for (size_t index = 0; index < m_samplers.size(); ++index)
@@ -541,14 +570,14 @@ bool OutdoorTerrainMaterials::createMesh(const OutdoorMapData &map,
     const float spacing = float(OutdoorMapData::TerrainTileSize) / float(steps);
     const OutdoorMeadowField meadow = buildOutdoorMeadowField(map);
     std::vector<float> heights(size_t(side) * side);
-    for (int j = 0; j < side; ++j)
+    Engine::parallelFor(size_t(side), [&](size_t j)
     {
         for (int i = 0; i < side; ++i)
         {
-            heights[size_t(j) * side + i] =
+            heights[j * size_t(side) + size_t(i)] =
                 outdoorDrawnTerrainHeight(map, m_propYield, float(i) / steps, float(j) / steps, config.smoothing);
         }
-    }
+    });
     const auto cellTile = [&](int cellX, int cellY) -> const OutdoorTerrainTile &
     {
         return tiles[map.tileMap[size_t(cellY * m_mapCells + cellX)]];
@@ -1267,19 +1296,21 @@ bool OutdoorTerrainMaterials::createBakedNormals(const OutdoorMapData &map, cons
     {
         return uint8_t(std::lround(std::clamp(value * 0.5f + 0.5f, 0.0f, 1.0f) * 255.0f));
     };
-    for (int row = 0; row < height; ++row)
+    // Every row samples the immutable map independently: the bake runs once per map load, and on the console's
+    // cores splitting the rows is the difference between one core tracing a million texels and three.
+    Engine::parallelFor(size_t(height), [&](size_t row)
     {
         for (int column = 0; column < width; ++column)
         {
             const float x = bounds[0] + bounds[2] * float(column) / float(std::max(width - 1, 1));
-            const float y = bounds[1] + bounds[3] * float(row) / float(std::max(height - 1, 1));
+            const float y = bounds[1] + bounds[3] * float(int(row)) / float(std::max(height - 1, 1));
             const bx::Vec3 normal = sampleOutdoorRenderedTerrainNormal(map, x, y);
-            uint8_t *pTexel = &normals[(size_t(row) * width + column) * 4];
+            uint8_t *pTexel = &normals[(row * size_t(width) + size_t(column)) * 4];
             pTexel[0] = encode(normal.x);
             pTexel[1] = encode(normal.y);
             pTexel[2] = encode(normal.z);
         }
-    }
+    });
     m_bakedNormals = createRgbaTexture(width, height, {normals});
     m_stats.gpuBytes += normals.size();
     return bgfx::isValid(m_bakedNormals);

@@ -1409,7 +1409,10 @@ constexpr uint32_t DungeonTransitionOverlayFrameMilliseconds = 16;
 // throttle), and a world switch or map load pumps several hundred times (271 pumps in the xeen map load alone, 219 in
 // a reload of oute3): roughly two to three seconds of map load are spent drawing the bar that advances it.
 // Ten ticks a second still moves a progress bar smoothly and cuts that overhead to a third.
-constexpr uint32_t LoadingBarFrameMilliseconds = 100;
+// 100 ms redrew the loading screen about ten times a second, and every redraw is a full overlay draw plus a
+// bgfx::frame() that waits for the render thread: a 60 s load spent several seconds only keeping the bar moving.
+// Five frames a second is still visibly animated and halves that cost.
+constexpr uint32_t LoadingBarFrameMilliseconds = 200;
 constexpr uint32_t BronzeRingItemId = 137;
 constexpr uint32_t GoldRingItemId = 138;
 constexpr uint32_t PotionBottleItemId = 220;
