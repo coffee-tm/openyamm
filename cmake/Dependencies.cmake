@@ -514,6 +514,10 @@ function(openyamm_fetch_bgfx_stack)
     # holes that failed the 2048x2048 uploads; keep the GL storage and overwrite it in place instead.
     if (OPENYAMM_SWITCH)
         openyamm_patch_bgfx("${bgfxSourceDir}" bgfx-switch-transient-buffer-reuse)
+        # Route A shader compile experiment: save glGetProgramBinary blobs to the SD card and load them back
+        # (BgfxContext::Callback cache callbacks), and print per-shader compile / per-program link times from the
+        # render thread. Guarded by OPENYAMM_GL_PROGRAM_PROBE so other platforms keep the stock GL path.
+        openyamm_patch_bgfx("${bgfxSourceDir}" bgfx-program-binary)
     endif()
 
     if (NOT TARGET openyamm_bgfx_headers)

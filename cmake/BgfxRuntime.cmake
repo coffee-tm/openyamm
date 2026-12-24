@@ -336,6 +336,9 @@ function(openyamm_configure_bgfx_runtime)
             # definition rather than #if defined(__SWITCH__) because devkitPro only defines that macro from its own
             # makefile, so the CMake build never had it and the patch was asking for a stack of 0.
             target_compile_definitions(openyamm_bgfx PRIVATE OPENYAMM_RENDER_THREAD_STACK_SIZE=8388608)
+            # Route A shader experiment (bgfx-program-binary patch): per-shader compile / per-program link timing and
+            # the GLES program-binary retrieve hint + link-check fallback. Off on every other platform.
+            target_compile_definitions(openyamm_bgfx PRIVATE OPENYAMM_GL_PROGRAM_PROBE=1)
 
             # bgfx runs its renderer on a pthread it creates itself, with whatever stack the pthread default gives it.
             # This port has no way to ask for more, and the map load dies on a stack that is NOT the one the game's own

@@ -16,14 +16,18 @@
 
 #include <algorithm>
 #include <atomic>
+#include <chrono>
 #include <cstdarg>
 #include <cstdint>
 #include <cstring>
 #include <cstdio>
+#include <filesystem>
+#include <fstream>
 #include <iostream>
 #include <mutex>
 #include <optional>
 #include <string>
+#include <system_error>
 #include <unordered_set>
 #include <utility>
 #include <vector>
@@ -82,6 +86,125 @@ bgfx::RendererType::Enum selectRendererType(bool useNoopRenderer)
 void keepWaylandServerLoaded()
 {
     dlopen("libwayland-server.so.0", RTLD_LAZY | RTLD_NODELETE);
+}
+#endif
+
+#if defined(OPENYAMM_SWITCH)
+// Route A experiment (bgfx-program-binary patch): bgfx already calls cacheReadSize/cacheRead/cacheWrite around
+// glGetProgramBinary/glProgramBinary. Keep the blobs on the SD card beside Mesa's own cache directory so the next
+// launch can load a program binary instead of running Mesa's full GLSL -> TGSI compile again. The key is the shader
+// pair hash already mixed with the driver's GL vendor/renderer/version strings by bgfx; the header carries a magic,
+// format version and checksum so a torn write or a foreign file is a miss, not a crash. Bump the version whenever a
+// Mesa/driver change alters the binary stream (normally the version string in the key already changes it).
+constexpr uint32_t ProgramBinaryCacheMagic = 0x4F595047u; // "OYPG"
+constexpr uint32_t ProgramBinaryCacheVersion = 1;
+constexpr uint32_t ProgramBinaryCacheMaxBytes = 32u * 1024u * 1024u;
+
+uint32_t programBinaryChecksum(const uint8_t *pData, size_t size)
+{
+    uint32_t hash = 2166136261u;
+    for (size_t index = 0; index < size; ++index)
+    {
+        hash ^= pData[index];
+        hash *= 16777619u;
+    }
+    return hash;
+}
+
+std::filesystem::path programBinaryCachePath(uint64_t key)
+{
+    char name[32];
+    std::snprintf(name, sizeof(name), "%016llx.bin", static_cast<unsigned long long>(key));
+    return std::filesystem::path("sdmc:/switch/openyamm/cache/programs") / name;
+}
+
+bool readProgramBinaryFile(uint64_t key, std::vector<uint8_t> &bytes)
+{
+    std::error_code error;
+    const std::filesystem::path path = programBinaryCachePath(key);
+    if (!std::filesystem::exists(path, error))
+    {
+        return false;
+    }
+    std::ifstream stream(path, std::ios::binary);
+    if (!stream)
+    {
+        return false;
+    }
+    struct Header
+    {
+        uint32_t magic;
+        uint32_t version;
+        uint32_t payloadSize;
+        uint32_t checksum;
+    };
+    Header header = {};
+    stream.read(reinterpret_cast<char *>(&header), sizeof(header));
+    if (!stream || header.magic != ProgramBinaryCacheMagic || header.version != ProgramBinaryCacheVersion
+        || header.payloadSize == 0 || header.payloadSize > ProgramBinaryCacheMaxBytes)
+    {
+        return false;
+    }
+    bytes.resize(header.payloadSize);
+    stream.read(reinterpret_cast<char *>(bytes.data()), static_cast<std::streamsize>(bytes.size()));
+    if (!stream || static_cast<size_t>(stream.gcount()) != bytes.size()
+        || programBinaryChecksum(bytes.data(), bytes.size()) != header.checksum)
+    {
+        bytes.clear();
+        return false;
+    }
+    return true;
+}
+
+bool writeProgramBinaryFile(uint64_t key, const void *pData, uint32_t size)
+{
+    if (pData == nullptr || size == 0 || size > ProgramBinaryCacheMaxBytes)
+    {
+        return false;
+    }
+    std::error_code error;
+    std::filesystem::create_directories(std::filesystem::path("sdmc:/switch/openyamm/cache/programs"), error);
+    const std::filesystem::path finalPath = programBinaryCachePath(key);
+    std::filesystem::path tempPath = finalPath;
+    tempPath += ".tmp";
+    struct Header
+    {
+        uint32_t magic;
+        uint32_t version;
+        uint32_t payloadSize;
+        uint32_t checksum;
+    };
+    const Header header{ProgramBinaryCacheMagic, ProgramBinaryCacheVersion, size,
+        programBinaryChecksum(static_cast<const uint8_t *>(pData), size)};
+    {
+        std::ofstream stream(tempPath, std::ios::binary | std::ios::trunc);
+        if (!stream)
+        {
+            return false;
+        }
+        stream.write(reinterpret_cast<const char *>(&header), sizeof(header));
+        stream.write(static_cast<const char *>(pData), static_cast<std::streamsize>(size));
+        stream.flush();
+        if (!stream)
+        {
+            return false;
+        }
+    }
+    std::filesystem::rename(tempPath, finalPath, error);
+    if (error)
+    {
+        // FAT rename over an existing file can fail; replace it instead.
+        std::error_code removeError;
+        std::filesystem::remove(finalPath, removeError);
+        error.clear();
+        std::filesystem::rename(tempPath, finalPath, error);
+        if (error)
+        {
+            std::filesystem::remove(tempPath, error);
+            return false;
+        }
+    }
+    return true;
 }
 #endif
 }
@@ -143,18 +266,63 @@ public:
     {
     }
 
-    uint32_t cacheReadSize(uint64_t) override
+    uint32_t cacheReadSize(uint64_t _id) override
     {
+#if defined(OPENYAMM_SWITCH)
+        m_pendingBinaryKey = _id;
+        m_pendingBinary.clear();
+        const bool found = readProgramBinaryFile(_id, m_pendingBinary);
+        if (diagnosticsEnabled())
+        {
+            std::fprintf(stderr, "[prog-binary] %s key=0x%016llx bytes=%u\n", found ? "hit" : "miss",
+                static_cast<unsigned long long>(_id), static_cast<unsigned int>(m_pendingBinary.size()));
+        }
+        return found ? static_cast<uint32_t>(m_pendingBinary.size()) : 0;
+#else
+        (void)_id;
         return 0;
+#endif
     }
 
-    bool cacheRead(uint64_t, void *, uint32_t) override
+    bool cacheRead(uint64_t _id, void *_pData, uint32_t _size) override
     {
+#if defined(OPENYAMM_SWITCH)
+        if (_id != m_pendingBinaryKey || _pData == nullptr || _size != m_pendingBinary.size())
+        {
+            return false;
+        }
+        std::memcpy(_pData, m_pendingBinary.data(), _size);
+        return true;
+#else
+        (void)_id;
+        (void)_pData;
+        (void)_size;
         return false;
+#endif
     }
 
-    void cacheWrite(uint64_t, const void *, uint32_t) override
+    void cacheWrite(uint64_t _id, const void *_pData, uint32_t _size) override
     {
+#if defined(OPENYAMM_SWITCH)
+        if (_pData == nullptr || _size == 0)
+        {
+            return;
+        }
+        const std::chrono::steady_clock::time_point begin = std::chrono::steady_clock::now();
+        const bool written = writeProgramBinaryFile(_id, _pData, _size);
+        if (diagnosticsEnabled())
+        {
+            const double milliseconds = std::chrono::duration<double, std::milli>(
+                std::chrono::steady_clock::now() - begin).count();
+            std::fprintf(stderr, "[prog-binary] %s key=0x%016llx bytes=%u ms=%.1f\n",
+                written ? "store" : "store-failed", static_cast<unsigned long long>(_id),
+                _size, milliseconds);
+        }
+#else
+        (void)_id;
+        (void)_pData;
+        (void)_size;
+#endif
     }
 
     void screenShot(
@@ -237,6 +405,12 @@ public:
     void captureFrame(const void *, uint32_t) override
     {
     }
+
+private:
+#if defined(OPENYAMM_SWITCH)
+    uint64_t m_pendingBinaryKey = 0;
+    std::vector<uint8_t> m_pendingBinary;
+#endif
 };
 
 BgfxContext::BgfxContext()

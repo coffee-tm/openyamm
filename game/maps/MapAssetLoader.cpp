@@ -32,6 +32,7 @@
 #include "game/tables/TextureFrameTable.h"
 #include "engine/AssetScaleTier.h"
 #include "engine/Diagnostics.h"
+#include "engine/SwitchMemoryProbe.h"
 #include "engine/ImageAssetLoader.h"
 #include "engine/ParallelFor.h"
 #include "engine/SpriteAtlas.h"

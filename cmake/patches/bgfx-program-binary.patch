@@ -1,0 +1,213 @@
+--- a/src/renderer_gl.cpp
++++ b/src/renderer_gl.cpp
+@@ -10,6 +10,10 @@
+ #	include <bx/timer.h>
+ #	include <bx/uint32_t.h>
+ #	include "emscripten.h"
++#if defined(OPENYAMM_GL_PROGRAM_PROBE)
++#	include <chrono>
++#	include <cstdio>
++#endif // OPENYAMM_GL_PROGRAM_PROBE
+ 
+ namespace bgfx { namespace gl
+ {
+@@ -2992,6 +2996,10 @@
+ 						|| s_extension[Extension::OES_get_program_binary].m_supported
+ 						|| s_extension[Extension::IMG_shader_binary     ].m_supported
+ 						) && numFormats > 0;
++#if defined(OPENYAMM_GL_PROGRAM_PROBE)
++				std::fprintf(stderr, "[gl] program_binary support=%d formats=%d gles3=%d\n",
++					m_programBinarySupport ? 1 : 0, int(numFormats), m_gles3 ? 1 : 0);
++#endif
+ 
+ 				m_textureSwizzleSupport = false
+ 					|| s_extension[Extension::ARB_texture_swizzle].m_supported
+@@ -4395,28 +4403,68 @@
+ 						GLenum format;
+ 						bx::read(&reader, format, &err);
+ 
++#if defined(OPENYAMM_GL_PROGRAM_PROBE)
++						// Drop any error left over from earlier GL work (a texture upload OOM leaves one behind), so
++						// the check below answers for glProgramBinary alone instead of refusing a valid binary.
++						while (GL_NO_ERROR != glGetError() )
++						{
++						}
++#endif
+ 						GL_CHECK(glProgramBinary(programId, format, reader.getDataPtr(), (GLsizei)reader.remaining() ) );
++#if defined(OPENYAMM_GL_PROGRAM_PROBE)
++						// A stale, truncated or foreign binary must not poison the program: report a hit only when the
++						// driver accepted it and produced a linked program, otherwise create() falls back to compiling.
++						if (GL_NO_ERROR != glGetError() )
++						{
++							cached = false;
++						}
++						else
++						{
++							GLint binaryLinked = 0;
++							GL_CHECK(glGetProgramiv(programId, GL_LINK_STATUS, &binaryLinked) );
++							if (0 == binaryLinked)
++							{
++								cached = false;
++							}
++						}
++#endif
++					}
++#if defined(OPENYAMM_GL_PROGRAM_PROBE)
++					else
++					{
++						cached = false;
+ 					}
++#endif
+ 
+ 					bx::free(g_allocator, data);
+ 				}
+ 
+ #if BGFX_CONFIG_RENDERER_OPENGL
+ 				GL_CHECK(glProgramParameteri(programId, GL_PROGRAM_BINARY_RETRIEVABLE_HINT, GL_TRUE) );
+-#endif // BGFX_CONFIG_RENDERER_OPENGL
++#elif defined(OPENYAMM_GL_PROGRAM_PROBE) && BGFX_CONFIG_RENDERER_OPENGLES >= 30
++				// GLES 3.0 has the same hint. bgfx only set it for desktop GL, and Mesa needs the hint before link
++				// for glGetProgramBinary to be allowed to return the program.
++				GL_CHECK(glProgramParameteri(programId, GL_PROGRAM_BINARY_RETRIEVABLE_HINT, GL_TRUE) );
++#endif
+ 			}
+ 
+ 			return cached;
+ 		}
+ 
+-		void programCache(GLuint programId, uint64_t _id)
++		uint32_t programCache(GLuint programId, uint64_t _id)
+ 		{
++			uint32_t storedBytes = 0;
+ 			_id ^= m_hash;
+ 
+ 			if (m_programBinarySupport)
+ 			{
+ 				GLint programLength;
+ 				GLenum format;
++#if defined(OPENYAMM_GL_PROGRAM_PROBE)
++				while (GL_NO_ERROR != glGetError() )
++				{
++				}
++#endif
+ 				GL_CHECK(glGetProgramiv(programId, GL_PROGRAM_BINARY_LENGTH, &programLength) );
+ 
+ 				if (0 < programLength)
+@@ -4426,11 +4474,19 @@
+ 					GL_CHECK(glGetProgramBinary(programId, programLength, NULL, &format, &data[4]) );
+ 					*(uint32_t*)data = format;
+ 
+-					g_callback->cacheWrite(_id, data, length);
++#if defined(OPENYAMM_GL_PROGRAM_PROBE)
++					if (GL_NO_ERROR == glGetError() )
++#endif
++					{
++						g_callback->cacheWrite(_id, data, length);
++						storedBytes = length;
++					}
+ 
+ 					bx::free(g_allocator, data);
+ 				}
+ 			}
++
++			return storedBytes;
+ 		}
+ 
+ 		void commit(UniformBuffer& _uniformBuffer)
+@@ -5059,7 +5115,19 @@
+ 		BX_TRACE("Program create: GL%d: GL%d, GL%d", m_id, _vsh.m_id, _fsh.m_id);
+ 
+ 		const uint64_t id = (uint64_t(_vsh.m_hash)<<32) | _fsh.m_hash;
++#if defined(OPENYAMM_GL_PROGRAM_PROBE)
++		// Item 1 of the shader investigation: on the render thread, where Mesa actually compiles and links, separate
++		// the binary-cache lookup, glLinkProgram and the binary store so the next run says which one holds the seconds.
++		const auto openyammProgramBegin = std::chrono::steady_clock::now();
++		const auto openyammCacheBegin = openyammProgramBegin;
++		double openyammLinkMs = 0.0;
++		double openyammStoreMs = 0.0;
++		uint32_t openyammStoredBytes = 0;
++#endif
+ 		const bool cached = s_renderGL->programFetchFromCache(m_id, id);
++#if defined(OPENYAMM_GL_PROGRAM_PROBE)
++		const auto openyammCacheEnd = std::chrono::steady_clock::now();
++#endif
+ 
+ 		if (!cached)
+ 		{
+@@ -5073,7 +5141,14 @@
+ 					GL_CHECK(glAttachShader(m_id, _fsh.m_id) );
+ 				}
+ 
++#if defined(OPENYAMM_GL_PROGRAM_PROBE)
++				const auto openyammLinkBegin = std::chrono::steady_clock::now();
++#endif
+ 				GL_CHECK(glLinkProgram(m_id) );
++#if defined(OPENYAMM_GL_PROGRAM_PROBE)
++				openyammLinkMs = std::chrono::duration<double, std::milli>(
++					std::chrono::steady_clock::now() - openyammLinkBegin).count();
++#endif
+ 				GL_CHECK(glGetProgramiv(m_id, GL_LINK_STATUS, &linked) );
+ 
+ 				if (0 == linked)
+@@ -5090,14 +5165,38 @@
+ 				GL_CHECK(glDeleteProgram(m_id) );
+ 				m_usedCount = 0;
+ 				m_id = 0;
++#if defined(OPENYAMM_GL_PROGRAM_PROBE)
++				std::fprintf(stderr,
++					"[glprog] vs=%08x fs=%08x hit=%d ok=0 cache_ms=%.1f link_ms=%.1f store_ms=%.1f stored_bytes=%u total_ms=%.1f\n",
++					unsigned(_vsh.m_hash), unsigned(_fsh.m_hash), cached ? 1 : 0,
++					std::chrono::duration<double, std::milli>(openyammCacheEnd - openyammCacheBegin).count(),
++					openyammLinkMs, openyammStoreMs, openyammStoredBytes,
++					std::chrono::duration<double, std::milli>(std::chrono::steady_clock::now() - openyammProgramBegin).count() );
++#endif
+ 				return;
+ 			}
+ 
++#if defined(OPENYAMM_GL_PROGRAM_PROBE)
++			const auto openyammStoreBegin = std::chrono::steady_clock::now();
++			openyammStoredBytes = s_renderGL->programCache(m_id, id);
++			openyammStoreMs = std::chrono::duration<double, std::milli>(
++				std::chrono::steady_clock::now() - openyammStoreBegin).count();
++#else
+ 			s_renderGL->programCache(m_id, id);
++#endif
+ 		}
+ 
+ 		init();
+ 
++#if defined(OPENYAMM_GL_PROGRAM_PROBE)
++		std::fprintf(stderr,
++			"[glprog] vs=%08x fs=%08x hit=%d ok=1 cache_ms=%.1f link_ms=%.1f store_ms=%.1f stored_bytes=%u total_ms=%.1f\n",
++			unsigned(_vsh.m_hash), unsigned(_fsh.m_hash), cached ? 1 : 0,
++			std::chrono::duration<double, std::milli>(openyammCacheEnd - openyammCacheBegin).count(),
++			openyammLinkMs, openyammStoreMs, openyammStoredBytes,
++			std::chrono::duration<double, std::milli>(std::chrono::steady_clock::now() - openyammProgramBegin).count() );
++#endif
++
+ 		if (!cached
+ 		&&  s_renderGL->m_workaround.m_detachShader)
+ 		{
+@@ -6915,10 +7014,22 @@
+ 				GL_CHECK(glShaderSource(m_id, 1, &str, &len) );
+ 			}
+ 
++#if defined(OPENYAMM_GL_PROGRAM_PROBE)
++			const auto openyammCompileBegin = std::chrono::steady_clock::now();
++#endif
+ 			GL_CHECK(glCompileShader(m_id) );
++#if defined(OPENYAMM_GL_PROGRAM_PROBE)
++			const double openyammCompileMs = std::chrono::duration<double, std::milli>(
++				std::chrono::steady_clock::now() - openyammCompileBegin).count();
++#endif
+ 
+ 			GLint compiled = 0;
+ 			GL_CHECK(glGetShaderiv(m_id, GL_COMPILE_STATUS, &compiled) );
++#if defined(OPENYAMM_GL_PROGRAM_PROBE)
++			std::fprintf(stderr, "[glshader] type=%c hash=%08x src_bytes=%d compile_ms=%.1f ok=%d\n",
++				GL_VERTEX_SHADER == m_type ? 'V' : (GL_FRAGMENT_SHADER == m_type ? 'F' : 'C'),
++				unsigned(m_hash), int(code.getLength()), openyammCompileMs, 0 != compiled ? 1 : 0);
++#endif
+ 
+ 			if (0 == compiled)
+ 			{

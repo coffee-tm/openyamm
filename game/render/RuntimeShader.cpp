@@ -4,6 +4,7 @@
 #include "engine/SwitchMemoryProbe.h"
 #include "engine/SwitchTrace.h"
 
+#include <bx/hash.h>
 #include <SDL3/SDL.h>
 #include <chrono>
 #include <cstdint>
@@ -14,6 +15,7 @@
 #include <map>
 #include <string>
 #include <system_error>
+#include <unordered_set>
 #include <vector>
 
 namespace OpenYAMM::Game
@@ -29,6 +31,25 @@ bool shaderExists(const std::filesystem::path &path)
 {
     std::error_code error;
     return std::filesystem::exists(path, error);
+}
+
+// The GL renderer logs each shader it compiles with the murmur2 hash bgfx computed from the same bytes (see the
+// bgfx-program-binary patch). Printing the name and hash once per shader joins the two logs without touching the
+// render thread. Only when diagnostics are on: logging disabled means no output and no hash work here.
+void reportShaderSourceHash(const char *pName, const void *pData, size_t size)
+{
+    if (!Engine::diagnosticsEnabled())
+    {
+        return;
+    }
+    static std::unordered_set<std::string> reported;
+    if (!reported.insert(pName).second)
+    {
+        return;
+    }
+    const uint32_t hash = bx::hash<bx::HashMurmur2A>(pData, static_cast<uint32_t>(size));
+    std::cout << "[shader-id] " << pName << " hash=0x" << std::hex << hash << std::dec
+              << " bytes=" << size << std::endl;
 }
 
 #if defined(OPENYAMM_SWITCH)
@@ -225,6 +246,7 @@ bgfx::ProgramHandle loadRuntimeProgram(const char *pVertexShaderName, const char
                 std::cerr << "Failed to read shader: " << path << '\n';
                 return BGFX_INVALID_HANDLE;
             }
+            reportShaderSourceHash(pName, bytes.data(), bytes.size());
             bytesLoaded = uint64_t(bytes.size());
 #if defined(OPENYAMM_SWITCH) && OPENYAMM_SWITCH_TRACE
             // Printed before the driver sees the source: on the Switch build the ESSL programs are GLSL text that the
@@ -312,6 +334,7 @@ bgfx::ProgramHandle loadOutdoorRuntimeProgram(const char *pVertexShaderName, con
                 std::cerr << "Failed to read shader: " << shaderPath << '\n';
                 return BGFX_INVALID_HANDLE;
             }
+            reportShaderSourceHash(pShaderName, shaderBytes.data(), shaderBytes.size());
             const bgfx::Memory *pShaderMemory =
                 bgfx::copy(shaderBytes.data(), static_cast<uint32_t>(shaderBytes.size()));
 #if defined(OPENYAMM_SWITCH_MEMORY_PROBE)

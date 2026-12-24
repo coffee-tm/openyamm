@@ -3947,15 +3947,19 @@ bool GameDataLoader::loadInternal(
     // stage was silent, so the tens of seconds belonged to "common game data recomposed" as one lump.
     const bool reportCommonDataTimings = Engine::diagnosticsEnabled();
     const std::chrono::steady_clock::time_point commonDataBegin = std::chrono::steady_clock::now();
-    const auto reportCommonDataStage = [reportCommonDataTimings, commonDataBegin](const char *pStage)
+    std::chrono::steady_clock::time_point commonDataLast = commonDataBegin;
+    const auto reportCommonDataStage = [reportCommonDataTimings, commonDataBegin, &commonDataLast](const char *pStage)
     {
         if (!reportCommonDataTimings)
         {
             return;
         }
-        const double elapsedMilliseconds = std::chrono::duration<double, std::milli>(
-            std::chrono::steady_clock::now() - commonDataBegin).count();
-        std::cout << "[common-data] " << pStage << " elapsed_ms=" << elapsedMilliseconds << std::endl;
+        const std::chrono::steady_clock::time_point now = std::chrono::steady_clock::now();
+        const double deltaMilliseconds = std::chrono::duration<double, std::milli>(now - commonDataLast).count();
+        const double elapsedMilliseconds = std::chrono::duration<double, std::milli>(now - commonDataBegin).count();
+        commonDataLast = now;
+        std::cout << "[common-data] " << pStage << " delta_ms=" << deltaMilliseconds
+                  << " elapsed_ms=" << elapsedMilliseconds << std::endl;
     };
 
     if (!loadLayers(assetFileSystem) || !loadClassRegistry(assetFileSystem))
@@ -3974,29 +3978,39 @@ bool GameDataLoader::loadInternal(
     {
         return false;
     }
+    reportCommonDataStage("monster table");
 
     if (!loadMonsterProjectileTable(assetFileSystem))
     {
         return false;
     }
+    reportCommonDataStage("monster projectiles");
 
     if (!loadObjectTable(assetFileSystem))
     {
         return false;
     }
+    reportCommonDataStage("object table");
 
     if (!loadSpellTable(assetFileSystem))
     {
         return false;
     }
+    reportCommonDataStage("spell table");
 
-    // The mods' monsters are checked against the projectiles, the items their drops name and the maps' encounters;
-    // the items of their map additions against the items and objects.
-    if (!loadItemTable(assetFileSystem) || !checkContentModMonsters(assetFileSystem) || !checkContentMapItems())
+    if (!loadItemTable(assetFileSystem))
     {
         return false;
     }
-    reportCommonDataStage("monsters + objects + spells + items");
+    reportCommonDataStage("item table");
+
+    // The mods' monsters are checked against the projectiles, the items their drops name and the maps' encounters;
+    // the items of their map additions against the items and objects.
+    if (!checkContentModMonsters(assetFileSystem) || !checkContentMapItems())
+    {
+        return false;
+    }
+    reportCommonDataStage("mod monster + map item checks");
 
     if (!loadItemEnchantTables(assetFileSystem))
     {
