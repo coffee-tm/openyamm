@@ -888,8 +888,8 @@ bool refitChangedItem(
         return false;
     }
 
-    const uint8_t width = std::max<uint8_t>(1, pDefinition->inventoryWidth);
-    const uint8_t height = std::max<uint8_t>(1, pDefinition->inventoryHeight);
+    const uint8_t width = itemTable.inventoryWidth(*pDefinition);
+    const uint8_t height = itemTable.inventoryHeight(*pDefinition);
 
     if (pItem->width == width && pItem->height == height)
     {

@@ -1916,8 +1916,8 @@ std::optional<GameplayChestItemState> buildFixedChestItem(uint32_t itemId, const
     item.quantity = item.item.quantity;
 
     const ItemDefinition *pDefinition = pItemTable->get(item.itemId);
-    item.width = pDefinition != nullptr ? std::max<uint8_t>(1, pDefinition->inventoryWidth) : 1;
-    item.height = pDefinition != nullptr ? std::max<uint8_t>(1, pDefinition->inventoryHeight) : 1;
+    item.width = pDefinition != nullptr ? pItemTable->inventoryWidth(*pDefinition) : 1;
+    item.height = pDefinition != nullptr ? pItemTable->inventoryHeight(*pDefinition) : 1;
     return item;
 }
 
@@ -3734,8 +3734,8 @@ bool readIndoorHeldItemPayload(
 
     if (pItemDefinition != nullptr)
     {
-        item.width = pItemDefinition->inventoryWidth;
-        item.height = pItemDefinition->inventoryHeight;
+        item.width = pItemTable->inventoryWidth(*pItemDefinition);
+        item.height = pItemTable->inventoryHeight(*pItemDefinition);
     }
 
     return true;

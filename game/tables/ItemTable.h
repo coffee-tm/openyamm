@@ -6,6 +6,7 @@
 
 #include <array>
 #include <cstdint>
+#include <memory>
 #include <optional>
 #include <string>
 #include <string_view>
@@ -403,6 +404,11 @@ public:
     // The first spellbook teaching the spell that the world may generate (its own MM6/MM7/MM8 book design).
     std::optional<uint32_t> spellbookItemIdForSpell(uint32_t spellId, const std::string &worldId) const;
     const std::vector<ItemDefinition> &entries() const;
+    // The item's size in inventory cells: from its authored item_visuals row, else read once from its icon file's
+    // header the first time the item is measured (0 in the row until then). Common game data is composed again on
+    // every world switch; reading every icon's header there was the item table's ~9 s.
+    uint8_t inventoryWidth(const ItemDefinition &definition) const;
+    uint8_t inventoryHeight(const ItemDefinition &definition) const;
     const std::vector<ItemSetBonusDefinition> &setBonuses() const;
     // Binds every item to its icon's ground model (engine/world_items/items.yml), after the item rows are loaded.
     void setGroundModels(const ItemModelBindings &bindings);
@@ -420,7 +426,13 @@ public:
     bool hasGroundModel(uint32_t itemId) const;
 
 private:
+    // Icon lookups for inventoryWidth/inventoryHeight: the resolved size is written into the ItemDefinition, so each
+    // item's icon is opened at most once per composed table.
+    struct IconSizeCache;
+    void resolveInventorySize(const ItemDefinition &definition) const;
+
     std::vector<ItemDefinition> m_entries;
+    mutable std::shared_ptr<IconSizeCache> m_pIconSizeCache;
     std::vector<ItemSetBonusDefinition> m_setBonuses;
     std::unordered_map<uint16_t, WorkshopModDefinition> m_workshopMods;
     std::unordered_map<uint32_t, ImplantDefinition> m_implants;

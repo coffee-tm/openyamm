@@ -237,8 +237,8 @@ void resolveChestItemSize(GameplayChestItemState &item, const ItemTable *pItemTa
 
     item.itemId = item.item.objectDescriptionId != 0 ? item.item.objectDescriptionId : item.itemId;
     const ItemDefinition *pItemDefinition = pItemTable != nullptr ? pItemTable->get(item.itemId) : nullptr;
-    item.width = pItemDefinition != nullptr ? std::max<uint8_t>(1, pItemDefinition->inventoryWidth) : 1;
-    item.height = pItemDefinition != nullptr ? std::max<uint8_t>(1, pItemDefinition->inventoryHeight) : 1;
+    item.width = pItemDefinition != nullptr ? pItemTable->inventoryWidth(*pItemDefinition) : 1;
+    item.height = pItemDefinition != nullptr ? pItemTable->inventoryHeight(*pItemDefinition) : 1;
 }
 
 void tryPlaceHiddenChestItems(GameplayChestViewState &view)

@@ -5165,8 +5165,8 @@ int HeadlessGameplayDiagnostics::runVerifyOutdoorWorldItemFloor(
     InventoryItem item = {};
     item.objectDescriptionId = TestItemId;
     item.quantity = 1;
-    item.width = pItemDefinition->inventoryWidth;
-    item.height = pItemDefinition->inventoryHeight;
+    item.width = gameDataLoader.getItemTable().inventoryWidth(*pItemDefinition);
+    item.height = gameDataLoader.getItemTable().inventoryHeight(*pItemDefinition);
     const float sourceZ = static_cast<float>(pPartyStart->z) + CameraEyeHeight;
     const float yawRadians = static_cast<float>(pPartyStart->facing) * Pi / 180.0f;
     const size_t worldItemIndex = scenario.world.worldItemCount();
@@ -24056,7 +24056,8 @@ int HeadlessGameplayDiagnostics::runRegressionSuite(
 
                 for (const ItemDefinition &entry : gameDataLoader.getItemTable().entries())
                 {
-                    if (entry.itemId != 0 && entry.inventoryWidth == 1 && entry.inventoryHeight == 1)
+                    if (entry.itemId != 0 && gameDataLoader.getItemTable().inventoryWidth(entry) == 1
+                        && gameDataLoader.getItemTable().inventoryHeight(entry) == 1)
                     {
                         fixedItemId = entry.itemId;
                         break;
@@ -24203,7 +24204,8 @@ int HeadlessGameplayDiagnostics::runRegressionSuite(
 
                 for (const ItemDefinition &entry : gameDataLoader.getItemTable().entries())
                 {
-                    if (entry.itemId != 0 && entry.inventoryWidth == 1 && entry.inventoryHeight == 1)
+                    if (entry.itemId != 0 && gameDataLoader.getItemTable().inventoryWidth(entry) == 1
+                        && gameDataLoader.getItemTable().inventoryHeight(entry) == 1)
                     {
                         fixedItemId = entry.itemId;
                         break;
@@ -25387,8 +25389,8 @@ int HeadlessGameplayDiagnostics::runRegressionSuite(
             InventoryItem item = {};
             item.objectDescriptionId = 104;
             item.quantity = 1;
-            item.width = pItemDefinition->inventoryWidth;
-            item.height = pItemDefinition->inventoryHeight;
+            item.width = gameDataLoader.getItemTable().inventoryWidth(*pItemDefinition);
+            item.height = gameDataLoader.getItemTable().inventoryHeight(*pItemDefinition);
 
             const size_t initialCount = scenario.world.worldItemCount();
 

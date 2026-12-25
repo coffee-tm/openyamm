@@ -222,8 +222,8 @@ InventoryItem InventoryItemMixingRuntime::makeBottleItem(const ItemTable &itemTa
 
     if (const ItemDefinition *pDefinition = itemTable.get(bottleItemId))
     {
-        bottle.width = std::max<uint8_t>(1, pDefinition->inventoryWidth);
-        bottle.height = std::max<uint8_t>(1, pDefinition->inventoryHeight);
+        bottle.width = itemTable.inventoryWidth(*pDefinition);
+        bottle.height = itemTable.inventoryHeight(*pDefinition);
     }
 
     return bottle;
@@ -349,8 +349,8 @@ InventoryItemMixResult InventoryItemMixingRuntime::mixItems(
 
         if (const ItemDefinition *pPotionDefinition = itemTable.get(potion.objectDescriptionId))
         {
-            potion.width = std::max<uint8_t>(1, pPotionDefinition->inventoryWidth);
-            potion.height = std::max<uint8_t>(1, pPotionDefinition->inventoryHeight);
+            potion.width = itemTable.inventoryWidth(*pPotionDefinition);
+            potion.height = itemTable.inventoryHeight(*pPotionDefinition);
         }
 
         result.heldItemReplacement = potion;

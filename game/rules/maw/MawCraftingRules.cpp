@@ -985,8 +985,8 @@ CraftResult MawCraftingRules::becomeUpgrade(
 {
     InventoryItem &item = result.target;
     item.objectDescriptionId = upgrade.itemId;
-    item.width = upgrade.inventoryWidth;
-    item.height = upgrade.inventoryHeight;
+    item.width = context.pItemTable->inventoryWidth(upgrade);
+    item.height = context.pItemTable->inventoryHeight(upgrade);
     result.possible = true;
     result.materialConsumed = true;
     result.summary = Engine::tr("Becomes {item}", {{"item", Engine::localize(upgrade.name)}});

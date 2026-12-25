@@ -509,8 +509,8 @@ std::optional<GameplayChestItemState> buildFixedChestItem(uint32_t itemId, const
     item.quantity = item.item.quantity;
 
     const ItemDefinition *pDefinition = pItemTable->get(item.itemId);
-    item.width = pDefinition != nullptr ? std::max<uint8_t>(1, pDefinition->inventoryWidth) : 1;
-    item.height = pDefinition != nullptr ? std::max<uint8_t>(1, pDefinition->inventoryHeight) : 1;
+    item.width = pDefinition != nullptr ? pItemTable->inventoryWidth(*pDefinition) : 1;
+    item.height = pDefinition != nullptr ? pItemTable->inventoryHeight(*pDefinition) : 1;
     return item;
 }
 constexpr float ActorMeleeRange = 307.2f;
@@ -5965,8 +5965,8 @@ void OutdoorWorldRuntime::materializeMapDeltaWorldItems()
         worldItem.worldItemId = m_nextWorldItemId++;
         worldItem.item.objectDescriptionId = static_cast<uint32_t>(rawItemId);
         worldItem.item.quantity = 1;
-        worldItem.item.width = pItemDefinition->inventoryWidth;
-        worldItem.item.height = pItemDefinition->inventoryHeight;
+        worldItem.item.width = m_pItemTable->inventoryWidth(*pItemDefinition);
+        worldItem.item.height = m_pItemTable->inventoryHeight(*pItemDefinition);
         ItemGenerator::assignPlacedPotionPower(worldItem.item, *m_pItemTable, rng);
         ItemGenerator::assignSpecialItemEnchants(worldItem.item, *pItemDefinition);
         worldItem.goldAmount = pItemDefinition->isGold() ? static_cast<uint32_t>(std::max(0, rawGoldAmount)) : 0;
@@ -25072,8 +25072,8 @@ bool OutdoorWorldRuntime::summonEventPayload(
         {
             worldItem.item.objectDescriptionId = pItemDefinition->itemId;
             worldItem.item.quantity = 1;
-            worldItem.item.width = pItemDefinition->inventoryWidth;
-            worldItem.item.height = pItemDefinition->inventoryHeight;
+            worldItem.item.width = m_pItemTable->inventoryWidth(*pItemDefinition);
+            worldItem.item.height = m_pItemTable->inventoryHeight(*pItemDefinition);
             worldItem.goldAmount = pItemDefinition->isGold() ? 1u : 0u;
             worldItem.isGold = worldItem.goldAmount > 0;
         }

@@ -222,8 +222,8 @@ InventoryItem ItemGenerator::makeInventoryItem(
 
     if (pItemDefinition != nullptr)
     {
-        item.width = std::max<uint8_t>(1, pItemDefinition->inventoryWidth);
-        item.height = std::max<uint8_t>(1, pItemDefinition->inventoryHeight);
+        item.width = itemTable.inventoryWidth(*pItemDefinition);
+        item.height = itemTable.inventoryHeight(*pItemDefinition);
         item.identified = defaultIdentifiedState(*pItemDefinition, mode);
         item.rarity = pItemDefinition->rarity;
         initializeWandCharges(item, *pItemDefinition, 0);

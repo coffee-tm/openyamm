@@ -4800,8 +4800,8 @@ bool Party::addToPouch(ItemPouch pouch, const InventoryItem &item)
     InventoryItem placed = item;
     // At the size its item row gives it: an item made before the table was known (a seeded party's) has none yet.
     const ItemDefinition *pDefinition = m_pItemTable != nullptr ? m_pItemTable->get(item.objectDescriptionId) : nullptr;
-    placed.width = std::max<uint8_t>(1, pDefinition != nullptr ? pDefinition->inventoryWidth : item.width);
-    placed.height = std::max<uint8_t>(1, pDefinition != nullptr ? pDefinition->inventoryHeight : item.height);
+    placed.width = std::max<uint8_t>(1, pDefinition != nullptr ? m_pItemTable->inventoryWidth(*pDefinition) : item.width);
+    placed.height = std::max<uint8_t>(1, pDefinition != nullptr ? m_pItemTable->inventoryHeight(*pDefinition) : item.height);
     const std::optional<std::pair<uint8_t, uint8_t>> place =
         findFirstFreeInventorySlot(items, placed.width, placed.height, PouchGrid);
 
@@ -9085,7 +9085,7 @@ uint8_t Party::resolveInventoryWidth(uint32_t objectDescriptionId) const
         return 1;
     }
 
-    return std::max<uint8_t>(1, pItemDefinition->inventoryWidth);
+    return m_pItemTable->inventoryWidth(*pItemDefinition);
 }
 
 uint8_t Party::resolveInventoryHeight(uint32_t objectDescriptionId) const
@@ -9102,7 +9102,7 @@ uint8_t Party::resolveInventoryHeight(uint32_t objectDescriptionId) const
         return 1;
     }
 
-    return std::max<uint8_t>(1, pItemDefinition->inventoryHeight);
+    return m_pItemTable->inventoryHeight(*pItemDefinition);
 }
 
 const std::vector<Character> &Party::members() const

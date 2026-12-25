@@ -17,6 +17,7 @@
 #include <cstdint>
 #include <cstdlib>
 #include <cstring>
+#include <mutex>
 #include <unordered_map>
 #include <unordered_set>
 
@@ -720,15 +721,77 @@ uint8_t inventorySlotsFromPixels(int pixelSize)
 }
 }
 
+struct ItemTable::IconSizeCache
+{
+    const Engine::AssetFileSystem *pAssetFileSystem = nullptr;
+    Engine::DirectoryAssetPathCache directories;
+    Engine::AssetPathLookupCache paths;
+    std::unordered_map<std::string, std::optional<Engine::ImageDimensions>> dimensions;
+    std::mutex mutex;
+};
+
+void ItemTable::resolveInventorySize(const ItemDefinition &definition) const
+{
+    if (definition.inventoryWidth != 0 && definition.inventoryHeight != 0)
+    {
+        return;
+    }
+
+    uint8_t width = 1;
+    uint8_t height = 1;
+    std::string iconVirtualPath;
+
+    if (m_pIconSizeCache && m_pIconSizeCache->pAssetFileSystem != nullptr && !definition.iconName.empty())
+    {
+        const std::lock_guard<std::mutex> lock(m_pIconSizeCache->mutex);
+
+        if (definition.inventoryWidth != 0 && definition.inventoryHeight != 0)
+        {
+            return;
+        }
+
+        int iconWidth = 0;
+        int iconHeight = 0;
+
+        if (loadBitmapDimensions(*m_pIconSizeCache->pAssetFileSystem, m_pIconSizeCache->directories,
+                m_pIconSizeCache->paths, m_pIconSizeCache->dimensions, definition.iconName, iconWidth, iconHeight,
+                iconVirtualPath))
+        {
+            width = inventorySlotsFromPixels(iconWidth);
+            height = inventorySlotsFromPixels(iconHeight);
+        }
+    }
+
+    ItemDefinition &mutableDefinition = const_cast<ItemDefinition &>(definition);
+    mutableDefinition.inventoryWidth = width;
+    mutableDefinition.inventoryHeight = height;
+
+    if (!iconVirtualPath.empty())
+    {
+        mutableDefinition.iconVirtualPath = std::move(iconVirtualPath);
+    }
+}
+
+uint8_t ItemTable::inventoryWidth(const ItemDefinition &definition) const
+{
+    resolveInventorySize(definition);
+    return definition.inventoryWidth != 0 ? definition.inventoryWidth : 1;
+}
+
+uint8_t ItemTable::inventoryHeight(const ItemDefinition &definition) const
+{
+    resolveInventorySize(definition);
+    return definition.inventoryHeight != 0 ? definition.inventoryHeight : 1;
+}
+
 bool ItemTable::load(
     const Engine::AssetFileSystem &assetFileSystem,
     const std::vector<std::vector<std::string>> &itemRows,
     const std::vector<std::vector<std::string>> &randomItemRows
 )
 {
-    Engine::DirectoryAssetPathCache directories;
-    Engine::AssetPathLookupCache paths;
-    std::unordered_map<std::string, std::optional<Engine::ImageDimensions>> dimensions;
+    m_pIconSizeCache = std::make_shared<IconSizeCache>();
+    m_pIconSizeCache->pAssetFileSystem = &assetFileSystem;
     uint32_t maxItemId = 0;
     m_worldLoot.clear();
 
@@ -836,21 +899,11 @@ bool ItemTable::load(
         entry.importStatus = getCell(row, 43);
         entry.balanceProfile = getCell(row, 44);
 
-        int iconWidth = 0;
-        int iconHeight = 0;
-
-        if (loadBitmapDimensions(
-                assetFileSystem, directories, paths, dimensions, entry.iconName,
-                iconWidth, iconHeight, entry.iconVirtualPath))
-        {
-            entry.inventoryWidth = inventorySlotsFromPixels(iconWidth);
-            entry.inventoryHeight = inventorySlotsFromPixels(iconHeight);
-        }
-        else
-        {
-            entry.inventoryWidth = 1;
-            entry.inventoryHeight = 1;
-        }
+        // 0: not measured yet. inventoryWidth/inventoryHeight read the icon's header when an item's size is first
+        // needed (and item_visuals rows below set it outright), instead of opening every icon here - roughly 1,200
+        // files on each world switch's common data reload.
+        entry.inventoryWidth = 0;
+        entry.inventoryHeight = 0;
 
         if (authoredInventoryWidth > 0 && authoredInventoryHeight > 0)
         {
