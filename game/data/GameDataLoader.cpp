@@ -4016,114 +4016,149 @@ bool GameDataLoader::loadInternal(
     {
         return false;
     }
+    reportCommonDataStage("char tables: item enchant");
 
     if (!loadChestTable(assetFileSystem))
     {
         return false;
     }
+    reportCommonDataStage("char tables: chest");
 
     if (!loadHouseTable(assetFileSystem))
     {
         return false;
     }
+    reportCommonDataStage("char tables: house");
 
     if (!loadAwardTable(assetFileSystem))
     {
         return false;
     }
+    reportCommonDataStage("char tables: award");
 
     if (!loadJournalTables(assetFileSystem))
     {
         return false;
     }
+    reportCommonDataStage("char tables: journal");
 
     if (!loadClassMultiplierTable(assetFileSystem))
     {
         return false;
     }
+    reportCommonDataStage("char tables: class multipliers");
 
     if (!loadClassSkillTable(assetFileSystem))
     {
         return false;
     }
+    reportCommonDataStage("char tables: class skills");
 
     if (!loadCharacterInspectTable(assetFileSystem))
     {
         return false;
     }
+    reportCommonDataStage("char tables: character inspect");
 
     if (!loadRaceStartingStatsTable(assetFileSystem))
     {
         return false;
     }
+    reportCommonDataStage("char tables: race starting stats");
 
     if (!loadReadableScrollTable(assetFileSystem))
     {
         return false;
     }
+    reportCommonDataStage("char tables: readable scroll");
 
     if (!loadPotionMixingTable(assetFileSystem))
     {
         return false;
     }
+    reportCommonDataStage("char tables: potion mixing");
 
     if (!loadPotionNoteTable(assetFileSystem))
     {
         return false;
     }
+    reportCommonDataStage("char tables: potion notes");
 
     if (!loadPortraitFrameTable(assetFileSystem))
     {
         return false;
     }
+    reportCommonDataStage("char tables: portrait frames");
 
     if (!loadIconFrameTable(assetFileSystem))
     {
         return false;
     }
+    reportCommonDataStage("char tables: icon frames");
 
     if (!loadSpellFxTable(assetFileSystem))
     {
         return false;
     }
+    reportCommonDataStage("char tables: spell fx");
 
     if (!loadPortraitFxEventTable(assetFileSystem))
     {
         return false;
     }
+    reportCommonDataStage("char tables: portrait fx events");
 
     if (!loadFaceAnimationTable(assetFileSystem))
     {
         return false;
     }
+    reportCommonDataStage("char tables: face animation");
 
     if (!loadTransitionTable(assetFileSystem))
     {
         return false;
     }
+    reportCommonDataStage("char tables: transitions");
 
-    if (!loadNpcDialogTable(assetFileSystem) || !loadContentModHandIns())
+    if (!loadNpcDialogTable(assetFileSystem))
     {
         return false;
     }
+    reportCommonDataStage("char tables: npc dialog");
+
+    if (!loadContentModHandIns())
+    {
+        return false;
+    }
+    reportCommonDataStage("char tables: mod hand-ins");
 
     if (!loadWorldScopedTables(assetFileSystem))
     {
         return false;
     }
+    reportCommonDataStage("char tables: world scoped");
 
     if (!loadRosterTable(assetFileSystem))
     {
         return false;
     }
+    reportCommonDataStage("char tables: roster");
 
-    if (!loadCharacterDollTable(assetFileSystem) || !checkContentModCharacters(assetFileSystem))
+    if (!loadCharacterDollTable(assetFileSystem))
     {
         return false;
     }
+    reportCommonDataStage("char tables: character doll");
+
+    if (!checkContentModCharacters(assetFileSystem))
+    {
+        return false;
+    }
+    reportCommonDataStage("char tables: mod character checks");
     reportCommonDataStage("character tables + mod checks");
 
     m_npcDialogTable.resolveSpecialTopics(m_rosterTable);
+    reportCommonDataStage("char tables: npc special topics");
 
     if (!loadMergedBaseTables(assetFileSystem) || !checkContentBolsterMaps(assetFileSystem)
         || !checkContentModHouses() || !checkContentModMediaAndLinks(assetFileSystem)
