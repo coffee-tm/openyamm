@@ -486,9 +486,11 @@ GameSettings GameSettings::createDefault()
     settings.bloom = false;
     settings.cinematicGrading = false;
 #if defined(OPENYAMM_SWITCH)
-    // The console's shared 3.2 GB pool cannot hold every 2048x2048 texture at full size; trimming the largest
-    // textures to 1024 cuts their GPU footprint 4x. A settings.ini can raise or lower it ([video] texture_max_size).
-    settings.textureMaxSize = 1024;
+    // The console's shared 3.2 GB pool cannot hold every full-size texture: 512 keeps the geometry/gameplay worlds
+    // loaded (1024 still ran out on the heaviest world, xeen_x1). The font atlases get their own 2048 budget so HUD
+    // text stays readable. A settings.ini can raise or lower both ([video] texture_max_size / font_max_size).
+    settings.textureMaxSize = 512;
+    settings.fontMaxSize = 2048;
 #endif
     // Android has no combat log (user, 2026-10-25).
     settings.combatLog = CombatLogMode::Off;
@@ -1734,6 +1736,16 @@ std::optional<GameSettings> parseGameSettingsDocument(const IniDocument &documen
         if (parseIntValue(*value, parsed))
         {
             settings.textureMaxSize = parsed <= 0 ? 0 : std::clamp(parsed, 64, 8192);
+        }
+    }
+
+    if (const std::optional<std::string> value = getIniValue(document, "video", "font_max_size"))
+    {
+        int parsed = settings.fontMaxSize;
+
+        if (parseIntValue(*value, parsed))
+        {
+            settings.fontMaxSize = parsed <= 0 ? 0 : std::clamp(parsed, 64, 8192);
         }
     }
 
@@ -3251,6 +3263,7 @@ std::vector<SettingsEntry> serializeGameSettings(const GameSettings &settings)
     serializer.add("sprite_outline", boolValue(settings.spriteOutline));
     serializer.add("texture_filtering", boolValue(settings.textureFiltering));
     serializer.add("texture_max_size", settings.textureMaxSize);
+    serializer.add("font_max_size", settings.fontMaxSize);
     serializer.add("ambient_occlusion", boolValue(settings.ambientOcclusion));
     serializer.add("ambient_occlusion_strength", settings.ambientOcclusionStrength);
     serializer.add("bloom", boolValue(settings.bloom));

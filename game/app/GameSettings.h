@@ -304,8 +304,12 @@ struct GameSettings
     bool textureFiltering = true;
     // [video] texture_max_size: the largest side in texels any uploaded texture may have; larger cooked textures
     // drop their top mip levels and larger pixel images are box-filtered down before upload (2048 -> 1024 keeps the
-    // 1024 chain; the resource files stay untouched). 0 = no limit; the Switch default is 1024.
+    // 1024 chain; the resource files stay untouched). 0 = no limit; the Switch default is 512.
     int textureMaxSize = 0;
+    // [video] font_max_size: the same budget for font atlas textures only (Text / SmoothText); their 2048-4096 px
+    // wide Unicode atlases are unreadable when held to texture_max_size. 0 = keep the atlas size the font loader
+    // produced. The Switch default is 2048.
+    int fontMaxSize = 0;
     bool lightmaps = true;
     // Linear multipliers of the separate baked sun/sky sources; identity preserves the authored bake.
     float bakedSunStrength = 1.0f;

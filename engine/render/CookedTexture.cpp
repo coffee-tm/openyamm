@@ -125,6 +125,7 @@ size_t cookedTextureBlockBytes(TextureBlockCodec codec, uint16_t width, uint16_t
 namespace
 {
 uint16_t g_textureUploadSizeLimit = 0;
+uint16_t g_fontTextureUploadSizeLimit = 0;
 }
 
 void setTextureUploadSizeLimit(uint16_t maxSize)
@@ -135,6 +136,16 @@ void setTextureUploadSizeLimit(uint16_t maxSize)
 uint16_t textureUploadSizeLimit()
 {
     return g_textureUploadSizeLimit;
+}
+
+void setFontTextureUploadSizeLimit(uint16_t maxSize)
+{
+    g_fontTextureUploadSizeLimit = maxSize;
+}
+
+uint16_t fontTextureUploadSizeLimit()
+{
+    return g_fontTextureUploadSizeLimit;
 }
 
 CookedTextureUploadView cookedTextureUploadView(const CookedTexture &texture, uint16_t maxSize)

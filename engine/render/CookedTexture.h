@@ -81,6 +81,13 @@ std::vector<uint8_t> decodeCookedTextureLevelBgra(const CookedTexture &texture, 
 void setTextureUploadSizeLimit(uint16_t maxSize);
 uint16_t textureUploadSizeLimit();
 
+// Font atlas budget (Switch): the same clamp for font atlas textures only (TextureFilterProfile::Text and
+// SmoothText). The Unicode faces pack 3765 glyphs into 2048-4096 px wide atlases; holding them to the general
+// texture limit (e.g. 512) box-filters the glyphs down until HUD text is unreadable. 0 = upload the atlas at the
+// size the font loader produced. Set from the game settings together with the general limit.
+void setFontTextureUploadSizeLimit(uint16_t maxSize);
+uint16_t fontTextureUploadSizeLimit();
+
 // The part of a cooked texture that is uploaded: the whole block payload, or the payload from a lower mip level
 // when the upload size limit is smaller than the cooked size. pBlocks points into CookedTexture::blocks.
 struct CookedTextureUploadView

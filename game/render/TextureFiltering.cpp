@@ -52,9 +52,21 @@ bool profileNeedsTransparentEdgeBleed(TextureFilterProfile profile)
 
 // Runtime texture budget (Switch): the largest side an uploaded pixel texture may have. Mip chains drop whole top
 // levels (1024 -> 512 ...) and single-level images are box-filtered down. 0 leaves every upload as it is.
-bool downscaleBgraPixelsForUpload(uint16_t &width, uint16_t &height, std::vector<uint8_t> &pixels)
+// Font atlases (Text / SmoothText) get their own budget: their 2048-4096 px wide Unicode atlases cannot survive
+// the general limit without smearing the glyphs, so [video] font_max_size holds them instead.
+uint16_t uploadSizeLimitForProfile(TextureFilterProfile profile)
 {
-    const uint16_t limit = Engine::textureUploadSizeLimit();
+    if (profile == TextureFilterProfile::Text || profile == TextureFilterProfile::SmoothText)
+    {
+        return Engine::fontTextureUploadSizeLimit();
+    }
+    return Engine::textureUploadSizeLimit();
+}
+
+bool downscaleBgraPixelsForUpload(
+    uint16_t &width, uint16_t &height, std::vector<uint8_t> &pixels, TextureFilterProfile profile)
+{
+    const uint16_t limit = uploadSizeLimitForProfile(profile);
 
     if (limit == 0 || pixels.size() != size_t(width) * size_t(height) * 4)
     {
@@ -101,9 +113,9 @@ bool downscaleBgraPixelsForUpload(uint16_t &width, uint16_t &height, std::vector
     return downscaled;
 }
 
-void trimBgraMipLevelsForUpload(std::vector<BgraMipLevel> &levels)
+void trimBgraMipLevelsForUpload(std::vector<BgraMipLevel> &levels, TextureFilterProfile profile)
 {
-    const uint16_t limit = Engine::textureUploadSizeLimit();
+    const uint16_t limit = uploadSizeLimitForProfile(profile);
 
     if (limit == 0)
     {
@@ -226,7 +238,7 @@ bgfx::TextureHandle createBgraTextureWithMipChain(
         return BGFX_INVALID_HANDLE;
     }
 
-    trimBgraMipLevelsForUpload(mipLevels);
+    trimBgraMipLevelsForUpload(mipLevels, profile);
 
     const bgfx::TextureHandle textureHandle = bgfx::createTexture2D(
         mipLevels.front().width,
@@ -397,7 +409,7 @@ bgfx::TextureHandle createBgraTexture2D(
         }
     }
 
-    const uint16_t uploadLimit = Engine::textureUploadSizeLimit();
+    const uint16_t uploadLimit = uploadSizeLimitForProfile(profile);
 
     if (uploadLimit != 0 && (width > uploadLimit || height > uploadLimit))
     {
@@ -405,7 +417,7 @@ bgfx::TextureHandle createBgraTexture2D(
         uint16_t cappedWidth = width;
         uint16_t cappedHeight = height;
 
-        if (downscaleBgraPixelsForUpload(cappedWidth, cappedHeight, cappedPixels))
+        if (downscaleBgraPixelsForUpload(cappedWidth, cappedHeight, cappedPixels, profile))
         {
             return bgfx::createTexture2D(
                 cappedWidth,
@@ -505,11 +517,11 @@ bgfx::TextureHandle createPreparedBgraTexture2D(
     }
 
     BgraMipLevel &top = prepared.levels.front();
-    const uint16_t uploadLimit = Engine::textureUploadSizeLimit();
+    const uint16_t uploadLimit = uploadSizeLimitForProfile(profile);
 
     if (uploadLimit != 0 && (top.width > uploadLimit || top.height > uploadLimit))
     {
-        downscaleBgraPixelsForUpload(top.width, top.height, top.pixels);
+        downscaleBgraPixelsForUpload(top.width, top.height, top.pixels, profile);
     }
 
     return bgfx::createTexture2D(
