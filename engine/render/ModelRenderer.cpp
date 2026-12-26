@@ -2428,45 +2428,25 @@ void ModelRenderer::preloadStatic(const std::vector<ModelStaticGroup> &groups)
     {
         assets.push_back(group.asset);
     }
-    // Decode and upload in batches: holding every decoded texture of the map while the same map's bgfx copies were
-    // queued kept two full sets resident, and the xeen warm died of GL_OUT_OF_MEMORY plus bad_alloc (212 log). A batch
-    // releases its decoded staging before the next batch decodes; textures already created stay in m_sharedTextures,
-    // so prepareTextures() only asks for the textures the batch still needs.
-    constexpr size_t PreloadTextureBatchAssets = 16;
-    const size_t assetCount = assets.size();
+    PreparedTextures prepared = prepareTextures(assets);
+#if defined(OPENYAMM_SWITCH_MEMORY_PROBE)
+    SwitchProbe::reportStage("static-preload decoded");
+    std::cout << "[stage] static-preload prepare 0/" << assets.size() << std::endl;
+#endif
     size_t preparedIndex = 0;
-    for (size_t batchBegin = 0; batchBegin < assetCount; batchBegin += PreloadTextureBatchAssets)
+    for (const std::shared_ptr<const ModelAsset> &asset : assets)
     {
-        const size_t batchEnd = std::min(assetCount, batchBegin + PreloadTextureBatchAssets);
-        std::vector<std::shared_ptr<const ModelAsset>> batchAssets;
-        batchAssets.reserve(batchEnd - batchBegin);
-        for (size_t index = batchBegin; index < batchEnd; ++index)
-        {
-            batchAssets.push_back(assets[index]);
-        }
-        PreparedTextures prepared = prepareTextures(batchAssets);
 #if defined(OPENYAMM_SWITCH_MEMORY_PROBE)
-        SwitchProbe::reportStage("static-preload decoded");
-        if (0 == batchBegin)
-        {
-            std::cout << "[stage] static-preload prepare 0/" << assetCount << std::endl;
-        }
+        // One line per asset, named: a decoration set that dies inside prepare() never reaches the next line, so the
+        // asset named last is the one to look at. sp shows whether the failure is depth (sp walking down asset by
+        // asset) or a single call (sp flat, one asset's line the last one printed).
+        std::cout << "[stage] static-prepare " << (preparedIndex + 1) << '/' << assets.size() << ' '
+                  << (asset ? asset->sourcePath : std::string("<null>"))
+                  << " sp=0x" << std::hex << static_cast<uint64_t>(SwitchProbe::stackPointer()) << std::dec
+                  << std::endl;
 #endif
-        for (size_t index = batchBegin; index < batchEnd; ++index)
-        {
-            const std::shared_ptr<const ModelAsset> &asset = assets[index];
-#if defined(OPENYAMM_SWITCH_MEMORY_PROBE)
-            // One line per asset, named: a decoration set that dies inside prepare() never reaches the next line, so
-            // the asset named last is the one to look at. sp shows whether the failure is depth (sp walking down
-            // asset by asset) or a single call (sp flat, one asset's line the last one printed).
-            std::cout << "[stage] static-prepare " << (preparedIndex + 1) << '/' << assetCount << ' '
-                      << (asset ? asset->sourcePath : std::string("<null>"))
-                      << " sp=0x" << std::hex << static_cast<uint64_t>(SwitchProbe::stackPointer()) << std::dec
-                      << std::endl;
-#endif
-            prepare(asset, &prepared);
-            ++preparedIndex;
-        }
+        prepare(asset, &prepared);
+        ++preparedIndex;
     }
 #if defined(OPENYAMM_SWITCH_MEMORY_PROBE)
     SwitchProbe::reportStage("static-preload done");
@@ -2685,38 +2665,24 @@ void ModelRenderer::preload(const ModelInstanceSystem &instances)
     {
         assets.push_back(instances.sharedAsset(handle));
     }
-    // Batched like preloadStatic(): decode a batch, create its GPU resources, let its decoded staging go before the
-    // next batch decodes, instead of holding a whole map's decode set while the bgfx copies queue behind it.
-    constexpr size_t PreloadTextureBatchAssets = 16;
-    const size_t assetCount = assets.size();
+    PreparedTextures prepared = prepareTextures(assets);
+#if defined(OPENYAMM_SWITCH_MEMORY_PROBE)
+    SwitchProbe::reportStage("model-preload decoded");
+#endif
 #if defined(OPENYAMM_SWITCH_MEMORY_PROBE)
     size_t preparedIndex = 0;
 #endif
-    for (size_t batchBegin = 0; batchBegin < assetCount; batchBegin += PreloadTextureBatchAssets)
+    for (const std::shared_ptr<const ModelAsset> &asset : assets)
     {
-        const size_t batchEnd = std::min(assetCount, batchBegin + PreloadTextureBatchAssets);
-        std::vector<std::shared_ptr<const ModelAsset>> batchAssets;
-        batchAssets.reserve(batchEnd - batchBegin);
-        for (size_t index = batchBegin; index < batchEnd; ++index)
-        {
-            batchAssets.push_back(assets[index]);
-        }
-        PreparedTextures prepared = prepareTextures(batchAssets);
+        prepare(asset, &prepared);
 #if defined(OPENYAMM_SWITCH_MEMORY_PROBE)
-        SwitchProbe::reportStage("model-preload decoded");
-#endif
-        for (size_t index = batchBegin; index < batchEnd; ++index)
+        // The textures print one line each, but a mesh that builds into a vertex buffer prints nothing: this says
+        // how far into the asset list a load that stops without a message got.
+        if (0 == (++preparedIndex % 10))
         {
-            prepare(assets[index], &prepared);
-#if defined(OPENYAMM_SWITCH_MEMORY_PROBE)
-            // The textures print one line each, but a mesh that builds into a vertex buffer prints nothing: this says
-            // how far into the asset list a load that stops without a message got.
-            if (0 == (++preparedIndex % 10))
-            {
-                std::cout << "[stage] model-prepare " << preparedIndex << '/' << assetCount << std::endl;
-            }
-#endif
+            std::cout << "[stage] model-prepare " << preparedIndex << '/' << assets.size() << std::endl;
         }
+#endif
     }
 #if defined(OPENYAMM_SWITCH_MEMORY_PROBE)
     SwitchProbe::reportStage("model-preload done");
