@@ -12541,6 +12541,8 @@ void GameApplication::loadOrCreateSettings()
     const bool probesEnabled = Engine::diagnosticsEnabled();
     m_config.fpsTrace = probesEnabled && m_settings.fpsTrace;
     m_config.performanceTrace = probesEnabled && m_settings.performanceTrace;
+    // [video] texture_max_size: set before the engine starts so every texture uploaded during startup honours it.
+    Engine::setTextureUploadSizeLimit(uint16_t(std::clamp(m_settings.textureMaxSize, 0, 8192)));
     m_engineApplication.setConfiguration(m_config);
     configureGameplayDebugTrace(m_settings.gameplayTrace, m_settings.gameplayTraceFile, m_settings.gameplayTraceAppend);
     configureGameplayCombatTrace(m_settings.combatTrace, m_settings.combatTraceFile, m_settings.combatTraceAppend);
@@ -12608,6 +12610,7 @@ void GameApplication::loadOrCreateSettings()
               << " terrain_subdivision=" << m_settings.terrainSubdivision
               << " mesa_debug=" << (m_settings.mesaDebug ? "true" : "false")
               << " decoration_cull_percent=" << m_settings.decorationCullPercent
+              << " texture_max_size=" << m_settings.textureMaxSize
               // The environment, not the setting: this line is printed after the block above sets it, and the last
               // build proved the two can disagree - performance_trace was on (every [frame-slow] line) while not one
               // [MapLoadTiming] stage appeared, which no reading of the file can explain. Echoing what getenv now
@@ -12904,6 +12907,7 @@ void GameApplication::applyCurrentSettingsToActiveRuntime()
     configureGameplayDebugTrace(m_settings.gameplayTrace, m_settings.gameplayTraceFile, m_settings.gameplayTraceAppend);
     configureGameplayCombatTrace(m_settings.combatTrace, m_settings.combatTraceFile, m_settings.combatTraceAppend);
     setTextureFilteringConfig(textureFilteringConfigFromSettings(m_settings));
+    Engine::setTextureUploadSizeLimit(uint16_t(std::clamp(m_settings.textureMaxSize, 0, 8192)));
     m_engineApplication.setMaxAnisotropy(textureAnisotropyLevel(m_settings));
     m_gameAudioSystem.setSoundVolume(normalizedVolumeLevel(m_settings.soundVolume));
     m_gameAudioSystem.setMusicVolume(normalizedVolumeLevel(m_settings.musicVolume));

@@ -73,4 +73,24 @@ std::vector<uint8_t> cookedTextureRegionBlocks(const CookedTexture &texture, int
 std::vector<uint8_t> decodeCookedTextureRegionBgra(const CookedTexture &texture, int x, int y, int width, int height);
 // A whole mip level decoded on the CPU to BGRA8, max(1, width >> level) by max(1, height >> level) texels.
 std::vector<uint8_t> decodeCookedTextureLevelBgra(const CookedTexture &texture, uint8_t level);
+
+// Engine-wide runtime texture budget (Switch): the largest side, in texels, every uploaded texture is clamped to
+// (0 = upload at the size the cooked file or source image has). Textures larger than this drop their top mip
+// levels before upload (2048x2048 -> 1024x1024 keeps the full 1024 chain), so their GPU footprint falls 4x per
+// halving without touching the hash-addressed resource files. Set from the game settings before any texture loads.
+void setTextureUploadSizeLimit(uint16_t maxSize);
+uint16_t textureUploadSizeLimit();
+
+// The part of a cooked texture that is uploaded: the whole block payload, or the payload from a lower mip level
+// when the upload size limit is smaller than the cooked size. pBlocks points into CookedTexture::blocks.
+struct CookedTextureUploadView
+{
+    uint16_t width = 0;
+    uint16_t height = 0;
+    uint8_t levels = 1;
+    uint8_t droppedLevels = 0;
+    const uint8_t *pBlocks = nullptr;
+    uint32_t blockBytes = 0;
+};
+CookedTextureUploadView cookedTextureUploadView(const CookedTexture &texture, uint16_t maxSize);
 }

@@ -122,6 +122,76 @@ size_t cookedTextureBlockBytes(TextureBlockCodec codec, uint16_t width, uint16_t
     return bytes;
 }
 
+namespace
+{
+uint16_t g_textureUploadSizeLimit = 0;
+}
+
+void setTextureUploadSizeLimit(uint16_t maxSize)
+{
+    g_textureUploadSizeLimit = maxSize;
+}
+
+uint16_t textureUploadSizeLimit()
+{
+    return g_textureUploadSizeLimit;
+}
+
+CookedTextureUploadView cookedTextureUploadView(const CookedTexture &texture, uint16_t maxSize)
+{
+    CookedTextureUploadView view;
+    view.width = texture.width;
+    view.height = texture.height;
+    view.levels = texture.levels;
+    view.pBlocks = texture.blocks.data();
+    view.blockBytes = uint32_t(texture.blocks.size());
+
+    if (maxSize == 0 || texture.blocks.empty())
+    {
+        return view;
+    }
+
+    size_t offset = 0;
+    uint16_t width = texture.width;
+    uint16_t height = texture.height;
+    uint8_t levels = texture.levels;
+
+    // Drop whole top levels: the next level is the same picture at half the side on each axis.
+    while ((width > maxSize || height > maxSize) && levels > 1)
+    {
+        const size_t topLevelBytes = cookedTextureBlockBytes(texture.codec, width, height, 1);
+
+        if (offset + topLevelBytes > texture.blocks.size())
+        {
+            return view;
+        }
+        offset += topLevelBytes;
+        width = uint16_t(std::max<uint16_t>(1, width / 2));
+        height = uint16_t(std::max<uint16_t>(1, height / 2));
+        --levels;
+    }
+
+    if (offset == 0)
+    {
+        return view;
+    }
+
+    const size_t remaining = cookedTextureBlockBytes(texture.codec, width, height, levels);
+
+    if (offset + remaining > texture.blocks.size())
+    {
+        return view;
+    }
+
+    view.width = width;
+    view.height = height;
+    view.levels = levels;
+    view.droppedLevels = uint8_t(texture.levels - levels);
+    view.pBlocks = texture.blocks.data() + offset;
+    view.blockBytes = uint32_t(remaining);
+    return view;
+}
+
 std::vector<uint8_t> encodeCookedTexture(const CookedTexture &texture)
 {
     if (texture.width == 0 || texture.height == 0 || texture.width > CookedTextureSizeLimit

@@ -50,6 +50,80 @@ bool profileNeedsTransparentEdgeBleed(TextureFilterProfile profile)
     return false;
 }
 
+// Runtime texture budget (Switch): the largest side an uploaded pixel texture may have. Mip chains drop whole top
+// levels (1024 -> 512 ...) and single-level images are box-filtered down. 0 leaves every upload as it is.
+bool downscaleBgraPixelsForUpload(uint16_t &width, uint16_t &height, std::vector<uint8_t> &pixels)
+{
+    const uint16_t limit = Engine::textureUploadSizeLimit();
+
+    if (limit == 0 || pixels.size() != size_t(width) * size_t(height) * 4)
+    {
+        return false;
+    }
+
+    bool downscaled = false;
+
+    while ((width > limit || height > limit) && width >= 2 && height >= 2)
+    {
+        const uint16_t nextWidth = uint16_t(std::max<uint16_t>(1, width / 2));
+        const uint16_t nextHeight = uint16_t(std::max<uint16_t>(1, height / 2));
+        std::vector<uint8_t> next(size_t(nextWidth) * size_t(nextHeight) * 4);
+
+        for (uint16_t y = 0; y < nextHeight; ++y)
+        {
+            const uint16_t y0 = uint16_t(std::min<uint16_t>(height - 1, y * 2));
+            const uint16_t y1 = uint16_t(std::min<uint16_t>(height - 1, y * 2 + 1));
+
+            for (uint16_t x = 0; x < nextWidth; ++x)
+            {
+                const uint16_t x0 = uint16_t(std::min<uint16_t>(width - 1, x * 2));
+                const uint16_t x1 = uint16_t(std::min<uint16_t>(width - 1, x * 2 + 1));
+                const size_t p00 = (size_t(y0) * width + x0) * 4;
+                const size_t p10 = (size_t(y0) * width + x1) * 4;
+                const size_t p01 = (size_t(y1) * width + x0) * 4;
+                const size_t p11 = (size_t(y1) * width + x1) * 4;
+                const size_t target = (size_t(y) * nextWidth + x) * 4;
+
+                for (size_t channel = 0; channel < 4; ++channel)
+                {
+                    next[target + channel] = uint8_t((unsigned(pixels[p00 + channel]) + unsigned(pixels[p10 + channel])
+                        + unsigned(pixels[p01 + channel]) + unsigned(pixels[p11 + channel]) + 2u) / 4u);
+                }
+            }
+        }
+
+        pixels.swap(next);
+        width = nextWidth;
+        height = nextHeight;
+        downscaled = true;
+    }
+
+    return downscaled;
+}
+
+void trimBgraMipLevelsForUpload(std::vector<BgraMipLevel> &levels)
+{
+    const uint16_t limit = Engine::textureUploadSizeLimit();
+
+    if (limit == 0)
+    {
+        return;
+    }
+
+    size_t drop = 0;
+
+    while (drop + 1 < levels.size()
+        && (levels[drop].width > limit || levels[drop].height > limit))
+    {
+        ++drop;
+    }
+
+    if (drop > 0)
+    {
+        levels.erase(levels.begin(), levels.begin() + std::ptrdiff_t(drop));
+    }
+}
+
 TextureFilterMode textureFilterModeForProfile(TextureFilterProfile profile)
 {
     switch (profile)
@@ -151,6 +225,8 @@ bgfx::TextureHandle createBgraTextureWithMipChain(
     {
         return BGFX_INVALID_HANDLE;
     }
+
+    trimBgraMipLevelsForUpload(mipLevels);
 
     const bgfx::TextureHandle textureHandle = bgfx::createTexture2D(
         mipLevels.front().width,
@@ -321,6 +397,27 @@ bgfx::TextureHandle createBgraTexture2D(
         }
     }
 
+    const uint16_t uploadLimit = Engine::textureUploadSizeLimit();
+
+    if (uploadLimit != 0 && (width > uploadLimit || height > uploadLimit))
+    {
+        std::vector<uint8_t> cappedPixels(pUploadPixels, pUploadPixels + pixelBytes);
+        uint16_t cappedWidth = width;
+        uint16_t cappedHeight = height;
+
+        if (downscaleBgraPixelsForUpload(cappedWidth, cappedHeight, cappedPixels))
+        {
+            return bgfx::createTexture2D(
+                cappedWidth,
+                cappedHeight,
+                false,
+                1,
+                bgraTextureUploadFormat(),
+                textureFilterSamplerFlags(profile) | extraFlags,
+                copyBgraTextureUploadMemory(cappedPixels.data(), uint32_t(cappedPixels.size())));
+        }
+    }
+
     return bgfx::createTexture2D(
         width,
         height,
@@ -408,6 +505,13 @@ bgfx::TextureHandle createPreparedBgraTexture2D(
     }
 
     BgraMipLevel &top = prepared.levels.front();
+    const uint16_t uploadLimit = Engine::textureUploadSizeLimit();
+
+    if (uploadLimit != 0 && (top.width > uploadLimit || top.height > uploadLimit))
+    {
+        downscaleBgraPixelsForUpload(top.width, top.height, top.pixels);
+    }
+
     return bgfx::createTexture2D(
         top.width,
         top.height,
@@ -470,9 +574,11 @@ bgfx::TextureHandle createCookedTexture2D(
     const Engine::CookedTexture &texture, TextureFilterProfile profile, uint64_t extraFlags)
 {
     const bgfx::TextureFormat::Enum format = checkedCookedTextureFormat(texture);
-    return bgfx::createTexture2D(texture.width, texture.height, texture.levels > 1, 1, format,
+    const Engine::CookedTextureUploadView view =
+        Engine::cookedTextureUploadView(texture, Engine::textureUploadSizeLimit());
+    return bgfx::createTexture2D(view.width, view.height, view.levels > 1, 1, format,
         textureFilterSamplerFlags(profile) | extraFlags,
-        bgfx::copy(texture.blocks.data(), uint32_t(texture.blocks.size())));
+        bgfx::copy(view.pBlocks, view.blockBytes));
 }
 
 bgfx::TextureHandle createCookedTexture2DArray(
@@ -484,8 +590,10 @@ bgfx::TextureHandle createCookedTexture2DArray(
     }
     const Engine::CookedTexture &first = *layers.front();
     const bgfx::TextureFormat::Enum format = checkedCookedTextureFormat(first);
+    const uint16_t uploadLimit = Engine::textureUploadSizeLimit();
+    const Engine::CookedTextureUploadView firstView = Engine::cookedTextureUploadView(first, uploadLimit);
     // bgfx array memory: each layer's whole mip chain in turn.
-    const bgfx::Memory *pMemory = bgfx::alloc(uint32_t(first.blocks.size() * layers.size()));
+    const bgfx::Memory *pMemory = bgfx::alloc(uint32_t(firstView.blockBytes * layers.size()));
     uint8_t *pTarget = pMemory->data;
     for (const Engine::CookedTexture *pLayer : layers)
     {
@@ -494,11 +602,17 @@ bgfx::TextureHandle createCookedTexture2DArray(
         {
             throw std::invalid_argument("Cooked array layers differ in codec, size or mips");
         }
-        std::memcpy(pTarget, pLayer->blocks.data(), pLayer->blocks.size());
-        pTarget += pLayer->blocks.size();
+        const Engine::CookedTextureUploadView view = Engine::cookedTextureUploadView(*pLayer, uploadLimit);
+        if (view.width != firstView.width || view.height != firstView.height || view.levels != firstView.levels
+            || view.blockBytes != firstView.blockBytes)
+        {
+            throw std::invalid_argument("Cooked array layers differ after the texture size limit");
+        }
+        std::memcpy(pTarget, view.pBlocks, view.blockBytes);
+        pTarget += view.blockBytes;
     }
-    return bgfx::createTexture2D(first.width, first.height, first.levels > 1, uint16_t(layers.size()), format,
-        textureFilterSamplerFlags(profile), pMemory);
+    return bgfx::createTexture2D(firstView.width, firstView.height, firstView.levels > 1, uint16_t(layers.size()),
+        format, textureFilterSamplerFlags(profile), pMemory);
 }
 
 bgfx::TextureHandle createSurfaceTexture2D(

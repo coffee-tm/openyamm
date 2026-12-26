@@ -24,20 +24,36 @@ constexpr const char *MacroVariationPath = "engine/terrain_materials/macro_varia
 
 bgfx::TextureHandle createRgbaTexture(int width, int height, const std::vector<std::vector<uint8_t>> &levels)
 {
-    const bool mips = levels.size() > 1;
-    size_t bytes = 0;
-    for (const std::vector<uint8_t> &level : levels)
+    const uint16_t uploadLimit = Engine::textureUploadSizeLimit();
+    size_t firstLevel = 0;
+    int uploadWidth = width;
+    int uploadHeight = height;
+
+    // Runtime texture budget: drop whole top levels so the largest side fits the limit (the next level is the same
+    // picture at half the size on each axis).
+    while (uploadLimit != 0 && firstLevel + 1 < levels.size()
+        && (uploadWidth > uploadLimit || uploadHeight > uploadLimit))
     {
-        bytes += level.size();
+        ++firstLevel;
+        uploadWidth = std::max(1, uploadWidth / 2);
+        uploadHeight = std::max(1, uploadHeight / 2);
+    }
+
+    const bool mips = levels.size() - firstLevel > 1;
+    size_t bytes = 0;
+    for (size_t index = firstLevel; index < levels.size(); ++index)
+    {
+        bytes += levels[index].size();
     }
     const bgfx::Memory *pMemory = bgfx::alloc(uint32_t(bytes));
     size_t offset = 0;
-    for (const std::vector<uint8_t> &level : levels)
+    for (size_t index = firstLevel; index < levels.size(); ++index)
     {
+        const std::vector<uint8_t> &level = levels[index];
         std::copy(level.begin(), level.end(), pMemory->data + offset);
         offset += level.size();
     }
-    return bgfx::createTexture2D(uint16_t(width), uint16_t(height), mips, 1, bgfx::TextureFormat::RGBA8,
+    return bgfx::createTexture2D(uint16_t(uploadWidth), uint16_t(uploadHeight), mips, 1, bgfx::TextureFormat::RGBA8,
         BGFX_TEXTURE_NONE, pMemory);
 }
 
@@ -393,21 +409,32 @@ bool TerrainMaterialSet::createMaterialArrays(const TerrainMaterialSources &sour
                 + " terrain materials; install the asset package built for this platform";
             return false;
         }
+        const uint16_t uploadLimit = Engine::textureUploadSizeLimit();
+        const Engine::CookedTextureUploadView firstView =
+            Engine::cookedTextureUploadView(first, uploadLimit);
         size_t bytes = 0;
         for (const Engine::CookedTexture &layer : layers)
         {
-            bytes += layer.blocks.size();
+            const Engine::CookedTextureUploadView view = Engine::cookedTextureUploadView(layer, uploadLimit);
+            if (view.width != firstView.width || view.height != firstView.height || view.levels != firstView.levels
+                || view.blockBytes != firstView.blockBytes)
+            {
+                error = "terrain material array layers differ in size after the texture size limit";
+                return false;
+            }
+            bytes += view.blockBytes;
         }
         const bgfx::Memory *pMemory = bgfx::alloc(uint32_t(bytes));
         size_t offset = 0;
         for (const Engine::CookedTexture &layer : layers)
         {
-            std::copy(layer.blocks.begin(), layer.blocks.end(), pMemory->data + offset);
-            offset += layer.blocks.size();
+            const Engine::CookedTextureUploadView view = Engine::cookedTextureUploadView(layer, uploadLimit);
+            std::copy(view.pBlocks, view.pBlocks + view.blockBytes, pMemory->data + offset);
+            offset += view.blockBytes;
         }
         bgfx::TextureHandle &handle = kind == 0 ? m_albedoHeight : m_normalAoRough;
         // Display-encoded like the native tiles: sampled raw, lit in the shader's existing colour space.
-        handle = bgfx::createTexture2D(first.width, first.height, first.levels > 1, uint16_t(layers.size()),
+        handle = bgfx::createTexture2D(firstView.width, firstView.height, firstView.levels > 1, uint16_t(layers.size()),
             format, BGFX_TEXTURE_NONE, pMemory);
         if (!bgfx::isValid(handle))
         {
@@ -417,8 +444,8 @@ bool TerrainMaterialSet::createMaterialArrays(const TerrainMaterialSources &sour
         m_gpuBytes += bytes;
 
 #if defined(OPENYAMM_SWITCH_MEMORY_PROBE)
-        Engine::SwitchProbe::reportTexture("terrain-materials", uint64_t(first.width), uint64_t(first.height),
-                                           uint64_t(layers.size()), bytes);
+        Engine::SwitchProbe::reportTexture("terrain-materials", uint64_t(firstView.width),
+                                           uint64_t(firstView.height), uint64_t(layers.size()), bytes);
 #endif
     }
     return true;

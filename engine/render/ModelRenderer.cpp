@@ -267,9 +267,28 @@ PreparedModelTexture prepareTexture(const ModelImage &image, ImageMipSemantic se
 
 bgfx::TextureHandle uploadTexture(const PreparedModelTexture &prepared)
 {
+    const uint16_t uploadLimit = textureUploadSizeLimit();
+    CookedTextureUploadView cookedView;
+    size_t firstLevel = 0;
+
+    if (prepared.cooked)
+    {
+        cookedView = cookedTextureUploadView(*prepared.cooked, uploadLimit);
+    }
+    else if (!prepared.levels.empty())
+    {
+        // Runtime texture budget: drop top levels of the RGBA chain (the remaining level becomes the base image).
+        while (uploadLimit != 0 && firstLevel + 1 < prepared.levels.size()
+            && (prepared.levels[firstLevel].width > uploadLimit || prepared.levels[firstLevel].height > uploadLimit))
+        {
+            ++firstLevel;
+        }
+    }
+
 #if defined(OPENYAMM_SWITCH_MEMORY_PROBE)
     // bgfx's GL renderer aborts on GL_OUT_OF_MEMORY naming only the GL call, so record the allocation itself: the
-    // last line before the abort names the texture that did not fit and how much was already uploaded.
+    // last line before the abort names the texture that did not fit and how much was already uploaded. Width,
+    // height and levels are the ones actually uploaded (after the runtime texture budget dropped top levels).
     {
         int width = 0;
         int height = 0;
@@ -278,20 +297,20 @@ bgfx::TextureHandle uploadTexture(const PreparedModelTexture &prepared)
 
         if (prepared.cooked)
         {
-            width = prepared.cooked->width;
-            height = prepared.cooked->height;
-            levels = prepared.cooked->levels;
-            bytes = prepared.cooked->blocks.size();
+            width = cookedView.width;
+            height = cookedView.height;
+            levels = cookedView.levels;
+            bytes = cookedView.blockBytes;
         }
         else if (!prepared.levels.empty())
         {
-            width = prepared.levels.front().width;
-            height = prepared.levels.front().height;
-            levels = static_cast<int>(prepared.levels.size());
+            width = prepared.levels[firstLevel].width;
+            height = prepared.levels[firstLevel].height;
+            levels = static_cast<int>(prepared.levels.size() - firstLevel);
 
-            for (const BgraMipLevel &level : prepared.levels)
+            for (size_t index = firstLevel; index < prepared.levels.size(); ++index)
             {
-                bytes += level.pixels.size();
+                bytes += prepared.levels[index].pixels.size();
             }
         }
 
@@ -304,19 +323,22 @@ bgfx::TextureHandle uploadTexture(const PreparedModelTexture &prepared)
     if (prepared.cooked)
     {
         const CookedTexture &cooked = *prepared.cooked;
-        texture = bgfx::createTexture2D(cooked.width, cooked.height, cooked.levels > 1, 1,
+        texture = bgfx::createTexture2D(cookedView.width, cookedView.height, cookedView.levels > 1, 1,
             textureBlockFormat(cooked.codec), prepared.srgb ? BGFX_TEXTURE_SRGB : BGFX_TEXTURE_NONE,
-            bgfx::copy(cooked.blocks.data(), uint32_t(cooked.blocks.size())));
+            bgfx::copy(cookedView.pBlocks, cookedView.blockBytes));
     }
-    else
+    else if (!prepared.levels.empty())
     {
-        const BgraMipLevel &top = prepared.levels.front();
-        texture = bgfx::createTexture2D(top.width, top.height, prepared.mips, 1, bgfx::TextureFormat::RGBA8,
+        const BgraMipLevel &top = prepared.levels[firstLevel];
+        const bool hasMips = prepared.mips && prepared.levels.size() - firstLevel > 1;
+        texture = bgfx::createTexture2D(top.width, top.height, hasMips, 1, bgfx::TextureFormat::RGBA8,
             prepared.srgb ? BGFX_TEXTURE_SRGB : BGFX_TEXTURE_NONE);
-        for (uint8_t index = 0; bgfx::isValid(texture) && index < prepared.levels.size(); ++index)
+        for (size_t levelIndex = firstLevel;
+             bgfx::isValid(texture) && levelIndex < prepared.levels.size() && (hasMips || levelIndex == firstLevel);
+             ++levelIndex)
         {
-            const BgraMipLevel &level = prepared.levels[index];
-            bgfx::updateTexture2D(texture, 0, index, 0, 0, level.width, level.height,
+            const BgraMipLevel &level = prepared.levels[levelIndex];
+            bgfx::updateTexture2D(texture, 0, uint8_t(levelIndex - firstLevel), 0, 0, level.width, level.height,
                 bgfx::copy(level.pixels.data(), uint32_t(level.pixels.size())));
         }
     }

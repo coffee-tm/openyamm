@@ -302,6 +302,10 @@ struct GameSettings
     int modelLodOverride = -1; // Debug review only; native AI/picking always use the original model.
     bool spriteOutline = false;
     bool textureFiltering = true;
+    // [video] texture_max_size: the largest side in texels any uploaded texture may have; larger cooked textures
+    // drop their top mip levels and larger pixel images are box-filtered down before upload (2048 -> 1024 keeps the
+    // 1024 chain; the resource files stay untouched). 0 = no limit; the Switch default is 1024.
+    int textureMaxSize = 0;
     bool lightmaps = true;
     // Linear multipliers of the separate baked sun/sky sources; identity preserves the authored bake.
     float bakedSunStrength = 1.0f;
