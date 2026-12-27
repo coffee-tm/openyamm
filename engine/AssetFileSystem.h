@@ -155,6 +155,14 @@ public:
     // Call after editing mounted files, with asset readers stopped. Mount changes invalidate automatically.
     void refreshLookupCache() const;
     uint64_t contentGeneration() const;
+    // What the buffered archive streams have read from the card since the process started: read calls and bytes.
+    // A loading-stage probe subtracts two of these: a stage that reads nothing from the card is not waiting on it.
+    struct ArchiveReadCounters
+    {
+        uint64_t calls = 0;
+        uint64_t bytes = 0;
+    };
+    static ArchiveReadCounters archiveReadCounters();
     void shutdown();
 
 private:

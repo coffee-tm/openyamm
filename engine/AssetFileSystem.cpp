@@ -1045,6 +1045,13 @@ uint64_t AssetFileSystem::contentGeneration() const
     return m_contentGeneration;
 }
 
+AssetFileSystem::ArchiveReadCounters AssetFileSystem::archiveReadCounters()
+{
+    return ArchiveReadCounters{
+        bufferedArchiveReadCalls.load(std::memory_order_relaxed),
+        bufferedArchiveReadBytes.load(std::memory_order_relaxed)};
+}
+
 AssetFileSystem::AssetFileSystem()
     : m_isInitialized(false)
     , m_activeWorldId(DefaultActiveWorldId)

@@ -3894,10 +3894,22 @@ bool GameDataLoader::ensureActorModelManifest(const Engine::AssetFileSystem &ass
     std::string error;
     const std::vector<ActorModelManifest::ModBindings> modBindings = contentModActorModelBindings(
         m_contentMods, contentModProvenance("monster_descriptors"), m_monsterTable);
+    // Loading probe: how much the manifest build reads from the card (calls, KiB) against its wall time, so the log
+    // can tell a card wait from parsing. Read-only instrumentation.
+    const Engine::AssetFileSystem::ArchiveReadCounters manifestReadsBefore = Engine::AssetFileSystem::archiveReadCounters();
+    const auto manifestStart = std::chrono::steady_clock::now();
     const bool loaded = Engine::runPumped(progressPump, [&]()
     {
         return pManifest->load(assetFileSystem, paths, activePath, m_monsterTable, error, modBindings);
     });
+    {
+        const Engine::AssetFileSystem::ArchiveReadCounters manifestReadsAfter = Engine::AssetFileSystem::archiveReadCounters();
+        const auto manifestMs = std::chrono::duration_cast<std::chrono::milliseconds>(
+            std::chrono::steady_clock::now() - manifestStart).count();
+        std::cerr << "[readprobe] stage=\"actor model manifest\" ms=" << manifestMs
+                  << " reads=" << (manifestReadsAfter.calls - manifestReadsBefore.calls)
+                  << " kb=" << ((manifestReadsAfter.bytes - manifestReadsBefore.bytes) / 1024) << '\n';
+    }
     if (!loaded)
     {
         std::cerr << "Actor model manifest failed to load: " << error << '\n';

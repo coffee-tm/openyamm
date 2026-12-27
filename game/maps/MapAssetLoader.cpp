@@ -4879,9 +4879,16 @@ std::optional<MapAssetInfo> MapAssetLoader::load(
     const CommonSpriteFrameTableCollector commonSpriteFrameTableCollector{pSharedCache};
     bitmapLoadCache.pSharedCache = pSharedCache;
     MapLoadTimingLogger timingLogger(map.fileName);
-    auto logStageComplete = [&progressPump, &timingLogger](const std::string &stageName)
+    // Loading probe: what the stage that just finished read from the card (calls, KiB). A stage that reads nothing is
+    // not waiting on the card; read-only instrumentation, no behaviour change.
+    Engine::AssetFileSystem::ArchiveReadCounters lastStageArchiveReads = Engine::AssetFileSystem::archiveReadCounters();
+    auto logStageComplete = [&progressPump, &timingLogger, &lastStageArchiveReads](const std::string &stageName)
     {
         timingLogger.stage(stageName);
+        const Engine::AssetFileSystem::ArchiveReadCounters stageArchiveReads = Engine::AssetFileSystem::archiveReadCounters();
+        std::cerr << "[readprobe] stage=\"" << stageName << "\" reads=" << (stageArchiveReads.calls - lastStageArchiveReads.calls)
+                  << " kb=" << ((stageArchiveReads.bytes - lastStageArchiveReads.bytes) / 1024) << '\n';
+        lastStageArchiveReads = stageArchiveReads;
         pumpMapLoadProgress(progressPump);
     };
 
