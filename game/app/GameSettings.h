@@ -674,7 +674,8 @@ inline constexpr int MinSoloWeaponScale = 25;
 inline constexpr int MaxSoloWeaponScale = 100;
 
 // The settings profile version the current code writes. Desktop (up to 2) and Android (up to 4) had separate
-// sequences; from 5 on, both share one.
+// sequences; from 5 on, they share one. Switch has its own profile name, inherits the Android defaults and starts
+// at the shared version 5.
 inline constexpr uint32_t CurrentSettingsProfileVersion = 5;
 
 std::optional<GameSettings> loadGameSettings(const std::filesystem::path &path, std::string &error);
@@ -702,6 +703,7 @@ void releaseStoredSettings(GameSettings &settings, const std::vector<std::string
 bool migrateGameSettings(GameSettings &settings);
 bool migrateLegacyAndroidSettings(GameSettings &settings);
 bool migrateLegacyDesktopSettings(GameSettings &settings);
+bool migrateLegacySwitchSettings(GameSettings &settings);
 CharacterAttackTuning characterAttackTuningFromSettings(const GameSettings &settings);
 uint8_t textureAnisotropyLevel(const GameSettings &settings);
 float resolveViewDistanceSetting(const std::string &value, float defaultDistance);

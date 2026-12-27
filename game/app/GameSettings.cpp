@@ -455,8 +455,13 @@ void parseAssetScaleProfileValue(
 GameSettings GameSettings::createDefault()
 {
     GameSettings settings;
-#if defined(__ANDROID__) || defined(OPENYAMM_SWITCH)
-    settings.settingsProfileName = "android";  // Switch reuses the mobile low-spec profile.
+#if defined(OPENYAMM_SWITCH)
+    // The console has its own profile, inheriting the Android (mobile low-spec) defaults below. Keeping a separate
+    // name lets Switch-only defaults and migrations diverge without touching Android's, and lets the defaults it
+    // inherited be tracked in one place (attach the per-console overrides in the block below).
+    settings.settingsProfileName = "switch";
+#elif defined(__ANDROID__)
+    settings.settingsProfileName = "android";
 #else
     settings.settingsProfileName = "desktop";
 #endif
@@ -486,6 +491,7 @@ GameSettings GameSettings::createDefault()
     settings.bloom = false;
     settings.cinematicGrading = false;
 #if defined(OPENYAMM_SWITCH)
+    // Switch inherits the Android defaults above; everything this block overrides is console-only.
     // The console's shared 3.2 GB pool cannot hold every full-size texture: 512 keeps the geometry/gameplay worlds
     // loaded (1024 still ran out on the heaviest world, xeen_x1). The font atlases get their own 2048 budget so HUD
     // text stays readable. A settings.ini can raise or lower both ([video] texture_max_size / font_max_size).
@@ -521,7 +527,9 @@ bool migrateGameSettings(GameSettings &settings)
         return false;
     }
 
-#if defined(__ANDROID__)
+#if defined(OPENYAMM_SWITCH)
+    bool migrated = migrateLegacySwitchSettings(settings);
+#elif defined(__ANDROID__)
     bool migrated = migrateLegacyAndroidSettings(settings);
 #else
     bool migrated = migrateLegacyDesktopSettings(settings);
@@ -535,6 +543,27 @@ bool migrateGameSettings(GameSettings &settings)
     }
 
     return migrated;
+}
+
+bool migrateLegacySwitchSettings(GameSettings &settings)
+{
+    // The Switch profile inherits the Android defaults (createDefault) and starts at the shared choices-only
+    // format, version 5. Builds before this profile labelled the file "desktop" (the Android migration branch was
+    // not compiled in); such a file already holds only the player's choices on top of the Switch defaults, so
+    // relabel it and keep every value. Do not run Android's first-install migration here - its resets would
+    // overwrite an existing console's settings. Future console-only changes get their own checks in this function.
+    constexpr uint32_t CurrentSwitchSettingsProfileVersion = 5;
+    static_assert(CurrentSwitchSettingsProfileVersion == CurrentSettingsProfileVersion);
+
+    if (settings.settingsProfileName == "switch"
+        && settings.settingsProfileVersion >= CurrentSwitchSettingsProfileVersion)
+    {
+        return false;
+    }
+
+    settings.settingsProfileName = "switch";
+    settings.settingsProfileVersion = CurrentSwitchSettingsProfileVersion;
+    return true;
 }
 
 bool migrateLegacyAndroidSettings(GameSettings &settings)
@@ -3010,7 +3039,8 @@ uint32_t documentProfileVersion(const IniDocument &document)
 // default once.
 IniDocument withoutShippedDefaults(const IniDocument &document)
 {
-#if defined(__ANDROID__)
+#if defined(__ANDROID__) || defined(OPENYAMM_SWITCH)
+    // Switch inherits the Android defaults, so its pre-5 full files drop the defaults Android shipped.
     const std::string_view platform = "android";
 #else
     const std::string_view platform = "desktop";
