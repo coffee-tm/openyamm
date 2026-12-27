@@ -1,0 +1,39 @@
+name: Fetch v3.30 build logs
+
+on:
+  push:
+    branches:
+      - debug/fetch-330
+    paths:
+      - debug/READY
+
+permissions:
+  contents: write
+
+jobs:
+  fetch:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    steps:
+      - name: Download log artifact and publish to debug branch
+        env:
+          GIT_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        run: |
+          set -euo pipefail
+          curl -fsSL --retry 5 --connect-timeout 15 --max-time 120 \
+            -H "Authorization: Bearer ${GIT_TOKEN}" \
+            -H 'Accept: application/vnd.github+json' \
+            -H 'X-GitHub-Api-Version: 2022-11-28' \
+            'https://api.github.com/repos/coffee-tm/openyamm/actions/artifacts/17951389474/zip' \
+            -o /tmp/logs.zip
+          unzip -q -o /tmp/logs.zip -d /tmp/logs
+          find /tmp/logs -maxdepth 3 -type f -printf '%p %s\n'
+          mkdir -p /tmp/logrepo && cd /tmp/logrepo
+          git init -q
+          git config user.name "github-actions[bot]"
+          git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
+          cp -a /tmp/logs/. .
+          git add -A
+          git commit -q -m "v3.30 build logs ${GITHUB_RUN_ID}"
+          git push -q --force "https://x-access-token:${GIT_TOKEN}@github.com/coffee-tm/openyamm.git" HEAD:refs/heads/debug-log-330
+          echo LOG_PUSH_OK
