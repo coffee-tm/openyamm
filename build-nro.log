@@ -1,0 +1,1300 @@
+[  0%] Building C object CMakeFiles/openyamm_lua.dir/_deps/lua-src/src/lapi.c.obj
+[  0%] Building CXX object _deps/yaml-cpp-build/CMakeFiles/yaml-cpp.dir/src/binary.cpp.obj
+[  0%] Building CXX object _deps/yaml-cpp-build/CMakeFiles/yaml-cpp.dir/src/convert.cpp.obj
+[  1%] Building C object CMakeFiles/openyamm_lua.dir/_deps/lua-src/src/lauxlib.c.obj
+[  1%] Building C object CMakeFiles/openyamm_lua.dir/_deps/lua-src/src/lbaselib.c.obj
+[  1%] Building C object CMakeFiles/openyamm_lua.dir/_deps/lua-src/src/lcode.c.obj
+[  1%] Building CXX object _deps/yaml-cpp-build/CMakeFiles/yaml-cpp.dir/src/depthguard.cpp.obj
+[  1%] Building CXX object _deps/yaml-cpp-build/CMakeFiles/yaml-cpp.dir/src/directives.cpp.obj
+[  1%] Building C object CMakeFiles/openyamm_lua.dir/_deps/lua-src/src/lcorolib.c.obj
+[  1%] Building C object CMakeFiles/openyamm_lua.dir/_deps/lua-src/src/lctype.c.obj
+[  1%] Building CXX object _deps/yaml-cpp-build/CMakeFiles/yaml-cpp.dir/src/emit.cpp.obj
+[  1%] Building C object CMakeFiles/openyamm_lua.dir/_deps/lua-src/src/ldblib.c.obj
+[  1%] Building C object CMakeFiles/openyamm_lua.dir/_deps/lua-src/src/ldebug.c.obj
+[  1%] Building C object CMakeFiles/openyamm_lua.dir/_deps/lua-src/src/ldo.c.obj
+[  1%] Building CXX object _deps/yaml-cpp-build/CMakeFiles/yaml-cpp.dir/src/emitfromevents.cpp.obj
+[  1%] Building C object CMakeFiles/openyamm_lua.dir/_deps/lua-src/src/ldump.c.obj
+[  1%] Building C object CMakeFiles/openyamm_lua.dir/_deps/lua-src/src/lfunc.c.obj
+[  1%] Building CXX object _deps/yaml-cpp-build/CMakeFiles/yaml-cpp.dir/src/emitter.cpp.obj
+[  2%] Building C object CMakeFiles/openyamm_lua.dir/_deps/lua-src/src/lgc.c.obj
+[  2%] Building C object CMakeFiles/openyamm_lua.dir/_deps/lua-src/src/linit.c.obj
+[  2%] Building C object CMakeFiles/openyamm_lua.dir/_deps/lua-src/src/liolib.c.obj
+[  2%] Building C object CMakeFiles/openyamm_lua.dir/_deps/lua-src/src/llex.c.obj
+[  2%] Building CXX object _deps/yaml-cpp-build/CMakeFiles/yaml-cpp.dir/src/emitterstate.cpp.obj
+[  2%] Building C object CMakeFiles/openyamm_lua.dir/_deps/lua-src/src/lmathlib.c.obj
+[  2%] Building C object CMakeFiles/openyamm_lua.dir/_deps/lua-src/src/lmem.c.obj
+[  2%] Building C object CMakeFiles/openyamm_lua.dir/_deps/lua-src/src/loadlib.c.obj
+[  2%] Building C object CMakeFiles/openyamm_lua.dir/_deps/lua-src/src/lobject.c.obj
+[  2%] Building C object CMakeFiles/openyamm_lua.dir/_deps/lua-src/src/lopcodes.c.obj
+[  2%] Building C object CMakeFiles/openyamm_lua.dir/_deps/lua-src/src/loslib.c.obj
+[  2%] Building CXX object _deps/yaml-cpp-build/CMakeFiles/yaml-cpp.dir/src/emitterutils.cpp.obj
+[  3%] Building C object CMakeFiles/openyamm_lua.dir/_deps/lua-src/src/lparser.c.obj
+[  3%] Building C object CMakeFiles/openyamm_lua.dir/_deps/lua-src/src/lstate.c.obj
+[  3%] Building C object CMakeFiles/openyamm_lua.dir/_deps/lua-src/src/lstring.c.obj
+[  3%] Building C object CMakeFiles/openyamm_lua.dir/_deps/lua-src/src/lstrlib.c.obj
+[  3%] Building C object CMakeFiles/openyamm_lua.dir/_deps/lua-src/src/ltable.c.obj
+[  3%] Building C object CMakeFiles/openyamm_lua.dir/_deps/lua-src/src/ltablib.c.obj
+[  3%] Building C object CMakeFiles/openyamm_lua.dir/_deps/lua-src/src/ltm.c.obj
+[  3%] Building C object CMakeFiles/openyamm_lua.dir/_deps/lua-src/src/lundump.c.obj
+[  3%] Building C object CMakeFiles/openyamm_lua.dir/_deps/lua-src/src/lutf8lib.c.obj
+[  3%] Building C object CMakeFiles/openyamm_lua.dir/_deps/lua-src/src/lvm.c.obj
+[  4%] Building CXX object _deps/yaml-cpp-build/CMakeFiles/yaml-cpp.dir/src/exceptions.cpp.obj
+[  4%] Building CXX object _deps/yaml-cpp-build/CMakeFiles/yaml-cpp.dir/src/exp.cpp.obj
+[  4%] Building C object CMakeFiles/openyamm_lua.dir/_deps/lua-src/src/lzio.c.obj
+[  5%] Linking C static library libopenyamm_lua.a
+[  5%] Built target openyamm_lua
+[  5%] Building CXX object CMakeFiles/openyamm_bgfx.dir/_deps/bgfx-src/src/bgfx.cpp.obj
+[  5%] Building CXX object _deps/yaml-cpp-build/CMakeFiles/yaml-cpp.dir/src/memory.cpp.obj
+[  5%] Building CXX object _deps/yaml-cpp-build/CMakeFiles/yaml-cpp.dir/src/node.cpp.obj
+[  5%] Building CXX object _deps/yaml-cpp-build/CMakeFiles/yaml-cpp.dir/src/node_data.cpp.obj
+[  5%] Building CXX object _deps/yaml-cpp-build/CMakeFiles/yaml-cpp.dir/src/nodebuilder.cpp.obj
+[  5%] Building CXX object _deps/yaml-cpp-build/CMakeFiles/yaml-cpp.dir/src/nodeevents.cpp.obj
+[  5%] Building CXX object _deps/yaml-cpp-build/CMakeFiles/yaml-cpp.dir/src/null.cpp.obj
+[  5%] Building CXX object _deps/yaml-cpp-build/CMakeFiles/yaml-cpp.dir/src/ostream_wrapper.cpp.obj
+[  5%] Building CXX object _deps/yaml-cpp-build/CMakeFiles/yaml-cpp.dir/src/parse.cpp.obj
+[  6%] Building CXX object _deps/yaml-cpp-build/CMakeFiles/yaml-cpp.dir/src/parser.cpp.obj
+[  6%] Building CXX object _deps/yaml-cpp-build/CMakeFiles/yaml-cpp.dir/src/regex_yaml.cpp.obj
+[  7%] Building CXX object CMakeFiles/openyamm_bgfx.dir/_deps/bgfx-src/src/debug_renderdoc.cpp.obj
+[  7%] Building CXX object CMakeFiles/openyamm_bgfx.dir/_deps/bgfx-src/src/glcontext_egl.cpp.obj
+[  7%] Building CXX object _deps/yaml-cpp-build/CMakeFiles/yaml-cpp.dir/src/scanner.cpp.obj
+[  7%] Building CXX object CMakeFiles/openyamm_bgfx.dir/_deps/bgfx-src/src/glcontext_wgl.cpp.obj
+[  7%] Building CXX object CMakeFiles/openyamm_bgfx.dir/_deps/bgfx-src/src/renderer_agc.cpp.obj
+[  7%] Building CXX object CMakeFiles/openyamm_bgfx.dir/_deps/bgfx-src/src/renderer_d3d11.cpp.obj
+[  7%] Building CXX object CMakeFiles/openyamm_bgfx.dir/_deps/bgfx-src/src/renderer_d3d12.cpp.obj
+[  7%] Building CXX object CMakeFiles/openyamm_bgfx.dir/_deps/bgfx-src/src/renderer_gl.cpp.obj
+[  7%] Building CXX object _deps/yaml-cpp-build/CMakeFiles/yaml-cpp.dir/src/scanscalar.cpp.obj
+[  7%] Building CXX object _deps/yaml-cpp-build/CMakeFiles/yaml-cpp.dir/src/scantag.cpp.obj
+[  7%] Building CXX object _deps/yaml-cpp-build/CMakeFiles/yaml-cpp.dir/src/scantoken.cpp.obj
+[  7%] Building CXX object CMakeFiles/openyamm_bgfx.dir/_deps/bgfx-src/src/renderer_gnm.cpp.obj
+[  7%] Building CXX object CMakeFiles/openyamm_bgfx.dir/_deps/bgfx-src/src/renderer_noop.cpp.obj
+[  7%] Building CXX object _deps/yaml-cpp-build/CMakeFiles/yaml-cpp.dir/src/simplekey.cpp.obj
+[  7%] Building CXX object CMakeFiles/openyamm_bgfx.dir/_deps/bgfx-src/src/renderer_nvn.cpp.obj
+[  7%] Building CXX object CMakeFiles/openyamm_bgfx.dir/_deps/bgfx-src/src/renderer_vk.cpp.obj
+[  7%] Building CXX object _deps/yaml-cpp-build/CMakeFiles/yaml-cpp.dir/src/singledocparser.cpp.obj
+[  9%] Building CXX object CMakeFiles/openyamm_bgfx.dir/_deps/bgfx-src/src/renderer_webgpu.cpp.obj
+[  9%] Building CXX object CMakeFiles/openyamm_bgfx.dir/_deps/bgfx-src/src/shader.cpp.obj
+[  9%] Building CXX object CMakeFiles/openyamm_bgfx.dir/_deps/bgfx-src/src/shader_spirv.cpp.obj
+[  9%] Building CXX object _deps/yaml-cpp-build/CMakeFiles/yaml-cpp.dir/src/stream.cpp.obj
+[  9%] Building CXX object CMakeFiles/openyamm_bgfx.dir/_deps/bgfx-src/src/topology.cpp.obj
+[  9%] Building CXX object _deps/yaml-cpp-build/CMakeFiles/yaml-cpp.dir/src/tag.cpp.obj
+[ 10%] Linking CXX static library libyaml-cpp.a
+[ 10%] Built target yaml-cpp
+[ 10%] Building C object CMakeFiles/openyamm_monocypher.dir/_deps/monocypher-src/src/monocypher.c.obj
+[ 10%] Building CXX object CMakeFiles/openyamm_bgfx.dir/_deps/bgfx-src/src/vertexlayout.cpp.obj
+[ 10%] Building CXX object CMakeFiles/openyamm_bgfx.dir/_deps/bx-src/src/allocator.cpp.obj
+[ 10%] Building CXX object CMakeFiles/openyamm_bgfx.dir/_deps/bx-src/src/bounds.cpp.obj
+[ 10%] Building C object CMakeFiles/openyamm_monocypher.dir/_deps/monocypher-src/src/optional/monocypher-ed25519.c.obj
+[ 10%] Building CXX object CMakeFiles/openyamm_bgfx.dir/_deps/bx-src/src/bx.cpp.obj
+[ 10%] Linking C static library libopenyamm_monocypher.a
+[ 10%] Built target openyamm_monocypher
+[ 10%] Building C object _deps/openyamm_zstd-build/lib/CMakeFiles/libzstd_static.dir/__/__/__/lib/common/debug.c.obj
+[ 11%] Building C object _deps/openyamm_zstd-build/lib/CMakeFiles/libzstd_static.dir/__/__/__/lib/common/entropy_common.c.obj
+[ 11%] Building CXX object CMakeFiles/openyamm_bgfx.dir/_deps/bx-src/src/commandline.cpp.obj
+[ 11%] Building C object _deps/openyamm_zstd-build/lib/CMakeFiles/libzstd_static.dir/__/__/__/lib/common/error_private.c.obj
+[ 11%] Building C object _deps/openyamm_zstd-build/lib/CMakeFiles/libzstd_static.dir/__/__/__/lib/common/fse_decompress.c.obj
+[ 11%] Building CXX object CMakeFiles/openyamm_bgfx.dir/_deps/bx-src/src/crtnone.cpp.obj
+[ 12%] Building CXX object CMakeFiles/openyamm_bgfx.dir/_deps/bx-src/src/debug.cpp.obj
+[ 12%] Building C object _deps/openyamm_zstd-build/lib/CMakeFiles/libzstd_static.dir/__/__/__/lib/common/pool.c.obj
+[ 12%] Building C object _deps/openyamm_zstd-build/lib/CMakeFiles/libzstd_static.dir/__/__/__/lib/common/threading.c.obj
+[ 12%] Building C object _deps/openyamm_zstd-build/lib/CMakeFiles/libzstd_static.dir/__/__/__/lib/common/xxhash.c.obj
+[ 12%] Building CXX object CMakeFiles/openyamm_bgfx.dir/_deps/bx-src/src/dtoa.cpp.obj
+[ 12%] Building CXX object CMakeFiles/openyamm_bgfx.dir/_deps/bx-src/src/easing.cpp.obj
+[ 12%] Building C object _deps/openyamm_zstd-build/lib/CMakeFiles/libzstd_static.dir/__/__/__/lib/common/zstd_common.c.obj
+[ 12%] Building C object _deps/openyamm_zstd-build/lib/CMakeFiles/libzstd_static.dir/__/__/__/lib/compress/fse_compress.c.obj
+[ 12%] Building CXX object CMakeFiles/openyamm_bgfx.dir/_deps/bx-src/src/file.cpp.obj
+[ 12%] Building C object _deps/openyamm_zstd-build/lib/CMakeFiles/libzstd_static.dir/__/__/__/lib/compress/hist.c.obj
+[ 12%] Building C object _deps/openyamm_zstd-build/lib/CMakeFiles/libzstd_static.dir/__/__/__/lib/compress/huf_compress.c.obj
+[ 12%] Building CXX object CMakeFiles/openyamm_bgfx.dir/_deps/bx-src/src/filepath.cpp.obj
+[ 13%] Building C object _deps/openyamm_zstd-build/lib/CMakeFiles/libzstd_static.dir/__/__/__/lib/compress/zstd_compress.c.obj
+[ 13%] Building CXX object CMakeFiles/openyamm_bgfx.dir/_deps/bx-src/src/hash.cpp.obj
+[ 13%] Building CXX object CMakeFiles/openyamm_bgfx.dir/_deps/bx-src/src/math.cpp.obj
+[ 13%] Building CXX object CMakeFiles/openyamm_bgfx.dir/_deps/bx-src/src/mutex.cpp.obj
+[ 13%] Building CXX object CMakeFiles/openyamm_bgfx.dir/_deps/bx-src/src/os.cpp.obj
+[ 13%] Building CXX object CMakeFiles/openyamm_bgfx.dir/_deps/bx-src/src/process.cpp.obj
+[ 13%] Building CXX object CMakeFiles/openyamm_bgfx.dir/_deps/bx-src/src/semaphore.cpp.obj
+[ 14%] Building CXX object CMakeFiles/openyamm_bgfx.dir/_deps/bx-src/src/settings.cpp.obj
+[ 14%] Building CXX object CMakeFiles/openyamm_bgfx.dir/_deps/bx-src/src/sort.cpp.obj
+[ 14%] Building C object _deps/openyamm_zstd-build/lib/CMakeFiles/libzstd_static.dir/__/__/__/lib/compress/zstd_compress_literals.c.obj
+[ 14%] Building CXX object CMakeFiles/openyamm_bgfx.dir/_deps/bx-src/src/string.cpp.obj
+[ 14%] Building C object _deps/openyamm_zstd-build/lib/CMakeFiles/libzstd_static.dir/__/__/__/lib/compress/zstd_compress_sequences.c.obj
+[ 14%] Building C object _deps/openyamm_zstd-build/lib/CMakeFiles/libzstd_static.dir/__/__/__/lib/compress/zstd_compress_superblock.c.obj
+[ 14%] Building C object _deps/openyamm_zstd-build/lib/CMakeFiles/libzstd_static.dir/__/__/__/lib/compress/zstd_double_fast.c.obj
+[ 14%] Building CXX object CMakeFiles/openyamm_bgfx.dir/_deps/bx-src/src/thread.cpp.obj
+[ 14%] Building CXX object CMakeFiles/openyamm_bgfx.dir/_deps/bx-src/src/timer.cpp.obj
+[ 14%] Building CXX object CMakeFiles/openyamm_bgfx.dir/_deps/bx-src/src/url.cpp.obj
+[ 14%] Building CXX object CMakeFiles/openyamm_bgfx.dir/_deps/bimg-src/src/image.cpp.obj
+[ 14%] Building C object _deps/openyamm_zstd-build/lib/CMakeFiles/libzstd_static.dir/__/__/__/lib/compress/zstd_fast.c.obj
+In function 'void bimg::decodeBlockBc7(uint8_t*, const uint8_t*)',
+    inlined from 'void bimg::imageDecodeToBgra8(bx::AllocatorI*, void*, const void*, uint32_t, uint32_t, uint32_t, TextureFormat::Enum)' at /__w/openyamm/openyamm/build-switch/_deps/bimg-src/src/image.cpp:4737:21:
+/__w/openyamm/openyamm/build-switch/_deps/bimg-src/src/image.cpp:2402:37: warning: writing 1 byte into a region of size 0 [-Wstringop-overflow=]
+ 2402 |                         epG[ii*2+0] = uint8_t(bit.read(mi.colorBits) << modePBits);
+      |                         ~~~~~~~~~~~~^~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
+/__w/openyamm/openyamm/build-switch/_deps/bimg-src/src/image.cpp: In function 'void bimg::imageDecodeToBgra8(bx::AllocatorI*, void*, const void*, uint32_t, uint32_t, uint32_t, TextureFormat::Enum)':
+/__w/openyamm/openyamm/build-switch/_deps/bimg-src/src/image.cpp:2390:25: note: at offset 6 into destination object 'epG' of size 6
+ 2390 |                 uint8_t epG[6];
+      |                         ^~~
+In function 'void bimg::decodeBlockBc7(uint8_t*, const uint8_t*)',
+    inlined from 'void bimg::imageDecodeToBgra8(bx::AllocatorI*, void*, const void*, uint32_t, uint32_t, uint32_t, TextureFormat::Enum)' at /__w/openyamm/openyamm/build-switch/_deps/bimg-src/src/image.cpp:4737:21:
+/__w/openyamm/openyamm/build-switch/_deps/bimg-src/src/image.cpp:2403:37: warning: writing 1 byte into a region of size 0 [-Wstringop-overflow=]
+ 2403 |                         epG[ii*2+1] = uint8_t(bit.read(mi.colorBits) << modePBits);
+      |                         ~~~~~~~~~~~~^~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
+/__w/openyamm/openyamm/build-switch/_deps/bimg-src/src/image.cpp: In function 'void bimg::imageDecodeToBgra8(bx::AllocatorI*, void*, const void*, uint32_t, uint32_t, uint32_t, TextureFormat::Enum)':
+/__w/openyamm/openyamm/build-switch/_deps/bimg-src/src/image.cpp:2390:25: note: at offset 7 into destination object 'epG' of size 6
+ 2390 |                 uint8_t epG[6];
+      |                         ^~~
+In function 'void bimg::decodeBlockBc7(uint8_t*, const uint8_t*)',
+    inlined from 'void bimg::imageDecodeToBgra8(bx::AllocatorI*, void*, const void*, uint32_t, uint32_t, uint32_t, TextureFormat::Enum)' at /__w/openyamm/openyamm/build-switch/_deps/bimg-src/src/image.cpp:4737:21:
+/__w/openyamm/openyamm/build-switch/_deps/bimg-src/src/image.cpp:2408:37: warning: writing 1 byte into a region of size 0 [-Wstringop-overflow=]
+ 2408 |                         epB[ii*2+0] = uint8_t(bit.read(mi.colorBits) << modePBits);
+      |                         ~~~~~~~~~~~~^~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
+/__w/openyamm/openyamm/build-switch/_deps/bimg-src/src/image.cpp: In function 'void bimg::imageDecodeToBgra8(bx::AllocatorI*, void*, const void*, uint32_t, uint32_t, uint32_t, TextureFormat::Enum)':
+/__w/openyamm/openyamm/build-switch/_deps/bimg-src/src/image.cpp:2391:25: note: at offset 6 into destination object 'epB' of size 6
+ 2391 |                 uint8_t epB[6];
+      |                         ^~~
+In function 'void bimg::decodeBlockBc7(uint8_t*, const uint8_t*)',
+    inlined from 'void bimg::imageDecodeToBgra8(bx::AllocatorI*, void*, const void*, uint32_t, uint32_t, uint32_t, TextureFormat::Enum)' at /__w/openyamm/openyamm/build-switch/_deps/bimg-src/src/image.cpp:4737:21:
+/__w/openyamm/openyamm/build-switch/_deps/bimg-src/src/image.cpp:2409:37: warning: writing 1 byte into a region of size 0 [-Wstringop-overflow=]
+ 2409 |                         epB[ii*2+1] = uint8_t(bit.read(mi.colorBits) << modePBits);
+      |                         ~~~~~~~~~~~~^~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
+/__w/openyamm/openyamm/build-switch/_deps/bimg-src/src/image.cpp: In function 'void bimg::imageDecodeToBgra8(bx::AllocatorI*, void*, const void*, uint32_t, uint32_t, uint32_t, TextureFormat::Enum)':
+/__w/openyamm/openyamm/build-switch/_deps/bimg-src/src/image.cpp:2391:25: note: at offset 7 into destination object 'epB' of size 6
+ 2391 |                 uint8_t epB[6];
+      |                         ^~~
+In function 'void bimg::decodeBlockBc7(uint8_t*, const uint8_t*)',
+    inlined from 'void bimg::imageDecodeToBgra8(bx::AllocatorI*, void*, const void*, uint32_t, uint32_t, uint32_t, TextureFormat::Enum)' at /__w/openyamm/openyamm/build-switch/_deps/bimg-src/src/image.cpp:4737:21:
+/__w/openyamm/openyamm/build-switch/_deps/bimg-src/src/image.cpp:2416:45: warning: writing 1 byte into a region of size 0 [-Wstringop-overflow=]
+ 2416 |                                 epA[ii*2+0] = uint8_t(bit.read(mi.alphaBits) << modePBits);
+      |                                 ~~~~~~~~~~~~^~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
+/__w/openyamm/openyamm/build-switch/_deps/bimg-src/src/image.cpp: In function 'void bimg::imageDecodeToBgra8(bx::AllocatorI*, void*, const void*, uint32_t, uint32_t, uint32_t, TextureFormat::Enum)':
+/__w/openyamm/openyamm/build-switch/_deps/bimg-src/src/image.cpp:2392:25: note: at offset 6 into destination object 'epA' of size 6
+ 2392 |                 uint8_t epA[6];
+      |                         ^~~
+In function 'void bimg::decodeBlockBc7(uint8_t*, const uint8_t*)',
+    inlined from 'void bimg::imageDecodeToBgra8(bx::AllocatorI*, void*, const void*, uint32_t, uint32_t, uint32_t, TextureFormat::Enum)' at /__w/openyamm/openyamm/build-switch/_deps/bimg-src/src/image.cpp:4737:21:
+/__w/openyamm/openyamm/build-switch/_deps/bimg-src/src/image.cpp:2417:45: warning: writing 1 byte into a region of size 0 [-Wstringop-overflow=]
+ 2417 |                                 epA[ii*2+1] = uint8_t(bit.read(mi.alphaBits) << modePBits);
+      |                                 ~~~~~~~~~~~~^~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
+/__w/openyamm/openyamm/build-switch/_deps/bimg-src/src/image.cpp: In function 'void bimg::imageDecodeToBgra8(bx::AllocatorI*, void*, const void*, uint32_t, uint32_t, uint32_t, TextureFormat::Enum)':
+/__w/openyamm/openyamm/build-switch/_deps/bimg-src/src/image.cpp:2392:25: note: at offset 7 into destination object 'epA' of size 6
+ 2392 |                 uint8_t epA[6];
+      |                         ^~~
+[ 14%] Building CXX object CMakeFiles/openyamm_bgfx.dir/_deps/bimg-src/src/image_cubemap_filter.cpp.obj
+[ 14%] Building CXX object CMakeFiles/openyamm_bgfx.dir/_deps/bimg-src/src/image_decode.cpp.obj
+[ 14%] Building C object _deps/openyamm_zstd-build/lib/CMakeFiles/libzstd_static.dir/__/__/__/lib/compress/zstd_lazy.c.obj
+[ 14%] Building C object _deps/openyamm_zstd-build/lib/CMakeFiles/libzstd_static.dir/__/__/__/lib/compress/zstd_ldm.c.obj
+[ 14%] Building C object _deps/openyamm_zstd-build/lib/CMakeFiles/libzstd_static.dir/__/__/__/lib/compress/zstd_opt.c.obj
+[ 14%] Building CXX object CMakeFiles/openyamm_bgfx.dir/_deps/bimg-src/src/image_encode.cpp.obj
+[ 14%] Building C object _deps/openyamm_zstd-build/lib/CMakeFiles/libzstd_static.dir/__/__/__/lib/compress/zstd_preSplit.c.obj
+[ 14%] Building C object _deps/openyamm_zstd-build/lib/CMakeFiles/libzstd_static.dir/__/__/__/lib/compress/zstdmt_compress.c.obj
+[ 15%] Building CXX object CMakeFiles/openyamm_bgfx.dir/_deps/bimg-src/src/image_gnf.cpp.obj
+[ 17%] Building C object _deps/openyamm_zstd-build/lib/CMakeFiles/libzstd_static.dir/__/__/__/lib/decompress/huf_decompress.c.obj
+[ 17%] Building CXX object CMakeFiles/openyamm_bgfx.dir/_deps/bimg-src/3rdparty/astc-encoder/source/astcenc_averages_and_directions.cpp.obj
+[ 17%] Building CXX object CMakeFiles/openyamm_bgfx.dir/_deps/bimg-src/3rdparty/astc-encoder/source/astcenc_block_sizes.cpp.obj
+[ 17%] Building C object _deps/openyamm_zstd-build/lib/CMakeFiles/libzstd_static.dir/__/__/__/lib/decompress/zstd_ddict.c.obj
+[ 17%] Building C object _deps/openyamm_zstd-build/lib/CMakeFiles/libzstd_static.dir/__/__/__/lib/decompress/zstd_decompress.c.obj
+[ 17%] Building CXX object CMakeFiles/openyamm_bgfx.dir/_deps/bimg-src/3rdparty/astc-encoder/source/astcenc_color_quantize.cpp.obj
+[ 17%] Building C object _deps/openyamm_zstd-build/lib/CMakeFiles/libzstd_static.dir/__/__/__/lib/decompress/zstd_decompress_block.c.obj
+[ 17%] Building CXX object CMakeFiles/openyamm_bgfx.dir/_deps/bimg-src/3rdparty/astc-encoder/source/astcenc_color_unquantize.cpp.obj
+[ 17%] Building CXX object CMakeFiles/openyamm_bgfx.dir/_deps/bimg-src/3rdparty/astc-encoder/source/astcenc_compress_symbolic.cpp.obj
+[ 17%] Building C object _deps/openyamm_zstd-build/lib/CMakeFiles/libzstd_static.dir/__/__/__/lib/dictBuilder/cover.c.obj
+[ 17%] Building C object _deps/openyamm_zstd-build/lib/CMakeFiles/libzstd_static.dir/__/__/__/lib/dictBuilder/divsufsort.c.obj
+[ 17%] Building CXX object CMakeFiles/openyamm_bgfx.dir/_deps/bimg-src/3rdparty/astc-encoder/source/astcenc_compute_variance.cpp.obj
+[ 17%] Building CXX object CMakeFiles/openyamm_bgfx.dir/_deps/bimg-src/3rdparty/astc-encoder/source/astcenc_decompress_symbolic.cpp.obj
+[ 17%] Building C object _deps/openyamm_zstd-build/lib/CMakeFiles/libzstd_static.dir/__/__/__/lib/dictBuilder/fastcover.c.obj
+[ 17%] Building CXX object CMakeFiles/openyamm_bgfx.dir/_deps/bimg-src/3rdparty/astc-encoder/source/astcenc_diagnostic_trace.cpp.obj
+[ 17%] Building CXX object CMakeFiles/openyamm_bgfx.dir/_deps/bimg-src/3rdparty/astc-encoder/source/astcenc_entry.cpp.obj
+[ 17%] Building C object _deps/openyamm_zstd-build/lib/CMakeFiles/libzstd_static.dir/__/__/__/lib/dictBuilder/zdict.c.obj
+[ 17%] Linking C static library libzstd.a
+[ 17%] Built target libzstd_static
+[ 17%] Building CXX object CMakeFiles/imgui.dir/_deps/imgui-src/imgui.cpp.obj
+[ 17%] Building CXX object CMakeFiles/openyamm_bgfx.dir/_deps/bimg-src/3rdparty/astc-encoder/source/astcenc_find_best_partitioning.cpp.obj
+[ 18%] Building CXX object CMakeFiles/openyamm_bgfx.dir/_deps/bimg-src/3rdparty/astc-encoder/source/astcenc_ideal_endpoints_and_weights.cpp.obj
+[ 18%] Building CXX object CMakeFiles/openyamm_bgfx.dir/_deps/bimg-src/3rdparty/astc-encoder/source/astcenc_image.cpp.obj
+[ 18%] Building CXX object CMakeFiles/openyamm_bgfx.dir/_deps/bimg-src/3rdparty/astc-encoder/source/astcenc_integer_sequence.cpp.obj
+[ 18%] Building CXX object CMakeFiles/openyamm_bgfx.dir/_deps/bimg-src/3rdparty/astc-encoder/source/astcenc_mathlib.cpp.obj
+[ 18%] Building CXX object CMakeFiles/openyamm_bgfx.dir/_deps/bimg-src/3rdparty/astc-encoder/source/astcenc_mathlib_softfloat.cpp.obj
+[ 18%] Building CXX object CMakeFiles/openyamm_bgfx.dir/_deps/bimg-src/3rdparty/astc-encoder/source/astcenc_partition_tables.cpp.obj
+[ 18%] Building CXX object CMakeFiles/openyamm_bgfx.dir/_deps/bimg-src/3rdparty/astc-encoder/source/astcenc_percentile_tables.cpp.obj
+[ 18%] Building CXX object CMakeFiles/openyamm_bgfx.dir/_deps/bimg-src/3rdparty/astc-encoder/source/astcenc_pick_best_endpoint_format.cpp.obj
+[ 18%] Building CXX object CMakeFiles/openyamm_bgfx.dir/_deps/bimg-src/3rdparty/astc-encoder/source/astcenc_quantization.cpp.obj
+[ 18%] Building CXX object CMakeFiles/openyamm_bgfx.dir/_deps/bimg-src/3rdparty/astc-encoder/source/astcenc_symbolic_physical.cpp.obj
+[ 19%] Building CXX object CMakeFiles/openyamm_bgfx.dir/_deps/bimg-src/3rdparty/astc-encoder/source/astcenc_weight_align.cpp.obj
+[ 19%] Building CXX object CMakeFiles/openyamm_bgfx.dir/_deps/bimg-src/3rdparty/astc-encoder/source/astcenc_weight_quant_xfer_tables.cpp.obj
+[ 19%] Linking CXX static library libopenyamm_bgfx.a
+[ 19%] Built target openyamm_bgfx
+[ 35%] Built target openyamm_runtime_shaders
+[ 35%] Generating ModLuaApiContract.cpp
+[ 35%] Building CXX object core/CMakeFiles/openyamm_core.dir/__/engine/AssetFileSystem.cpp.obj
+[ 35%] Building CXX object CMakeFiles/imgui.dir/_deps/imgui-src/imgui_demo.cpp.obj
+[ 35%] Building CXX object core/CMakeFiles/openyamm_core.dir/__/engine/AssetPackIndex.cpp.obj
+[ 35%] Building CXX object CMakeFiles/imgui.dir/_deps/imgui-src/imgui_draw.cpp.obj
+[ 35%] Building CXX object core/CMakeFiles/openyamm_core.dir/__/engine/AssetScaleTier.cpp.obj
+[ 35%] Building CXX object core/CMakeFiles/openyamm_core.dir/__/engine/TextTable.cpp.obj
+[ 35%] Building CXX object core/CMakeFiles/openyamm_core.dir/__/engine/ImageAssetPaths.cpp.obj
+[ 35%] Building CXX object core/CMakeFiles/openyamm_core.dir/__/engine/render/CookedTextureHeader.cpp.obj
+[ 36%] Building CXX object core/CMakeFiles/openyamm_core.dir/__/engine/models/CgltfImplementation.cpp.obj
+[ 36%] Building CXX object CMakeFiles/imgui.dir/_deps/imgui-src/imgui_tables.cpp.obj
+[ 36%] Building CXX object CMakeFiles/imgui.dir/_deps/imgui-src/imgui_widgets.cpp.obj
+[ 36%] Building CXX object core/CMakeFiles/openyamm_core.dir/__/engine/update/Sha256.cpp.obj
+[ 36%] Building CXX object core/CMakeFiles/openyamm_core.dir/__/engine/Localization.cpp.obj
+[ 36%] Building CXX object core/CMakeFiles/openyamm_core.dir/__/engine/ModTextCatalogs.cpp.obj
+[ 36%] Building CXX object core/CMakeFiles/openyamm_core.dir/__/engine/TextCatalog.cpp.obj
+[ 36%] Linking CXX static library libimgui.a
+[ 36%] Built target imgui
+[ 36%] Building CXX object core/CMakeFiles/openyamm_core.dir/__/game/content/ContentTableComposer.cpp.obj
+[ 36%] Building CXX object core/CMakeFiles/openyamm_core.dir/__/game/content/ContentModBehaviors.cpp.obj
+[ 36%] Building CXX object core/CMakeFiles/openyamm_core.dir/__/game/content/ContentModManifest.cpp.obj
+[ 36%] Building CXX object core/CMakeFiles/openyamm_core.dir/__/game/content/ContentModCharacters.cpp.obj
+[ 36%] Building CXX object core/CMakeFiles/openyamm_core.dir/__/game/content/ContentModHandIns.cpp.obj
+[ 36%] Building CXX object core/CMakeFiles/openyamm_core.dir/__/game/content/ContentModInstaller.cpp.obj
+/__w/openyamm/openyamm/game/content/ContentModInstaller.cpp: In function 'bool OpenYAMM::Game::sameContentModFolderFiles(const std::filesystem::__cxx11::path&, const std::filesystem::__cxx11::path&)':
+/__w/openyamm/openyamm/game/content/ContentModInstaller.cpp:1939:71: warning: 'std::filesystem::__cxx11::path std::filesystem::__cxx11::u8path(const _Source&) [with _Source = std::__cxx11::basic_string<char>; _Require = path; _CharT = char]' is deprecated: use 'path((const char8_t*)&*source)' instead [-Wdeprecated-declarations]
+ 1939 |         const std::filesystem::path relative = std::filesystem::u8path(path);
+      |                                                ~~~~~~~~~~~~~~~~~~~~~~~^~~~~~
+In file included from /opt/devkitpro/devkitA64/aarch64-none-elf/include/c++/15.2.0/filesystem:54,
+                 from /__w/openyamm/openyamm/game/content/ContentModInstaller.h:8,
+                 from /__w/openyamm/openyamm/game/content/ContentModInstaller.cpp:1:
+/opt/devkitpro/devkitA64/aarch64-none-elf/include/c++/15.2.0/bits/fs_path.h:843:5: note: declared here
+  843 |     u8path(const _Source& __source)
+      |     ^~~~~~
+[ 37%] Building CXX object core/CMakeFiles/openyamm_core.dir/__/game/content/ContentModListing.cpp.obj
+[ 37%] Building CXX object core/CMakeFiles/openyamm_core.dir/__/game/content/ContentModMapAdditions.cpp.obj
+[ 37%] Building CXX object core/CMakeFiles/openyamm_core.dir/__/game/content/ContentModMaw.cpp.obj
+/__w/openyamm/openyamm/game/content/ContentModMaw.cpp: In lambda function:
+/__w/openyamm/openyamm/game/content/ContentModMaw.cpp:219:60: note: parameter passing for argument of type 'std::pair<double, double>' when C++17 is enabled changed to match C++14 in GCC 10.1
+  219 |                 std::abs(diceCount(peer) - diceCount(item)));
+      |                                                            ^
+[ 37%] Building CXX object core/CMakeFiles/openyamm_core.dir/__/game/rules/BossAffixNames.cpp.obj
+[ 37%] Building CXX object core/CMakeFiles/openyamm_core.dir/__/game/content/ContentModMedia.cpp.obj
+[ 37%] Building CXX object core/CMakeFiles/openyamm_core.dir/__/game/content/ContentModSelection.cpp.obj
+[ 37%] Building CXX object core/CMakeFiles/openyamm_core.dir/__/game/party/SkillData.cpp.obj
+[ 37%] Building CXX object core/CMakeFiles/openyamm_core.dir/__/game/content/ContentModTables.cpp.obj
+[ 37%] Building CXX object core/CMakeFiles/openyamm_core.dir/__/game/tables/JournalQuestEntry.cpp.obj
+[ 37%] Building CXX object core/CMakeFiles/openyamm_core.dir/__/game/content/ContentModTableCatalog.cpp.obj
+[ 38%] Building CXX object core/CMakeFiles/openyamm_core.dir/__/engine/scripting/LuaStateOwner.cpp.obj
+[ 38%] Building CXX object core/CMakeFiles/openyamm_core.dir/__/game/events/ScriptedEventProgram.cpp.obj
+[ 38%] Building CXX object core/CMakeFiles/openyamm_core.dir/__/game/data/MapScriptSources.cpp.obj
+[ 38%] Building CXX object core/CMakeFiles/openyamm_core.dir/__/game/events/ModLuaApi.cpp.obj
+[ 38%] Building CXX object core/CMakeFiles/openyamm_core.dir/__/game/events/ModLuaSandbox.cpp.obj
+[ 38%] Building CXX object core/CMakeFiles/openyamm_core.dir/ModLuaApiContract.cpp.obj
+[ 38%] Building CXX object core/CMakeFiles/openyamm_core.dir/__/game/outdoor/OutdoorMapData.cpp.obj
+[ 38%] Building CXX object core/CMakeFiles/openyamm_core.dir/__/game/indoor/IndoorMapData.cpp.obj
+[ 38%] Building CXX object core/CMakeFiles/openyamm_core.dir/__/game/maps/MapDeltaData.cpp.obj
+[ 38%] Building CXX object core/CMakeFiles/openyamm_core.dir/__/game/maps/UndefinedMapItems.cpp.obj
+[ 38%] Building CXX object core/CMakeFiles/openyamm_core.dir/__/game/maps/MapIdentity.cpp.obj
+[ 39%] Building CXX object core/CMakeFiles/openyamm_core.dir/__/game/maps/DecorationGroundPlacement.cpp.obj
+[ 39%] Building CXX object core/CMakeFiles/openyamm_core.dir/__/game/maps/ActorModelBindingCheck.cpp.obj
+[ 39%] Building CXX object core/CMakeFiles/openyamm_core.dir/__/game/maps/OutdoorSceneYml.cpp.obj
+[ 39%] Building CXX object core/CMakeFiles/openyamm_core.dir/__/game/maps/IndoorSceneYml.cpp.obj
+[ 39%] Building CXX object core/CMakeFiles/openyamm_core.dir/__/game/maps/SceneOverlayOperations.cpp.obj
+[ 39%] Building CXX object core/CMakeFiles/openyamm_core.dir/__/game/maps/SceneOverlayPaths.cpp.obj
+[ 39%] Building CXX object core/CMakeFiles/openyamm_core.dir/__/game/maps/MapItemSourceYml.cpp.obj
+[ 39%] Building CXX object core/CMakeFiles/openyamm_core.dir/__/game/maps/MechanismAudioYml.cpp.obj
+[ 39%] Building CXX object core/CMakeFiles/openyamm_core.dir/__/game/maps/MistYml.cpp.obj
+[ 39%] Building CXX object core/CMakeFiles/openyamm_core.dir/__/game/gameplay/CinematicLibrary.cpp.obj
+[ 40%] Building CXX object core/CMakeFiles/openyamm_core.dir/__/game/indoor/IndoorWater.cpp.obj
+[ 40%] Building CXX object core/CMakeFiles/openyamm_core.dir/__/game/indoor/IndoorDaylight.cpp.obj
+[ 40%] Building CXX object core/CMakeFiles/openyamm_core.dir/__/game/render/SkyState.cpp.obj
+[ 40%] Building CXX object core/CMakeFiles/openyamm_core.dir/__/game/tables/SpriteTables.cpp.obj
+[ 40%] Building CXX object core/CMakeFiles/openyamm_core.dir/__/game/tables/Mm9MonsterAi.cpp.obj
+[ 40%] Building CXX object core/CMakeFiles/openyamm_core.dir/__/game/maps/MapRegistry.cpp.obj
+[ 40%] Building CXX object core/CMakeFiles/openyamm_core.dir/__/game/maps/TerrainTileData.cpp.obj
+[ 40%] Building CXX object core/CMakeFiles/openyamm_core.dir/__/game/indoor/IndoorGeometryUtils.cpp.obj
+[ 40%] Building CXX object core/CMakeFiles/openyamm_core.dir/__/game/indoor/IndoorMovers.cpp.obj
+[ 40%] Building CXX object core/CMakeFiles/openyamm_core.dir/__/game/indoor/IndoorPortalGraph.cpp.obj
+[ 40%] Building CXX object core/CMakeFiles/openyamm_core.dir/__/game/indoor/IndoorSectorFaceGrid.cpp.obj
+[ 42%] Building CXX object core/CMakeFiles/openyamm_core.dir/__/game/indoor/IndoorCollisionPrimitives.cpp.obj
+[ 42%] Building CXX object core/CMakeFiles/openyamm_core.dir/__/game/indoor/IndoorMovementController.cpp.obj
+[ 42%] Building CXX object core/CMakeFiles/openyamm_core.dir/__/game/indoor/IndoorPathfindingBuilder.cpp.obj
+[ 42%] Building CXX object core/CMakeFiles/openyamm_core.dir/__/game/events/MechanismDistance.cpp.obj
+[ 42%] Building CXX object core/CMakeFiles/openyamm_core.dir/__/game/outdoor/OutdoorGeometryUtils.cpp.obj
+[ 42%] Building CXX object core/CMakeFiles/openyamm_core.dir/__/game/outdoor/OutdoorMovementController.cpp.obj
+[ 42%] Building CXX object core/CMakeFiles/openyamm_core.dir/__/game/outdoor/OutdoorDecorationMeshCollision.cpp.obj
+[ 42%] Building CXX object core/CMakeFiles/openyamm_core.dir/__/game/outdoor/OutdoorPathfindingBuilder.cpp.obj
+[ 42%] Building CXX object core/CMakeFiles/openyamm_core.dir/__/game/pathfinding/PathMap.cpp.obj
+[ 42%] Building CXX object core/CMakeFiles/openyamm_core.dir/__/game/pathfinding/PathPlanner.cpp.obj
+[ 43%] Linking CXX static library libopenyamm_core.a
+[ 43%] Built target openyamm_core
+[ 44%] Building CXX object engine/CMakeFiles/openyamm_engine.dir/BgfxContext.cpp.obj
+[ 44%] Building CXX object engine/CMakeFiles/openyamm_engine.dir/AudioSystem.cpp.obj
+[ 44%] Building CXX object engine/CMakeFiles/openyamm_engine.dir/ApplicationConfig.cpp.obj
+[ 44%] Building CXX object engine/CMakeFiles/openyamm_engine.dir/AssetPaths.cpp.obj
+[ 44%] Building CXX object engine/CMakeFiles/openyamm_engine.dir/UserDataPaths.cpp.obj
+[ 44%] Building CXX object engine/CMakeFiles/openyamm_engine.dir/LogFile.cpp.obj
+[ 44%] Building CXX object engine/CMakeFiles/openyamm_engine.dir/CrashHandler.cpp.obj
+[ 44%] Building CXX object engine/CMakeFiles/openyamm_engine.dir/CrashLog.cpp.obj
+[ 44%] Building CXX object engine/CMakeFiles/openyamm_engine.dir/StartupSplash.cpp.obj
+[ 44%] Building CXX object engine/CMakeFiles/openyamm_engine.dir/PlatformServices.cpp.obj
+[ 45%] Building CXX object engine/CMakeFiles/openyamm_engine.dir/update/AppInstallation.cpp.obj
+[ 45%] Building CXX object engine/CMakeFiles/openyamm_engine.dir/update/AppUpdater.cpp.obj
+[ 45%] Building CXX object engine/CMakeFiles/openyamm_engine.dir/update/HttpTransport.cpp.obj
+[ 45%] Building CXX object engine/CMakeFiles/openyamm_engine.dir/update/ReleaseManifest.cpp.obj
+[ 45%] Building CXX object engine/CMakeFiles/openyamm_engine.dir/net/ByteStream.cpp.obj
+[ 45%] Building CXX object engine/CMakeFiles/openyamm_engine.dir/net/EnetTransport.cpp.obj
+[ 45%] Building CXX object engine/CMakeFiles/openyamm_engine.dir/net/LanDiscovery.cpp.obj
+[ 45%] Building CXX object engine/CMakeFiles/openyamm_engine.dir/net/LoopbackTransport.cpp.obj
+[ 45%] Building CXX object engine/CMakeFiles/openyamm_engine.dir/net/NetCompression.cpp.obj
+[ 45%] Building CXX object engine/CMakeFiles/openyamm_engine.dir/net/RendezvousClient.cpp.obj
+[ 46%] Building CXX object engine/CMakeFiles/openyamm_engine.dir/net/RendezvousProtocol.cpp.obj
+[ 46%] Building CXX object engine/CMakeFiles/openyamm_engine.dir/net/RendezvousServer.cpp.obj
+[ 46%] Building CXX object engine/CMakeFiles/openyamm_engine.dir/FontAsset.cpp.obj
+[ 46%] Building CXX object engine/CMakeFiles/openyamm_engine.dir/ImageAssetLoader.cpp.obj
+[ 46%] Building CXX object engine/CMakeFiles/openyamm_engine.dir/ImageMipmaps.cpp.obj
+[ 46%] Building CXX object engine/CMakeFiles/openyamm_engine.dir/ParallelFor.cpp.obj
+[ 46%] Building CXX object engine/CMakeFiles/openyamm_engine.dir/models/GltfModelLoader.cpp.obj
+[ 46%] Building CXX object engine/CMakeFiles/openyamm_engine.dir/models/ModelAnimation.cpp.obj
+[ 46%] Building CXX object engine/CMakeFiles/openyamm_engine.dir/models/ModelAsset.cpp.obj
+[ 46%] Building CXX object engine/CMakeFiles/openyamm_engine.dir/models/ModelInstance.cpp.obj
+[ 46%] Building CXX object engine/CMakeFiles/openyamm_engine.dir/render/CookedTexture.cpp.obj
+[ 47%] Building CXX object engine/CMakeFiles/openyamm_engine.dir/render/ModelRenderer.cpp.obj
+[ 47%] Building CXX object engine/CMakeFiles/openyamm_engine.dir/render/TextureBlockCodec.cpp.obj
+[ 47%] Building CXX object engine/CMakeFiles/openyamm_engine.dir/render/ModelEnvironment.cpp.obj
+[ 47%] Building CXX object engine/CMakeFiles/openyamm_engine.dir/render/LightGrid.cpp.obj
+[ 47%] Building CXX object engine/CMakeFiles/openyamm_engine.dir/SpriteAtlas.cpp.obj
+[ 47%] Building CXX object engine/CMakeFiles/openyamm_engine.dir/EngineApplication.cpp.obj
+[ 47%] Building CXX object engine/CMakeFiles/openyamm_engine.dir/__/_deps/bgfx-src/3rdparty/meshoptimizer/src/allocator.cpp.obj
+[ 47%] Building CXX object engine/CMakeFiles/openyamm_engine.dir/__/_deps/bgfx-src/3rdparty/meshoptimizer/src/vcacheoptimizer.cpp.obj
+[ 47%] Linking CXX static library libopenyamm_engine.a
+[ 47%] Built target openyamm_engine
+[ 47%] Building CXX object game/CMakeFiles/openyamm_game.dir/render/RuntimeShader.cpp.obj
+[ 47%] Building CXX object game/CMakeFiles/openyamm_game.dir/render/CinematicGrading.cpp.obj
+[ 47%] Building CXX object game/CMakeFiles/openyamm_game.dir/render/WaterRenderer.cpp.obj
+[ 47%] Building CXX object game/CMakeFiles/openyamm_game.dir/render/ShieldDomeRenderer.cpp.obj
+[ 47%] Building CXX object game/CMakeFiles/openyamm_game.dir/render/SpellAreaMarkerRenderer.cpp.obj
+In file included from /__w/openyamm/openyamm/game/party/PartySpellSystem.h:4,
+                 from /__w/openyamm/openyamm/game/gameplay/GameplayScreenState.h:5,
+                 from /__w/openyamm/openyamm/game/ui/GameplaySpellTargetingOverlayRenderer.h:3,
+                 from /__w/openyamm/openyamm/game/render/SpellAreaMarkerRenderer.h:3,
+                 from /__w/openyamm/openyamm/game/render/SpellAreaMarkerRenderer.cpp:1:
+/__w/openyamm/openyamm/game/gameplay/GameplayRuntimeInterfaces.h: In member function 'virtual std::pair<float, float> OpenYAMM::Game::IGameplayWorldRuntime::timeStopSeconds() const':
+/__w/openyamm/openyamm/game/gameplay/GameplayRuntimeInterfaces.h:2418:5: note: parameter passing for argument of type 'std::pair<float, float>' when C++17 is enabled changed to match C++14 in GCC 10.1
+ 2418 |     {
+      |     ^
+[ 48%] Building CXX object game/CMakeFiles/openyamm_game.dir/render/SurfaceReflectionBinding.cpp.obj
+[ 48%] Building CXX object game/CMakeFiles/openyamm_game.dir/render/WeatherRenderer.cpp.obj
+[ 48%] Building CXX object game/CMakeFiles/openyamm_game.dir/render/WeatherRoofMap.cpp.obj
+[ 48%] Building CXX object game/CMakeFiles/openyamm_game.dir/render/SkyPresets.cpp.obj
+[ 48%] Building CXX object game/CMakeFiles/openyamm_game.dir/render/SkyRenderer.cpp.obj
+[ 48%] Building CXX object game/CMakeFiles/openyamm_game.dir/app/ScreenManager.cpp.obj
+[ 48%] Building CXX object game/CMakeFiles/openyamm_game.dir/app/GameInputSystem.cpp.obj
+[ 48%] Building CXX object game/CMakeFiles/openyamm_game.dir/app/GamepadBindings.cpp.obj
+[ 48%] Building CXX object game/CMakeFiles/openyamm_game.dir/app/GamepadDevices.cpp.obj
+[ 48%] Building CXX object game/CMakeFiles/openyamm_game.dir/app/GamepadMapper.cpp.obj
+[ 50%] Building CXX object game/CMakeFiles/openyamm_game.dir/app/GamepadNavigation.cpp.obj
+[ 50%] Building CXX object game/CMakeFiles/openyamm_game.dir/app/ProfilingControl.cpp.obj
+[ 50%] Building CXX object game/CMakeFiles/openyamm_game.dir/arcomage/ArcomageAi.cpp.obj
+[ 50%] Building CXX object game/CMakeFiles/openyamm_game.dir/arcomage/ArcomageLoader.cpp.obj
+[ 50%] Building CXX object game/CMakeFiles/openyamm_game.dir/arcomage/ArcomageRules.cpp.obj
+[ 50%] Building CXX object game/CMakeFiles/openyamm_game.dir/data/ActorNameResolver.cpp.obj
+[ 50%] Building CXX object game/CMakeFiles/openyamm_game.dir/debug/DebugConsole.cpp.obj
+[ 50%] Building CXX object game/CMakeFiles/openyamm_game.dir/debug/GameplayDebugTrace.cpp.obj
+[ 50%] Building CXX object game/CMakeFiles/openyamm_game.dir/debug/MawTestParties.cpp.obj
+[ 50%] Building CXX object game/CMakeFiles/openyamm_game.dir/debug/GameImGuiBgfxRenderer.cpp.obj
+[ 50%] Building CXX object game/CMakeFiles/openyamm_game.dir/debug/ScreenshotCaptureService.cpp.obj
+[ 51%] Building CXX object game/CMakeFiles/openyamm_game.dir/debug/VideoCapture.cpp.obj
+[ 51%] Building CXX object game/CMakeFiles/openyamm_game.dir/debug/ScreenshotTour.cpp.obj
+[ 51%] Building CXX object game/CMakeFiles/openyamm_game.dir/debug/PinInbox.cpp.obj
+[ 51%] Building CXX object game/CMakeFiles/openyamm_game.dir/debug/ExitPose.cpp.obj
+[ 51%] Building CXX object game/CMakeFiles/openyamm_game.dir/debug/AiArena.cpp.obj
+In file included from /__w/openyamm/openyamm/game/gameplay/GameplayActorAiTypes.h:4,
+                 from /__w/openyamm/openyamm/game/gameplay/ActorAiTrace.h:3,
+                 from /__w/openyamm/openyamm/game/debug/AiArena.h:3,
+                 from /__w/openyamm/openyamm/game/debug/AiArena.cpp:1:
+/__w/openyamm/openyamm/game/gameplay/GameplayRuntimeInterfaces.h: In member function 'virtual std::pair<float, float> OpenYAMM::Game::IGameplayWorldRuntime::timeStopSeconds() const':
+/__w/openyamm/openyamm/game/gameplay/GameplayRuntimeInterfaces.h:2418:5: note: parameter passing for argument of type 'std::pair<float, float>' when C++17 is enabled changed to match C++14 in GCC 10.1
+ 2418 |     {
+      |     ^
+[ 51%] Building CXX object game/CMakeFiles/openyamm_game.dir/debug/AiArenaOverlay.cpp.obj
+In file included from /__w/openyamm/openyamm/game/gameplay/GameplayActorAiTypes.h:4,
+                 from /__w/openyamm/openyamm/game/gameplay/ActorAiTrace.h:3,
+                 from /__w/openyamm/openyamm/game/debug/AiArena.h:3,
+                 from /__w/openyamm/openyamm/game/debug/AiArenaOverlay.cpp:1:
+/__w/openyamm/openyamm/game/gameplay/GameplayRuntimeInterfaces.h: In member function 'virtual std::pair<float, float> OpenYAMM::Game::IGameplayWorldRuntime::timeStopSeconds() const':
+/__w/openyamm/openyamm/game/gameplay/GameplayRuntimeInterfaces.h:2418:5: note: parameter passing for argument of type 'std::pair<float, float>' when C++17 is enabled changed to match C++14 in GCC 10.1
+ 2418 |     {
+      |     ^
+[ 51%] Building CXX object game/CMakeFiles/openyamm_game.dir/debug/MenuInputTour.cpp.obj
+[ 51%] Building CXX object game/CMakeFiles/openyamm_game.dir/data/GameDataRepository.cpp.obj
+[ 51%] Building CXX object game/CMakeFiles/openyamm_game.dir/app/GameSession.cpp.obj
+In file included from /__w/openyamm/openyamm/game/gameplay/GameplayActorAiTypes.h:4,
+                 from /__w/openyamm/openyamm/game/gameplay/GuestPartyVelocities.h:3,
+                 from /__w/openyamm/openyamm/game/indoor/IndoorWorldRuntime.h:3,
+                 from /__w/openyamm/openyamm/game/scene/IndoorSceneRuntime.h:4,
+                 from /__w/openyamm/openyamm/game/maps/SaveGame.h:5,
+                 from /__w/openyamm/openyamm/game/data/GameDataRepository.cpp:4:
+/__w/openyamm/openyamm/game/gameplay/GameplayRuntimeInterfaces.h: In member function 'virtual std::pair<float, float> OpenYAMM::Game::IGameplayWorldRuntime::timeStopSeconds() const':
+/__w/openyamm/openyamm/game/gameplay/GameplayRuntimeInterfaces.h:2418:5: note: parameter passing for argument of type 'std::pair<float, float>' when C++17 is enabled changed to match C++14 in GCC 10.1
+ 2418 |     {
+      |     ^
+In file included from /__w/openyamm/openyamm/game/gameplay/GameplayProjectileService.h:4,
+                 from /__w/openyamm/openyamm/game/gameplay/GameplayCombatController.h:4,
+                 from /__w/openyamm/openyamm/game/gameplay/GameplayActionController.h:5,
+                 from /__w/openyamm/openyamm/game/gameplay/PlayerCommands.h:4,
+                 from /__w/openyamm/openyamm/game/app/GameSession.h:8,
+                 from /__w/openyamm/openyamm/game/app/GameSession.cpp:1:
+/__w/openyamm/openyamm/game/gameplay/GameplayRuntimeInterfaces.h: In member function 'virtual std::pair<float, float> OpenYAMM::Game::IGameplayWorldRuntime::timeStopSeconds() const':
+/__w/openyamm/openyamm/game/gameplay/GameplayRuntimeInterfaces.h:2418:5: note: parameter passing for argument of type 'std::pair<float, float>' when C++17 is enabled changed to match C++14 in GCC 10.1
+ 2418 |     {
+      |     ^
+[ 51%] Building CXX object game/CMakeFiles/openyamm_game.dir/coop/CharacterFile.cpp.obj
+In file included from /__w/openyamm/openyamm/game/gameplay/GameplayProjectileService.h:4,
+                 from /__w/openyamm/openyamm/game/maps/SaveSections.h:3,
+                 from /__w/openyamm/openyamm/game/coop/CharacterFile.cpp:4:
+/__w/openyamm/openyamm/game/gameplay/GameplayRuntimeInterfaces.h: In member function 'virtual std::pair<float, float> OpenYAMM::Game::IGameplayWorldRuntime::timeStopSeconds() const':
+/__w/openyamm/openyamm/game/gameplay/GameplayRuntimeInterfaces.h:2418:5: note: parameter passing for argument of type 'std::pair<float, float>' when C++17 is enabled changed to match C++14 in GCC 10.1
+ 2418 |     {
+      |     ^
+[ 52%] Building CXX object game/CMakeFiles/openyamm_game.dir/coop/CoopBodies.cpp.obj
+In file included from /__w/openyamm/openyamm/game/events/EventDialogContent.h:6,
+                 from /__w/openyamm/openyamm/game/gameplay/GameplayScreenRuntime.h:6,
+                 from /__w/openyamm/openyamm/game/coop/CoopBodies.cpp:3:
+/__w/openyamm/openyamm/game/gameplay/GameplayRuntimeInterfaces.h: In member function 'virtual std::pair<float, float> OpenYAMM::Game::IGameplayWorldRuntime::timeStopSeconds() const':
+/__w/openyamm/openyamm/game/gameplay/GameplayRuntimeInterfaces.h:2418:5: note: parameter passing for argument of type 'std::pair<float, float>' when C++17 is enabled changed to match C++14 in GCC 10.1
+ 2418 |     {
+      |     ^
+[ 52%] Building CXX object game/CMakeFiles/openyamm_game.dir/coop/CoopCharacter.cpp.obj
+[ 52%] Building CXX object game/CMakeFiles/openyamm_game.dir/coop/CoopInvitation.cpp.obj
+[ 52%] Building CXX object game/CMakeFiles/openyamm_game.dir/coop/CoopLobbyBrowser.cpp.obj
+[ 52%] Building CXX object game/CMakeFiles/openyamm_game.dir/coop/CoopCodec.cpp.obj
+In file included from /__w/openyamm/openyamm/game/events/EventDialogContent.h:6,
+                 from /__w/openyamm/openyamm/game/coop/CoopCodec.h:4,
+                 from /__w/openyamm/openyamm/game/coop/CoopCodec.cpp:1:
+/__w/openyamm/openyamm/game/gameplay/GameplayRuntimeInterfaces.h: In member function 'virtual std::pair<float, float> OpenYAMM::Game::IGameplayWorldRuntime::timeStopSeconds() const':
+/__w/openyamm/openyamm/game/gameplay/GameplayRuntimeInterfaces.h:2418:5: note: parameter passing for argument of type 'std::pair<float, float>' when C++17 is enabled changed to match C++14 in GCC 10.1
+ 2418 |     {
+      |     ^
+[ 52%] Building CXX object game/CMakeFiles/openyamm_game.dir/coop/CoopSession.cpp.obj
+[ 52%] Building CXX object game/CMakeFiles/openyamm_game.dir/coop/ReplicaWorldCalls.cpp.obj
+In file included from /__w/openyamm/openyamm/game/events/EventDialogContent.h:6,
+                 from /__w/openyamm/openyamm/game/coop/CoopSession.h:11,
+                 from /__w/openyamm/openyamm/game/coop/CoopSession.cpp:1:
+/__w/openyamm/openyamm/game/gameplay/GameplayRuntimeInterfaces.h: In member function 'virtual std::pair<float, float> OpenYAMM::Game::IGameplayWorldRuntime::timeStopSeconds() const':
+/__w/openyamm/openyamm/game/gameplay/GameplayRuntimeInterfaces.h:2418:5: note: parameter passing for argument of type 'std::pair<float, float>' when C++17 is enabled changed to match C++14 in GCC 10.1
+ 2418 |     {
+      |     ^
+In file included from /__w/openyamm/openyamm/game/coop/ReplicaWorldCalls.h:4,
+                 from /__w/openyamm/openyamm/game/coop/ReplicaWorldCalls.cpp:1:
+/__w/openyamm/openyamm/game/gameplay/GameplayRuntimeInterfaces.h: In member function 'virtual std::pair<float, float> OpenYAMM::Game::IGameplayWorldRuntime::timeStopSeconds() const':
+/__w/openyamm/openyamm/game/gameplay/GameplayRuntimeInterfaces.h:2418:5: note: parameter passing for argument of type 'std::pair<float, float>' when C++17 is enabled changed to match C++14 in GCC 10.1
+ 2418 |     {
+      |     ^
+[ 52%] Building CXX object game/CMakeFiles/openyamm_game.dir/audio/GameAudioSystem.cpp.obj
+[ 52%] Building CXX object game/CMakeFiles/openyamm_game.dir/audio/WorldAmbientSounds.cpp.obj
+[ 52%] Building CXX object game/CMakeFiles/openyamm_game.dir/audio/MusicStream.cpp.obj
+[ 52%] Building CXX object game/CMakeFiles/openyamm_game.dir/tables/ChestTable.cpp.obj
+[ 53%] Building CXX object game/CMakeFiles/openyamm_game.dir/tables/AwardTable.cpp.obj
+[ 53%] Building CXX object game/CMakeFiles/openyamm_game.dir/tables/JournalAutonoteTable.cpp.obj
+[ 53%] Building CXX object game/CMakeFiles/openyamm_game.dir/tables/JournalHistoryTable.cpp.obj
+[ 53%] Building CXX object game/CMakeFiles/openyamm_game.dir/tables/JournalQuestTable.cpp.obj
+[ 53%] Building CXX object game/CMakeFiles/openyamm_game.dir/tables/CharacterInspectTable.cpp.obj
+[ 53%] Building CXX object game/CMakeFiles/openyamm_game.dir/tables/CharacterDollTable.cpp.obj
+[ 53%] Building CXX object game/CMakeFiles/openyamm_game.dir/tables/ClassMultiplierTable.cpp.obj
+[ 53%] Building CXX object game/CMakeFiles/openyamm_game.dir/tables/ClassSkillTable.cpp.obj
+[ 53%] Building CXX object game/CMakeFiles/openyamm_game.dir/events/EventDialogContent.cpp.obj
+In file included from /__w/openyamm/openyamm/game/events/EventDialogContent.h:6,
+                 from /__w/openyamm/openyamm/game/events/EventDialogContent.cpp:1:
+/__w/openyamm/openyamm/game/gameplay/GameplayRuntimeInterfaces.h: In member function 'virtual std::pair<float, float> OpenYAMM::Game::IGameplayWorldRuntime::timeStopSeconds() const':
+/__w/openyamm/openyamm/game/gameplay/GameplayRuntimeInterfaces.h:2418:5: note: parameter passing for argument of type 'std::pair<float, float>' when C++17 is enabled changed to match C++14 in GCC 10.1
+ 2418 |     {
+      |     ^
+[ 53%] Building CXX object game/CMakeFiles/openyamm_game.dir/events/EventRuntime.cpp.obj
+In file included from /__w/openyamm/openyamm/game/gameplay/GameplayActorAiTypes.h:4,
+                 from /__w/openyamm/openyamm/game/gameplay/GameplayActorService.h:3,
+                 from /__w/openyamm/openyamm/game/events/EventRuntime.cpp:2:
+/__w/openyamm/openyamm/game/gameplay/GameplayRuntimeInterfaces.h: In member function 'virtual std::pair<float, float> OpenYAMM::Game::IGameplayWorldRuntime::timeStopSeconds() const':
+/__w/openyamm/openyamm/game/gameplay/GameplayRuntimeInterfaces.h:2418:5: note: parameter passing for argument of type 'std::pair<float, float>' when C++17 is enabled changed to match C++14 in GCC 10.1
+ 2418 |     {
+      |     ^
+[ 54%] Building CXX object game/CMakeFiles/openyamm_game.dir/events/MechanismAudio.cpp.obj
+[ 54%] Building CXX object game/CMakeFiles/openyamm_game.dir/events/ScriptedEventTimer.cpp.obj
+[ 54%] Building CXX object game/CMakeFiles/openyamm_game.dir/tables/FaceAnimationTable.cpp.obj
+[ 54%] Building CXX object game/CMakeFiles/openyamm_game.dir/fx/ParticleRecipes.cpp.obj
+[ 54%] Building CXX object game/CMakeFiles/openyamm_game.dir/fx/SpellGeometry.cpp.obj
+In file included from /__w/openyamm/openyamm/game/fx/SpellGeometry.cpp:4:
+/__w/openyamm/openyamm/game/gameplay/GameplayRuntimeInterfaces.h: In member function 'virtual std::pair<float, float> OpenYAMM::Game::IGameplayWorldRuntime::timeStopSeconds() const':
+/__w/openyamm/openyamm/game/gameplay/GameplayRuntimeInterfaces.h:2418:5: note: parameter passing for argument of type 'std::pair<float, float>' when C++17 is enabled changed to match C++14 in GCC 10.1
+ 2418 |     {
+      |     ^
+[ 54%] Building CXX object game/CMakeFiles/openyamm_game.dir/fx/TimeStopScreenEffect.cpp.obj
+[ 54%] Building CXX object game/CMakeFiles/openyamm_game.dir/fx/ProjectileEffectBindings.cpp.obj
+[ 54%] Building CXX object game/CMakeFiles/openyamm_game.dir/fx/ProjectileModelBindings.cpp.obj
+[ 54%] Building CXX object game/CMakeFiles/openyamm_game.dir/tables/ItemModelBindings.cpp.obj
+[ 54%] Building CXX object game/CMakeFiles/openyamm_game.dir/fx/SpellAuraEffectBindings.cpp.obj
+[ 54%] Building CXX object game/CMakeFiles/openyamm_game.dir/fx/EffectSystem.cpp.obj
+[ 55%] Building CXX object game/CMakeFiles/openyamm_game.dir/fx/EffectRenderer.cpp.obj
+[ 55%] Building CXX object game/CMakeFiles/openyamm_game.dir/fx/import/EffectDefinitionLoader.cpp.obj
+[ 55%] Building CXX object game/CMakeFiles/openyamm_game.dir/fx/import/EffectResourceLibrary.cpp.obj
+[ 55%] Building CXX object game/CMakeFiles/openyamm_game.dir/fx/ParticleRenderer.cpp.obj
+[ 55%] Building CXX object game/CMakeFiles/openyamm_game.dir/fx/ParticleSystem.cpp.obj
+[ 55%] Building CXX object game/CMakeFiles/openyamm_game.dir/fx/MistWisps.cpp.obj
+[ 55%] Building CXX object game/CMakeFiles/openyamm_game.dir/fx/WorldFxRenderer.cpp.obj
+[ 55%] Building CXX object game/CMakeFiles/openyamm_game.dir/fx/WorldFxRenderResources.cpp.obj
+[ 55%] Building CXX object game/CMakeFiles/openyamm_game.dir/fx/TalkPortraitFrame.cpp.obj
+[ 55%] Building CXX object game/CMakeFiles/openyamm_game.dir/fx/ActorClipSounds.cpp.obj
+[ 56%] Building CXX object game/CMakeFiles/openyamm_game.dir/fx/ActorClipEffects.cpp.obj
+[ 56%] Building CXX object game/CMakeFiles/openyamm_game.dir/fx/WorldFxSystem.cpp.obj
+[ 56%] Building CXX object game/CMakeFiles/openyamm_game.dir/gameplay/GameMechanics.cpp.obj
+In file included from /__w/openyamm/openyamm/game/gameplay/GameplayActorAiTypes.h:4,
+                 from /__w/openyamm/openyamm/game/gameplay/ActorAiTrace.h:3,
+                 from /__w/openyamm/openyamm/game/fx/WorldFxSystem.cpp:8:
+/__w/openyamm/openyamm/game/gameplay/GameplayRuntimeInterfaces.h: In member function 'virtual std::pair<float, float> OpenYAMM::Game::IGameplayWorldRuntime::timeStopSeconds() const':
+/__w/openyamm/openyamm/game/gameplay/GameplayRuntimeInterfaces.h:2418:5: note: parameter passing for argument of type 'std::pair<float, float>' when C++17 is enabled changed to match C++14 in GCC 10.1
+ 2418 |     {
+      |     ^
+[ 56%] Building CXX object game/CMakeFiles/openyamm_game.dir/gameplay/GameplayActionController.cpp.obj
+In file included from /__w/openyamm/openyamm/game/gameplay/GameplayProjectileService.h:4,
+                 from /__w/openyamm/openyamm/game/gameplay/GameplayCombatController.h:4,
+                 from /__w/openyamm/openyamm/game/gameplay/GameplayActionController.h:5,
+                 from /__w/openyamm/openyamm/game/gameplay/GameplayActionController.cpp:1:
+/__w/openyamm/openyamm/game/gameplay/GameplayRuntimeInterfaces.h: In member function 'virtual std::pair<float, float> OpenYAMM::Game::IGameplayWorldRuntime::timeStopSeconds() const':
+/__w/openyamm/openyamm/game/gameplay/GameplayRuntimeInterfaces.h:2418:5: note: parameter passing for argument of type 'std::pair<float, float>' when C++17 is enabled changed to match C++14 in GCC 10.1
+ 2418 |     {
+      |     ^
+[ 56%] Building CXX object game/CMakeFiles/openyamm_game.dir/gameplay/GameplayWorldItemPolicy.cpp.obj
+[ 56%] Building CXX object game/CMakeFiles/openyamm_game.dir/gameplay/SearchableLootPropRuntime.cpp.obj
+[ 56%] Building CXX object game/CMakeFiles/openyamm_game.dir/gameplay/LootContainerRuntime.cpp.obj
+[ 56%] Building CXX object game/CMakeFiles/openyamm_game.dir/gameplay/CombatLog.cpp.obj
+[ 56%] Building CXX object game/CMakeFiles/openyamm_game.dir/gameplay/GameplayCombatController.cpp.obj
+[ 56%] Building CXX object game/CMakeFiles/openyamm_game.dir/gameplay/GameplayController.cpp.obj
+In file included from /__w/openyamm/openyamm/game/gameplay/GameplayProjectileService.h:4,
+                 from /__w/openyamm/openyamm/game/gameplay/GameplayCombatController.h:4,
+                 from /__w/openyamm/openyamm/game/gameplay/GameplayCombatController.cpp:1:
+/__w/openyamm/openyamm/game/gameplay/GameplayRuntimeInterfaces.h: In member function 'virtual std::pair<float, float> OpenYAMM::Game::IGameplayWorldRuntime::timeStopSeconds() const':
+/__w/openyamm/openyamm/game/gameplay/GameplayRuntimeInterfaces.h:2418:5: note: parameter passing for argument of type 'std::pair<float, float>' when C++17 is enabled changed to match C++14 in GCC 10.1
+ 2418 |     {
+      |     ^
+In file included from /__w/openyamm/openyamm/game/gameplay/GameplayProjectileService.h:4,
+                 from /__w/openyamm/openyamm/game/gameplay/GameplayCombatController.h:4,
+                 from /__w/openyamm/openyamm/game/gameplay/GameplayActionController.h:5,
+                 from /__w/openyamm/openyamm/game/gameplay/PlayerCommands.h:4,
+                 from /__w/openyamm/openyamm/game/app/GameSession.h:8,
+                 from /__w/openyamm/openyamm/game/gameplay/GameplayController.h:3,
+                 from /__w/openyamm/openyamm/game/gameplay/GameplayController.cpp:1:
+/__w/openyamm/openyamm/game/gameplay/GameplayRuntimeInterfaces.h: In member function 'virtual std::pair<float, float> OpenYAMM::Game::IGameplayWorldRuntime::timeStopSeconds() const':
+/__w/openyamm/openyamm/game/gameplay/GameplayRuntimeInterfaces.h:2418:5: note: parameter passing for argument of type 'std::pair<float, float>' when C++17 is enabled changed to match C++14 in GCC 10.1
+ 2418 |     {
+      |     ^
+[ 57%] Building CXX object game/CMakeFiles/openyamm_game.dir/gameplay/CorpseLootRuntime.cpp.obj
+[ 57%] Building CXX object game/CMakeFiles/openyamm_game.dir/gameplay/GameplayLootFilter.cpp.obj
+In file included from /__w/openyamm/openyamm/game/gameplay/CorpseLootRuntime.h:3,
+                 from /__w/openyamm/openyamm/game/gameplay/CorpseLootRuntime.cpp:1:
+/__w/openyamm/openyamm/game/gameplay/GameplayRuntimeInterfaces.h: In member function 'virtual std::pair<float, float> OpenYAMM::Game::IGameplayWorldRuntime::timeStopSeconds() const':
+/__w/openyamm/openyamm/game/gameplay/GameplayRuntimeInterfaces.h:2418:5: note: parameter passing for argument of type 'std::pair<float, float>' when C++17 is enabled changed to match C++14 in GCC 10.1
+ 2418 |     {
+      |     ^
+[ 57%] Building CXX object game/CMakeFiles/openyamm_game.dir/gameplay/WorldItemSpotter.cpp.obj
+[ 57%] Building CXX object game/CMakeFiles/openyamm_game.dir/gameplay/ArcaneWorldEffects.cpp.obj
+[ 57%] Building CXX object game/CMakeFiles/openyamm_game.dir/gameplay/MonsterDeathExplosion.cpp.obj
+In file included from /__w/openyamm/openyamm/game/gameplay/ArcaneWorldEffects.cpp:4:
+/__w/openyamm/openyamm/game/gameplay/GameplayRuntimeInterfaces.h: In member function 'virtual std::pair<float, float> OpenYAMM::Game::IGameplayWorldRuntime::timeStopSeconds() const':
+/__w/openyamm/openyamm/game/gameplay/GameplayRuntimeInterfaces.h:2418:5: note: parameter passing for argument of type 'std::pair<float, float>' when C++17 is enabled changed to match C++14 in GCC 10.1
+ 2418 |     {
+      |     ^
+[ 57%] Building CXX object game/CMakeFiles/openyamm_game.dir/gameplay/ChestRuntime.cpp.obj
+In file included from /__w/openyamm/openyamm/game/gameplay/MonsterDeathExplosion.h:4,
+                 from /__w/openyamm/openyamm/game/gameplay/MonsterDeathExplosion.cpp:1:
+/__w/openyamm/openyamm/game/gameplay/GameplayRuntimeInterfaces.h: In member function 'virtual std::pair<float, float> OpenYAMM::Game::IGameplayWorldRuntime::timeStopSeconds() const':
+/__w/openyamm/openyamm/game/gameplay/GameplayRuntimeInterfaces.h:2418:5: note: parameter passing for argument of type 'std::pair<float, float>' when C++17 is enabled changed to match C++14 in GCC 10.1
+ 2418 |     {
+      |     ^
+[ 57%] Building CXX object game/CMakeFiles/openyamm_game.dir/gameplay/BountyHuntRuntime.cpp.obj
+In file included from /__w/openyamm/openyamm/game/gameplay/ChestRuntime.h:4,
+                 from /__w/openyamm/openyamm/game/gameplay/ChestRuntime.cpp:1:
+/__w/openyamm/openyamm/game/gameplay/GameplayRuntimeInterfaces.h: In member function 'virtual std::pair<float, float> OpenYAMM::Game::IGameplayWorldRuntime::timeStopSeconds() const':
+/__w/openyamm/openyamm/game/gameplay/GameplayRuntimeInterfaces.h:2418:5: note: parameter passing for argument of type 'std::pair<float, float>' when C++17 is enabled changed to match C++14 in GCC 10.1
+ 2418 |     {
+      |     ^
+In file included from /__w/openyamm/openyamm/game/gameplay/BountyHuntRuntime.cpp:6:
+/__w/openyamm/openyamm/game/gameplay/GameplayRuntimeInterfaces.h: In member function 'virtual std::pair<float, float> OpenYAMM::Game::IGameplayWorldRuntime::timeStopSeconds() const':
+/__w/openyamm/openyamm/game/gameplay/GameplayRuntimeInterfaces.h:2418:5: note: parameter passing for argument of type 'std::pair<float, float>' when C++17 is enabled changed to match C++14 in GCC 10.1
+ 2418 |     {
+      |     ^
+[ 57%] Building CXX object game/CMakeFiles/openyamm_game.dir/gameplay/ActorActiveEffects.cpp.obj
+[ 57%] Building CXX object game/CMakeFiles/openyamm_game.dir/gameplay/ActorNameText.cpp.obj
+In file included from /__w/openyamm/openyamm/game/gameplay/ActorActiveEffects.cpp:5:
+/__w/openyamm/openyamm/game/gameplay/GameplayRuntimeInterfaces.h: In member function 'virtual std::pair<float, float> OpenYAMM::Game::IGameplayWorldRuntime::timeStopSeconds() const':
+/__w/openyamm/openyamm/game/gameplay/GameplayRuntimeInterfaces.h:2418:5: note: parameter passing for argument of type 'std::pair<float, float>' when C++17 is enabled changed to match C++14 in GCC 10.1
+ 2418 |     {
+      |     ^
+[ 57%] Building CXX object game/CMakeFiles/openyamm_game.dir/gameplay/ArenaRuntime.cpp.obj
+[ 57%] Building CXX object game/CMakeFiles/openyamm_game.dir/gameplay/ArmageddonSpell.cpp.obj
+In file included from /__w/openyamm/openyamm/game/gameplay/ArenaRuntime.cpp:5:
+/__w/openyamm/openyamm/game/gameplay/GameplayRuntimeInterfaces.h: In member function 'virtual std::pair<float, float> OpenYAMM::Game::IGameplayWorldRuntime::timeStopSeconds() const':
+/__w/openyamm/openyamm/game/gameplay/GameplayRuntimeInterfaces.h:2418:5: note: parameter passing for argument of type 'std::pair<float, float>' when C++17 is enabled changed to match C++14 in GCC 10.1
+ 2418 |     {
+      |     ^
+In file included from /__w/openyamm/openyamm/game/gameplay/GameplayProjectileService.h:4,
+                 from /__w/openyamm/openyamm/game/gameplay/ArmageddonSpell.cpp:4:
+/__w/openyamm/openyamm/game/gameplay/GameplayRuntimeInterfaces.h: In member function 'virtual std::pair<float, float> OpenYAMM::Game::IGameplayWorldRuntime::timeStopSeconds() const':
+/__w/openyamm/openyamm/game/gameplay/GameplayRuntimeInterfaces.h:2418:5: note: parameter passing for argument of type 'std::pair<float, float>' when C++17 is enabled changed to match C++14 in GCC 10.1
+ 2418 |     {
+      |     ^
+[ 59%] Building CXX object game/CMakeFiles/openyamm_game.dir/gameplay/AwardRuntime.cpp.obj
+[ 59%] Building CXX object game/CMakeFiles/openyamm_game.dir/gameplay/GameplayBolsterRuntime.cpp.obj
+[ 59%] Building CXX object game/CMakeFiles/openyamm_game.dir/gameplay/ActorBehaviorCatalog.cpp.obj
+[ 59%] Building CXX object game/CMakeFiles/openyamm_game.dir/gameplay/ActorBehaviorRuntime.cpp.obj
+In file included from /__w/openyamm/openyamm/game/gameplay/GameplayActorAiTypes.h:4,
+                 from /__w/openyamm/openyamm/game/gameplay/ActorBehaviorCatalog.h:3,
+                 from /__w/openyamm/openyamm/game/gameplay/ActorBehaviorCatalog.cpp:1:
+/__w/openyamm/openyamm/game/gameplay/GameplayRuntimeInterfaces.h: In member function 'virtual std::pair<float, float> OpenYAMM::Game::IGameplayWorldRuntime::timeStopSeconds() const':
+/__w/openyamm/openyamm/game/gameplay/GameplayRuntimeInterfaces.h:2418:5: note: parameter passing for argument of type 'std::pair<float, float>' when C++17 is enabled changed to match C++14 in GCC 10.1
+ 2418 |     {
+      |     ^
+In file included from /__w/openyamm/openyamm/game/gameplay/GameplayActorAiTypes.h:4,
+                 from /__w/openyamm/openyamm/game/gameplay/ActorBehaviorRuntime.h:4,
+                 from /__w/openyamm/openyamm/game/gameplay/ActorBehaviorRuntime.cpp:1:
+/__w/openyamm/openyamm/game/gameplay/GameplayRuntimeInterfaces.h: In member function 'virtual std::pair<float, float> OpenYAMM::Game::IGameplayWorldRuntime::timeStopSeconds() const':
+/__w/openyamm/openyamm/game/gameplay/GameplayRuntimeInterfaces.h:2418:5: note: parameter passing for argument of type 'std::pair<float, float>' when C++17 is enabled changed to match C++14 in GCC 10.1
+ 2418 |     {
+      |     ^
+[ 59%] Building CXX object game/CMakeFiles/openyamm_game.dir/gameplay/ActorAiTrace.cpp.obj
+In file included from /__w/openyamm/openyamm/game/gameplay/GameplayActorAiTypes.h:4,
+                 from /__w/openyamm/openyamm/game/gameplay/ActorAiTrace.h:3,
+                 from /__w/openyamm/openyamm/game/gameplay/ActorAiTrace.cpp:1:
+/__w/openyamm/openyamm/game/gameplay/GameplayRuntimeInterfaces.h: In member function 'virtual std::pair<float, float> OpenYAMM::Game::IGameplayWorldRuntime::timeStopSeconds() const':
+/__w/openyamm/openyamm/game/gameplay/GameplayRuntimeInterfaces.h:2418:5: note: parameter passing for argument of type 'std::pair<float, float>' when C++17 is enabled changed to match C++14 in GCC 10.1
+ 2418 |     {
+      |     ^
+[ 59%] Building CXX object game/CMakeFiles/openyamm_game.dir/gameplay/GameplayActorAiSystem.cpp.obj
+In file included from /__w/openyamm/openyamm/game/gameplay/GameplayActorAiTypes.h:4,
+                 from /__w/openyamm/openyamm/game/gameplay/GameplayActorAiSystem.h:3,
+                 from /__w/openyamm/openyamm/game/gameplay/GameplayActorAiSystem.cpp:1:
+/__w/openyamm/openyamm/game/gameplay/GameplayRuntimeInterfaces.h: In member function 'virtual std::pair<float, float> OpenYAMM::Game::IGameplayWorldRuntime::timeStopSeconds() const':
+/__w/openyamm/openyamm/game/gameplay/GameplayRuntimeInterfaces.h:2418:5: note: parameter passing for argument of type 'std::pair<float, float>' when C++17 is enabled changed to match C++14 in GCC 10.1
+ 2418 |     {
+      |     ^
+[ 59%] Building CXX object game/CMakeFiles/openyamm_game.dir/gameplay/ScriptedActorMoves.cpp.obj
+In file included from /__w/openyamm/openyamm/game/gameplay/GameplayActorAiTypes.h:4,
+                 from /__w/openyamm/openyamm/game/gameplay/ScriptedActorMoves.h:4,
+                 from /__w/openyamm/openyamm/game/gameplay/ScriptedActorMoves.cpp:1:
+/__w/openyamm/openyamm/game/gameplay/GameplayRuntimeInterfaces.h: In member function 'virtual std::pair<float, float> OpenYAMM::Game::IGameplayWorldRuntime::timeStopSeconds() const':
+/__w/openyamm/openyamm/game/gameplay/GameplayRuntimeInterfaces.h:2418:5: note: parameter passing for argument of type 'std::pair<float, float>' when C++17 is enabled changed to match C++14 in GCC 10.1
+ 2418 |     {
+      |     ^
+[ 59%] Building CXX object game/CMakeFiles/openyamm_game.dir/gameplay/SummonerPetRules.cpp.obj
+In file included from /__w/openyamm/openyamm/game/gameplay/GameplayActorAiTypes.h:4,
+                 from /__w/openyamm/openyamm/game/gameplay/SummonerPetRules.cpp:3:
+/__w/openyamm/openyamm/game/gameplay/GameplayRuntimeInterfaces.h: In member function 'virtual std::pair<float, float> OpenYAMM::Game::IGameplayWorldRuntime::timeStopSeconds() const':
+/__w/openyamm/openyamm/game/gameplay/GameplayRuntimeInterfaces.h:2418:5: note: parameter passing for argument of type 'std::pair<float, float>' when C++17 is enabled changed to match C++14 in GCC 10.1
+ 2418 |     {
+      |     ^
+[ 59%] Building CXX object game/CMakeFiles/openyamm_game.dir/gameplay/SummonerPetRuntime.cpp.obj
+In file included from /__w/openyamm/openyamm/game/gameplay/SummonerPetRuntime.h:3,
+                 from /__w/openyamm/openyamm/game/gameplay/SummonerPetRuntime.cpp:1:
+/__w/openyamm/openyamm/game/gameplay/GameplayRuntimeInterfaces.h: In member function 'virtual std::pair<float, float> OpenYAMM::Game::IGameplayWorldRuntime::timeStopSeconds() const':
+/__w/openyamm/openyamm/game/gameplay/GameplayRuntimeInterfaces.h:2418:5: note: parameter passing for argument of type 'std::pair<float, float>' when C++17 is enabled changed to match C++14 in GCC 10.1
+ 2418 |     {
+      |     ^
+[ 59%] Building CXX object game/CMakeFiles/openyamm_game.dir/gameplay/SummoningSpellCasts.cpp.obj
+[ 60%] Building CXX object game/CMakeFiles/openyamm_game.dir/gameplay/ClassAbilityCasts.cpp.obj
+In file included from /__w/openyamm/openyamm/game/gameplay/SummoningSpellCasts.cpp:4:
+/__w/openyamm/openyamm/game/gameplay/GameplayRuntimeInterfaces.h: In member function 'virtual std::pair<float, float> OpenYAMM::Game::IGameplayWorldRuntime::timeStopSeconds() const':
+/__w/openyamm/openyamm/game/gameplay/GameplayRuntimeInterfaces.h:2418:5: note: parameter passing for argument of type 'std::pair<float, float>' when C++17 is enabled changed to match C++14 in GCC 10.1
+ 2418 |     {
+      |     ^
+In file included from /__w/openyamm/openyamm/game/gameplay/ClassAbilityCasts.cpp:6:
+/__w/openyamm/openyamm/game/gameplay/GameplayRuntimeInterfaces.h: In member function 'virtual std::pair<float, float> OpenYAMM::Game::IGameplayWorldRuntime::timeStopSeconds() const':
+/__w/openyamm/openyamm/game/gameplay/GameplayRuntimeInterfaces.h:2418:5: note: parameter passing for argument of type 'std::pair<float, float>' when C++17 is enabled changed to match C++14 in GCC 10.1
+ 2418 |     {
+      |     ^
+[ 60%] Building CXX object game/CMakeFiles/openyamm_game.dir/gameplay/ClassAbilityLooks.cpp.obj
+[ 60%] Building CXX object game/CMakeFiles/openyamm_game.dir/gameplay/SummonerPetLooks.cpp.obj
+[ 60%] Building CXX object game/CMakeFiles/openyamm_game.dir/gameplay/Mm9ActorRules.cpp.obj
+[ 60%] Building CXX object game/CMakeFiles/openyamm_game.dir/gameplay/Mm9DialogueSpeaker.cpp.obj
+[ 60%] Building CXX object game/CMakeFiles/openyamm_game.dir/gameplay/GameplayActorHitFeedback.cpp.obj
+[ 60%] Building CXX object game/CMakeFiles/openyamm_game.dir/gameplay/GameplayActorShields.cpp.obj
+In file included from /__w/openyamm/openyamm/game/events/EventDialogContent.h:6,
+                 from /__w/openyamm/openyamm/game/gameplay/Mm9DialogueSpeaker.cpp:3:
+/__w/openyamm/openyamm/game/gameplay/GameplayRuntimeInterfaces.h: In member function 'virtual std::pair<float, float> OpenYAMM::Game::IGameplayWorldRuntime::timeStopSeconds() const':
+/__w/openyamm/openyamm/game/gameplay/GameplayRuntimeInterfaces.h:2418:5: note: parameter passing for argument of type 'std::pair<float, float>' when C++17 is enabled changed to match C++14 in GCC 10.1
+ 2418 |     {
+      |     ^
+[ 60%] Building CXX object game/CMakeFiles/openyamm_game.dir/gameplay/GameplayActorModifiers.cpp.obj
+[ 60%] Building CXX object game/CMakeFiles/openyamm_game.dir/gameplay/CinematicRuntime.cpp.obj
+In file included from /__w/openyamm/openyamm/game/gameplay/GameplayActorAiTypes.h:4,
+                 from /__w/openyamm/openyamm/game/gameplay/GameplayActorModifiers.h:4,
+                 from /__w/openyamm/openyamm/game/gameplay/GameplayActorModifiers.cpp:1:
+/__w/openyamm/openyamm/game/gameplay/GameplayRuntimeInterfaces.h: In member function 'virtual std::pair<float, float> OpenYAMM::Game::IGameplayWorldRuntime::timeStopSeconds() const':
+/__w/openyamm/openyamm/game/gameplay/GameplayRuntimeInterfaces.h:2418:5: note: parameter passing for argument of type 'std::pair<float, float>' when C++17 is enabled changed to match C++14 in GCC 10.1
+ 2418 |     {
+      |     ^
+In file included from /__w/openyamm/openyamm/game/gameplay/CinematicRuntime.h:4,
+                 from /__w/openyamm/openyamm/game/gameplay/CinematicRuntime.cpp:1:
+/__w/openyamm/openyamm/game/gameplay/GameplayRuntimeInterfaces.h: In member function 'virtual std::pair<float, float> OpenYAMM::Game::IGameplayWorldRuntime::timeStopSeconds() const':
+/__w/openyamm/openyamm/game/gameplay/GameplayRuntimeInterfaces.h:2418:5: note: parameter passing for argument of type 'std::pair<float, float>' when C++17 is enabled changed to match C++14 in GCC 10.1
+ 2418 |     {
+      |     ^
+[ 60%] Building CXX object game/CMakeFiles/openyamm_game.dir/gameplay/GameplayMonsterSpawn.cpp.obj
+[ 60%] Building CXX object game/CMakeFiles/openyamm_game.dir/gameplay/MeleeContactEffects.cpp.obj
+[ 61%] Building CXX object game/CMakeFiles/openyamm_game.dir/gameplay/GameplayActorService.cpp.obj
+[ 61%] Building CXX object game/CMakeFiles/openyamm_game.dir/gameplay/GameplayDialogController.cpp.obj
+In file included from /__w/openyamm/openyamm/game/gameplay/GameplayActorAiTypes.h:4,
+                 from /__w/openyamm/openyamm/game/gameplay/GameplayActorService.h:3,
+                 from /__w/openyamm/openyamm/game/gameplay/GameplayActorService.cpp:1:
+/__w/openyamm/openyamm/game/gameplay/GameplayRuntimeInterfaces.h: In member function 'virtual std::pair<float, float> OpenYAMM::Game::IGameplayWorldRuntime::timeStopSeconds() const':
+/__w/openyamm/openyamm/game/gameplay/GameplayRuntimeInterfaces.h:2418:5: note: parameter passing for argument of type 'std::pair<float, float>' when C++17 is enabled changed to match C++14 in GCC 10.1
+ 2418 |     {
+      |     ^
+In file included from /__w/openyamm/openyamm/game/events/EventDialogContent.h:6,
+                 from /__w/openyamm/openyamm/game/gameplay/GameplayDialogController.h:3,
+                 from /__w/openyamm/openyamm/game/gameplay/GameplayDialogController.cpp:1:
+/__w/openyamm/openyamm/game/gameplay/GameplayRuntimeInterfaces.h: In member function 'virtual std::pair<float, float> OpenYAMM::Game::IGameplayWorldRuntime::timeStopSeconds() const':
+/__w/openyamm/openyamm/game/gameplay/GameplayRuntimeInterfaces.h:2418:5: note: parameter passing for argument of type 'std::pair<float, float>' when C++17 is enabled changed to match C++14 in GCC 10.1
+ 2418 |     {
+      |     ^
+[ 61%] Building CXX object game/CMakeFiles/openyamm_game.dir/gameplay/GameplayDialogUiFlow.cpp.obj
+In file included from /__w/openyamm/openyamm/game/events/EventDialogContent.h:6,
+                 from /__w/openyamm/openyamm/game/gameplay/GameplayDialogController.h:3,
+                 from /__w/openyamm/openyamm/game/gameplay/GameplayDialogUiFlow.h:3,
+                 from /__w/openyamm/openyamm/game/gameplay/GameplayDialogUiFlow.cpp:1:
+/__w/openyamm/openyamm/game/gameplay/GameplayRuntimeInterfaces.h: In member function 'virtual std::pair<float, float> OpenYAMM::Game::IGameplayWorldRuntime::timeStopSeconds() const':
+/__w/openyamm/openyamm/game/gameplay/GameplayRuntimeInterfaces.h:2418:5: note: parameter passing for argument of type 'std::pair<float, float>' when C++17 is enabled changed to match C++14 in GCC 10.1
+ 2418 |     {
+      |     ^
+[ 61%] Building CXX object game/CMakeFiles/openyamm_game.dir/gameplay/GameplayFxService.cpp.obj
+In file included from /__w/openyamm/openyamm/game/gameplay/GameplayProjectileService.h:4,
+                 from /__w/openyamm/openyamm/game/gameplay/GameplayFxService.h:5,
+                 from /__w/openyamm/openyamm/game/gameplay/GameplayFxService.cpp:1:
+/__w/openyamm/openyamm/game/gameplay/GameplayRuntimeInterfaces.h: In member function 'virtual std::pair<float, float> OpenYAMM::Game::IGameplayWorldRuntime::timeStopSeconds() const':
+/__w/openyamm/openyamm/game/gameplay/GameplayRuntimeInterfaces.h:2418:5: note: parameter passing for argument of type 'std::pair<float, float>' when C++17 is enabled changed to match C++14 in GCC 10.1
+ 2418 |     {
+      |     ^
+[ 61%] Building CXX object game/CMakeFiles/openyamm_game.dir/gameplay/GameplayHeldItemController.cpp.obj
+In file included from /__w/openyamm/openyamm/game/events/EventDialogContent.h:6,
+                 from /__w/openyamm/openyamm/game/ui/GameplayUiController.h:7,
+                 from /__w/openyamm/openyamm/game/gameplay/GameplayHeldItemController.h:3,
+                 from /__w/openyamm/openyamm/game/gameplay/GameplayHeldItemController.cpp:1:
+/__w/openyamm/openyamm/game/gameplay/GameplayRuntimeInterfaces.h: In member function 'virtual std::pair<float, float> OpenYAMM::Game::IGameplayWorldRuntime::timeStopSeconds() const':
+/__w/openyamm/openyamm/game/gameplay/GameplayRuntimeInterfaces.h:2418:5: note: parameter passing for argument of type 'std::pair<float, float>' when C++17 is enabled changed to match C++14 in GCC 10.1
+ 2418 |     {
+      |     ^
+[ 61%] Building CXX object game/CMakeFiles/openyamm_game.dir/gameplay/GameplayHudInputController.cpp.obj
+[ 61%] Building CXX object game/CMakeFiles/openyamm_game.dir/gameplay/GameplayInputController.cpp.obj
+In file included from /__w/openyamm/openyamm/game/gameplay/GameplayProjectileService.h:4,
+                 from /__w/openyamm/openyamm/game/gameplay/GameplayCombatController.h:4,
+                 from /__w/openyamm/openyamm/game/gameplay/GameplayActionController.h:5,
+                 from /__w/openyamm/openyamm/game/gameplay/PlayerCommands.h:4,
+                 from /__w/openyamm/openyamm/game/gameplay/GameplayHudInputController.cpp:1:
+/__w/openyamm/openyamm/game/gameplay/GameplayRuntimeInterfaces.h: In member function 'virtual std::pair<float, float> OpenYAMM::Game::IGameplayWorldRuntime::timeStopSeconds() const':
+/__w/openyamm/openyamm/game/gameplay/GameplayRuntimeInterfaces.h:2418:5: note: parameter passing for argument of type 'std::pair<float, float>' when C++17 is enabled changed to match C++14 in GCC 10.1
+ 2418 |     {
+      |     ^
+In file included from /__w/openyamm/openyamm/game/party/PartySpellSystem.h:4,
+                 from /__w/openyamm/openyamm/game/gameplay/GameplaySpellService.h:3,
+                 from /__w/openyamm/openyamm/game/gameplay/GameplaySpellActionController.h:3,
+                 from /__w/openyamm/openyamm/game/gameplay/GameplayInputController.h:3,
+                 from /__w/openyamm/openyamm/game/gameplay/GameplayInputController.cpp:1:
+/__w/openyamm/openyamm/game/gameplay/GameplayRuntimeInterfaces.h: In member function 'virtual std::pair<float, float> OpenYAMM::Game::IGameplayWorldRuntime::timeStopSeconds() const':
+/__w/openyamm/openyamm/game/gameplay/GameplayRuntimeInterfaces.h:2418:5: note: parameter passing for argument of type 'std::pair<float, float>' when C++17 is enabled changed to match C++14 in GCC 10.1
+ 2418 |     {
+      |     ^
+[ 61%] Building CXX object game/CMakeFiles/openyamm_game.dir/gameplay/GameplayInteractionController.cpp.obj
+[ 61%] Building CXX object game/CMakeFiles/openyamm_game.dir/gameplay/GameplayItemService.cpp.obj
+In file included from /__w/openyamm/openyamm/game/gameplay/GameplayProjectileService.h:4,
+                 from /__w/openyamm/openyamm/game/gameplay/GameplayCombatController.h:4,
+                 from /__w/openyamm/openyamm/game/gameplay/GameplayActionController.h:5,
+                 from /__w/openyamm/openyamm/game/gameplay/GameplayInteractionController.h:3,
+                 from /__w/openyamm/openyamm/game/gameplay/GameplayInteractionController.cpp:1:
+/__w/openyamm/openyamm/game/gameplay/GameplayRuntimeInterfaces.h: In member function 'virtual std::pair<float, float> OpenYAMM::Game::IGameplayWorldRuntime::timeStopSeconds() const':
+/__w/openyamm/openyamm/game/gameplay/GameplayRuntimeInterfaces.h:2418:5: note: parameter passing for argument of type 'std::pair<float, float>' when C++17 is enabled changed to match C++14 in GCC 10.1
+ 2418 |     {
+      |     ^
+In file included from /__w/openyamm/openyamm/game/events/EventDialogContent.h:6,
+                 from /__w/openyamm/openyamm/game/ui/GameplayOverlayTypes.h:3,
+                 from /__w/openyamm/openyamm/game/gameplay/GameplayItemService.h:4,
+                 from /__w/openyamm/openyamm/game/gameplay/GameplayItemService.cpp:1:
+/__w/openyamm/openyamm/game/gameplay/GameplayRuntimeInterfaces.h: In member function 'virtual std::pair<float, float> OpenYAMM::Game::IGameplayWorldRuntime::timeStopSeconds() const':
+/__w/openyamm/openyamm/game/gameplay/GameplayRuntimeInterfaces.h:2418:5: note: parameter passing for argument of type 'std::pair<float, float>' when C++17 is enabled changed to match C++14 in GCC 10.1
+ 2418 |     {
+      |     ^
+[ 61%] Building CXX object game/CMakeFiles/openyamm_game.dir/gameplay/GameplayMouseLookPointer.cpp.obj
+[ 62%] Building CXX object game/CMakeFiles/openyamm_game.dir/gameplay/PlayerCommands.cpp.obj
+[ 62%] Building CXX object game/CMakeFiles/openyamm_game.dir/gameplay/GameplayWorldItemInteraction.cpp.obj
+[ 62%] Building CXX object game/CMakeFiles/openyamm_game.dir/gameplay/InteractiveDecorationRules.cpp.obj
+In file included from /__w/openyamm/openyamm/game/gameplay/GameplayProjectileService.h:4,
+                 from /__w/openyamm/openyamm/game/gameplay/GameplayCombatController.h:4,
+                 from /__w/openyamm/openyamm/game/gameplay/GameplayActionController.h:5,
+                 from /__w/openyamm/openyamm/game/gameplay/PlayerCommands.h:4,
+                 from /__w/openyamm/openyamm/game/gameplay/PlayerCommands.cpp:1:
+/__w/openyamm/openyamm/game/gameplay/GameplayRuntimeInterfaces.h: In member function 'virtual std::pair<float, float> OpenYAMM::Game::IGameplayWorldRuntime::timeStopSeconds() const':
+/__w/openyamm/openyamm/game/gameplay/GameplayRuntimeInterfaces.h:2418:5: note: parameter passing for argument of type 'std::pair<float, float>' when C++17 is enabled changed to match C++14 in GCC 10.1
+ 2418 |     {
+      |     ^
+[ 62%] Building CXX object game/CMakeFiles/openyamm_game.dir/gameplay/MonsterSpellSupport.cpp.obj
+[ 62%] Building CXX object game/CMakeFiles/openyamm_game.dir/gameplay/MercenaryRecruitmentRuntime.cpp.obj
+[ 62%] Building CXX object game/CMakeFiles/openyamm_game.dir/gameplay/GameplayOverlayInputController.cpp.obj
+[ 62%] Building CXX object game/CMakeFiles/openyamm_game.dir/gameplay/GameplayAlchemyBenchInputController.cpp.obj
+In file included from /__w/openyamm/openyamm/game/events/EventDialogContent.h:6,
+                 from /__w/openyamm/openyamm/game/ui/GameplayOverlayTypes.h:3,
+                 from /__w/openyamm/openyamm/game/gameplay/GameplayItemService.h:4,
+                 from /__w/openyamm/openyamm/game/gameplay/GameplayOverlayInputController.cpp:11:
+/__w/openyamm/openyamm/game/gameplay/GameplayRuntimeInterfaces.h: In member function 'virtual std::pair<float, float> OpenYAMM::Game::IGameplayWorldRuntime::timeStopSeconds() const':
+/__w/openyamm/openyamm/game/gameplay/GameplayRuntimeInterfaces.h:2418:5: note: parameter passing for argument of type 'std::pair<float, float>' when C++17 is enabled changed to match C++14 in GCC 10.1
+ 2418 |     {
+      |     ^
+In file included from /__w/openyamm/openyamm/game/events/EventDialogContent.h:6,
+                 from /__w/openyamm/openyamm/game/ui/GameplayOverlayTypes.h:3,
+                 from /__w/openyamm/openyamm/game/gameplay/GameplayItemService.h:4,
+                 from /__w/openyamm/openyamm/game/gameplay/GameplayAlchemyBenchInputController.cpp:7:
+/__w/openyamm/openyamm/game/gameplay/GameplayRuntimeInterfaces.h: In member function 'virtual std::pair<float, float> OpenYAMM::Game::IGameplayWorldRuntime::timeStopSeconds() const':
+/__w/openyamm/openyamm/game/gameplay/GameplayRuntimeInterfaces.h:2418:5: note: parameter passing for argument of type 'std::pair<float, float>' when C++17 is enabled changed to match C++14 in GCC 10.1
+ 2418 |     {
+      |     ^
+[ 62%] Building CXX object game/CMakeFiles/openyamm_game.dir/gameplay/GameplayCraftingBenchInputController.cpp.obj
+In file included from /__w/openyamm/openyamm/game/events/EventDialogContent.h:6,
+                 from /__w/openyamm/openyamm/game/ui/GameplayOverlayTypes.h:3,
+                 from /__w/openyamm/openyamm/game/gameplay/GameplayItemService.h:4,
+                 from /__w/openyamm/openyamm/game/gameplay/GameplayCraftingBenchInputController.cpp:5:
+/__w/openyamm/openyamm/game/gameplay/GameplayRuntimeInterfaces.h: In member function 'virtual std::pair<float, float> OpenYAMM::Game::IGameplayWorldRuntime::timeStopSeconds() const':
+/__w/openyamm/openyamm/game/gameplay/GameplayRuntimeInterfaces.h:2418:5: note: parameter passing for argument of type 'std::pair<float, float>' when C++17 is enabled changed to match C++14 in GCC 10.1
+ 2418 |     {
+      |     ^
+[ 62%] Building CXX object game/CMakeFiles/openyamm_game.dir/gameplay/GameplayPartyOverlayInputController.cpp.obj
+[ 62%] Building CXX object game/CMakeFiles/openyamm_game.dir/gameplay/GameplayProjectileService.cpp.obj
+In file included from /__w/openyamm/openyamm/game/events/EventDialogContent.h:6,
+                 from /__w/openyamm/openyamm/game/ui/GameplayOverlayTypes.h:3,
+                 from /__w/openyamm/openyamm/game/ui/GameplayWebOfWorlds.h:3,
+                 from /__w/openyamm/openyamm/game/gameplay/GameplayPartyOverlayInputController.cpp:4:
+/__w/openyamm/openyamm/game/gameplay/GameplayRuntimeInterfaces.h: In member function 'virtual std::pair<float, float> OpenYAMM::Game::IGameplayWorldRuntime::timeStopSeconds() const':
+/__w/openyamm/openyamm/game/gameplay/GameplayRuntimeInterfaces.h:2418:5: note: parameter passing for argument of type 'std::pair<float, float>' when C++17 is enabled changed to match C++14 in GCC 10.1
+ 2418 |     {
+      |     ^
+In file included from /__w/openyamm/openyamm/game/gameplay/GameplayProjectileService.h:4,
+                 from /__w/openyamm/openyamm/game/gameplay/GameplayProjectileService.cpp:1:
+/__w/openyamm/openyamm/game/gameplay/GameplayRuntimeInterfaces.h: In member function 'virtual std::pair<float, float> OpenYAMM::Game::IGameplayWorldRuntime::timeStopSeconds() const':
+/__w/openyamm/openyamm/game/gameplay/GameplayRuntimeInterfaces.h:2418:5: note: parameter passing for argument of type 'std::pair<float, float>' when C++17 is enabled changed to match C++14 in GCC 10.1
+ 2418 |     {
+      |     ^
+[ 62%] Building CXX object game/CMakeFiles/openyamm_game.dir/gameplay/GameplayScreenController.cpp.obj
+In file included from /__w/openyamm/openyamm/game/party/PartySpellSystem.h:4,
+                 from /__w/openyamm/openyamm/game/gameplay/GameplaySpellService.h:3,
+                 from /__w/openyamm/openyamm/game/gameplay/GameplaySpellActionController.h:3,
+                 from /__w/openyamm/openyamm/game/gameplay/GameplayInputController.h:3,
+                 from /__w/openyamm/openyamm/game/gameplay/GameplayScreenController.h:3,
+                 from /__w/openyamm/openyamm/game/gameplay/GameplayScreenController.cpp:1:
+/__w/openyamm/openyamm/game/gameplay/GameplayRuntimeInterfaces.h: In member function 'virtual std::pair<float, float> OpenYAMM::Game::IGameplayWorldRuntime::timeStopSeconds() const':
+/__w/openyamm/openyamm/game/gameplay/GameplayRuntimeInterfaces.h:2418:5: note: parameter passing for argument of type 'std::pair<float, float>' when C++17 is enabled changed to match C++14 in GCC 10.1
+ 2418 |     {
+      |     ^
+[ 63%] Building CXX object game/CMakeFiles/openyamm_game.dir/gameplay/GameplayScreenState.cpp.obj
+In file included from /__w/openyamm/openyamm/game/party/PartySpellSystem.h:4,
+                 from /__w/openyamm/openyamm/game/gameplay/GameplayScreenState.h:5,
+                 from /__w/openyamm/openyamm/game/gameplay/GameplayScreenState.cpp:1:
+/__w/openyamm/openyamm/game/gameplay/GameplayRuntimeInterfaces.h: In member function 'virtual std::pair<float, float> OpenYAMM::Game::IGameplayWorldRuntime::timeStopSeconds() const':
+/__w/openyamm/openyamm/game/gameplay/GameplayRuntimeInterfaces.h:2418:5: note: parameter passing for argument of type 'std::pair<float, float>' when C++17 is enabled changed to match C++14 in GCC 10.1
+ 2418 |     {
+      |     ^
+[ 63%] Building CXX object game/CMakeFiles/openyamm_game.dir/gameplay/GameplaySaveLoadUiSupport.cpp.obj
+[ 63%] Building CXX object game/CMakeFiles/openyamm_game.dir/gameplay/GameplaySpellActionController.cpp.obj
+In file included from /__w/openyamm/openyamm/game/events/EventDialogContent.h:6,
+                 from /__w/openyamm/openyamm/game/ui/GameplayUiController.h:7,
+                 from /__w/openyamm/openyamm/game/gameplay/GameplaySaveLoadUiSupport.h:4,
+                 from /__w/openyamm/openyamm/game/gameplay/GameplaySaveLoadUiSupport.cpp:1:
+/__w/openyamm/openyamm/game/gameplay/GameplayRuntimeInterfaces.h: In member function 'virtual std::pair<float, float> OpenYAMM::Game::IGameplayWorldRuntime::timeStopSeconds() const':
+/__w/openyamm/openyamm/game/gameplay/GameplayRuntimeInterfaces.h:2418:5: note: parameter passing for argument of type 'std::pair<float, float>' when C++17 is enabled changed to match C++14 in GCC 10.1
+ 2418 |     {
+      |     ^
+In file included from /__w/openyamm/openyamm/game/party/PartySpellSystem.h:4,
+                 from /__w/openyamm/openyamm/game/gameplay/GameplaySpellService.h:3,
+                 from /__w/openyamm/openyamm/game/gameplay/GameplaySpellActionController.h:3,
+                 from /__w/openyamm/openyamm/game/gameplay/GameplaySpellActionController.cpp:1:
+/__w/openyamm/openyamm/game/gameplay/GameplayRuntimeInterfaces.h: In member function 'virtual std::pair<float, float> OpenYAMM::Game::IGameplayWorldRuntime::timeStopSeconds() const':
+/__w/openyamm/openyamm/game/gameplay/GameplayRuntimeInterfaces.h:2418:5: note: parameter passing for argument of type 'std::pair<float, float>' when C++17 is enabled changed to match C++14 in GCC 10.1
+ 2418 |     {
+      |     ^
+[ 63%] Building CXX object game/CMakeFiles/openyamm_game.dir/gameplay/GameplaySpellService.cpp.obj
+In file included from /__w/openyamm/openyamm/game/party/PartySpellSystem.h:4,
+                 from /__w/openyamm/openyamm/game/gameplay/GameplaySpellService.h:3,
+                 from /__w/openyamm/openyamm/game/gameplay/GameplaySpellService.cpp:1:
+/__w/openyamm/openyamm/game/gameplay/GameplayRuntimeInterfaces.h: In member function 'virtual std::pair<float, float> OpenYAMM::Game::IGameplayWorldRuntime::timeStopSeconds() const':
+/__w/openyamm/openyamm/game/gameplay/GameplayRuntimeInterfaces.h:2418:5: note: parameter passing for argument of type 'std::pair<float, float>' when C++17 is enabled changed to match C++14 in GCC 10.1
+ 2418 |     {
+      |     ^
+[ 63%] Building CXX object game/CMakeFiles/openyamm_game.dir/gameplay/GenericActorDialog.cpp.obj
+[ 63%] Building CXX object game/CMakeFiles/openyamm_game.dir/gameplay/HouseInteraction.cpp.obj
+[ 63%] Building CXX object game/CMakeFiles/openyamm_game.dir/gameplay/HouseServiceRuntime.cpp.obj
+In file included from /__w/openyamm/openyamm/game/gameplay/HouseInteraction.h:4,
+                 from /__w/openyamm/openyamm/game/gameplay/HouseInteraction.cpp:1:
+/__w/openyamm/openyamm/game/gameplay/GameplayRuntimeInterfaces.h: In member function 'virtual std::pair<float, float> OpenYAMM::Game::IGameplayWorldRuntime::timeStopSeconds() const':
+/__w/openyamm/openyamm/game/gameplay/GameplayRuntimeInterfaces.h:2418:5: note: parameter passing for argument of type 'std::pair<float, float>' when C++17 is enabled changed to match C++14 in GCC 10.1
+ 2418 |     {
+      |     ^
+In file included from /__w/openyamm/openyamm/game/gameplay/HouseInteraction.h:4,
+                 from /__w/openyamm/openyamm/game/gameplay/HouseServiceRuntime.h:4,
+                 from /__w/openyamm/openyamm/game/gameplay/HouseServiceRuntime.cpp:1:
+/__w/openyamm/openyamm/game/gameplay/GameplayRuntimeInterfaces.h: In member function 'virtual std::pair<float, float> OpenYAMM::Game::IGameplayWorldRuntime::timeStopSeconds() const':
+/__w/openyamm/openyamm/game/gameplay/GameplayRuntimeInterfaces.h:2418:5: note: parameter passing for argument of type 'std::pair<float, float>' when C++17 is enabled changed to match C++14 in GCC 10.1
+ 2418 |     {
+      |     ^
+[ 63%] Building CXX object game/CMakeFiles/openyamm_game.dir/gameplay/SharedPouch.cpp.obj
+[ 63%] Building CXX object game/CMakeFiles/openyamm_game.dir/gameplay/JournalArcomageRuntime.cpp.obj
+In file included from /__w/openyamm/openyamm/game/gameplay/HouseInteraction.h:4,
+                 from /__w/openyamm/openyamm/game/gameplay/HouseServiceRuntime.h:4,
+                 from /__w/openyamm/openyamm/game/gameplay/SharedPouch.cpp:4:
+/__w/openyamm/openyamm/game/gameplay/GameplayRuntimeInterfaces.h: In member function 'virtual std::pair<float, float> OpenYAMM::Game::IGameplayWorldRuntime::timeStopSeconds() const':
+/__w/openyamm/openyamm/game/gameplay/GameplayRuntimeInterfaces.h:2418:5: note: parameter passing for argument of type 'std::pair<float, float>' when C++17 is enabled changed to match C++14 in GCC 10.1
+ 2418 |     {
+      |     ^
+[ 63%] Building CXX object game/CMakeFiles/openyamm_game.dir/gameplay/NpcFollowerRuntime.cpp.obj
+[ 64%] Building CXX object game/CMakeFiles/openyamm_game.dir/gameplay/ReputationRuntime.cpp.obj
+In file included from /__w/openyamm/openyamm/game/gameplay/ReputationRuntime.cpp:5:
+/__w/openyamm/openyamm/game/gameplay/GameplayRuntimeInterfaces.h: In member function 'virtual std::pair<float, float> OpenYAMM::Game::IGameplayWorldRuntime::timeStopSeconds() const':
+/__w/openyamm/openyamm/game/gameplay/GameplayRuntimeInterfaces.h:2418:5: note: parameter passing for argument of type 'std::pair<float, float>' when C++17 is enabled changed to match C++14 in GCC 10.1
+ 2418 |     {
+      |     ^
+[ 64%] Building CXX object game/CMakeFiles/openyamm_game.dir/gameplay/StealingRuntime.cpp.obj
+[ 64%] Building CXX object game/CMakeFiles/openyamm_game.dir/gameplay/SavePreviewImage.cpp.obj
+[ 64%] Building CXX object game/CMakeFiles/openyamm_game.dir/gameplay/StoryTextFormatter.cpp.obj
+[ 64%] Building CXX object game/CMakeFiles/openyamm_game.dir/gameplay/TreasureRuntime.cpp.obj
+[ 64%] Building CXX object game/CMakeFiles/openyamm_game.dir/gameplay/TurnBasedCombatRuntime.cpp.obj
+[ 64%] Building CXX object game/CMakeFiles/openyamm_game.dir/gameplay/TravelRuntime.cpp.obj
+In file included from /__w/openyamm/openyamm/game/gameplay/TurnBasedCombatRuntime.cpp:5:
+/__w/openyamm/openyamm/game/gameplay/GameplayRuntimeInterfaces.h: In member function 'virtual std::pair<float, float> OpenYAMM::Game::IGameplayWorldRuntime::timeStopSeconds() const':
+/__w/openyamm/openyamm/game/gameplay/GameplayRuntimeInterfaces.h:2418:5: note: parameter passing for argument of type 'std::pair<float, float>' when C++17 is enabled changed to match C++14 in GCC 10.1
+ 2418 |     {
+      |     ^
+In file included from /__w/openyamm/openyamm/game/gameplay/TravelRuntime.cpp:3:
+/__w/openyamm/openyamm/game/gameplay/GameplayRuntimeInterfaces.h: In member function 'virtual std::pair<float, float> OpenYAMM::Game::IGameplayWorldRuntime::timeStopSeconds() const':
+/__w/openyamm/openyamm/game/gameplay/GameplayRuntimeInterfaces.h:2418:5: note: parameter passing for argument of type 'std::pair<float, float>' when C++17 is enabled changed to match C++14 in GCC 10.1
+ 2418 |     {
+      |     ^
+[ 64%] Building CXX object game/CMakeFiles/openyamm_game.dir/pathfinding/ActorPathRuntime.cpp.obj
+[ 64%] Building CXX object game/CMakeFiles/openyamm_game.dir/audio/HouseVideoPlayer.cpp.obj
+[ 64%] Building CXX object game/CMakeFiles/openyamm_game.dir/content/CompletionCertificates.cpp.obj
+[ 64%] Building CXX object game/CMakeFiles/openyamm_game.dir/content/ContentManifest.cpp.obj
+[ 65%] Building CXX object game/CMakeFiles/openyamm_game.dir/content/ContentModArchive.cpp.obj
+In file included from /__w/openyamm/openyamm/game/gameplay/GameplayActorAiTypes.h:4,
+                 from /__w/openyamm/openyamm/game/gameplay/GuestPartyVelocities.h:3,
+                 from /__w/openyamm/openyamm/game/indoor/IndoorWorldRuntime.h:3,
+                 from /__w/openyamm/openyamm/game/scene/IndoorSceneRuntime.h:4,
+                 from /__w/openyamm/openyamm/game/maps/SaveGame.h:5,
+                 from /__w/openyamm/openyamm/game/content/ContentModArchive.cpp:5:
+/__w/openyamm/openyamm/game/gameplay/GameplayRuntimeInterfaces.h: In member function 'virtual std::pair<float, float> OpenYAMM::Game::IGameplayWorldRuntime::timeStopSeconds() const':
+/__w/openyamm/openyamm/game/gameplay/GameplayRuntimeInterfaces.h:2418:5: note: parameter passing for argument of type 'std::pair<float, float>' when C++17 is enabled changed to match C++14 in GCC 10.1
+ 2418 |     {
+      |     ^
+/__w/openyamm/openyamm/game/content/ContentModArchive.cpp: In lambda function:
+/__w/openyamm/openyamm/game/content/ContentModArchive.cpp:593:99: warning: 'std::filesystem::__cxx11::path std::filesystem::__cxx11::u8path(const _Source&) [with _Source = std::__cxx11::basic_string<char>; _Require = path; _CharT = char]' is deprecated: use 'path((const char8_t*)&*source)' instead [-Wdeprecated-declarations]
+  593 |         [&folder](const std::string &file) { return readFileBytes(folder / std::filesystem::u8path(file)); });
+      |                                                                            ~~~~~~~~~~~~~~~~~~~~~~~^~~~~~
+In file included from /opt/devkitpro/devkitA64/aarch64-none-elf/include/c++/15.2.0/filesystem:54,
+                 from /__w/openyamm/openyamm/game/content/ContentModInstaller.h:8,
+                 from /__w/openyamm/openyamm/game/content/ContentModArchive.h:3,
+                 from /__w/openyamm/openyamm/game/content/ContentModArchive.cpp:1:
+/opt/devkitpro/devkitA64/aarch64-none-elf/include/c++/15.2.0/bits/fs_path.h:843:5: note: declared here
+  843 |     u8path(const _Source& __source)
+      |     ^~~~~~
+[ 65%] Building CXX object game/CMakeFiles/openyamm_game.dir/content/ModsFolderState.cpp.obj
+[ 65%] Building CXX object game/CMakeFiles/openyamm_game.dir/mods/ModRegistry.cpp.obj
+[ 65%] Building CXX object game/CMakeFiles/openyamm_game.dir/mods/ModRegistryClient.cpp.obj
+[ 65%] Building CXX object game/CMakeFiles/openyamm_game.dir/mods/ModRegistryConsole.cpp.obj
+[ 65%] Building CXX object game/CMakeFiles/openyamm_game.dir/content/NamedMods.cpp.obj
+[ 65%] Building CXX object game/CMakeFiles/openyamm_game.dir/content/WorldDecorations.cpp.obj
+[ 65%] Building CXX object game/CMakeFiles/openyamm_game.dir/content/RulesetDefinition.cpp.obj
+[ 65%] Building CXX object game/CMakeFiles/openyamm_game.dir/content/RulesetOptions.cpp.obj
+[ 65%] Building CXX object game/CMakeFiles/openyamm_game.dir/items/InventoryItemUseRuntime.cpp.obj
+[ 67%] Building CXX object game/CMakeFiles/openyamm_game.dir/items/AlchemyBenchRuntime.cpp.obj
+[ 67%] Building CXX object game/CMakeFiles/openyamm_game.dir/items/PotionUpkeep.cpp.obj
+[ 67%] Building CXX object game/CMakeFiles/openyamm_game.dir/items/CraftingRuntime.cpp.obj
+[ 67%] Building CXX object game/CMakeFiles/openyamm_game.dir/items/InventoryBags.cpp.obj
+[ 67%] Building CXX object game/CMakeFiles/openyamm_game.dir/items/ItemSearch.cpp.obj
+[ 67%] Building CXX object game/CMakeFiles/openyamm_game.dir/items/QuickItemSlots.cpp.obj
+[ 67%] Building CXX object game/CMakeFiles/openyamm_game.dir/items/InventoryItemMixingRuntime.cpp.obj
+[ 67%] Building CXX object game/CMakeFiles/openyamm_game.dir/maps/MapPresentation.cpp.obj
+[ 67%] Building CXX object game/CMakeFiles/openyamm_game.dir/mm9/Mm9MapTransition.cpp.obj
+[ 67%] Building CXX object game/CMakeFiles/openyamm_game.dir/mm9/Mm9BarrelRuntime.cpp.obj
+[ 68%] Building CXX object game/CMakeFiles/openyamm_game.dir/mm9/Mm9PrimaryStats.cpp.obj
+[ 68%] Building CXX object game/CMakeFiles/openyamm_game.dir/mm9/Mm9TeacherSchedule.cpp.obj
+[ 68%] Building CXX object game/CMakeFiles/openyamm_game.dir/mm9/Mm9TransportRoute.cpp.obj
+In file included from /__w/openyamm/openyamm/game/mm9/Mm9TeacherSchedule.cpp:4:
+/__w/openyamm/openyamm/game/gameplay/GameplayRuntimeInterfaces.h: In member function 'virtual std::pair<float, float> OpenYAMM::Game::IGameplayWorldRuntime::timeStopSeconds() const':
+/__w/openyamm/openyamm/game/gameplay/GameplayRuntimeInterfaces.h:2418:5: note: parameter passing for argument of type 'std::pair<float, float>' when C++17 is enabled changed to match C++14 in GCC 10.1
+ 2418 |     {
+      |     ^
+[ 68%] Building CXX object game/CMakeFiles/openyamm_game.dir/mm9/Mm9PositionedTransitionRuntime.cpp.obj
+[ 68%] Building CXX object game/CMakeFiles/openyamm_game.dir/mm9/Mm9RudeDialogue.cpp.obj
+[ 68%] Building CXX object game/CMakeFiles/openyamm_game.dir/mm9/Mm9HirelingTable.cpp.obj
+[ 68%] Building CXX object game/CMakeFiles/openyamm_game.dir/mm9/Mm9HirelingCombat.cpp.obj
+[ 68%] Building CXX object game/CMakeFiles/openyamm_game.dir/mm9/Mm9HirelingServices.cpp.obj
+[ 68%] Building CXX object game/CMakeFiles/openyamm_game.dir/mm9/Mm9HirelingHud.cpp.obj
+[ 68%] Building CXX object game/CMakeFiles/openyamm_game.dir/mm9/Mm9Formation.cpp.obj
+[ 68%] Building CXX object game/CMakeFiles/openyamm_game.dir/mm9/Mm9SkillTrainer.cpp.obj
+[ 69%] Building CXX object game/CMakeFiles/openyamm_game.dir/mm9/Mm9QuestMarkers.cpp.obj
+[ 69%] Building CXX object game/CMakeFiles/openyamm_game.dir/data/GameDataLoader.cpp.obj
+[ 69%] Building CXX object game/CMakeFiles/openyamm_game.dir/outdoor/HeadlessOutdoorDiagnostics.cpp.obj
+In file included from /__w/openyamm/openyamm/game/gameplay/GameplayActorAiTypes.h:4,
+                 from /__w/openyamm/openyamm/game/gameplay/GuestPartyVelocities.h:3,
+                 from /__w/openyamm/openyamm/game/indoor/IndoorWorldRuntime.h:3,
+                 from /__w/openyamm/openyamm/game/scene/IndoorSceneRuntime.h:4,
+                 from /__w/openyamm/openyamm/game/maps/SaveGame.h:5,
+                 from /__w/openyamm/openyamm/game/data/GameDataLoader.cpp:2:
+/__w/openyamm/openyamm/game/gameplay/GameplayRuntimeInterfaces.h: In member function 'virtual std::pair<float, float> OpenYAMM::Game::IGameplayWorldRuntime::timeStopSeconds() const':
+/__w/openyamm/openyamm/game/gameplay/GameplayRuntimeInterfaces.h:2418:5: note: parameter passing for argument of type 'std::pair<float, float>' when C++17 is enabled changed to match C++14 in GCC 10.1
+ 2418 |     {
+      |     ^
+In file included from /__w/openyamm/openyamm/game/events/EventDialogContent.h:6,
+                 from /__w/openyamm/openyamm/game/outdoor/HeadlessOutdoorDiagnostics.cpp:13:
+/__w/openyamm/openyamm/game/gameplay/GameplayRuntimeInterfaces.h: In member function 'virtual std::pair<float, float> OpenYAMM::Game::IGameplayWorldRuntime::timeStopSeconds() const':
+/__w/openyamm/openyamm/game/gameplay/GameplayRuntimeInterfaces.h:2418:5: note: parameter passing for argument of type 'std::pair<float, float>' when C++17 is enabled changed to match C++14 in GCC 10.1
+ 2418 |     {
+      |     ^
+[ 69%] Building CXX object game/CMakeFiles/openyamm_game.dir/tables/HouseTable.cpp.obj
+[ 69%] Building CXX object game/CMakeFiles/openyamm_game.dir/tables/IconFrameTable.cpp.obj
+[ 69%] Building CXX object game/CMakeFiles/openyamm_game.dir/items/ItemEnchantTables.cpp.obj
+[ 69%] Building CXX object game/CMakeFiles/openyamm_game.dir/items/ItemEnchantRuntime.cpp.obj
+[ 69%] Building CXX object game/CMakeFiles/openyamm_game.dir/items/ItemGenerator.cpp.obj
+[ 69%] Building CXX object game/CMakeFiles/openyamm_game.dir/items/ItemRuntime.cpp.obj
+[ 69%] Building CXX object game/CMakeFiles/openyamm_game.dir/items/WorldItemShape.cpp.obj
+[ 70%] Building CXX object game/CMakeFiles/openyamm_game.dir/tables/ItemTable.cpp.obj
+[ 70%] Building CXX object game/CMakeFiles/openyamm_game.dir/indoor/IndoorRenderer.cpp.obj
+In file included from /__w/openyamm/openyamm/game/party/PartySpellSystem.h:4,
+                 from /__w/openyamm/openyamm/game/gameplay/GameplayScreenState.h:5,
+                 from /__w/openyamm/openyamm/game/ui/GameplaySpellTargetingOverlayRenderer.h:3,
+                 from /__w/openyamm/openyamm/game/render/SpellAreaMarkerRenderer.h:3,
+                 from /__w/openyamm/openyamm/game/indoor/IndoorRenderer.h:41,
+                 from /__w/openyamm/openyamm/game/indoor/IndoorRenderer.cpp:7:
+/__w/openyamm/openyamm/game/gameplay/GameplayRuntimeInterfaces.h: In member function 'virtual std::pair<float, float> OpenYAMM::Game::IGameplayWorldRuntime::timeStopSeconds() const':
+/__w/openyamm/openyamm/game/gameplay/GameplayRuntimeInterfaces.h:2418:5: note: parameter passing for argument of type 'std::pair<float, float>' when C++17 is enabled changed to match C++14 in GCC 10.1
+ 2418 |     {
+      |     ^
+[ 70%] Building CXX object game/CMakeFiles/openyamm_game.dir/indoor/IndoorGameView.cpp.obj
+In file included from /__w/openyamm/openyamm/game/events/EventDialogContent.h:6,
+                 from /__w/openyamm/openyamm/game/gameplay/GameplayDialogController.h:3,
+                 from /__w/openyamm/openyamm/game/indoor/IndoorGameView.h:5,
+                 from /__w/openyamm/openyamm/game/indoor/IndoorGameView.cpp:1:
+/__w/openyamm/openyamm/game/gameplay/GameplayRuntimeInterfaces.h: In member function 'virtual std::pair<float, float> OpenYAMM::Game::IGameplayWorldRuntime::timeStopSeconds() const':
+/__w/openyamm/openyamm/game/gameplay/GameplayRuntimeInterfaces.h:2418:5: note: parameter passing for argument of type 'std::pair<float, float>' when C++17 is enabled changed to match C++14 in GCC 10.1
+ 2418 |     {
+      |     ^
+[ 70%] Building CXX object game/CMakeFiles/openyamm_game.dir/indoor/IndoorTerrainSurface.cpp.obj
+[ 70%] Building CXX object game/CMakeFiles/openyamm_game.dir/indoor/IndoorOpenSkyWeather.cpp.obj
+[ 70%] Building CXX object game/CMakeFiles/openyamm_game.dir/indoor/IndoorFaceDrawGroups.cpp.obj
+[ 70%] Building CXX object game/CMakeFiles/openyamm_game.dir/indoor/IndoorLightingRuntime.cpp.obj
+[ 70%] Building CXX object game/CMakeFiles/openyamm_game.dir/indoor/IndoorPartyRuntime.cpp.obj
+[ 70%] Building CXX object game/CMakeFiles/openyamm_game.dir/indoor/IndoorLightReach.cpp.obj
+[ 70%] Building CXX object game/CMakeFiles/openyamm_game.dir/indoor/IndoorPortalVisibility.cpp.obj
+[ 70%] Building CXX object game/CMakeFiles/openyamm_game.dir/indoor/IndoorPortalDebugView.cpp.obj
+[ 71%] Building CXX object game/CMakeFiles/openyamm_game.dir/indoor/IndoorRendererPortalDebug.cpp.obj
+In file included from /__w/openyamm/openyamm/game/party/PartySpellSystem.h:4,
+                 from /__w/openyamm/openyamm/game/gameplay/GameplayScreenState.h:5,
+                 from /__w/openyamm/openyamm/game/ui/GameplaySpellTargetingOverlayRenderer.h:3,
+                 from /__w/openyamm/openyamm/game/render/SpellAreaMarkerRenderer.h:3,
+                 from /__w/openyamm/openyamm/game/indoor/IndoorRenderer.h:41,
+                 from /__w/openyamm/openyamm/game/indoor/IndoorRendererPortalDebug.cpp:4:
+/__w/openyamm/openyamm/game/gameplay/GameplayRuntimeInterfaces.h: In member function 'virtual std::pair<float, float> OpenYAMM::Game::IGameplayWorldRuntime::timeStopSeconds() const':
+/__w/openyamm/openyamm/game/gameplay/GameplayRuntimeInterfaces.h:2418:5: note: parameter passing for argument of type 'std::pair<float, float>' when C++17 is enabled changed to match C++14 in GCC 10.1
+ 2418 |     {
+      |     ^
+[ 71%] Building CXX object game/CMakeFiles/openyamm_game.dir/indoor/IndoorWorldRuntime.cpp.obj
+In file included from /__w/openyamm/openyamm/game/gameplay/GameplayActorAiTypes.h:4,
+                 from /__w/openyamm/openyamm/game/gameplay/GuestPartyVelocities.h:3,
+                 from /__w/openyamm/openyamm/game/indoor/IndoorWorldRuntime.h:3,
+                 from /__w/openyamm/openyamm/game/indoor/IndoorWorldRuntime.cpp:1:
+/__w/openyamm/openyamm/game/gameplay/GameplayRuntimeInterfaces.h: In member function 'virtual std::pair<float, float> OpenYAMM::Game::IGameplayWorldRuntime::timeStopSeconds() const':
+/__w/openyamm/openyamm/game/gameplay/GameplayRuntimeInterfaces.h:2418:5: note: parameter passing for argument of type 'std::pair<float, float>' when C++17 is enabled changed to match C++14 in GCC 10.1
+ 2418 |     {
+      |     ^
+[ 71%] Building CXX object game/CMakeFiles/openyamm_game.dir/maps/BackFaceCulling.cpp.obj
+[ 71%] Building CXX object game/CMakeFiles/openyamm_game.dir/maps/MapBackFaceCulling.cpp.obj
+[ 71%] Building CXX object game/CMakeFiles/openyamm_game.dir/maps/BackFaceCullingExport.cpp.obj
+[ 71%] Building CXX object game/CMakeFiles/openyamm_game.dir/maps/MapAssetLoader.cpp.obj
+In file included from /__w/openyamm/openyamm/game/gameplay/GameplayActorAiTypes.h:4,
+                 from /__w/openyamm/openyamm/game/gameplay/GuestPartyVelocities.h:3,
+                 from /__w/openyamm/openyamm/game/outdoor/OutdoorWorldRuntime.h:3,
+                 from /__w/openyamm/openyamm/game/outdoor/OutdoorOldGround.h:5,
+                 from /__w/openyamm/openyamm/game/maps/MapAssetLoader.cpp:27:
+/__w/openyamm/openyamm/game/gameplay/GameplayRuntimeInterfaces.h: In member function 'virtual std::pair<float, float> OpenYAMM::Game::IGameplayWorldRuntime::timeStopSeconds() const':
+/__w/openyamm/openyamm/game/gameplay/GameplayRuntimeInterfaces.h:2418:5: note: parameter passing for argument of type 'std::pair<float, float>' when C++17 is enabled changed to match C++14 in GCC 10.1
+ 2418 |     {
+      |     ^
+[ 71%] Building CXX object game/CMakeFiles/openyamm_game.dir/maps/DecorationModelPlacement.cpp.obj
+[ 71%] Building CXX object game/CMakeFiles/openyamm_game.dir/maps/ActorModelManifest.cpp.obj
+In file included from /__w/openyamm/openyamm/game/gameplay/GameplayActorAiTypes.h:4,
+                 from /__w/openyamm/openyamm/game/maps/ActorModelManifest.cpp:7:
+/__w/openyamm/openyamm/game/gameplay/GameplayRuntimeInterfaces.h: In member function 'virtual std::pair<float, float> OpenYAMM::Game::IGameplayWorldRuntime::timeStopSeconds() const':
+/__w/openyamm/openyamm/game/gameplay/GameplayRuntimeInterfaces.h:2418:5: note: parameter passing for argument of type 'std::pair<float, float>' when C++17 is enabled changed to match C++14 in GCC 10.1
+ 2418 |     {
+      |     ^
+[ 71%] Building CXX object game/CMakeFiles/openyamm_game.dir/maps/DecorationModelManifest.cpp.obj
+[ 71%] Building CXX object game/CMakeFiles/openyamm_game.dir/maps/DecorationModelSet.cpp.obj
+[ 72%] Building CXX object game/CMakeFiles/openyamm_game.dir/maps/MapDecorationTextures.cpp.obj
+[ 72%] Building CXX object game/CMakeFiles/openyamm_game.dir/maps/MapLayoutIdentity.cpp.obj
+[ 72%] Building CXX object game/CMakeFiles/openyamm_game.dir/maps/MapStateCarryOver.cpp.obj
+[ 72%] Building CXX object game/CMakeFiles/openyamm_game.dir/tables/MapStats.cpp.obj
+[ 72%] Building CXX object game/CMakeFiles/openyamm_game.dir/gameplay/MasteryTeacherDialog.cpp.obj
+[ 72%] Building CXX object game/CMakeFiles/openyamm_game.dir/gameplay/HiveMindServices.cpp.obj
+[ 72%] Building CXX object game/CMakeFiles/openyamm_game.dir/gameplay/QuestJournal.cpp.obj
+In file included from /__w/openyamm/openyamm/game/gameplay/HiveMindServices.cpp:5:
+/__w/openyamm/openyamm/game/gameplay/GameplayRuntimeInterfaces.h: In member function 'virtual std::pair<float, float> OpenYAMM::Game::IGameplayWorldRuntime::timeStopSeconds() const':
+/__w/openyamm/openyamm/game/gameplay/GameplayRuntimeInterfaces.h:2418:5: note: parameter passing for argument of type 'std::pair<float, float>' when C++17 is enabled changed to match C++14 in GCC 10.1
+ 2418 |     {
+      |     ^
+[ 72%] Building CXX object game/CMakeFiles/openyamm_game.dir/gameplay/QuestScriptIndex.cpp.obj
+[ 72%] Building CXX object game/CMakeFiles/openyamm_game.dir/gameplay/TrainerDirectory.cpp.obj
+[ 72%] Building CXX object game/CMakeFiles/openyamm_game.dir/gameplay/HouseDoors.cpp.obj
+[ 72%] Building CXX object game/CMakeFiles/openyamm_game.dir/gameplay/QuestHandInMarkers.cpp.obj
+In file included from /__w/openyamm/openyamm/game/events/EventDialogContent.h:6,
+                 from /__w/openyamm/openyamm/game/gameplay/QuestHandInMarkers.cpp:3:
+/__w/openyamm/openyamm/game/gameplay/GameplayRuntimeInterfaces.h: In member function 'virtual std::pair<float, float> OpenYAMM::Game::IGameplayWorldRuntime::timeStopSeconds() const':
+/__w/openyamm/openyamm/game/gameplay/GameplayRuntimeInterfaces.h:2418:5: note: parameter passing for argument of type 'std::pair<float, float>' when C++17 is enabled changed to match C++14 in GCC 10.1
+ 2418 |     {
+      |     ^
+[ 73%] Building CXX object game/CMakeFiles/openyamm_game.dir/tables/MonsterProjectileTable.cpp.obj
+[ 73%] Building CXX object game/CMakeFiles/openyamm_game.dir/tables/MonsterTable.cpp.obj
+[ 73%] Building CXX object game/CMakeFiles/openyamm_game.dir/tables/MonsterShields.cpp.obj
+[ 73%] Building CXX object game/CMakeFiles/openyamm_game.dir/tables/MonsterModifiers.cpp.obj
+[ 73%] Building CXX object game/CMakeFiles/openyamm_game.dir/tables/MonsterRelationAddOns.cpp.obj
+[ 73%] Building CXX object game/CMakeFiles/openyamm_game.dir/tables/MergedBaseTables.cpp.obj
+[ 73%] Building CXX object game/CMakeFiles/openyamm_game.dir/tables/WebOfWorldsTable.cpp.obj
+[ 73%] Building CXX object game/CMakeFiles/openyamm_game.dir/tables/HiveMindTable.cpp.obj
+[ 73%] Building CXX object game/CMakeFiles/openyamm_game.dir/tables/MapEntranceTable.cpp.obj
+[ 73%] Building CXX object game/CMakeFiles/openyamm_game.dir/tables/PotionEffectTable.cpp.obj
+[ 75%] Building CXX object game/CMakeFiles/openyamm_game.dir/rules/BossAffixes.cpp.obj
+[ 75%] Building CXX object game/CMakeFiles/openyamm_game.dir/rules/BossRuntime.cpp.obj
+In file included from /__w/openyamm/openyamm/game/rules/BossRuntime.cpp:4:
+/__w/openyamm/openyamm/game/gameplay/GameplayRuntimeInterfaces.h: In member function 'virtual std::pair<float, float> OpenYAMM::Game::IGameplayWorldRuntime::timeStopSeconds() const':
+/__w/openyamm/openyamm/game/gameplay/GameplayRuntimeInterfaces.h:2418:5: note: parameter passing for argument of type 'std::pair<float, float>' when C++17 is enabled changed to match C++14 in GCC 10.1
+ 2418 |     {
+      |     ^
+[ 75%] Building CXX object game/CMakeFiles/openyamm_game.dir/rules/DoomfallAffixes.cpp.obj
+[ 75%] Building CXX object game/CMakeFiles/openyamm_game.dir/rules/DoomfallBossRuntime.cpp.obj
+In file included from /__w/openyamm/openyamm/game/rules/DoomfallAffixes.cpp:5:
+/__w/openyamm/openyamm/game/gameplay/GameplayRuntimeInterfaces.h: In member function 'virtual std::pair<float, float> OpenYAMM::Game::IGameplayWorldRuntime::timeStopSeconds() const':
+/__w/openyamm/openyamm/game/gameplay/GameplayRuntimeInterfaces.h:2418:5: note: parameter passing for argument of type 'std::pair<float, float>' when C++17 is enabled changed to match C++14 in GCC 10.1
+ 2418 |     {
+      |     ^
+In file included from /__w/openyamm/openyamm/game/rules/DoomfallBossRuntime.cpp:8:
+/__w/openyamm/openyamm/game/gameplay/GameplayRuntimeInterfaces.h: In member function 'virtual std::pair<float, float> OpenYAMM::Game::IGameplayWorldRuntime::timeStopSeconds() const':
+/__w/openyamm/openyamm/game/gameplay/GameplayRuntimeInterfaces.h:2418:5: note: parameter passing for argument of type 'std::pair<float, float>' when C++17 is enabled changed to match C++14 in GCC 10.1
+ 2418 |     {
+      |     ^
+[ 75%] Building CXX object game/CMakeFiles/openyamm_game.dir/rules/CombatRules.cpp.obj
+[ 75%] Building CXX object game/CMakeFiles/openyamm_game.dir/rules/SummoningSpellRules.cpp.obj
+[ 75%] Building CXX object game/CMakeFiles/openyamm_game.dir/rules/ArcaneSpellRules.cpp.obj
+[ 75%] Building CXX object game/CMakeFiles/openyamm_game.dir/rules/CrowdControlDiminishing.cpp.obj
+In file included from /__w/openyamm/openyamm/game/rules/CombatRules.cpp:6:
+/__w/openyamm/openyamm/game/gameplay/GameplayRuntimeInterfaces.h: In member function 'virtual std::pair<float, float> OpenYAMM::Game::IGameplayWorldRuntime::timeStopSeconds() const':
+/__w/openyamm/openyamm/game/gameplay/GameplayRuntimeInterfaces.h:2418:5: note: parameter passing for argument of type 'std::pair<float, float>' when C++17 is enabled changed to match C++14 in GCC 10.1
+ 2418 |     {
+      |     ^
+[ 75%] Building CXX object game/CMakeFiles/openyamm_game.dir/rules/ExperienceRules.cpp.obj
+[ 75%] Building CXX object game/CMakeFiles/openyamm_game.dir/rules/GameRules.cpp.obj
+[ 75%] Building CXX object game/CMakeFiles/openyamm_game.dir/rules/ItemRules.cpp.obj
+[ 76%] Building CXX object game/CMakeFiles/openyamm_game.dir/rules/LootFilter.cpp.obj
+[ 76%] Building CXX object game/CMakeFiles/openyamm_game.dir/rules/MonsterRules.cpp.obj
+[ 76%] Building CXX object game/CMakeFiles/openyamm_game.dir/rules/maw/MawAuraReport.cpp.obj
+In file included from /__w/openyamm/openyamm/game/rules/MonsterRules.cpp:5:
+/__w/openyamm/openyamm/game/gameplay/GameplayRuntimeInterfaces.h: In member function 'virtual std::pair<float, float> OpenYAMM::Game::IGameplayWorldRuntime::timeStopSeconds() const':
+/__w/openyamm/openyamm/game/gameplay/GameplayRuntimeInterfaces.h:2418:5: note: parameter passing for argument of type 'std::pair<float, float>' when C++17 is enabled changed to match C++14 in GCC 10.1
+ 2418 |     {
+      |     ^
+[ 76%] Building CXX object game/CMakeFiles/openyamm_game.dir/rules/maw/MawAuras.cpp.obj
+[ 76%] Building CXX object game/CMakeFiles/openyamm_game.dir/rules/maw/MawBalanceModel.cpp.obj
+[ 76%] Building CXX object game/CMakeFiles/openyamm_game.dir/rules/maw/MawCharacterSheet.cpp.obj
+/__w/openyamm/openyamm/game/rules/maw/MawBalanceModel.cpp: In member function 'std::pair<double, double> OpenYAMM::Game::MawBalanceModel::spellParts(double, double)':
+/__w/openyamm/openyamm/game/rules/maw/MawBalanceModel.cpp:980:84: note: parameter passing for argument of type 'std::pair<double, double>' when C++17 is enabled changed to match C++14 in GCC 10.1
+  980 | std::pair<double, double> MawBalanceModel::spellParts(double cost, double ascension)
+      |                                                                                    ^
+[ 76%] Building CXX object game/CMakeFiles/openyamm_game.dir/rules/maw/MawCombatFormulas.cpp.obj
+[ 76%] Building CXX object game/CMakeFiles/openyamm_game.dir/rules/maw/MawCombatRules.cpp.obj
+[ 76%] Building CXX object game/CMakeFiles/openyamm_game.dir/rules/maw/MawExperienceCurve.cpp.obj
+[ 76%] Building CXX object game/CMakeFiles/openyamm_game.dir/rules/maw/MawExperienceRules.cpp.obj
+In file included from /__w/openyamm/openyamm/game/rules/maw/MawCombatRules.cpp:7:
+/__w/openyamm/openyamm/game/gameplay/GameplayRuntimeInterfaces.h: In member function 'virtual std::pair<float, float> OpenYAMM::Game::IGameplayWorldRuntime::timeStopSeconds() const':
+/__w/openyamm/openyamm/game/gameplay/GameplayRuntimeInterfaces.h:2418:5: note: parameter passing for argument of type 'std::pair<float, float>' when C++17 is enabled changed to match C++14 in GCC 10.1
+ 2418 |     {
+      |     ^
+/__w/openyamm/openyamm/game/rules/maw/MawCombatRules.cpp: In function 'std::pair<double, double> OpenYAMM::Game::{anonymous}::powerAndVitality(OpenYAMM::Game::MawRules&, const OpenYAMM::Game::Character&, const OpenYAMM::Game::CharacterAttackOnMonster&, const OpenYAMM::Game::CharacterSheetSummary*)':
+/__w/openyamm/openyamm/game/rules/maw/MawCombatRules.cpp:492:50: note: parameter passing for argument of type 'std::pair<double, double>' when C++17 is enabled changed to match C++14 in GCC 10.1
+  492 |     const CharacterSheetSummary *pSheet = nullptr)
+      |                                                  ^
+[ 77%] Building CXX object game/CMakeFiles/openyamm_game.dir/rules/maw/MawGameState.cpp.obj
+[ 77%] Building CXX object game/CMakeFiles/openyamm_game.dir/rules/maw/MawItemData.cpp.obj
+[ 77%] Building CXX object game/CMakeFiles/openyamm_game.dir/rules/maw/MawItemFormulas.cpp.obj
+[ 77%] Building CXX object game/CMakeFiles/openyamm_game.dir/rules/maw/MawItemRules.cpp.obj
+[ 77%] Building CXX object game/CMakeFiles/openyamm_game.dir/rules/maw/MawMadnessLedger.cpp.obj
+[ 77%] Building CXX object game/CMakeFiles/openyamm_game.dir/rules/maw/MawMonsterLevels.cpp.obj
+[ 77%] Building CXX object game/CMakeFiles/openyamm_game.dir/rules/maw/MawMonsterInspect.cpp.obj
+[ 77%] Building CXX object game/CMakeFiles/openyamm_game.dir/rules/maw/MawMonsterRules.cpp.obj
+[ 77%] Building CXX object game/CMakeFiles/openyamm_game.dir/rules/maw/MawProgress.cpp.obj
+In file included from /__w/openyamm/openyamm/game/rules/maw/MawMonsterRules.cpp:5:
+/__w/openyamm/openyamm/game/gameplay/GameplayRuntimeInterfaces.h: In member function 'virtual std::pair<float, float> OpenYAMM::Game::IGameplayWorldRuntime::timeStopSeconds() const':
+/__w/openyamm/openyamm/game/gameplay/GameplayRuntimeInterfaces.h:2418:5: note: parameter passing for argument of type 'std::pair<float, float>' when C++17 is enabled changed to match C++14 in GCC 10.1
+ 2418 |     {
+      |     ^
+[ 77%] Building CXX object game/CMakeFiles/openyamm_game.dir/rules/maw/MawNpcPresence.cpp.obj
+[ 77%] Building CXX object game/CMakeFiles/openyamm_game.dir/rules/maw/MawRules.cpp.obj
+[ 78%] Building CXX object game/CMakeFiles/openyamm_game.dir/rules/maw/MawRulesFactory.cpp.obj
+[ 78%] Building CXX object game/CMakeFiles/openyamm_game.dir/rules/maw/MawSkillFormulas.cpp.obj
+[ 78%] Building CXX object game/CMakeFiles/openyamm_game.dir/rules/maw/MawClassRules.cpp.obj
+[ 78%] Building CXX object game/CMakeFiles/openyamm_game.dir/rules/maw/MawClassSpells.cpp.obj
+In file included from /__w/openyamm/openyamm/game/rules/maw/MawClassRules.cpp:7:
+/__w/openyamm/openyamm/game/gameplay/GameplayRuntimeInterfaces.h: In member function 'virtual std::pair<float, float> OpenYAMM::Game::IGameplayWorldRuntime::timeStopSeconds() const':
+/__w/openyamm/openyamm/game/gameplay/GameplayRuntimeInterfaces.h:2418:5: note: parameter passing for argument of type 'std::pair<float, float>' when C++17 is enabled changed to match C++14 in GCC 10.1
+ 2418 |     {
+      |     ^
+[ 78%] Building CXX object game/CMakeFiles/openyamm_game.dir/rules/maw/MawCraftingData.cpp.obj
+[ 78%] Building CXX object game/CMakeFiles/openyamm_game.dir/rules/maw/MawDimensionMaps.cpp.obj
+[ 78%] Building CXX object game/CMakeFiles/openyamm_game.dir/rules/maw/MawCraftingRules.cpp.obj
+[ 78%] Building CXX object game/CMakeFiles/openyamm_game.dir/rules/maw/MawPotionRules.cpp.obj
+[ 78%] Building CXX object game/CMakeFiles/openyamm_game.dir/rules/maw/MawPromotions.cpp.obj
+[ 78%] Building CXX object game/CMakeFiles/openyamm_game.dir/rules/maw/MawSkillRules.cpp.obj
+[ 79%] Building CXX object game/CMakeFiles/openyamm_game.dir/rules/maw/MawSpellFormulas.cpp.obj
+In file included from /__w/openyamm/openyamm/game/gameplay/PartyHostileAlert.h:3,
+                 from /__w/openyamm/openyamm/game/rules/maw/MawSkillRules.cpp:6:
+/__w/openyamm/openyamm/game/gameplay/GameplayRuntimeInterfaces.h: In member function 'virtual std::pair<float, float> OpenYAMM::Game::IGameplayWorldRuntime::timeStopSeconds() const':
+/__w/openyamm/openyamm/game/gameplay/GameplayRuntimeInterfaces.h:2418:5: note: parameter passing for argument of type 'std::pair<float, float>' when C++17 is enabled changed to match C++14 in GCC 10.1
+ 2418 |     {
+      |     ^
+/__w/openyamm/openyamm/game/rules/maw/MawSkillRules.cpp: In member function 'std::pair<double, double> OpenYAMM::Game::MawSkillRules::regenerationPerSecond(const OpenYAMM::Game::Party&, size_t) const':
+/__w/openyamm/openyamm/game/rules/maw/MawSkillRules.cpp:1604:98: note: parameter passing for argument of type 'std::pair<double, double>' when C++17 is enabled changed to match C++14 in GCC 10.1
+ 1604 | std::pair<double, double> MawSkillRules::regenerationPerSecond(const Party &party, size_t index) const
+      |                                                                                                  ^~~~~
+[ 79%] Building CXX object game/CMakeFiles/openyamm_game.dir/rules/maw/MawSoloTalents.cpp.obj
+[ 79%] Building CXX object game/CMakeFiles/openyamm_game.dir/rules/maw/MawSpellRules.cpp.obj
+[ 79%] Building CXX object game/CMakeFiles/openyamm_game.dir/rules/maw/MawTexts.cpp.obj
+[ 79%] Building CXX object game/CMakeFiles/openyamm_game.dir/rules/maw/MawTrainerHints.cpp.obj
+[ 79%] Building CXX object game/CMakeFiles/openyamm_game.dir/rules/RandomStreams.cpp.obj
+[ 79%] Building CXX object game/CMakeFiles/openyamm_game.dir/rules/ClassResources.cpp.obj
+[ 79%] Building CXX object game/CMakeFiles/openyamm_game.dir/rules/ClassAbilities.cpp.obj
+[ 79%] Building CXX object game/CMakeFiles/openyamm_game.dir/rules/ClassWeapons.cpp.obj
+[ 79%] Building CXX object game/CMakeFiles/openyamm_game.dir/rules/ClassTraits.cpp.obj
+[ 80%] Building CXX object game/CMakeFiles/openyamm_game.dir/rules/ClassRules.cpp.obj
+[ 80%] Building CXX object game/CMakeFiles/openyamm_game.dir/rules/CraftingRules.cpp.obj
+[ 80%] Building CXX object game/CMakeFiles/openyamm_game.dir/rules/PotionRules.cpp.obj
+[ 80%] Building CXX object game/CMakeFiles/openyamm_game.dir/rules/SkillRules.cpp.obj
+[ 80%] Building CXX object game/CMakeFiles/openyamm_game.dir/rules/SoloTalents.cpp.obj
+In file included from /opt/devkitpro/devkitA64/aarch64-none-elf/include/c++/15.2.0/bits/stl_algo.h:61,
+                 from /opt/devkitpro/devkitA64/aarch64-none-elf/include/c++/15.2.0/algorithm:63,
+                 from /__w/openyamm/openyamm/game/render/Mist.h:3,
+                 from /__w/openyamm/openyamm/game/outdoor/OutdoorMapData.h:5,
+                 from /__w/openyamm/openyamm/game/outdoor/OutdoorGeometryUtils.h:3,
+                 from /__w/openyamm/openyamm/game/outdoor/OutdoorCollisionData.h:4,
+                 from /__w/openyamm/openyamm/game/outdoor/OutdoorMovementDriver.h:3,
+                 from /__w/openyamm/openyamm/game/party/Party.h:8,
+                 from /__w/openyamm/openyamm/game/rules/SoloTalents.cpp:4:
+/opt/devkitpro/devkitA64/aarch64-none-elf/include/c++/15.2.0/bits/stl_heap.h: In function 'constexpr void std::__adjust_heap(_RandomAccessIterator, _Distance, _Distance, _Tp, _Compare) [with _RandomAccessIterator = __gnu_cxx::__normal_iterator<pair<double, double>*, vector<pair<double, double> > >; _Distance = long int; _Tp = pair<double, double>; _Compare = __gnu_cxx::__ops::_Iter_less_iter]':
+/opt/devkitpro/devkitA64/aarch64-none-elf/include/c++/15.2.0/bits/stl_heap.h:224:5: note: parameter passing for argument of type 'std::pair<double, double>' when C++17 is enabled changed to match C++14 in GCC 10.1
+  224 |     __adjust_heap(_RandomAccessIterator __first, _Distance __holeIndex,
+      |     ^~~~~~~~~~~~~
+[ 80%] Building CXX object game/CMakeFiles/openyamm_game.dir/rules/SpellRules.cpp.obj
+[ 80%] Building CXX object game/CMakeFiles/openyamm_game.dir/tables/NpcDialogTable.cpp.obj
+[ 80%] Building CXX object game/CMakeFiles/openyamm_game.dir/tables/ObjectTable.cpp.obj
+[ 80%] Building CXX object game/CMakeFiles/openyamm_game.dir/render/SpriteAtlasCook.cpp.obj
+[ 80%] Building CXX object game/CMakeFiles/openyamm_game.dir/render/OriginalSprites.cpp.obj
+[ 80%] Building CXX object game/CMakeFiles/openyamm_game.dir/render/SpriteAtlasCache.cpp.obj
+/__w/openyamm/openyamm/game/render/SpriteAtlasCache.cpp: In member function 'void OpenYAMM::Game::SpriteAtlasCache::publishPage(Package&, int, OpenYAMM::Game::PreparedSpriteAtlasPage)':
+/__w/openyamm/openyamm/game/render/SpriteAtlasCache.cpp:560:13: error: no matching function for call to 'OpenYAMM::Game::SpriteAtlasCache::trim(std::vector<unsigned char>::size_type)'
+  560 |         trim(indices.size());
+      |         ~~~~^~~~~~~~~~~~~~~~
+/__w/openyamm/openyamm/game/render/SpriteAtlasCache.cpp:560:13: note: there is 1 candidate
+/__w/openyamm/openyamm/game/render/SpriteAtlasCache.cpp:176:6: note: candidate 1: 'bool OpenYAMM::Game::SpriteAtlasCache::trim(size_t, const Package*)'
+  176 | bool SpriteAtlasCache::trim(size_t incomingBytes, const Package *pPinned)
+      |      ^~~~~~~~~~~~~~~~
+/__w/openyamm/openyamm/game/render/SpriteAtlasCache.cpp:176:6: note: candidate expects 2 arguments, 1 provided
+[ 81%] Building CXX object game/CMakeFiles/openyamm_game.dir/render/ActorModelPreview.cpp.obj
+gmake[3]: *** [game/CMakeFiles/openyamm_game.dir/build.make:4377: game/CMakeFiles/openyamm_game.dir/render/SpriteAtlasCache.cpp.obj] Error 1
+gmake[3]: *** Waiting for unfinished jobs....
+gmake[2]: *** [CMakeFiles/Makefile2:1744: game/CMakeFiles/openyamm_game.dir/all] Error 2
+gmake[1]: *** [CMakeFiles/Makefile2:1823: game/CMakeFiles/openyamm_switch_nro.dir/rule] Error 2
+gmake: *** [Makefile:768: openyamm_switch_nro] Error 2
