@@ -1,0 +1,77 @@
+name: Fix v3.30 test branch and rebuild
+
+on:
+  push:
+    branches:
+      - fix-330-bootstrap
+    paths:
+      - fix/READY
+
+permissions:
+  contents: write
+  actions: write
+
+jobs:
+  fix:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 20
+    steps:
+      - name: Patch indexed atlas trim call and push to test branch
+        env:
+          GIT_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        run: |
+          set -euo pipefail
+          git clone --quiet --filter=blob:none --no-checkout --depth=5 --branch test/upstream-3.30 \
+            "https://x-access-token:${GIT_TOKEN}@github.com/coffee-tm/openyamm.git" repo
+          cd repo
+          git sparse-checkout init --cone
+          git sparse-checkout set game/render
+          git checkout --quiet
+          python3 - <<'PY'
+          from pathlib import Path
+          p = Path('game/render/SpriteAtlasCache.cpp')
+          s = p.read_text()
+          old = ('        const std::vector<uint8_t> &indices = prepared.levels.front().baseBlocks;\n'
+                 '        trim(indices.size());\n')
+          new = ('        const std::vector<uint8_t> &indices = prepared.levels.front().baseBlocks;\n'
+                 '        if (!trim(indices.size(), &package))\n'
+                 '        {\n'
+                 '            ++m_statistics.refusedLoads;\n'
+                 '            throw SpriteAtlasBudgetExceeded{};\n'
+                 '        }\n')
+          if old in s:
+              p.write_text(s.replace(old, new, 1))
+              print('patched indexed trim call')
+          elif new in s:
+              print('already patched')
+          else:
+              raise SystemExit('trim anchor not found')
+          PY
+          git diff --check
+          git config user.name "github-actions[bot]"
+          git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
+          if git diff --quiet; then echo "no changes to commit"; else
+            git add game/render/SpriteAtlasCache.cpp
+            git commit -q -m "Fix Switch indexed atlas budget call after v3.30 merge"
+            git push origin HEAD:refs/heads/test/upstream-3.30
+          fi
+      - name: Dispatch Switch NRO build for test branch
+        env:
+          GIT_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        run: |
+          set -euo pipefail
+          ok=0
+          for attempt in 1 2 3 4 5; do
+            code=$(curl -sS -o "$RUNNER_TEMP/dispatch.out" -w '%{http_code}' -X POST \
+              -H "Authorization: Bearer ${GIT_TOKEN}" \
+              -H "Accept: application/vnd.github+json" \
+              -H "X-GitHub-Api-Version: 2022-11-28" \
+              "https://api.github.com/repos/coffee-tm/openyamm/actions/workflows/switch-build.yml/dispatches" \
+              -d '{"ref":"main","inputs":{"ref":"test/upstream-3.30"}}')
+            echo "dispatch attempt $attempt HTTP $code"
+            cat "$RUNNER_TEMP/dispatch.out" || true
+            if [ "$code" = "204" ]; then ok=1; break; fi
+            sleep $((attempt * 5))
+          done
+          test "$ok" = "1"
+          echo "dispatched switch-build.yml with ref=test/upstream-3.30"
