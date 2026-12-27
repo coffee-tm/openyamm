@@ -2,6 +2,7 @@
 #include "engine/Localization.h"
 
 #include "game/gameplay/GameMechanics.h"
+#include "game/items/PotionUpkeep.h"
 #include "game/tables/ItemTable.h"
 #include "game/tables/MergedBaseTables.h"
 #include "game/party/SpellIds.h"
@@ -12,6 +13,7 @@
 #include <cctype>
 #include <cmath>
 #include <random>
+#include <sstream>
 
 namespace OpenYAMM::Game
 {
@@ -24,6 +26,9 @@ constexpr uint32_t HorseshoeItemId = 656;
 // A spell scroll casts at skill 7, Master, as in MMerge (ExtraEvents.lua PlayerCastSpell; the original games used 5).
 constexpr uint32_t ScrollSpellSkillLevel = 7;
 constexpr uint32_t DeckOfFateItemId = 2067;
+// MM7's Genie Lamp and MM6's Magic Lamp.
+constexpr uint32_t GenieLampItemId = 1418;
+constexpr uint32_t MagicLampItemId = 2103;
 constexpr uint32_t ExtraPotionPlayerBitBase = 200000;
 
 std::string lowerAscii(std::string value)
@@ -628,7 +633,31 @@ bool isFoodItem(const InventoryItem &item, const ItemDefinition &itemDefinition)
 
 std::optional<SoundId> instrumentSoundId(const ItemDefinition &itemDefinition)
 {
-    // The flutes first: "flute" and "pan flute" contain "lute".
+    // The instruments of MM6-MM8.
+    switch (itemDefinition.itemId)
+    {
+        case 634:  // Flute (MM8)
+        case 2098: // Flute (MM6)
+            return SoundId::Flute;
+        case 1434: // Lute
+            return SoundId::LuteGuitar;
+        case 1435: // Faerie Pipes
+            return SoundId::PanFlute;
+        case 1436: // Gryphonheart's Trumpet
+            return SoundId::Trumpet;
+        case 2081: // Tanir's Bell
+            return SoundId::Church;
+        case 2082: // Temple Gong
+            return SoundId::Gong;
+        case 2095: // Chime of Harmony
+            return SoundId::Chimes;
+        case 2099: // Harp
+            return SoundId::Harp;
+        default:
+            break;
+    }
+
+    // Other packages' instruments, by name. The flutes first: "flute" and "pan flute" contain "lute".
     if (itemNameContains(itemDefinition, "faerie pipes")
         || itemNameContains(itemDefinition, "pan flute")
         || itemNameContains(itemDefinition, "panflute"))
@@ -882,6 +911,41 @@ float InventoryItemUseRuntime::potionDurationSeconds(const Party &party, const P
         + effects.grandmasterAlchemySecondsPerSkill() * static_cast<float>(bestGrandmasterSkill);
 }
 
+std::string InventoryItemUseRuntime::soloPotionDurationText(
+    const Party &party,
+    const PotionEffectTable &effects,
+    const InventoryItem &item)
+{
+    const PotionDefinition *pPotion = effects.find(item.objectDescriptionId);
+
+    if (!party.soloRun() || party.worldShared() || pPotion == nullptr || !PotionUpkeep::isUpkeepPotion(*pPotion)
+        || effects.soloDurationSeconds() <= effects.fixedDurationSeconds())
+    {
+        return {};
+    }
+
+    const float hours = potionDurationSeconds(party, effects, PotionUpkeep::bottlePower(effects, item)) / 3600.0f;
+    std::ostringstream text;
+    text << std::round(hours * 10.0f) / 10.0f;
+    return Engine::tr("In a solo game its effect lasts {hours} hours.", {{"hours", text.str()}});
+}
+
+bool InventoryItemUseRuntime::usedForGood(const InventoryItem &item, const ItemTable &itemTable)
+{
+    switch (classifyItemUse(item, itemTable))
+    {
+        case InventoryItemUseAction::UseHorseshoe:
+        case InventoryItemUseAction::UseGenieLamp:
+        case InventoryItemUseAction::UseDeckOfFate:
+        case InventoryItemUseAction::GrantTechPoints:
+        case InventoryItemUseAction::GrantSkillPoints:
+            return true;
+
+        default:
+            return false;
+    }
+}
+
 InventoryItemUseAction InventoryItemUseRuntime::classifyItemUse(
     const InventoryItem &item,
     const ItemTable &itemTable,
@@ -978,7 +1042,7 @@ InventoryItemUseAction InventoryItemUseRuntime::classifyItemUse(
         return InventoryItemUseAction::UseHorseshoe;
     }
 
-    if (itemNameEquals(*pItemDefinition, "genie lamp"))
+    if (item.objectDescriptionId == GenieLampItemId || item.objectDescriptionId == MagicLampItemId)
     {
         return InventoryItemUseAction::UseGenieLamp;
     }
@@ -1158,28 +1222,14 @@ InventoryItemUseResult InventoryItemUseRuntime::useItemOnMember(
                 return makeFailure(result.action, itemCannotBeUsedStatusText(*pItemDefinition));
             }
 
+            // A book of several skills (MM9's Armor, Blade and Elemental books, one skill each in MM9) teaches the ones
+            // the reader lacks and may learn, and is refused only when none of them is left (OY-1095).
             std::vector<std::string> learnableSkills;
             bool hasAlreadyKnownSkill = false;
-            const ClassSkillTable *pClassSkillTable = party.classSkillTable();
 
             for (const std::string &skillName : targetSkills)
             {
-                const bool classCanLearn = pClassSkillTable != nullptr
-                    && pClassSkillTable->getEffectiveCap(
-                        pTargetMember->className,
-                        pTargetMember->raceId,
-                        skillName) != SkillMastery::None;
-
-                if (!classCanLearn)
-                {
-                    continue;
-                }
-
-                if (pTargetMember->hasSkill(skillName))
-                {
-                    hasAlreadyKnownSkill = true;
-                    continue;
-                }
+                hasAlreadyKnownSkill = hasAlreadyKnownSkill || pTargetMember->hasSkill(skillName);
 
                 if (party.canMemberLearnSkill(targetMemberIndex, skillName))
                 {
@@ -1187,7 +1237,7 @@ InventoryItemUseResult InventoryItemUseRuntime::useItemOnMember(
                 }
             }
 
-            if (hasAlreadyKnownSkill)
+            if (learnableSkills.empty() && hasAlreadyKnownSkill)
             {
                 result = makeFailure(
                     result.action,
@@ -1197,7 +1247,7 @@ InventoryItemUseResult InventoryItemUseRuntime::useItemOnMember(
                 return result;
             }
 
-            if (learnableSkills.size() != targetSkills.size())
+            if (learnableSkills.empty())
             {
                 result = makeFailure(
                     result.action,

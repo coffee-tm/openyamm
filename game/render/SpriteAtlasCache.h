@@ -3,6 +3,7 @@
 #include "engine/AssetFileSystem.h"
 #include "engine/SpriteAtlas.h"
 #include "game/render/BillboardOpacityMask.h"
+#include "game/render/OriginalSprites.h"
 #include "game/render/SpriteAtlasCook.h"
 
 #include <bgfx/bgfx.h>
@@ -41,6 +42,8 @@ struct SpriteBillboardTexture
     float offsetX = 0;
     float offsetY = 0;
     bool atlas = false;
+    // An atlas of palette indices: lookupHandle is its palette, there is no mask.
+    bool indexed = false;
     bool retained = false;
 };
 
@@ -95,9 +98,16 @@ public:
     // Once per frame, before anything draws. A page touched after this call is pinned for the rest of the frame, so a
     // load later in the same frame cannot free the texture the frame is about to sample.
     void beginFrame() { ++m_frame; }
+
+    // Keeps the last maps' atlases within a budget.
     void beginLevel(const Engine::AssetFileSystem &assets, std::function<void()> progress);
+    // Chooses the set the monsters' atlases are read from and releases the other's: with 3D monsters none stays loaded.
+    // True when that changed: the caller then drops every texture it took from load().
+    bool showOriginalSprites(OriginalSpriteSet set);
     void setProgram(bgfx::ProgramHandle program);
     void setOutlineProgram(bgfx::ProgramHandle program);
+    // The same two for indexed atlases (the original monster sprites).
+    void setIndexedPrograms(bgfx::ProgramHandle program, bgfx::ProgramHandle outlineProgram);
     bool load(const Engine::AssetFileSystem &assets, const std::string &name, int16_t variant,
         SpriteBillboardTexture &texture);
     // Warm every page of packages referenced by this animation during map loading.
@@ -153,16 +163,22 @@ private:
     PreparedSpriteAtlasPage preparePage(const Engine::AssetFileSystem &assets,
         const Package &package, int index, int maxTextureSize) const;
     void publishPage(Package &package, int index, PreparedSpriteAtlasPage prepared);
+    void finishPage(Package &package, Page &page, PreparedSpriteAtlasPage prepared, size_t gpuBytes);
+    void bindIndices(const SpriteBillboardTexture &texture) const;
     std::map<std::string, Package> m_packages;
     std::unordered_set<std::string> m_failed;
     uint64_t m_generation = 0;
     uint64_t m_level = 0;
     uint64_t m_frame = 0;
+
+    OriginalSpriteSet m_originalSprites = OriginalSpriteSet::Off;
     size_t m_residentBytes = 0;
     Statistics m_statistics;
     std::function<void()> m_progress;
     bgfx::ProgramHandle m_program = BGFX_INVALID_HANDLE;
     bgfx::ProgramHandle m_outlineProgram = BGFX_INVALID_HANDLE;
+    bgfx::ProgramHandle m_indexedProgram = BGFX_INVALID_HANDLE;
+    bgfx::ProgramHandle m_indexedOutlineProgram = BGFX_INVALID_HANDLE;
     bgfx::UniformHandle m_outlineSampler = BGFX_INVALID_HANDLE;
     bgfx::UniformHandle m_maskSampler = BGFX_INVALID_HANDLE;
     bgfx::UniformHandle m_lookupSampler = BGFX_INVALID_HANDLE;

@@ -888,7 +888,10 @@ bool MawMonsterRules::makeBoss(ActorRulesetFacts &facts, uint64_t seed, uint8_t 
     const double chances = config.insanityMode || config.madnessMode ? 3 : config.doomMode ? 2 : 1;
 
     RandomStream affix(randomStreamKey(seed, RandomDomain::BossAffix));
-    rollBossAffix(facts, seed, forcedAffix, baseLevel, config.austerity, config.madnessMode ? 0 : chances, affix);
+    // enterMap named the map before anything on it is placed or spawned.
+    const std::vector<MawBossAffix> &excluded = m_rules.mapLevels().excludedBossAffixes(m_rules.currentMap());
+    rollBossAffix(
+        facts, seed, forcedAffix, baseLevel, config.austerity, config.madnessMode ? 0 : chances, affix, excluded);
     facts.level = bossLevel(facts.level, baseLevel, facts.bossLevelDraw);
 
     if (forcedAffix == 0 && config.madnessMode)
@@ -916,7 +919,11 @@ bool MawMonsterRules::makeBoss(ActorRulesetFacts &facts, uint64_t seed, uint8_t 
             {
                 ++state.broodlordPity;
 
-                if (omnipotentRoll < mawPityChance(0.001 * chances, state.omnipotentPity))
+                if (!omnipotentAllowed(excluded))
+                {
+                    // Not on this map, and no bad luck either.
+                }
+                else if (omnipotentRoll < mawPityChance(0.001 * chances, state.omnipotentPity))
                 {
                     facts.bossAffix = uint8_t(MawBossAffix::Omnipotent);
                     facts.crypticAffix = 0;
@@ -1518,10 +1525,41 @@ std::optional<std::string> MawMonsterRules::mapResetOffer(const std::string &map
         return std::nullopt;
     }
 
-    const int resets = m_rules.state().resetCount(fileName);
-    return Engine::tr("You have cleared this dungeon. Resetting it brings every monster back {levels} levels stronger "
-                      "than at first, with no second completion reward.",
-        {{"levels", 20 * (resets + 1)}});
+    const MawRules::ResetGain gain = m_rules.mapResetGain(fileName);
+
+    // Only the map's native families are known here; a lone stranger among them may gain more (the Red Dragon of the
+    // Dragon's Lair), so a sentence that does not count him says "common monsters".
+    if (!gain.strongerThanNow)
+    {
+        return Engine::tr("You have cleared this dungeon. Resetting it brings its common monsters back no stronger "
+                          "than now, with no second completion reward.");
+    }
+
+    const uint64_t levels = uint64_t(std::max(gain.levelsOverFirst, 0));
+
+    if (gain.everyMonster)
+    {
+        return Engine::trn(
+            "You have cleared this dungeon. Resetting it brings every monster back {levels} level stronger than at "
+            "first, with no second completion reward.",
+            "You have cleared this dungeon. Resetting it brings every monster back {levels} levels stronger than at "
+            "first, with no second completion reward.",
+            levels, {{"levels", gain.levelsOverFirst}});
+    }
+
+    // Under MAW's cap each monster gains by its own level (a Bat 5, a Queen Cobra 21).
+    if (levels == 0)
+    {
+        return Engine::tr("You have cleared this dungeon. Resetting it brings its common monsters back hardly stronger "
+                          "than at first, with no second completion reward.");
+    }
+
+    return Engine::trn(
+        "You have cleared this dungeon. Resetting it brings its common monsters back on average {levels} level "
+        "stronger than at first, with no second completion reward.",
+        "You have cleared this dungeon. Resetting it brings its common monsters back on average {levels} levels "
+        "stronger than at first, with no second completion reward.",
+        levels, {{"levels", gain.levelsOverFirst}});
 }
 
 std::optional<std::string> MawMonsterRules::mapResetRefusal(const std::string &mapFileName) const
@@ -2010,9 +2048,9 @@ void MawMonsterRules::updateMonsters(IGameplayWorldRuntime &world, float deltaSe
 
         if (pCompletingParty != nullptr && world.mapKillProgress(progress))
         {
-            const std::string message = pCompletingParty->rules().experience.rewardMapProgress(*pCompletingParty,
-                progress);
             EventRuntimeState *pRuntimeState = world.eventRuntimeState();
+            const std::string message = pCompletingParty->rules().experience.rewardMapProgress(*pCompletingParty,
+                progress, pRuntimeState);
 
             if (!message.empty() && pRuntimeState != nullptr)
             {
@@ -2276,7 +2314,8 @@ RulesTopicReply repeatQuestMap(MawRules &rules, Party &party, const IGameplayWor
     // The rift is gone with its portal; the session drops its state (liveMapInstances).
     state.dimensionRuns.clear();
     party.removeItem(data.portalItemId(), uint32_t(std::max(party.inventoryItemCount(data.portalItemId()), 0)));
-    reply.text = Engine::tr("The rift in {map} is closed. Take this map: it opens {target} anew (Map Level {level}).",
+    reply.text = Engine::tr("The rift in {map} is closed. Take this map: it opens {target} anew (Map Level {level}). "
+                            "You will find it among the crafting materials in your inventory.",
         {{"map", mapName}, {"target", Engine::localize(questMap->mapName)}, {"level", questMap->mapLevel}});
     return reply;
 }

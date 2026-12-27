@@ -10,6 +10,7 @@
 #include "game/gameplay/MasteryTeacherDialog.h"
 #include "game/gameplay/ReputationRuntime.h"
 #include "game/mm9/Mm9MapTransition.h"
+#include "game/party/SkillData.h"
 #include "game/rules/GameRules.h"
 #include "game/rules/MonsterRules.h"
 #include "game/rules/SkillRules.h"
@@ -156,6 +157,7 @@ NpcEntry runtimeNpcEntry(
         entry.professionId = professionIt->second;
     }
 
+    entry.female = eventRuntimeState.femaleGeneratedNpcIds.contains(npcId);
     return entry;
 }
 
@@ -667,7 +669,7 @@ std::string buildHouseParticipantTitle(const HouseEntry &houseEntry)
         title = Engine::tr("{name}, {title}",
                            {{"name", title},
                             {"title", Engine::localizeRecord(houseEntry.proprietorTitle, "house", houseEntry.id,
-                                                             "proprietor_title")}});
+                                                             "proprietor_title", "profession")}});
     }
 
     return title;
@@ -911,8 +913,8 @@ std::string formatNpcProfessionText(
     // translated them already.
     text = localizeProfessionText(text);
     const std::string memberName = pActiveMember != nullptr ? pActiveMember->displayName() : Engine::tr("traveler");
-    const std::string className = pActiveMember != nullptr ? Engine::localize(pActiveMember->className, "class")
-                                                           : Engine::tr("traveler");
+    const std::string className = pActiveMember != nullptr
+        ? Engine::localize(displayClassName(pActiveMember->className), "class") : Engine::tr("traveler");
     const uint32_t hour = static_cast<uint32_t>(std::max(0.0f, currentGameMinutes) / 60.0f) % 24u;
     const std::string timeOfDay =
         hour <= 8u ? Engine::tr("morning") : (hour <= 16u ? Engine::tr("afternoon") : Engine::tr("evening"));
@@ -925,9 +927,14 @@ std::string formatNpcProfessionText(
     const std::string memberAddress = memberIsFemale
         ? Engine::trc("NPC addressing the active character", "Lady")
         : Engine::trc("NPC addressing the active character", "Lord");
-    const std::array<std::pair<std::string, std::string>, 16> replacements = {{
+    // %03 ("drawing %03 sword") follows the speaker's own sex.
+    const std::string npcPossessive = npc.female
+        ? Engine::trc("possessive of the NPC who speaks", "her")
+        : Engine::trc("possessive of the NPC who speaks", "his");
+    const std::array<std::pair<std::string, std::string>, 17> replacements = {{
         {"%01", Engine::localizeRecord(npc.name, "npc", npc.id, "name")},
         {"%02", memberName},
+        {"%03", npcPossessive},
         {"%04", std::to_string(profession.weeklyCost)},
         {"%05", timeOfDay},
         {"%06", className},
@@ -1399,8 +1406,15 @@ EventDialogContent buildEventDialogContent(
         confirmAction.label = Engine::tr("OK");
         dialog.actions.push_back(std::move(confirmAction));
 
+        EventDialogAction cancelAction = {};
+        cancelAction.kind = EventDialogActionKind::MapTransitionCancel;
+        cancelAction.label = Engine::tr("Close");
+        dialog.actions.push_back(std::move(cancelAction));
+
         // The rules may offer to reset a completed dungeon on the way in (MAW), or say why this one cannot be: a line
-        // under the question, no popup and no Reset action.
+        // under the question, no popup and no Reset action. Reset comes last: the reset popup's Cancel takes it out
+        // of the list of the game it is pressed in (dismissTransitionResetPopup), and a co-op guest names its choice
+        // to the host by position (PlayerCommands).
         const bool enteringByDoor = !leavingCurrentDungeon && !transitionMapName.empty()
             && context.transitionMapMove.has_value() && !context.boundaryTravel;
 
@@ -1420,11 +1434,6 @@ EventDialogContent buildEventDialogContent(
         {
             dialog.lines.push_back(*resetRefusal);
         }
-
-        EventDialogAction cancelAction = {};
-        cancelAction.kind = EventDialogActionKind::MapTransitionCancel;
-        cancelAction.label = Engine::tr("Close");
-        dialog.actions.push_back(std::move(cancelAction));
     }
     else if (context.kind == DialogueContextKind::HouseService)
     {
@@ -1851,12 +1860,15 @@ EventDialogContent buildEventDialogContent(
                     const ISceneEventContext *pSceneEventContext =
                         dynamic_cast<const ISceneEventContext *>(pWorldRuntime);
 
+                    std::string scriptTitle;
+
                     if (!eventRuntime.canShowTopic(
                             globalProgram,
                             static_cast<uint16_t>(topic.id),
                             npcRuntimeState,
                             pParty,
-                            pSceneEventContext))
+                            pSceneEventContext,
+                            &scriptTitle))
                     {
                         continue;
                     }
@@ -1882,7 +1894,9 @@ EventDialogContent buildEventDialogContent(
                     }
 
                     action.id = topic.id;
-                    action.label = Engine::localizeRecord(topic.topic, "npc_topic", topic.id, "title");
+                    action.label = !scriptTitle.empty()
+                        ? std::move(scriptTitle)
+                        : Engine::localizeRecord(topic.topic, "npc_topic", topic.id, "title");
                     dialog.actions.push_back(std::move(action));
                 }
 
@@ -2203,17 +2217,258 @@ EventDialogContent buildEventDialogContent(
     return dialog;
 }
 
-size_t eventDialogVisibleActionCount(const EventDialogContent &dialog)
+EventDialogTopicPage eventDialogTopicPage(
+    const std::vector<float> &rowHeights,
+    float rowGap,
+    float nextRowHeight,
+    float availableHeight,
+    size_t selectedAction)
 {
-    constexpr size_t StandardDialogVisibleActions = 5;
-    constexpr size_t EventChoiceVisibleActions = 8;
-    const bool eventChoiceBox = !dialog.actions.empty()
-        && std::all_of(dialog.actions.begin(), dialog.actions.end(),
-            [](const EventDialogAction &action)
+    // The rows from first on that fit the height, at least one.
+    const auto rowsFrom =
+        [&rowHeights, rowGap](size_t first, float height) -> size_t
+        {
+            size_t count = 0;
+            float used = 0.0f;
+
+            while (first + count < rowHeights.size())
             {
-                return action.kind == EventDialogActionKind::EventChoice;
-            });
-    return std::min(dialog.actions.size(), eventChoiceBox ? EventChoiceVisibleActions : StandardDialogVisibleActions);
+                const float next = used + rowHeights[first + count] + (count > 0 ? rowGap : 0.0f);
+
+                if (count > 0 && next > height)
+                {
+                    break;
+                }
+
+                used = next;
+                ++count;
+            }
+
+            return count;
+        };
+
+    EventDialogTopicPage page = {};
+    page.actionCount = rowsFrom(0, availableHeight);
+
+    if (page.actionCount == rowHeights.size())
+    {
+        return page;
+    }
+
+    const float pageHeight = availableHeight - nextRowHeight - rowGap;
+    page.hasNextRow = true;
+    page.actionCount = rowsFrom(0, pageHeight);
+
+    while (selectedAction >= page.firstAction + page.actionCount
+        && page.firstAction + page.actionCount < rowHeights.size())
+    {
+        page.firstAction += page.actionCount;
+        page.actionCount = rowsFrom(page.firstAction, pageHeight);
+    }
+
+    const size_t end = page.firstAction + page.actionCount;
+    page.nextFirstAction = end < rowHeights.size() ? end : 0;
+    return page;
+}
+
+EventDialogTopicRows layoutEventDialogTopicRows(
+    const EventDialogTopicSpace &space,
+    const std::vector<std::string> &labels,
+    const std::string &nextLabel,
+    size_t selectedAction,
+    const EventDialogTextWrap &wrap)
+{
+    constexpr size_t RowsAtTemplateSize = 5;
+    constexpr float SmallestFitFactor = 0.7f;
+    constexpr float FitFactorStep = 0.05f;
+    // A list that needs pages gains nothing from the smallest size.
+    constexpr float PagedFactor = 0.85f;
+    // Rows that do not keep the template's height: a line of text with room to click it.
+    constexpr float CompactRowHeight = 20.0f;
+    constexpr float CompactRowPadding = 4.0f;
+    constexpr float WrapWidth = 140.0f;
+    constexpr float ListRise = 8.0f;
+
+    const auto layoutAt =
+        [&space, &wrap](float factor, const std::vector<std::string> &texts, bool compact)
+        {
+            EventDialogTopicRows laidOut;
+            laidOut.scale = space.scale * factor;
+            const float fontScale = laidOut.scale * space.textScale;
+            laidOut.lineHeight = space.fontHeight > 0
+                ? static_cast<float>(space.fontHeight) * fontScale
+                : 20.0f * space.unit * factor;
+            laidOut.rowGap = 4.0f * space.unit * factor;
+            const float textWidthScaled = std::max(
+                0.0f,
+                std::min(space.rowWidth, WrapWidth * space.scale)
+                    - std::abs(space.textPadX * fontScale) * 2.0f
+                    - 4.0f * fontScale);
+            const float textWidth = std::max(0.0f, textWidthScaled / std::max(0.01f, fontScale));
+            const float minimumRowHeight = compact ? CompactRowHeight * space.unit : space.rowHeight;
+            const float rowPadding = compact ? CompactRowPadding * space.unit : 0.0f;
+            laidOut.totalHeight = laidOut.rowGap * float(std::max<size_t>(texts.size(), 1) - 1);
+
+            for (const std::string &text : texts)
+            {
+                std::vector<std::string> lines =
+                    space.fontHeight > 0 ? wrap(text, textWidth) : std::vector<std::string>{text};
+
+                if (lines.empty())
+                {
+                    lines.push_back(text);
+                }
+
+                const float textHeight = static_cast<float>(lines.size()) * laidOut.lineHeight;
+                laidOut.lines.push_back(std::move(lines));
+                laidOut.rowHeights.push_back(std::max(minimumRowHeight, textHeight + rowPadding));
+                laidOut.textHeights.push_back(textHeight);
+                laidOut.totalHeight += laidOut.rowHeights.back();
+            }
+
+            return laidOut;
+        };
+
+    // How far the last row's text reaches from the first row's place. The text starts at the top of the area a click
+    // works in, as the panel draws it.
+    const auto textBottom =
+        [&space](const EventDialogTopicRows &rows)
+        {
+            const float lastRow = rows.rowHeights.back();
+            const float lastText = rows.textHeights.back();
+            const float pressHeight =
+                std::min(lastRow, std::max(rows.lineHeight, lastText) + CompactRowPadding * space.unit);
+            return rows.totalHeight - ((lastRow + pressHeight) * 0.5f - lastText);
+        };
+    const auto placed =
+        [&space, &textBottom](EventDialogTopicRows rows)
+        {
+            rows.top = std::max(0.0f, (space.height - rows.totalHeight) * 0.5f) - ListRise * space.unit;
+
+            if (rows.top < 0.0f && !rows.rowHeights.empty())
+            {
+                rows.top = std::max(rows.top, std::min(0.0f, space.height - textBottom(rows)));
+            }
+
+            return rows;
+        };
+
+    const bool compactRows = labels.size() > RowsAtTemplateSize;
+    EventDialogTopicRows rows = layoutAt(1.0f, labels, compactRows);
+
+    if (labels.empty() || rows.totalHeight <= space.height)
+    {
+        return placed(std::move(rows));
+    }
+
+    if (!compactRows)
+    {
+        // A list a little too high keeps its size while it can rise until its text ends inside the frame.
+        if (textBottom(rows) - ListRise * space.unit <= space.height)
+        {
+            return placed(std::move(rows));
+        }
+
+        rows = layoutAt(1.0f, labels, true);
+    }
+
+    for (float factor = 1.0f - FitFactorStep;
+         rows.totalHeight > space.height && factor >= SmallestFitFactor - 0.001f;
+         factor -= FitFactorStep)
+    {
+        rows = layoutAt(factor, labels, true);
+    }
+
+    // One row has no page to turn to.
+    if (rows.totalHeight <= space.height || labels.size() == 1)
+    {
+        return placed(std::move(rows));
+    }
+
+    // Too long even so: the page with the selected action, and the row that leads to the next page.
+    const EventDialogTopicRows all = layoutAt(PagedFactor, labels, true);
+    const EventDialogTopicRows nextRow = layoutAt(PagedFactor, {nextLabel}, true);
+    const EventDialogTopicPage page = eventDialogTopicPage(
+        all.rowHeights, all.rowGap, nextRow.rowHeights.front(), space.height, selectedAction);
+    rows = nextRow;
+    rows.firstAction = page.firstAction;
+    rows.nextPageAction = page.hasNextRow ? std::optional<size_t>(page.nextFirstAction) : std::nullopt;
+
+    if (!page.hasNextRow)
+    {
+        rows.lines.clear();
+        rows.rowHeights.clear();
+        rows.textHeights.clear();
+    }
+
+    const std::ptrdiff_t first = std::ptrdiff_t(page.firstAction);
+    const std::ptrdiff_t end = std::ptrdiff_t(page.firstAction + page.actionCount);
+    rows.lines.insert(rows.lines.begin(), all.lines.begin() + first, all.lines.begin() + end);
+    rows.rowHeights.insert(rows.rowHeights.begin(), all.rowHeights.begin() + first, all.rowHeights.begin() + end);
+    rows.textHeights.insert(rows.textHeights.begin(), all.textHeights.begin() + first, all.textHeights.begin() + end);
+    rows.totalHeight = rows.rowGap * float(std::max<size_t>(rows.rowHeights.size(), 1) - 1);
+
+    for (const float rowHeight : rows.rowHeights)
+    {
+        rows.totalHeight += rowHeight;
+    }
+
+    return placed(std::move(rows));
+}
+
+const EventDialogTopicRows &EventDialogTopicLayout::rows(
+    const EventDialogTopicSpace &space,
+    const std::vector<std::string> &labels,
+    const std::string &nextLabel,
+    size_t selectedAction,
+    const EventDialogTextWrap &wrap)
+{
+    if (!m_rows || selectedAction != m_selectedAction || space != m_space || labels != m_labels
+        || nextLabel != m_nextLabel)
+    {
+        m_rows = layoutEventDialogTopicRows(space, labels, nextLabel, selectedAction, wrap);
+        m_space = space;
+        m_labels = labels;
+        m_nextLabel = nextLabel;
+        m_selectedAction = selectedAction;
+    }
+
+    return *m_rows;
+}
+
+std::vector<EventDialogPortraitRect> eventDialogResidentPortraits(
+    const EventDialogPortraitSpace &space, const std::vector<float> &nameHeights)
+{
+    const bool twoColumns = nameHeights.size() > EventDialogNamedResidents;
+    const float columnWidth = space.width * 0.5f;
+    float top = space.top;
+    std::vector<EventDialogPortraitRect> portraits;
+    portraits.reserve(nameHeights.size());
+
+    for (size_t index = 0; index < nameHeights.size(); ++index)
+    {
+        EventDialogPortraitRect portrait = {0.0f, 0.0f, space.portraitWidth, space.portraitHeight};
+
+        if (twoColumns)
+        {
+            portrait.x = std::round(
+                space.left + float(index % 2) * columnWidth + (columnWidth - space.portraitWidth) * 0.5f);
+            portrait.y = std::round(space.top + float(index / 2) * (space.portraitHeight + space.gap));
+        }
+        else
+        {
+            portrait.x = std::round(space.portraitX);
+            portrait.y = std::round(top);
+            const float height = nameHeights[index] > 0.0f
+                ? space.nameOffset + nameHeights[index]
+                : space.portraitHeight;
+            top = portrait.y + height + space.gap;
+        }
+
+        portraits.push_back(portrait);
+    }
+
+    return portraits;
 }
 
 bool transitionResetPopupOpen(const EventDialogContent &dialog)

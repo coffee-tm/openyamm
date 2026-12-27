@@ -50,6 +50,7 @@ add_executable(openyamm_unit_tests
     SaveReaderHardeningTests.cpp
     AssetReaderHardeningTests.cpp
     MapLayoutIdentityTests.cpp
+    OutdoorOldGroundTests.cpp
     WorldScriptSourcesTests.cpp
     PlaythroughStatisticsTests.cpp
     BattleOrdersTests.cpp
@@ -74,6 +75,7 @@ add_executable(openyamm_unit_tests
     CharacterSheetRegressionTests.cpp
     CombatActorHealthBarPolicyTests.cpp
     ActorBehaviorRuntimeTests.cpp
+    ActorModelBindingCheckTests.cpp
     StandardRulesGoldenTests.cpp
     StockGameRegressionTests.cpp
     RulesSeamTests.cpp
@@ -102,6 +104,7 @@ add_executable(openyamm_unit_tests
     MawAuditCombatSpellTests.cpp
     MawMonsterItemAuditTests.cpp
     MawContentUiTests.cpp
+    SharedPouchTests.cpp
     MawProgressTests.cpp
     MawMapProgressTests.cpp
     MawSpecExampleTests.cpp
@@ -109,6 +112,7 @@ add_executable(openyamm_unit_tests
     MawMadnessLedgerTests.cpp
     MawTrainerHintTests.cpp
     TrainerDirectoryTests.cpp
+    QuestJournalTests.cpp
     CombatLogTests.cpp
     LootFilterTests.cpp
     WorldItemSpotterTests.cpp
@@ -125,6 +129,7 @@ add_executable(openyamm_unit_tests
     GameplayRuleRegressionTests.cpp
     GameInputSystemTests.cpp
     GamepadTests.cpp
+    ControlsTests.cpp
     GlUniformCacheTests.cpp
     HudDrawListTests.cpp
     HudReadingTests.cpp
@@ -137,6 +142,7 @@ add_executable(openyamm_unit_tests
     MenuSettingsTests.cpp
     ../game/ui/MenuSettingsModel.cpp
     ImageAssetLoaderTests.cpp
+    OriginalSpritesTests.cpp
     SpriteAtlasTests.cpp
     CookedTextureTests.cpp
     ParallelForTests.cpp
@@ -170,6 +176,7 @@ add_executable(openyamm_unit_tests
     IndoorRenderRevisionTests.cpp
     InventoryEquipRegressionTests.cpp
     LegacyLuaExportTests.cpp
+    CoopSharedGiftTests.cpp
     EventScriptingTests.cpp
     LuaSandboxTests.cpp
     ContentModBehaviorTests.cpp
@@ -336,6 +343,8 @@ add_executable(openyamm_unit_tests
     ../game/content/RulesetDefinition.cpp
     ../game/content/RulesetOptions.cpp
     ../game/coop/CoopCharacter.cpp
+    ../game/coop/CoopCodec.cpp
+    ../engine/net/ByteStream.cpp
     ../game/data/ActorNameResolver.cpp
     ../game/data/GameDataLoader.cpp
     ../game/data/GameDataRepository.cpp
@@ -381,6 +390,7 @@ add_executable(openyamm_unit_tests
     ../game/gameplay/GameplayWorldItemInteraction.cpp
     ../game/gameplay/InteractiveDecorationRules.cpp
     ../game/gameplay/BountyHuntRuntime.cpp
+    ../game/gameplay/ActorActiveEffects.cpp
     ../game/gameplay/ActorNameText.cpp
     ../game/gameplay/ArenaRuntime.cpp
     ../game/gameplay/ArmageddonSpell.cpp
@@ -389,18 +399,22 @@ add_executable(openyamm_unit_tests
     ../game/gameplay/MercenaryRecruitmentRuntime.cpp
     ../game/gameplay/GameMechanics.cpp
     ../game/gameplay/GenericActorDialog.cpp
+    ../game/gameplay/GameplayMouseLookPointer.cpp
     ../game/gameplay/HouseInteraction.cpp
     ../game/gameplay/HouseServiceRuntime.cpp
+    ../game/gameplay/SharedPouch.cpp
     ../game/gameplay/JournalArcomageRuntime.cpp
-    ../game/gameplay/JournalQuestRuntime.cpp
     ../game/gameplay/MasteryTeacherDialog.cpp
     ../game/gameplay/HiveMindServices.cpp
+    ../game/gameplay/QuestJournal.cpp
+    ../game/gameplay/QuestScriptIndex.cpp
     ../game/gameplay/TrainerDirectory.cpp
     ../game/gameplay/HouseDoors.cpp
     ../game/gameplay/QuestHandInMarkers.cpp
     ../game/gameplay/NpcFollowerRuntime.cpp
     ../game/gameplay/ReputationRuntime.cpp
     ../game/gameplay/StealingRuntime.cpp
+    ../game/gameplay/StoryTextFormatter.cpp
     ../game/gameplay/GameplayProjectileService.cpp
     ../game/gameplay/GameplaySaveLoadUiSupport.cpp
     ../game/gameplay/GameplayScreenState.cpp
@@ -416,6 +430,7 @@ add_executable(openyamm_unit_tests
     ../game/maps/MapAssetLoader.cpp
     ../game/maps/DecorationModelPlacement.cpp
     ../game/maps/ActorModelManifest.cpp
+    ../game/render/OriginalSprites.cpp
     ../game/maps/DecorationModelManifest.cpp
     ../game/maps/MapDecorationTextures.cpp
     ../game/maps/MapLayoutIdentity.cpp
@@ -456,6 +471,7 @@ add_executable(openyamm_unit_tests
     ../game/items/PriceCalculator.cpp
     ../game/items/ItemRuntime.cpp
     ../game/items/WorldItemShape.cpp
+    ../game/party/LentSkills.cpp
     ../game/party/Party.cpp
     ../game/party/SpellCooldowns.cpp
     ../game/party/SummonerPets.cpp
@@ -598,6 +614,7 @@ add_executable(openyamm_unit_tests
     ../game/outdoor/OutdoorLightingData.cpp
     ../game/render/lighting/BakedLightingFormat.cpp
     ../game/outdoor/OutdoorNavigationData.cpp
+    ../game/outdoor/OutdoorOldGround.cpp
     ../game/outdoor/OutdoorRenderData.cpp
     ../game/outdoor/OutdoorMechanismRuntime.cpp
     ../game/outdoor/OutdoorMovementDriver.cpp
@@ -659,6 +676,11 @@ target_link_libraries(openyamm_unit_tests
         "${CMAKE_BINARY_DIR}/_deps/ffmpeg-install/lib/libavutil.a"
 )
 
+if (WIN32)
+    # engine/update/HttpTransport.cpp and FFmpeg's random numbers, linked by hand here.
+    target_link_libraries(openyamm_unit_tests PRIVATE winhttp bcrypt)
+endif()
+
 add_dependencies(openyamm_unit_tests openyamm_ffmpeg_build)
 
 if (UNIX AND NOT APPLE)
@@ -699,7 +721,9 @@ add_executable(openyamm_runtime_tests
     MapStateResetRuntimeTests.cpp
     MawMm9ShopRuntimeTests.cpp
     CoopNetTests.cpp
+    CoopSharedSkillsTests.cpp
     HeldKeyRepeatTests.cpp
+    SpellTargetClickRuntimeTests.cpp
 )
 
 target_include_directories(openyamm_runtime_tests PRIVATE
@@ -744,7 +768,8 @@ add_test(NAME openyamm_video_streaming_tests COMMAND openyamm_video_streaming_te
 if (TARGET SDL3-static AND SDL_DUMMYAUDIO)
     add_executable(openyamm_sdl_audio_test SdlAudioDeviceChange.c)
     target_include_directories(openyamm_sdl_audio_test PRIVATE "$<TARGET_PROPERTY:SDL3-static,INCLUDE_DIRECTORIES>")
-    target_compile_definitions(openyamm_sdl_audio_test PRIVATE USING_GENERATED_CONFIG_H)
+    # SDL's internal header would rename main to SDL_main on Windows.
+    target_compile_definitions(openyamm_sdl_audio_test PRIVATE USING_GENERATED_CONFIG_H SDL_MAIN_HANDLED)
     target_link_libraries(openyamm_sdl_audio_test PRIVATE SDL3-static)
     add_test(NAME openyamm_sdl_audio_test COMMAND openyamm_sdl_audio_test)
 endif()

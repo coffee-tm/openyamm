@@ -474,6 +474,8 @@ struct GameplayActorInspectState
     int maxHp = 0;
     int armorClass = 0;
     MonsterTable::MonsterStatsEntry::DamageProfile attack1Damage = {};
+    // The missile, and so the element, of a first attack that is not its row's (a placed monster's own); else empty.
+    std::string attack1MissileType;
     MonsterTable::MonsterStatsEntry::DamageProfile attack2Damage = {};
     int attack2Chance = 0;
     bool hasSpell1 = false;
@@ -491,6 +493,8 @@ struct GameplayActorInspectState
     float fearRemainingSeconds = 0.0f;
     float shrinkRemainingSeconds = 0.0f;
     float darkGraspRemainingSeconds = 0.0f;
+    float blindRemainingSeconds = 0.0f;
+    float armorClassHalvedRemainingSeconds = 0.0f;
     // A solo run's talents (GameplayActorSpellEffectState): cannot shoot or cast, movement alone slowed, deals less.
     float silenceRemainingSeconds = 0.0f;
     float moveSlowRemainingSeconds = 0.0f;
@@ -523,6 +527,7 @@ struct GameplayWorldObjectInspectState
     int maxHp = 0;
 };
 
+// A new timed effect also takes a row in the monster popup's table (ActorActiveEffects.cpp).
 struct GameplayActorSpellEffectState
 {
     float slowRemainingSeconds = 0.0f;
@@ -996,6 +1001,34 @@ struct GameplayGuestBody
     GameplayPlayerBody body = {};
 };
 
+// Whether a cinematic holds the fight for the whole map (OY-866): a party's player watches one and no other party can
+// be fought. Both worlds ask this for their actors' AI. In a co-op session the players who do not watch are fought as
+// ever, and only the parties that do are left out (Party::inTheFight).
+inline bool cinematicHoldsFight(const Party *pLocalParty, const std::vector<GameplayGuestBody> &guests)
+{
+    bool watched = pLocalParty != nullptr && pLocalParty->watchingCinematic();
+
+    for (const GameplayGuestBody &guest : guests)
+    {
+        watched = watched || (guest.pParty != nullptr && guest.pParty->watchingCinematic());
+    }
+
+    if (!watched || (pLocalParty != nullptr && pLocalParty->inTheFight()))
+    {
+        return false;
+    }
+
+    for (const GameplayGuestBody &guest : guests)
+    {
+        if (guest.pParty != nullptr && guest.pParty->inTheFight())
+        {
+            return false;
+        }
+    }
+
+    return true;
+}
+
 // A face's attributes as a co-op host tells its guests' replicas of them when they change
 // (IGameplayWorldRuntime::applyReplicaFaceAttributes): indoors by the face's index, outdoors by its place among the
 // BModels' faces taken one after another.
@@ -1194,7 +1227,7 @@ public:
     void modifyDamage(ModGameplayEvent &event, int &amount);
     void finishDamage(ModGameplayEvent &event, int hp, bool killed);
     void modifyPartyHit(ModGameplayEvent &event, const PartyDamageSource &source, size_t actor, int monster,
-        bool critical, int hp, int &amount);
+        bool critical, int hp, int maxHp, int &amount);
 
     virtual const std::string &mapName() const = 0;
     virtual const MonsterTable *monsterTable() const
@@ -1317,6 +1350,12 @@ public:
 
         applyActorHitMarks(*pFacts, marks, gameMinutes());
         return true;
+    }
+    // Hides one actor for good (self:leave), now and past every later event (orderActorHidden). Unlike
+    // applyEventRuntimeState it repeats none of the last event's other orders.
+    virtual void hideMapActor(size_t actorIndex)
+    {
+        (void)actorIndex;
     }
     virtual int currentLocationReputation() const = 0;
     virtual void setCurrentLocationReputation(int reputation) = 0;
@@ -1567,6 +1606,13 @@ public:
     }
     virtual bool partyNeedsTurnBasedPhysicsUpdate() const
     {
+        return false;
+    }
+    // The movement stage of turn-based combat: the party rises or sinks by the Fly spell (flightKeyHeld: Fly Up or Fly
+    // Down) or still comes down after Land, which costs no movement points, as in the original (OY-654).
+    virtual bool partyNeedsTurnBasedFlightUpdate(bool flightKeyHeld) const
+    {
+        static_cast<void>(flightKeyHeld);
         return false;
     }
     // A dash (dashParty) still carries the party: turn-based combat moves it and waits for it to end.
@@ -1983,6 +2029,14 @@ public:
     {
         (void)request;
         return std::nullopt;
+    }
+    // Takes a living monster summoned here during play (no placed one, no spawn point's, no pet) off the map: no death,
+    // no loot, no kill. With onlyUnseen it stays while any player could see it. False when it stays.
+    virtual bool removeSummonedMonster(size_t actorIndex, bool onlyUnseen)
+    {
+        (void)actorIndex;
+        (void)onlyUnseen;
+        return false;
     }
     // Every pet body of the map that has not been removed, living or dead.
     virtual void collectPetBodies(std::vector<GameplayPetBodyState> &bodies) const

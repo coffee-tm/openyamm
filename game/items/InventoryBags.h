@@ -44,6 +44,7 @@ constexpr uint8_t CraftingPouchBag = 240;
 constexpr uint8_t AlchemyPouchBag = 241;
 constexpr uint8_t QuestPouchBag = 242;
 constexpr uint8_t LootPouchBag = 243;
+constexpr uint8_t SharedPouchBag = 244;
 // A pouch's grid: as wide as two bags side by side, as the bag overview shows them; the inventory shows
 // PouchVisibleRows of its rows (two bags' worth) and scrolls.
 constexpr int PouchColumns = 28;
@@ -52,13 +53,20 @@ constexpr int PouchRows = 240;
 
 inline bool isPouchBag(uint8_t bag)
 {
-    return bag >= CraftingPouchBag && bag <= LootPouchBag;
+    return bag >= CraftingPouchBag && bag <= SharedPouchBag;
 }
 
-// A pouch of one kind of item (every pouch but the loot pouch): it takes nothing else.
+// A pouch of one kind of item (every pouch but the loot pouch and the players' shared one): it takes nothing else.
 inline bool isKindPouchBag(uint8_t bag)
 {
-    return isPouchBag(bag) && bag != LootPouchBag;
+    return isPouchBag(bag) && bag != LootPouchBag && bag != SharedPouchBag;
+}
+
+// Names an item of a member's bag. A pouch's items are the party's, so they are always named as the first member's:
+// the same item keeps its name whichever member is active.
+inline BagItemRef itemRef(size_t memberIndex, uint8_t bag, const InventoryItem &item)
+{
+    return {isPouchBag(bag) ? 0 : memberIndex, bag, item.gridX, item.gridY};
 }
 
 inline uint8_t pouchBag(ItemPouch pouch)
@@ -106,7 +114,8 @@ bool sortPartyBags(Party &party, const std::vector<size_t> &members, bool allBag
 // (lookOnlyText).
 bool sortPouch(Party &party, ItemPouch pouch);
 // Why this game only shows a bag's items, lifting, moving and sorting none of them, in the player's language; nothing
-// for a bag whose items its player may move. Only the quest pouch of a co-op guest's game (Party::questPouchLookOnly).
+// for a bag whose items its player may move: the quest pouch of a co-op guest's game (Party::questPouchLookOnly), and
+// the players' shared pouch in every game, whose items move by request alone (PlayerCommands::sharedPouch).
 std::optional<std::string> lookOnlyText(const Party &party, uint8_t bag);
 // A save from when the ruleset had more bags (MAW had five, and 25 for a party of one, before 2026-10-25): every
 // member's items past `bagCount` bags go to the first free place of the owner's bags, else of another member's; a
@@ -167,7 +176,7 @@ PlacementPreview previewPlaceInBag(
 // Runs the open bag's own operation on `bag`: it is opened for the call and the bag that was open is opened again.
 // A pouch is the member's open bag for the call as any other bag is (the member's inventory is the pouch's items, the
 // character's grid the pouch's: Character::addInventoryItem and the rest). False, without the call, when `bag` is
-// beyond `bagCount`, or a pouch another member has open.
+// beyond `bagCount`, a pouch another member has open, or the players' shared pouch, which is no member's to open.
 bool withBagOpen(Party &party, size_t memberIndex, uint8_t bag, int bagCount, const std::function<bool()> &operation);
 // After the item covering the cell changed in place into another (a bottle mixed into its potion: OY-240), gives it
 // the new item's inventory size: where it lies when that fits without moving another item, else wherever the party has

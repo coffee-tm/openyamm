@@ -12,6 +12,7 @@
 namespace OpenYAMM::Game
 {
 struct MapStatsEntry;
+enum class MawBossAffix : uint8_t;
 
 // The MAW ruleset's map data (rulesets/maw/data/map_levels.yml): each map's monster level band, the horizontal
 // starter maps, the ranged-free starting maps and the Beyond Madness level of each map. Keyed by lowercase map file
@@ -21,8 +22,8 @@ class MawMapLevels
 public:
     bool loadFromYaml(const std::string &text, std::string &errorMessage);
     // A world's maps from its MAW balance file (rulesets/maw/worlds/<world>/balance.yml `maps`: band,
-    // horizontal_starter, madness_start, madness_level, ranged_free, story_bands, story_empty), after map_levels.yml.
-    // A map both list is an error.
+    // horizontal_starter, madness_start, madness_level, ranged_free, excluded_affixes, story_bands, story_empty,
+    // reset_unasked), after map_levels.yml. A map both list is an error.
     bool loadWorldBalance(const std::string &text, std::string &errorMessage);
     // A content mod's new map that no file lists takes a band and Beyond Madness level derived from the maps leading
     // to it (ContentModMaw.h). Nothing changes for a map already listed.
@@ -38,6 +39,10 @@ public:
     // reached): its own load event hides every monster once the lair is burnt or the clan at peace, so a refill
     // brings nothing back and the rules offer no reset of it.
     bool storyEmptied(const std::string &mapFileName) const;
+    // Whether no way into the map asks the entrance question (map_levels.yml `reset_unasked_maps`, a world balance
+    // file's `reset_unasked`): the party is taken there by a passage, a talk or a flight, so nothing offers it a
+    // reset and the Progress tab promises none.
+    bool entersUnasked(const std::string &mapFileName) const;
     // Whether a monster counts toward the map's clearing: not one its world's balance file leaves out
     // (`completion_exclude` for all its maps and a map's own), by monster row, name, picture or family (a picture
     // without its tier letter).
@@ -51,6 +56,10 @@ public:
         const std::string &challengeMode) const;
     // Whether MAW lists the map (it has a band): the maps the Journal's Progress tab counts.
     bool lists(const std::string &mapFileName) const;
+    // Whether the map's band is {1, 1, 1}, which is no level but MAW's placeholder for a map without monsters of its
+    // own (the arenas, the Tutorial, the Oracle, the Merchant House of Alvar). An adventure that brings monsters there
+    // gives it a real band (`band_overrides`: Rise of Baa's Oracle).
+    bool placeholderBand(const std::string &mapFileName) const;
     // Hesper's Implants under MAW (a world balance file's `implants`): the stage II threshold is multiplied by
     // evolveFactor (DECISIONS H-91: 250 -> 750). MAW's per-part values are the implants table's maw_ columns.
     struct ImplantScale
@@ -67,8 +76,13 @@ public:
     // A starting map where Hell's melee monsters gain no ranged attack (map_levels.yml `ranged_free_maps`, MAW's six of
     // MON:633-658; a world's balance file `ranged_free`).
     bool isRangedFreeMap(const std::string &mapFileName) const;
+    // The affixes no boss of the map rolls (`excluded_affixes`: a Swapper would carry the party past a locked door).
+    const std::vector<MawBossAffix> &excludedBossAffixes(const std::string &mapFileName) const;
     // Families without an encounter slot use the fixed Beyond Madness level unless explicitly excluded.
     bool usesMadnessMapLevel(int familyB) const;
+    // Whether a balance file names the family (its B row) a trap of the map (`madness_traps`): monsters far above the
+    // map's own, left to those who dare. Beyond Madness then pulls it only halfway to the map, as the other modes do.
+    bool isMadnessTrap(const std::string &mapFileName, int familyB) const;
     // The fixed Beyond Madness level of a map, or 0 when it has none.
     int madnessLevel(const std::string &mapFileName) const;
 
@@ -98,10 +112,13 @@ private:
     std::unordered_set<std::string> m_horizontalStarterMaps;
     std::unordered_set<std::string> m_madnessStartingMaps;
     std::unordered_set<std::string> m_rangedFreeMaps;
+    std::unordered_map<std::string, std::vector<MawBossAffix>> m_excludedBossAffixes;
+    std::unordered_set<std::string> m_unaskedMaps;
     std::unordered_map<std::string, int> m_madnessLevels;
     ImplantScale m_implantScale;
     std::unordered_map<int, double> m_bossHealth;
     std::unordered_set<int> m_madnessMapLevelExclusions;
+    std::unordered_map<std::string, std::unordered_set<int>> m_madnessTraps;
 };
 
 // What a map's monster levels depend on besides the monster table.

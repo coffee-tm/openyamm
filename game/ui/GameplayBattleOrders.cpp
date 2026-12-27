@@ -10,6 +10,7 @@
 #include "game/items/PotionUpkeep.h"
 #include "game/party/Party.h"
 #include "game/party/PartySpellSystem.h"
+#include "game/party/SkillData.h"
 #include "game/party/SpellIds.h"
 #include "game/party/SpellSchool.h"
 #include "game/party/WorldSpells.h"
@@ -1351,6 +1352,19 @@ bool addOrder(GameplayScreenRuntime &context, Character &member, BattleOrder ord
         return false;
     }
 
+    // An attack order for a spell no other order has: a spell rotation reads its kind from it. The orders the member
+    // keeps stay in the kind they rotate in.
+    if (!state.upkeep && order.kind == BattleOrderKind::Spell
+        && order.spellName == member.rulesetState.runtime.rotationSpells[CharacterRulesRuntime::RotationAttackOrder]
+        && std::none_of(orders.begin(), orders.end(),
+            [&order](const BattleOrder &other)
+            {
+                return other.kind == BattleOrderKind::Spell && other.spellName == order.spellName;
+            }))
+    {
+        member.rulesetState.runtime.spellBoundByPlayer(CharacterRulesRuntime::RotationAttackOrder);
+    }
+
     orders.push_back(std::move(order));
     state.selectedOrder = orders.size() - 1;
     showOrder(state, orders.size() - 1);
@@ -1638,8 +1652,8 @@ void renderTabs(GameplayScreenRuntime &context, const GameplayObsidianPainter &p
         const float available = tab.width / s - 37;
         painter.text(NameFont, 11.5f, Ivory, painter.fitted(NameFont, 11.5f, member.displayName(), available), textX,
             textY + 5);
-        painter.text(TextFont, 8, Muted, painter.fitted(TextFont, 8, Engine::localizeKnown(member.className, "class"),
-            available), textX, textY + 19);
+        painter.text(TextFont, 8, Muted, painter.fitted(TextFont, 8,
+            Engine::localizeKnown(displayClassName(member.className), "class"), available), textX, textY + 19);
         const int maximum = party.reachableMaximumSpellPoints(index);
         const Rect bar = pageRect(layout, textX, textY + 32, available, 3.5f);
 
@@ -2534,6 +2548,11 @@ void GameplayBattleOrders::assignQuickSlot(
 
     std::string &bound = slot == 0 ? pMember->quickSpellName : pMember->extraQuickSpellNames[slot - 1];
 
+    if (slot == 0)
+    {
+        pMember->rulesetState.runtime.spellBoundByPlayer(CharacterRulesRuntime::RotationQuickSpell);
+    }
+
     if (pSpell == nullptr)
     {
         bound.clear();
@@ -2565,6 +2584,7 @@ void GameplayBattleOrders::assignAttackSpell(
 
     setAttackSpell(pSpell != nullptr ? pSpell->name : std::string(), pMember->battleOrders,
         pMember->battleOrderFallback);
+    pMember->rulesetState.runtime.spellBoundByPlayer(CharacterRulesRuntime::RotationAttackOrder);
 
     if (pSpell == nullptr)
     {
@@ -3574,6 +3594,7 @@ void GameplayBattleOrders::applyPreset(Character &member, const SpellTable &spel
 {
     member.battleOrders.clear();
     member.battleOrderFallback = BattleOrderFallback::Weapon;
+    member.rulesetState.runtime.spellBoundByPlayer(CharacterRulesRuntime::RotationAttackOrder);
     const auto addSpell = [&member, &spellTable](uint32_t spellId, std::optional<uint8_t> allyBelow)
     {
         const SpellEntry *pSpell = spellTable.findById(int(spellId));
@@ -3656,6 +3677,7 @@ void GameplayBattleOrders::applyPreset(Character &member, const SpellTable &spel
 void GameplayBattleOrders::copyOrders(Character &member, const Character &source, const SpellTable &spellTable)
 {
     member.battleOrders.clear();
+    member.rulesetState.runtime.spellBoundByPlayer(CharacterRulesRuntime::RotationAttackOrder);
 
     for (const BattleOrder &order : source.battleOrders)
     {

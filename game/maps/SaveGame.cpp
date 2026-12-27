@@ -8,6 +8,7 @@
 #include "game/events/EvtEnums.h"
 #include "game/gameplay/MercenaryRecruitmentRuntime.h"
 #include "game/maps/SaveSections.h"
+#include "game/maps/UndefinedMapItems.h"
 #include "game/party/PlaythroughStatistics.h"
 #include "game/party/SpellIds.h"
 #include "game/tables/HouseTable.h"
@@ -36,7 +37,16 @@ namespace OpenYAMM::Game
 {
 namespace
 {
-constexpr uint32_t SaveVersion = 239;
+constexpr uint32_t SaveVersion = 243;
+// The quest bits once set and clear now, with the topic event that cleared each (CampaignState::clearedQuestBits), and
+// the party's bookmarks and notes on its quests (Party::questMarks). Older saves have neither: their finished quests
+// are told by their traces (CampaignState::questHistoryUntracked).
+constexpr uint32_t SaveVersionQuestHistory = 240;
+// The players' shared pouch of a co-op world (CampaignState::sharedPouch), at the end of the party's record.
+constexpr uint32_t SaveVersionSharedPouch = 241;
+// The loot filter's "keep gear that raises a skill" (RulesetLootFilter::keepSkillBonuses), at the end of the ruleset's
+// record; off in older saves.
+constexpr uint32_t SaveVersionLootFilterSkillBonus = 243;
 constexpr uint32_t SaveVersionProjectileAttribution = 239;
 constexpr uint32_t SaveVersionModState = 238;
 constexpr uint32_t SaveVersionAttackSpell = 19;
@@ -2507,6 +2517,17 @@ bool readValue(BinaryReader &reader, JournalMapNote &value)
         && (reader.version() < SaveVersionPersonalMapNotes || readValue(reader, value.personal));
 }
 
+void writeValue(BinaryWriter &writer, const Party::QuestMark &value)
+{
+    writeValue(writer, value.bookmarked);
+    writeValue(writer, value.note);
+}
+
+bool readValue(BinaryReader &reader, Party::QuestMark &value)
+{
+    return readValue(reader, value.bookmarked) && readValue(reader, value.note);
+}
+
 void writeValue(BinaryWriter &writer, const WorldCompletionRecord &value)
 {
     writeValue(writer, value.certificateId);
@@ -2746,6 +2767,23 @@ void writeValue(BinaryWriter &writer, const Party::Snapshot &value)
     writeValue(writer, value.pouches[size_t(ItemPouch::Loot)]);
     writeValue(writer, value.summonedPets);
     writeValue(writer, value.petMode);
+    writeValue(writer, value.campaign.clearedQuestBits);
+    writeValue(writer, value.campaign.questHistoryUntracked);
+    writeValue(writer, value.questMarks);
+    writeValue(writer, value.campaign.sharedPouch);
+}
+
+bool readQuestHistory(BinaryReader &reader, Party::Snapshot &value)
+{
+    if (reader.version() < SaveVersionQuestHistory)
+    {
+        value.campaign.questHistoryUntracked = true;
+        return true;
+    }
+
+    return readValue(reader, value.campaign.clearedQuestBits)
+        && readValue(reader, value.campaign.questHistoryUntracked)
+        && readValue(reader, value.questMarks);
 }
 
 bool readValue(BinaryReader &reader, Party::Snapshot &value)
@@ -2810,6 +2848,8 @@ bool readValue(BinaryReader &reader, Party::Snapshot &value)
         && (reader.version() < SaveVersionLootPouch || readValue(reader, value.pouches[size_t(ItemPouch::Loot)]))
         && (reader.version() < SaveVersionSummonerPets
             || (readValue(reader, value.summonedPets) && readValue(reader, value.petMode)))
+        && readQuestHistory(reader, value)
+        && (reader.version() < SaveVersionSharedPouch || readValue(reader, value.campaign.sharedPouch))
         && migrateMm9HirelingStats(reader, value);
 }
 
@@ -4112,6 +4152,9 @@ bool readValue(BinaryReader &reader, EventRuntimeState &value)
     {
         return false;
     }
+
+    // Saves up to v3.29 kept requests that had been carried out, which put the item into the chest again.
+    value.chestItemRequests.clear();
 
     value.activeHistoryContinentId = normalizedHistoryContinentId(value.activeHistoryContinentId);
 
@@ -6089,6 +6132,7 @@ void writeValue(BinaryWriter &writer, const RulesetSelection &value)
     writeValue(writer, value.options.preferences.lootFilter.otherwise);
     writeValue(writer, value.options.doomfall);
     writeValue(writer, value.options.scenario);
+    writeValue(writer, value.options.preferences.lootFilter.keepSkillBonuses);
 }
 
 // The retired per-game loot choice of saves 172 to 177 (SaveVersionOtherWorldsLootRetired).
@@ -6158,6 +6202,8 @@ bool readValue(BinaryReader &reader, RulesetSelection &value)
         && skipRetiredLayers(reader)
         && (reader.version() < SaveVersionDoomfall || readValue(reader, value.options.doomfall))
         && (reader.version() < SaveVersionAdventureScenario || readValue(reader, value.options.scenario))
+        && (reader.version() < SaveVersionLootFilterSkillBonus
+            || readValue(reader, value.options.preferences.lootFilter.keepSkillBonuses))
         && !value.id.empty()
         && rulesetOptionsValid(value.options);
 
@@ -6231,7 +6277,8 @@ bool readSummaryFields(BinaryReader &reader, GameSaveSummary &value)
         return false;
     }
 
-    return reader.version() < SaveVersionSummaryContentMods || readSavedContentMods(reader, value.contentMods);
+    return (reader.version() < SaveVersionSummaryContentMods || readSavedContentMods(reader, value.contentMods))
+        && (reader.version() < SaveVersionLoneHero || readValue(reader, value.loneHero));
 }
 
 void writeBindings(BinaryWriter &writer, const std::vector<ContentIdAssignment> &entries)
@@ -6320,6 +6367,13 @@ bool readContentModRecord(BinaryReader &reader, GameSaveData &save)
     return true;
 }
 
+// Party::loneHero, told from the saved party.
+bool savedLoneHero(const GameSaveData &data)
+{
+    return !data.ruleset.isStandard() && !data.ruleset.options.soloRun && data.party.members.size() == 1
+        && data.party.members.front().rulesetState.oneHeroChallenge;
+}
+
 void writeValue(BinaryWriter &writer, const GameSaveData &value)
 {
     BinaryWriter summary;
@@ -6331,6 +6385,7 @@ void writeValue(BinaryWriter &writer, const GameSaveData &value)
     writeValue(summary, value.playthroughId);
     writeValue(summary, value.playthroughPlayedSeconds);
     writeSavedContentMods(summary, value.contentMods.mods);
+    writeValue(summary, savedLoneHero(value));
     const uint32_t summaryByteCount = uint32_t(summary.bytes().size());
     writeValue(writer, summaryByteCount);
     writer.writeBytes(summary.bytes().data(), summary.bytes().size());
@@ -6618,6 +6673,11 @@ std::vector<uint32_t> persistentSaveItemIds(const GameSaveData &data, bool legac
     }
 
     for (const InventoryItem &item : data.party.campaign.questPouch)
+    {
+        appendInventoryItem(item);
+    }
+
+    for (const InventoryItem &item : data.party.campaign.sharedPouch)
     {
         appendInventoryItem(item);
     }
@@ -7308,6 +7368,146 @@ bool validateRequiredContentPackageSchemas(
     }
 
     return true;
+}
+
+std::vector<std::string> dropUndefinedWorldItems(GameSaveData &data, const ItemTable &itemTable)
+{
+    std::vector<std::string> lines;
+    const ItemDefinedCheck isDefined = [&itemTable](uint32_t itemId) { return itemTable.get(itemId) != nullptr; };
+    const auto undefined = [&isDefined](uint32_t itemId) { return itemId != 0 && !isDefined(itemId); };
+    const auto report = [&lines](const std::string &place, const std::string &holder, uint32_t itemId)
+    {
+        lines.push_back(place + ": " + holder + " item " + std::to_string(itemId)
+            + ", which no items table defines; it was removed");
+    };
+    const auto dropFromCorpse = [&](std::optional<GameplayCorpseViewState> &view, const std::string &map)
+    {
+        if (!view)
+        {
+            return;
+        }
+
+        std::erase_if(view->items, [&](const GameplayChestItemState &item)
+            {
+                const uint32_t itemId = item.item.objectDescriptionId;
+
+                if (!undefined(itemId))
+                {
+                    return false;
+                }
+
+                report(map, "a monster's loot has", itemId);
+                return true;
+            });
+    };
+    // What both kinds of map keep of their monsters' loot.
+    const auto dropFromWorld = [&](auto &world, std::optional<EventRuntimeState> &events, const std::string &map)
+    {
+        for (std::optional<GameplayCorpseViewState> &view : world.mapActorRevealedLoot)
+        {
+            dropFromCorpse(view, map);
+        }
+
+        for (std::optional<GameplayCorpseViewState> &view : world.mapActorCorpseViews)
+        {
+            dropFromCorpse(view, map);
+        }
+
+        dropFromCorpse(world.activeCorpseView, map);
+
+        if (!events)
+        {
+            return;
+        }
+
+        // Given to its monster again when the map goes on, so it goes with what the monster carries.
+        std::erase_if(events->actorItemOverrides,
+            [&undefined](const auto &entry) { return undefined(entry.second); });
+
+        for (auto &[actor, items] : events->actorExtraItemOverrides)
+        {
+            const std::string holder = "monster " + std::to_string(actor) + " was given";
+            std::erase_if(items, [&](uint32_t itemId)
+                {
+                    if (!undefined(itemId))
+                    {
+                        return false;
+                    }
+
+                    report(map, holder, itemId);
+                    return true;
+                });
+        }
+    };
+    const auto dropFromOutdoor = [&](OutdoorWorldRuntime::Snapshot &world, const std::string &map)
+    {
+        dropFromWorld(world, world.eventRuntimeState, map);
+
+        for (OutdoorWorldRuntime::MapActorState &actor : world.mapActors)
+        {
+            if (undefined(actor.specialItemId))
+            {
+                report(map, "monster " + std::to_string(actor.actorId) + " (" + actor.displayName + ") carries",
+                    actor.specialItemId);
+                actor.specialItemId = 0;
+            }
+        }
+
+        std::erase_if(world.worldItems, [&](const OutdoorWorldRuntime::WorldItemState &item)
+            {
+                if ((item.attributes & SpriteAttrDroppedByPlayer) != 0 || !undefined(item.item.objectDescriptionId))
+                {
+                    return false;
+                }
+
+                report(map, "a ground item is", item.item.objectDescriptionId);
+                return true;
+            });
+    };
+    const auto dropFromIndoor = [&](IndoorSceneRuntime::Snapshot &scene, const std::string &map)
+    {
+        dropFromWorld(scene.worldRuntime, scene.eventRuntimeState, map);
+
+        if (scene.mapDeltaData)
+        {
+            for (const UndefinedMapItem &item : dropUndefinedMapItems(
+                     scene.mapDeltaData->actors, scene.mapDeltaData->spriteObjects, isDefined))
+            {
+                report(map, item.holder, item.itemId);
+            }
+        }
+    };
+
+    if (data.hasOutdoorRuntimeState)
+    {
+        dropFromOutdoor(data.outdoorWorld, data.mapFileName);
+    }
+
+    for (auto &[map, world] : data.outdoorWorldStates)
+    {
+        dropFromOutdoor(world, map);
+    }
+
+    if (data.hasIndoorSceneState)
+    {
+        dropFromIndoor(data.indoorScene, data.mapFileName);
+    }
+
+    for (auto &[map, scene] : data.indoorSceneStates)
+    {
+        dropFromIndoor(scene, map);
+    }
+
+    for (auto &[npc, itemId] : data.party.campaign.npcItemOverrides)
+    {
+        if (undefined(itemId))
+        {
+            report("NPC " + std::to_string(npc), "was given", itemId);
+            itemId = 0;
+        }
+    }
+
+    return lines;
 }
 
 bool validateRequiredContentPackages(
@@ -8155,6 +8355,7 @@ std::optional<GameSaveSummary> loadGameSaveSummaryFromPath(
         summary.previewBmp = data->previewBmp;
         summary.playthrough = savePlaythroughInfo(*data);
         summary.contentMods = data->contentMods.mods;
+        summary.loneHero = savedLoneHero(*data);
 
         if (pWholeSave != nullptr)
         {
@@ -8288,7 +8489,8 @@ std::optional<SaveContentModsSummary> loadSaveContentModsFromPath(
             {
                 decoded = size_t(input.gcount()) == tail.size() && readValue(tailReader, playthrough.id)
                     && readValue(tailReader, playthrough.playedSeconds)
-                    && readSavedContentMods(tailReader, contentMods.contentMods);
+                    && readSavedContentMods(tailReader, contentMods.contentMods)
+                    && (version < SaveVersionLoneHero || readValue(tailReader, summary.loneHero));
             }
             catch (const std::exception &)
             {

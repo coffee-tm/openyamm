@@ -336,6 +336,43 @@ TEST_CASE("Beyond Madness centres extra families on fixed maps unless excluded a
     CHECK_FALSE(levels.loadWorldBalance("madness_map_level_exclusions: [101]\n", error));
 }
 
+TEST_CASE("Beyond Madness keeps a map's traps halfway to their own level")
+{
+    MawMapLevels plain;
+    MawMapLevels trapped;
+    std::string error;
+    REQUIRE_MESSAGE(plain.loadWorldBalance(
+        "maps:\n  lake.odm: {band: [6, 9, 12], madness_level: 18}\n", error), error);
+    REQUIRE_MESSAGE(trapped.loadWorldBalance(
+        "maps:\n  lake.odm: {band: [6, 9, 12], madness_level: 18, madness_traps: [101]}\n", error), error);
+    CHECK(trapped.isMadnessTrap("LAKE.ODM", 101));
+    CHECK_FALSE(trapped.isMadnessTrap("lake.odm", 86));
+    CHECK_FALSE(trapped.isMadnessTrap("out02.odm", 101));
+
+    const MonsterTable monsters = exampleMonsters();
+    MawMonsterLevelInputs inputs;
+    inputs.mapFileName = "lake.odm";
+    inputs.encounterPictures = {"0", "0", "0"};
+    inputs.horizontalProgression = true;
+    inputs.madness = true;
+    const auto before = resolveMawMonsterLevels(monsters, plain, inputs);
+    const auto after = resolveMawMonsterLevels(monsters, trapped, inputs);
+    CHECK(before.at(101) == 18);
+    CHECK(after.at(101) > before.at(101));
+    for (const auto &[monsterId, level] : before)
+    {
+        if (monsterId < 100 || monsterId > 102)
+        {
+            CHECK(after.at(monsterId) == level);
+        }
+    }
+    // The other modes read no trap.
+    inputs.madness = false;
+    CHECK(resolveMawMonsterLevels(monsters, plain, inputs) == resolveMawMonsterLevels(monsters, trapped, inputs));
+    CHECK_FALSE(trapped.loadWorldBalance(
+        "maps:\n  pond.odm: {band: [6, 9, 12], madness_level: 18, madness_traps: [101, 101]}\n", error));
+}
+
 TEST_CASE("a world's MAW balance names its placed bosses' health multipliers")
 {
     MawMapLevels mapLevels = exampleMapLevels();
@@ -392,6 +429,14 @@ TEST_CASE("MAW monster rules size a spawn from its family's B level")
     CHECK_EQ(facts.level, 24);
     CHECK_EQ(facts.familyLevel, 17);
     CHECK_EQ(facts.tier, 3);
+
+    // MAW sizes a placed monster itself: hit points of its own (MM6's Q) count in Standard only.
+    MonsterTable named = exampleMonsters();
+    REQUIRE(named.loadUniqueNamesFromRows({{"123", "Q", "16000"}}));
+    GameplayBolsterRuntimeContext namedContext = context;
+    namedContext.pMonsterTable = &named;
+    namedContext.uniqueNameId = 123;
+    CHECK_EQ(rules.gameRules().monsters.resolveMonster(namedContext, *pStrong, nullptr).maxHp, strong.maxHp);
 
     // Without a party the model sizes for five; every example row has the same HP, so the tier ratio is 1.
     MawBalanceModel model(mawModelConfig(RulesetOptions{}, 5));

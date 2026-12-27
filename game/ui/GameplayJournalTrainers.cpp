@@ -56,6 +56,8 @@ constexpr uint32_t Marker = abgr(0xff5a3c);
 constexpr uint32_t MarkerRim = abgr(0xfff4d6);
 constexpr uint32_t LabelFill = abgr(0x0b120d, 0xee);
 constexpr uint32_t LabelBorder = abgr(0xb39a66, 0xaa);
+// The quest markers' grey of a quest still open (QuestMarkerGeometry.h).
+constexpr uint32_t QuestMarkColour = abgr(0xaeb6be);
 constexpr uint32_t SealGold = abgr(0xe0b860);
 constexpr uint32_t SealRim = abgr(0x2b200c);
 // The party creation screen's mastery colours: white Expert, turquoise Master, gold Grand Master.
@@ -69,6 +71,10 @@ std::string masteryLetter(size_t index)
     return index == 0 ? Engine::trc("mastery letter", "E")
         : index == 1 ? Engine::trc("mastery letter", "M") : Engine::trc("mastery letter", "G");
 }
+
+// After the name of a trainer who teaches only after a quest; the status strip says so.
+constexpr char QuestMark[] = "?";
+constexpr float QuestMarkGap = 4;
 
 constexpr char BodyFont[] = "AUTONOTE";
 constexpr char LabelFont[] = "Create";
@@ -95,6 +101,9 @@ constexpr float RowHeight = 14;
 constexpr float BlockPad = 4;
 constexpr float StatusTop = 316;
 constexpr float StatusHeight = 24;
+// The list's strip when its text needs two lines, between the list and the page number.
+constexpr float TallStatusTop = 311;
+constexpr float TallStatusHeight = 30;
 constexpr float PageNumberTop = 344;
 constexpr float HeaderHeight = 20;
 constexpr float CloseWidth = 60;
@@ -269,6 +278,11 @@ std::string trainerPlace(const TrainerEntry &entry)
     return entry.houseName.empty() ? map : Engine::localize(entry.houseName) + ", " + map;
 }
 
+std::string afterQuestText()
+{
+    return Engine::tr("Teaches after a quest");
+}
+
 // What the teacher asks: the skill level, the price (the ruleset's, for the active member) and the mastery before.
 std::string requirementText(const Party &party, const TrainerEntry &entry)
 {
@@ -277,12 +291,21 @@ std::string requirementText(const Party &party, const TrainerEntry &entry)
     int price = entry.requiredGold != 0 ? int(entry.requiredGold) : masteryTeacherStandardCost(entry.skill,
         entry.mastery);
 
-    if (const Character *pMember = party.activeMember())
+    const Character *pMember = party.activeMember();
+
+    if (pMember != nullptr)
     {
         price = skills.masteryTeacherCost(*pMember, entry.skill, entry.mastery, price);
     }
 
     std::string text = Engine::tr("skill {level}", {{"level", level}});
+
+    // A second skill the mastery asks for (Grandmaster Dodging and Unarmed), before the price: the strip cuts the end.
+    if (pMember != nullptr)
+    {
+        const std::string second = secondMasteryRequirementText(skills, *pMember, entry.skill, entry.mastery);
+        text += second.empty() ? "" : ", " + second;
+    }
 
     if (price > 0)
     {
@@ -581,46 +604,53 @@ FinderModel buildModel(
         return (masteryFilter == SkillMastery::None || row.mastery == masteryFilter)
             && trainerSearchMatches(journal.notesSearch,
                 {row.skillName, Engine::tr(MasteryNames[masteryIndex(row.mastery)]),
-                    Engine::tr(masteryDisplayName(row.mastery)), row.name, row.town, house, map});
+                    Engine::tr(masteryDisplayName(row.mastery)), row.name, row.town, house, map,
+                    row.pEntry != nullptr && row.pEntry->afterQuest ? afterQuestText() : std::string()});
     };
 
     std::vector<FinderRow> rows;
     size_t known = 0;
+    const auto addTrainers = [&](const std::vector<TrainerEntry> &entries)
+    {
+        for (const TrainerEntry &entry : entries)
+        {
+            if (entry.continent != model.continent)
+            {
+                continue;
+            }
+
+            ++model.trainerRows;
+
+            if (!trainerKnown(entry, party))
+            {
+                continue;
+            }
+
+            ++known;
+            FinderRow row;
+            row.pEntry = &entry;
+            // The search matches what the list shows.
+            row.skillName = Engine::localize(displaySkillName(entry.skill));
+            row.mastery = entry.mastery;
+            row.name = Engine::localize(entry.name);
+            row.town = trainerTown(entry);
+
+            if (matches(row, Engine::localize(entry.houseName), Engine::localize(entry.mapName)))
+            {
+                rows.push_back(std::move(row));
+            }
+        }
+    };
 
     for (const auto &[skill, masteries] : directory.skills())
     {
         for (const std::vector<TrainerEntry> &entries : masteries)
         {
-            for (const TrainerEntry &entry : entries)
-            {
-                if (entry.continent != model.continent)
-                {
-                    continue;
-                }
-
-                ++model.trainerRows;
-
-                if (!trainerKnown(entry, party))
-                {
-                    continue;
-                }
-
-                ++known;
-                FinderRow row;
-                row.pEntry = &entry;
-                // The search matches what the list shows.
-                row.skillName = Engine::localize(displaySkillName(entry.skill));
-                row.mastery = entry.mastery;
-                row.name = Engine::localize(entry.name);
-                row.town = trainerTown(entry);
-
-                if (matches(row, Engine::localize(entry.houseName), Engine::localize(entry.mapName)))
-                {
-                    rows.push_back(std::move(row));
-                }
-            }
+            addTrainers(entries);
         }
     }
+
+    addTrainers(directory.afterQuestTeachers());
 
     // The ruleset's skills that gain their masteries by level (MAW), on every continent.
     for (const auto &[skill, levels] : party.rules().skills.teacherlessMasteryLadders())
@@ -757,7 +787,9 @@ size_t clampedPage(const FinderModel &model, size_t page)
 
 std::string statusForMap(const TrainerEntry &entry)
 {
-    const std::string place = trainerPlace(entry);
+    // First: the strip clips a long line at its end.
+    const std::string place =
+        (entry.afterQuest ? afterQuestText() + " \xB7 " : std::string()) + trainerPlace(entry);
 
     if (entry.place && entry.place->kind == TrainerPlaceKind::Entrance)
     {
@@ -780,6 +812,32 @@ void renderStatus(const Painter &paint, const std::string &text)
     paint.texture("obsidian_journal_note_bar", paint.rect(0, StatusTop, PageWidth, StatusHeight));
     paint.text(LabelFont, LabelText + 1, Ink, paint.fitted(LabelFont, LabelText + 1, text, PageWidth - 16), 8,
         StatusTop + (StatusHeight - LabelText - 1) / 2);
+}
+
+// The list's strip: a text too long for one line (a house, two skills, a price and the mastery before) takes two.
+void renderListStatus(const Painter &paint, const std::string &text)
+{
+    constexpr float LineHeight = LabelText + 1;
+    constexpr float TextWidth = PageWidth - 16;
+    const std::vector<std::string> lines = paint.wrapped(LabelFont, LineHeight, text, TextWidth);
+
+    if (lines.size() < 2 || paint.width(LabelFont, LineHeight, text) <= TextWidth)
+    {
+        renderStatus(paint, text);
+        return;
+    }
+
+    std::string rest = lines[1];
+
+    for (size_t index = 2; index < lines.size(); ++index)
+    {
+        rest += " " + lines[index];
+    }
+
+    const float top = TallStatusTop + (TallStatusHeight - 2 * LineHeight) / 2;
+    paint.texture("obsidian_journal_note_bar", paint.rect(0, TallStatusTop, PageWidth, TallStatusHeight));
+    paint.text(LabelFont, LineHeight, Ink, lines.front(), 8, top);
+    paint.text(LabelFont, LineHeight, Ink, paint.fitted(LabelFont, LineHeight, rest, TextWidth), 8, top + LineHeight);
 }
 
 void renderMap(
@@ -887,10 +945,9 @@ void renderMap(
 
 bool journalOwnerTabsShown(const GameplayUiController::JournalScreenState &journal)
 {
-    return journal.view == GameplayUiController::JournalView::Quests
-        || (journal.view == GameplayUiController::JournalView::Notes
-            && journal.notesCategory != GameplayUiController::JournalNotesCategory::Trainer
-            && journal.notesCategory != GameplayUiController::JournalNotesCategory::Arcomage);
+    return journal.view == GameplayUiController::JournalView::Notes
+        && journal.notesCategory != GameplayUiController::JournalNotesCategory::Trainer
+        && journal.notesCategory != GameplayUiController::JournalNotesCategory::Arcomage;
 }
 
 std::string journalOwner(const GameplayScreenRuntime &context,
@@ -909,15 +966,32 @@ std::string journalOwner(const GameplayScreenRuntime &context,
     return name.empty() ? "Shared" : name;
 }
 
+std::vector<std::pair<uint32_t, std::string>> journalOwnerTabs(const GameplayScreenRuntime &context)
+{
+    std::vector<std::pair<uint32_t, std::string>> tabs;
+
+    for (const TrainerContinent &continent : journalContinents(context))
+    {
+        tabs.emplace_back(continent.id, continent.name);
+    }
+
+    tabs.emplace_back(JournalSharedOwner, "Shared");
+    return tabs;
+}
+
 uint32_t journalOwnerTargetAt(const GameplayScreenRuntime &context, const GameplayResolvedHudLayoutElement &page,
     float x, float y)
 {
-    // The continents' tabs, then Shared.
-    const std::vector<TrainerContinent> &continents = journalContinents(context);
-    const size_t count = continents.size() + 1;
-    for (size_t i = 0; i < count; ++i)
-        if (tabRect(page, i, count).contains(x, y))
-            return i < continents.size() ? continents[i].id : JournalSharedOwner;
+    const std::vector<std::pair<uint32_t, std::string>> tabs = journalOwnerTabs(context);
+
+    for (size_t i = 0; i < tabs.size(); ++i)
+    {
+        if (tabRect(page, i, tabs.size()).contains(x, y))
+        {
+            return tabs[i].first;
+        }
+    }
+
     return 0;
 }
 
@@ -926,12 +1000,12 @@ void renderJournalOwners(GameplayScreenRuntime &context, const GameplayUiControl
 {
     Painter paint(context, page);
     const std::string selected = journalOwner(context, journal);
-    const std::vector<TrainerContinent> &continents = journalContinents(context);
-    const size_t count = continents.size() + 1;
-    for (size_t i = 0; i < count; ++i)
+    const std::vector<std::pair<uint32_t, std::string>> tabs = journalOwnerTabs(context);
+
+    for (size_t i = 0; i < tabs.size(); ++i)
     {
-        const std::string name = i < continents.size() ? continents[i].name : "Shared";
-        const Rect tab = tabRect(page, i, count);
+        const std::string &name = tabs[i].second;
+        const Rect tab = tabRect(page, i, tabs.size());
         paint.button(tab, name == "Shared" ? Engine::tr("Shared") : Engine::localizeKnown(name),
             name == selected, tab.contains(x, y), false);
     }
@@ -1222,6 +1296,7 @@ void renderJournalTrainers(
     const std::optional<GameplayHudTextureHandle> divider =
         context.gameplayUiRuntime().ensureHudTextureLoaded("obsidian_value_divider");
     const FinderRow *pHovered = nullptr;
+    bool marksShown = false;
     float y = ListTop;
 
     for (size_t position = 0; position < model.pages[journal.trainerPage].size(); ++position)
@@ -1287,8 +1362,17 @@ void renderJournalTrainers(
         const std::string town = paint.fitted(LabelFont, LabelText, row.town, 118);
         const float townWidth = paint.width(LabelFont, LabelText, town);
         paint.marked(LabelFont, LabelText, Dim, town, right, labelY, words, 2);
-        paint.marked(BodyFont, RowText, row.pEntry != nullptr ? Ink : Dim,
-            paint.fitted(BodyFont, RowText, row.name, right - townWidth - 8 - NameLeft), NameLeft, placed.y, words);
+        const bool afterQuest = row.pEntry != nullptr && row.pEntry->afterQuest;
+        const float markWidth = afterQuest ? QuestMarkGap + paint.width(BodyFont, RowText, QuestMark) : 0;
+        const float nameWidth = paint.marked(BodyFont, RowText, row.pEntry != nullptr ? Ink : Dim,
+            paint.fitted(BodyFont, RowText, row.name, right - townWidth - 8 - NameLeft - markWidth), NameLeft,
+            placed.y, words);
+
+        if (afterQuest)
+        {
+            marksShown = true;
+            paint.text(BodyFont, RowText, QuestMarkColour, QuestMark, NameLeft + nameWidth + QuestMarkGap, placed.y);
+        }
     }
 
     // The status strip: the trainer under the pointer, else how many there are.
@@ -1297,7 +1381,12 @@ void renderJournalTrainers(
     if (pHovered != nullptr && pParty != nullptr)
     {
         const TrainerEntry &entry = *pHovered->pEntry;
-        status = trainerPlace(entry) + " \xB7 " + requirementText(*pParty, entry);
+        // The list already names the town, so a line that needs the room for the requirement leaves it out: a quest
+        // teacher's, and one that asks for a second skill, which names the house alone.
+        const std::string place = entry.afterQuest ? afterQuestText()
+            : secondMasteryRequirement(entry.skill, entry.mastery) ? Engine::localize(entry.houseName)
+            : trainerPlace(entry);
+        status = place + (place.empty() ? "" : " \xB7 ") + requirementText(*pParty, entry);
     }
     else
     {
@@ -1309,14 +1398,18 @@ void renderJournalTrainers(
                 [](const FinderRow &row) { return row.pEntry != nullptr; }));
         }
 
-        status = count > 0
+        status = marksShown
+            ? Engine::trn("{count} trainer on {continent}. A {mark} teaches after a quest.",
+                "{count} trainers on {continent}. A {mark} teaches after a quest.", count,
+                {{"count", count}, {"continent", model.continentName}, {"mark", QuestMark}})
+            : count > 0
             ? Engine::trn("{count} trainer on {continent}. Click one to see where.",
                 "{count} trainers on {continent}. Click one to see where.", count,
                 {{"count", count}, {"continent", model.continentName}})
             : Engine::tr("Try another word, or clear the search.");
     }
 
-    renderStatus(paint, status);
+    renderListStatus(paint, status);
 
     if (model.pages.size() > 1)
     {

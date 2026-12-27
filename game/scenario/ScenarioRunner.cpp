@@ -3403,8 +3403,9 @@ bool runNewGameFlow(
 
         context.runtimeDriver->setPartyPouches(step.payload["party_pouches"].as<bool>(false));
 
-        if (!context.runtimeDriver->startNewGame(
-                0, startMap, failure, hasExplicitParty ? &seed : nullptr, ruleset))
+        // `lone_hero: true` starts MAW's one-hero challenge, as the Lone hero row of party creation does.
+        if (!context.runtimeDriver->startNewGame(0, startMap, failure, hasExplicitParty ? &seed : nullptr, ruleset,
+                step.payload["lone_hero"].as<bool>(false)))
         {
             failures.push_back(stepLocation(step) + ": " + failure);
             return context.mode != ScenarioMode::Faithful;
@@ -4285,18 +4286,17 @@ bool runCoopJoin(
     // `coop character save <name>`) and not with the character of its game.
     if (step.payload && step.payload.IsMap() && step.payload["character"])
     {
-        const std::optional<std::filesystem::path> path =
-            characterFilePath(step.payload["character"].as<std::string>());
-        std::optional<CharacterFile> file = path ? readCharacterFile(*path, failure) : std::nullopt;
+        std::filesystem::path path;
+        std::optional<CharacterFile> file =
+            guest.coopSession().readJoinCharacter(step.payload["character"].as<std::string>(), path, failure);
 
         if (!file)
         {
-            failures.push_back(stepLocation(step) + ": coop_join character: "
-                + (failure.empty() ? std::string("no such character file") : failure));
+            failures.push_back(stepLocation(step) + ": coop_join character: " + failure);
             return false;
         }
 
-        guest.coopSession().setJoinCharacter(std::move(*file), *path);
+        guest.coopSession().setJoinCharacter(std::move(*file), std::move(path));
     }
 
     float elapsedSeconds = 0.0f;
@@ -4622,6 +4622,12 @@ int scenarioPlayHudClick(lua_State *pLuaState)
     const float x = float(luaL_checknumber(pLuaState, 1));
     const float y = float(luaL_checknumber(pLuaState, 2));
     scenarioPlayContext(pLuaState).pContext->runtimeDriver->clickHud(x, y);
+    return 0;
+}
+
+int scenarioPlayEscape(lua_State *pLuaState)
+{
+    scenarioPlayContext(pLuaState).pContext->runtimeDriver->pressEscape();
     return 0;
 }
 
@@ -5004,6 +5010,15 @@ int scenarioPlayTake(lua_State *pLuaState)
     return 2;
 }
 
+// A player clicking a letter in a pouch its game only shows (a guest's quest pouch): true when it opened to read.
+int scenarioPlayReadLetter(lua_State *pLuaState)
+{
+    ScenarioPlayContext &play = scenarioPlayContext(pLuaState);
+    lua_pushboolean(pLuaState,
+        play.pContext->runtimeDriver->readLookOnlyLetter(uint32_t(luaL_checkinteger(pLuaState, 1))));
+    return 1;
+}
+
 std::string scenarioMechanismStateText(uint16_t state);
 
 int scenarioPlayDoorState(lua_State *pLuaState)
@@ -5192,18 +5207,20 @@ bool runPlayLua(
     luaL_requiref(pLuaState, LUA_TABLIBNAME, luaopen_table, 1);
     luaL_requiref(pLuaState, LUA_MATHLIBNAME, luaopen_math, 1);
     lua_settop(pLuaState, 0);
-    const std::array<std::pair<const char *, lua_CFunction>, 35> functions = {{
+    const std::array<std::pair<const char *, lua_CFunction>, 37> functions = {{
         {"shop_slot", scenarioPlayShopSlot},
         {"clear_hostiles", scenarioPlayClearHostiles}, {"hostiles", scenarioPlayHostiles}, {"party", scenarioPlayParty},
         {"held", scenarioPlayHeld},
         {"hover", scenarioPlayHover},
-        {"stow", scenarioPlayStow}, {"take", scenarioPlayTake}, {"conditions", scenarioPlayConditions},
+        {"stow", scenarioPlayStow}, {"take", scenarioPlayTake},
+        {"read_letter", scenarioPlayReadLetter}, {"conditions", scenarioPlayConditions},
         {"item_count", scenarioPlayItemCount}, {"item_identified", scenarioPlayItemIdentified},
         {"pack_items", scenarioPlayPackItems},
         {"classes", scenarioPlayClasses}, {"experience", scenarioPlayExperience}, {"gold", scenarioPlayGold},
         {"remember", scenarioPlayRemember}, {"recall", scenarioPlayRecall},
         {"discard", scenarioPlayDiscard}, {"door_state", scenarioPlayDoorState},
         {"click", scenarioPlayClick}, {"hud_click", scenarioPlayHudClick}, {"wait", scenarioPlayWait},
+        {"escape", scenarioPlayEscape},
         {"status", scenarioPlayStatus},
         {"qbit", scenarioPlayQBit}, {"journal_quest", scenarioPlayJournalQuest}, {"has_item", scenarioPlayHasItem},
         {"initiative", scenarioPlayInitiative},
@@ -6536,8 +6553,9 @@ bool runDetonateActor(
 
 // assert charges: {started, hits, misses, frenzies, detonations, blasts, cancels and min_ of each}: the map's charges,
 // frenzies and detonations (charges started, blasts, charges cancelled) so far (exact or at least).
-// combat_log: {min_entries, dealt_min, taken_min, with_stages_min, loot_min, critical_min}: the combat log's entries
-// so far (loot: the loot filter's "Filtered: ... -> N gold" lines; critical: the party's critical hits).
+// combat_log: {min_entries, dealt_min, taken_min, with_stages_min, loot_min, critical_min, heal_min, cover_min,
+// cover_max}: the combat log's entries so far (loot: the loot filter's "Filtered: ... -> N gold" lines; critical: the
+// party's critical hits).
 bool assertCombatLog(
     ScenarioExecutionContext &context,
     const ScenarioStep &step,
@@ -6588,6 +6606,13 @@ bool assertCombatLog(
                 + ", found " + std::to_string(count));
             return false;
         }
+    }
+
+    if (node["cover_max"] && covers > node["cover_max"].as<size_t>())
+    {
+        failures.push_back(stepLocation(step) + ": combat_log cover_max " + node["cover_max"].as<std::string>()
+            + ", found " + std::to_string(covers));
+        return false;
     }
 
     return true;
@@ -7076,8 +7101,8 @@ bool assertScriptedFog(
 }
 
 // assert water: {state, eye_under, breath_min, breath_max, drowning_ticks_min, drowning_ticks_max, foot_z_min,
-// foot_z_max}: the party's state in a scene water volume (dry, wading, falling, bed, submerged, surface, surface_jump),
-// its breath (1 full; 1 with the eye out), the drowning ticks taken on this map and its feet's height.
+// foot_z_max}: the party's state in a scene water volume (dry, wading, falling, bed, submerged, surface, surface_jump,
+// water_walk), its breath (1 full; 1 with the eye out), the drowning ticks taken on this map and its feet's height.
 bool assertWater(
     ScenarioExecutionContext &context,
     const ScenarioStep &step,
@@ -13119,6 +13144,20 @@ bool assertActorVisible(
     }
 
     bool success = true;
+
+    // z_min, z_max: the height its feet are at.
+    if (actorNode["z_min"] || actorNode["z_max"])
+    {
+        const float minimum = actorNode["z_min"].as<float>(std::numeric_limits<float>::lowest());
+        const float maximum = actorNode["z_max"].as<float>(std::numeric_limits<float>::max());
+
+        if (!hasRuntimeState || runtimeState.preciseZ < minimum || runtimeState.preciseZ > maximum)
+        {
+            failures.push_back(stepLocation(step) + ": actor_visible height is "
+                + (hasRuntimeState ? std::to_string(runtimeState.preciseZ) : std::string("unknown")));
+            success = false;
+        }
+    }
 
     if (actorNode["monster_id"] && actorNode["monster_id"].IsScalar()
         && inspectState.monsterId != actorNode["monster_id"].as<uint32_t>())

@@ -34,7 +34,7 @@ Some rows refer to an existing number, such as a map's `bolster_maps` row or the
 | Append only | `map_navigation`, `kill_credits`, `item_effects`, `item_sets`, `monster_stats`, `monster_descriptors`, `monster_drops`, `sounds`, `decorations`, `music`, `loading_pictures` |
 | Append only, for a mod's own houses | `weapon_shop_standard`, `weapon_shop_special`, `armor_shop_standard`, `armor_shop_special`, `magic_shop_standard`, `magic_shop_special`, `alchemist_standard`, `alchemist_special`, `spellbook_shops`, `training_halls`, `arcomage_taverns` |
 
-See [set thresholds and computed bonuses](COMBAT.md) for both effect tables. The working build has 56 tables. The v3.28 release has 43: it lacks
+See [set thresholds and computed bonuses](COMBAT.md) for both effect tables. v3.29 has 56 tables. v3.28 has 43: it lacks
 `item_sets`, `spells` and the eleven shop, training and tavern tables.
 
 ## Changing one field
@@ -93,6 +93,23 @@ the player earns it. A weight is relative to the other eligible items at that le
   `npc_greetings` number with `first` and optional `again` text. For readable items, use the item number
   in `scrolls` and `equip_stat: Mscroll` on the item. For a destination prompt, give `transitions` a number
   and text, then link it with `transition_map_texts` using `map: cave.blv` and `transition: <number>`.
+- **Quests.** A `quests` line needs only `number` and `text`. With `api: "1.2"` (v3.30) it may also say where
+  the quest is turned in, for the map in the journal: `turn_in_map: out09.odm` with `turn_in_x` and `turn_in_y`.
+  Without them the journal says that the location is unknown. `title` names the quest, `given_in` lists it as `???`
+  before the party has it, and `given_by` and `turn_in_to` take an `npcs` number or a name; without those two the
+  journal shows the NPCs whose topics set and clear the QBit. A line that tells that a quest is over ("You brought
+  her the seal") takes the same `title` as the quest and `links: finished`; else it stands as an open quest. All fields, with `links` for story chains:
+  [the Quests page](../QUEST_JOURNAL.md#the-optional-columns-of-queststxt).
+
+  ```yaml
+  - number: 140001
+    text: Bring Sister Vela the Blood Moon Seal.
+    title: The Blood Moon Seal
+    given_in: out09.odm
+    turn_in_map: out09.odm
+    turn_in_x: 10240
+    turn_in_y: -3072
+  ```
 - **Travel.** For [your own outdoor edges](MAPS.md#the-edge-of-an-outdoor-map), use `map_navigation`.
   For the merged travel table use `outdoor_travels` with a source `map` and e.g. `up_map: reef.odm`,
   `up_side: down` and `up_days: 1`. Its patch key includes the extension, e.g.
@@ -107,7 +124,9 @@ the player earns it. A weight is relative to the other eligible items at that le
   sounds replace those in `houses`. For a new voice, reserve `voices`, add a `character_voices` record with
   `number`, `name` and reaction sound IDs, then reference it in `character_data.voice` or `roster.voice`.
   Each row represents one voice set. Repeated cues use suffixes, e.g. `disarmed` and `disarmed_2`.
-- **Items.** New items stay out of random loot until given a positive `level_1` through `level_6` weight
+- **Items.** A `description` takes up to 700 characters (the popup has no scroll:
+  look at a long one in the game), an item's other texts 200; over 200 needs `api: "1.2"`. New items stay out of random loot until given a
+  positive `level_1` through `level_6` weight
   in `random_items`. The mod's worlds and the usual item eligibility rules apply. `NoRandom` always wins.
   Use `item_visuals` for inventory cells and draw scales, `item_placements` for offsets by item, doll and
   slot (`engine:item_placements/10/2/Helm`). Both write sections of the same file.

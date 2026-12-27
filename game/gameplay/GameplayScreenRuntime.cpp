@@ -24,6 +24,7 @@
 #include "game/mm9/Mm9HirelingHud.h"
 #include "game/gameplay/GameplayFxService.h"
 #include "game/gameplay/GameplayHeldItemController.h"
+#include "game/gameplay/GameplayPartyOverlayInputController.h"
 #include "game/gameplay/HouseInteraction.h"
 #include "game/gameplay/GameplaySaveLoadUiSupport.h"
 #include "game/gameplay/GameplaySpellService.h"
@@ -953,6 +954,12 @@ bool GameplayScreenRuntime::soloRun() const
     return m_session.ruleset().options.soloRun;
 }
 
+bool GameplayScreenRuntime::firstPersonHero() const
+{
+    const Party *pParty = partyReadOnly();
+    return soloRun() || (pParty != nullptr && pParty->loneHero());
+}
+
 bool GameplayScreenRuntime::soloTalents() const
 {
     return soloTalentsActive(m_session.ruleset());
@@ -961,7 +968,7 @@ bool GameplayScreenRuntime::soloTalents() const
 bool GameplayScreenRuntime::soloHud() const
 {
     // (A session without settings, as the spell service tests make, has no preview.)
-    return soloRun() || (m_pSettings != nullptr && m_pSettings->soloHudPreview);
+    return firstPersonHero() || (m_pSettings != nullptr && m_pSettings->soloHudPreview);
 }
 
 bool GameplayScreenRuntime::petCompartmentShown() const
@@ -1500,6 +1507,11 @@ bool GameplayScreenRuntime::trySelectPartyMember(size_t memberIndex, bool requir
     }
 
     return true;
+}
+
+bool GameplayScreenRuntime::autoWalkActive() const
+{
+    return m_session.autoWalkActive();
 }
 
 size_t GameplayScreenRuntime::selectedCharacterScreenSourceIndex() const
@@ -2222,6 +2234,11 @@ const std::vector<CoopHudPing> &GameplayScreenRuntime::coopHudPings() const
     return m_session.coopHudPings();
 }
 
+bool GameplayScreenRuntime::coversOtherPlayers() const
+{
+    return m_session.coopRules().coverOthers;
+}
+
 bool GameplayScreenRuntime::itemRarityGlowShown() const
 {
     const std::string &mode = settingsSnapshot().rarityGlow;
@@ -2645,7 +2662,7 @@ void GameplayScreenRuntime::openJournalOverlay()
     journalScreen.notesCategory = GameplayUiController::JournalNotesCategory::Potion;
     journalScreen.questContinent = 0;
     journalScreen.notesContinent = 0;
-    journalScreen.questPage = 0;
+    journalScreen.quests = {};
     journalScreen.storyPage = 0;
     journalScreen.notesPage = 0;
     journalScreen.progress.reset();
@@ -5542,6 +5559,16 @@ std::vector<GameplayKnownMapEntrance> GameplayScreenRuntime::knownMapEntrances()
         pWorldRuntime->journalMapFullyRevealedCells());
 }
 
+std::shared_ptr<const QuestJournal> GameplayScreenRuntime::buildQuestJournal()
+{
+    return m_session.buildQuestJournal();
+}
+
+const QuestJournalTable *GameplayScreenRuntime::questJournalTable() const
+{
+    return m_session.data().isBound() ? &m_session.data().questJournalTable() : nullptr;
+}
+
 const std::vector<QuestMarkerDoor> &GameplayScreenRuntime::questMarkerDoors() const
 {
     return m_session.questMarkerDoors();
@@ -5684,6 +5711,22 @@ bool GameplayScreenRuntime::ensureTownPortalDestinationsLoaded()
 bool GameplayScreenRuntime::ensureDimensionDoorDestinationsLoaded()
 {
     return uiRuntime().ensureDimensionDoorDestinationsLoaded();
+}
+
+bool GameplayScreenRuntime::chooseDimensionDoor(PartySpellCastRequest &request, const Party &party) const
+{
+    const std::vector<GameplayTownPortalDestination> doors = uiRuntime().dimensionDoorDestinations();
+    const auto door = std::find_if(doors.begin(), doors.end(),
+        [&request](const GameplayTownPortalDestination &candidate) { return candidate.id == request.utilityActionId; });
+
+    if (door == doors.end())
+    {
+        return false;
+    }
+
+    request.spellId = spellIdValue(SpellId::TownPortal);
+    GameplayPartyOverlayInputController::applyDimensionDoor(request, &party, *door);
+    return true;
 }
 
 const std::string &GameplayScreenRuntime::townPortalBackgroundTextureName() const

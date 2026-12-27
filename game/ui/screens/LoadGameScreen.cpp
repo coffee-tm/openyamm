@@ -13,6 +13,7 @@
 #include "game/mods/ModRegistryClient.h"
 #include "game/party/PlaythroughNames.h"
 #include "game/party/SkillData.h"
+#include "game/ui/AloneEmblems.h"
 #include "game/ui/CalendarText.h"
 #include "game/ui/ModsPageText.h"
 #include "engine/UserDataPaths.h"
@@ -1349,6 +1350,14 @@ void LoadGameScreen::drawSaveDetails(const std::string &prefix, const SaveSlotSu
         }
         labelIn(id, rect, pSlot->rulesetBadge, 0, scale);
     }
+    if (!saving && pSlot != nullptr && pSlot->pEmblem != nullptr && m_error.empty() && m_newerSaveCount == 0)
+    {
+        const float unit = designScale();
+        const Rect metadata = designRect(prefix + "SelectedMetadata");
+        const float side = 38 * unit;
+        drawTexture(pSlot->pEmblem,
+            {preview.x + preview.width - side - 4 * unit, metadata.y - shift * unit, side, side});
+    }
 }
 
 void LoadGameScreen::drawPlaythroughDetails(const PlaythroughGroup &group)
@@ -1557,6 +1566,20 @@ void LoadGameScreen::drawScreen(float deltaSeconds)
             label(prefix + "SlotRow0Name", slot.fileLabel, refused ? 0xff9aaaaeu : 0u, offset, indent);
             Rect location = designRect(prefix + "SlotRow0Location");
             location.y += offset * unit;
+
+            // The emblem of a solo run or a Lone hero, between the name and the location.
+            if (slot.pEmblem != nullptr)
+            {
+                const float side = 18 * unit;
+                const UiLayoutManager::LayoutElement *pLocation =
+                    m_designLayouts.findElement(prefix + "SlotRow0Location");
+                const float locationWidth = pLocation == nullptr ? location.width
+                    : std::min(location.width, pLocation->textPadX * unit
+                        + measureTextWidth(pLocation->fontName, slot.locationName, pLocation->textScale * unit));
+                const float right = checks.empty() ? location.x + location.width - locationWidth - 8 * unit
+                                                   : location.x - 4 * unit;
+                drawTexture(slot.pEmblem, {right - side, rect.y + (rect.height - side) / 2, side, side});
+            }
 
             // Its mods: a count, or, when they keep it from loading, which way they differ.
             if (!checks.empty())
@@ -1808,9 +1831,11 @@ void LoadGameScreen::refreshSaveSlots()
 
         if (!summary.ruleset.isStandard())
         {
-            slot.difficultyName = Engine::tr(rulesetDifficultyName(summary.ruleset.options.difficulty));
+            slot.difficultyName = rulesetDifficultyLabel(
+                summary.ruleset.options.difficulty, summary.ruleset.options.challengeMode);
         }
-        slot.rulesetBadge = describeRulesetSelection(summary.ruleset, slot.rulesetName);
+        slot.rulesetBadge = describeRulesetSelection(summary.ruleset, slot.rulesetName, summary.loneHero);
+        slot.pEmblem = AloneEmblems::forGame(summary.ruleset.options.soloRun, summary.loneHero);
         slot.contentMods = summary.contentMods;
 
         if (save.playthrough)
@@ -1879,7 +1904,8 @@ void LoadGameScreen::refreshSaveSlots()
             slot.contentMods = summary->contentMods;
             slot.rulesetId = summary->ruleset.id;
             slot.rulesetName = rulesetDisplayName(slot.rulesetId);
-            slot.rulesetBadge = describeRulesetSelection(summary->ruleset, slot.rulesetName);
+            slot.rulesetBadge = describeRulesetSelection(summary->ruleset, slot.rulesetName, summary->loneHero);
+            slot.pEmblem = AloneEmblems::forGame(summary->ruleset.options.soloRun, summary->loneHero);
             slot.playthroughId = summary->playthrough ? summary->playthrough->id : std::string();
         }
         else
@@ -2019,7 +2045,8 @@ void LoadGameScreen::describeGroup(PlaythroughGroup &group)
 
         if (const std::optional<RulesetDifficulty> difficulty = parseRulesetDifficulty(pRecord->header.difficulty))
         {
-            group.difficulty = Engine::tr(rulesetDifficultyName(*difficulty));
+            group.difficulty = rulesetDifficultyLabel(*difficulty,
+                parseRulesetChallengeMode(pRecord->header.challengeMode).value_or(RulesetChallengeMode::None));
         }
     }
 

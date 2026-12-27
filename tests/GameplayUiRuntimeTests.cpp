@@ -2,12 +2,16 @@
 #include "engine/ImageAssetLoader.h"
 #include "game/app/GameSession.h"
 #include "game/content/ContentManifest.h"
+#include "game/content/RulesetDefinition.h"
+#include "game/content/RulesetOptions.h"
 #include "game/data/GameDataLoader.h"
 #include "game/gameplay/CinematicLibrary.h"
 #include "game/gameplay/CinematicRuntime.h"
+#include "game/gameplay/GameplayInputController.h"
 #include "game/gameplay/GameplayInputFrame.h"
 #include "game/gameplay/GameplayInteractionController.h"
 #include "game/gameplay/GameplayOverlayInputController.h"
+#include "game/gameplay/GameplayPartyOverlayInputController.h"
 #include "game/gameplay/GameplayScreenController.h"
 #include "game/gameplay/TrainerDirectory.h"
 #include "game/items/InventoryBags.h"
@@ -36,6 +40,7 @@
 #include <filesystem>
 #include <fstream>
 #include <string>
+#include <vector>
 
 TEST_CASE("headless HUD icon dimensions are cached until the mounted assets change")
 {
@@ -407,6 +412,66 @@ TEST_CASE("the press that opens a chest or dialogue is consumed before the overl
     CHECK(state.dialoguePressedTarget.type == Game::GameplayDialoguePointerTargetType::None);
 }
 
+TEST_CASE("Space, Enter and Escape press Cancel on the dungeon reset popup, one press at a time (OY-1151)")
+{
+    using namespace OpenYAMM::Game;
+
+    for (const SDL_Scancode key : {SDL_SCANCODE_SPACE, SDL_SCANCODE_RETURN, SDL_SCANCODE_ESCAPE})
+    {
+        CAPTURE(int(key));
+        GameSession session;
+        GameplayScreenRuntime &runtime = session.gameplayScreenRuntime();
+        EventDialogContent &dialog = runtime.activeEventDialog();
+        dialog.isActive = true;
+        dialog.presentation = EventDialogPresentation::Transition;
+        dialog.resetPrompt = "You have cleared this dungeon.";
+
+        for (const EventDialogActionKind kind : {EventDialogActionKind::MapTransitionConfirm,
+                 EventDialogActionKind::MapTransitionCancel, EventDialogActionKind::MapTransitionReset})
+        {
+            EventDialogAction action;
+            action.kind = kind;
+            dialog.actions.push_back(action);
+        }
+
+        // The screen's hotkeys see a frame before the dialogue does, as in GameplayScreenController.
+        const auto frame = [&runtime, key](bool held)
+        {
+            GameplayInputFrame input;
+            input.keyboardHeld[key] = held;
+            GameplayStandardUiHotkeyConfig hotkeys;
+            hotkeys.pKeyboardState = input.keyboardState();
+            hotkeys.pInputFrame = &input;
+            GameplayInputController::handleStandardUiHotkeys(runtime, hotkeys);
+            GameplayOverlayInputController::handleDialogueOverlayInput(runtime, input, false);
+            runtime.updatePreviousKeyboardStateSnapshot(input.keyboardState());
+        };
+
+        if (key != SDL_SCANCODE_ESCAPE)
+        {
+            // The key that opened the entrance is still down: it presses nothing until it is let go.
+            runtime.interactionState().eventDialogAcceptLatch = true;
+            frame(true);
+            CHECK(transitionResetPopupOpen(dialog));
+        }
+
+        frame(false);
+        CHECK(transitionResetPopupOpen(dialog));
+
+        // Cancel: the entrance question stays without its Reset, its OK selected, however long the key is held.
+        for (int held = 0; held < 3; ++held)
+        {
+            frame(true);
+            CHECK(dialog.isActive);
+            CHECK_FALSE(transitionResetPopupOpen(dialog));
+            REQUIRE_EQ(dialog.actions.size(), 2u);
+            CHECK(dialog.actions[0].kind == EventDialogActionKind::MapTransitionConfirm);
+            CHECK(dialog.actions[1].kind == EventDialogActionKind::MapTransitionCancel);
+            CHECK_EQ(runtime.eventDialogSelectionIndex(), 0u);
+        }
+    }
+}
+
 TEST_CASE("HUD text colour codes take no room, carry across wrapped lines and tint only the main layer")
 {
     using namespace OpenYAMM::Game;
@@ -739,6 +804,144 @@ TEST_CASE("Classic left click drops the held item while gamepad Use stows it (is
     CHECK_FALSE(screen.heldInventoryItem().active);
 }
 
+TEST_CASE("the item popup's numbers are the active member's, or the owner's of an item in a bag or worn (OY-572)")
+{
+    using namespace OpenYAMM::Game;
+    PartySeed seed;
+    seed.members.resize(3);
+    Party party;
+    party.seed(seed);
+    Character guest;
+    guest.name = "Guest";
+    REQUIRE(party.addAdventurersInnMember(guest, 0));
+    OpenYAMM::Tests::PartySpellTestWorldRuntime world;
+    world.bindParty(&party);
+    GameDataRepository data;
+    GameSession session;
+    session.bindDataRepository(&data);
+    session.bindActiveWorldRuntime(&world);
+    GameplayScreenRuntime &screen = session.gameplayScreenRuntime();
+    GameplayUiController::ItemInspectOverlayState &overlay = screen.itemInspectOverlay();
+    const auto viewer = [&screen]()
+    {
+        return GameplayHudOverlaySupport::itemInspectViewer(screen).memberIndex;
+    };
+
+    // A shop's shelf, a chest and the ground: the active member, and another portrait at once.
+    using Source = GameplayUiController::ItemInspectSourceType;
+    REQUIRE(party.setActiveMemberIndex(1));
+
+    for (Source source : {Source::None, Source::Chest, Source::Corpse, Source::WorldItem})
+    {
+        overlay.sourceType = source;
+        REQUIRE(party.setActiveMemberIndex(1));
+        CHECK_EQ(viewer().value_or(99), 1u);
+        REQUIRE(party.setActiveMemberIndex(2));
+        CHECK_EQ(viewer().value_or(99), 2u);
+    }
+
+    // An item in a bag or worn keeps its owner.
+    for (Source source : {Source::Inventory, Source::Equipment})
+    {
+        overlay.sourceType = source;
+        overlay.sourceMemberIndex = 0;
+        CHECK_EQ(viewer().value_or(99), 0u);
+        CHECK_EQ(GameplayHudOverlaySupport::itemInspectViewer(screen).pCharacter, party.member(0));
+    }
+
+    // The Adventurers' Inn shows a character who is not in the party.
+    GameplayUiController::CharacterScreenState &character = screen.characterScreen();
+    character.open = true;
+    character.source = GameplayUiController::CharacterScreenSource::AdventurersInn;
+    character.sourceIndex = 0;
+    CHECK_FALSE(viewer().has_value());
+    CHECK_EQ(GameplayHudOverlaySupport::itemInspectViewer(screen).pCharacter, party.adventurersInnCharacter(0));
+}
+
+TEST_CASE("Escape on a pouch tab goes back to the bags, then closes the inventory (GitHub 186)")
+{
+    using namespace OpenYAMM::Game;
+    PartySeed seed;
+    seed.members.resize(1);
+    Party party;
+    party.seed(seed);
+    party.setPartyPouches(true);
+    REQUIRE(party.hasPouch(ItemPouch::Alchemy));
+    OpenYAMM::Tests::PartySpellTestWorldRuntime world;
+    world.bindParty(&party);
+    GameDataRepository data;
+    GameSession session;
+    session.bindDataRepository(&data);
+    session.bindActiveWorldRuntime(&world);
+    GameSettings settings;
+    settings.keyboard.restoreDefaults(settings.controlScheme);
+    GameplayScreenRuntime &screen = session.gameplayScreenRuntime();
+    screen.bindSettings(&settings);
+    const auto pressEscape = [&screen]()
+    {
+        std::array<bool, SDL_SCANCODE_COUNT> keys = {};
+        keys[SDL_SCANCODE_ESCAPE] = true;
+        GameplayStandardUiHotkeyConfig config = {};
+        config.pKeyboardState = keys.data();
+        screen.updatePreviousKeyboardStateSnapshot(nullptr);
+        GameplayInputController::handleStandardUiHotkeys(screen, config);
+        screen.updatePreviousKeyboardStateSnapshot(nullptr);
+    };
+
+    SUBCASE("the character screen's own input takes the pouch's Escape")
+    {
+        GameplayUiController::CharacterScreenState &character = screen.characterScreen();
+        character.open = true;
+        character.page = GameplayUiController::CharacterPage::Inventory;
+        character.inventoryPouch.shown = ItemPouch::Alchemy;
+        pressEscape();
+        CHECK(character.open);
+        character.inventoryPouch.shown.reset();
+        pressEscape();
+        CHECK_FALSE(character.open);
+    }
+    SUBCASE("the party's inventory opened in a shop")
+    {
+        GameplayUiController::InventoryNestedOverlayState &overlay = screen.inventoryNestedOverlay();
+        overlay.active = true;
+        overlay.mode = GameplayUiController::InventoryNestedOverlayMode::ShopSell;
+        overlay.pouch.shown = ItemPouch::Alchemy;
+        pressEscape();
+        CHECK(overlay.active);
+        CHECK_FALSE(overlay.pouch.shown.has_value());
+        // No pouch shown: Escape is the shop's again.
+        CHECK_FALSE(GameplayPartyOverlayInputController::closeNestedPouchFromEscape(screen));
+    }
+    SUBCASE("an event's window over a chest is on top and takes the Escape")
+    {
+        GameplayUiController::InventoryNestedOverlayState &overlay = screen.inventoryNestedOverlay();
+        overlay.active = true;
+        overlay.mode = GameplayUiController::InventoryNestedOverlayMode::ChestTransfer;
+        overlay.pouch.shown = ItemPouch::Alchemy;
+        screen.activeEventDialog().isActive = true;
+        CHECK_FALSE(GameplayPartyOverlayInputController::closeNestedPouchFromEscape(screen));
+        CHECK(overlay.pouch.shown.has_value());
+        screen.activeEventDialog().isActive = false;
+        CHECK(GameplayPartyOverlayInputController::closeNestedPouchFromEscape(screen));
+        CHECK_FALSE(overlay.pouch.shown.has_value());
+    }
+    screen.bindSettings(nullptr);
+}
+
+TEST_CASE("the wheel moves the Adventurers' Inn roster by a row of two (OY-334)")
+{
+    using Input = OpenYAMM::Game::GameplayPartyOverlayInputController;
+    // Eleven characters, eight portraits shown: the list ends at 3.
+    CHECK_EQ(Input::adventurersInnScrollAfterWheel(0, 11, -1.0f), 2u);
+    CHECK_EQ(Input::adventurersInnScrollAfterWheel(2, 11, -1.0f), 3u);
+    CHECK_EQ(Input::adventurersInnScrollAfterWheel(3, 11, 1.0f), 2u);
+    CHECK_EQ(Input::adventurersInnScrollAfterWheel(1, 11, 1.0f), 0u);
+    CHECK_EQ(Input::adventurersInnScrollAfterWheel(0, 11, 1.0f), 0u);
+    CHECK_EQ(Input::adventurersInnScrollAfterWheel(0, 20, -3.0f), 6u);
+    CHECK_EQ(Input::adventurersInnScrollAfterWheel(4, 11, 0.0f), 3u);
+    CHECK_EQ(Input::adventurersInnScrollAfterWheel(0, 8, -1.0f), 0u);
+}
+
 TEST_CASE("solo run: a Ctrl click off the action bar goes to the world, and the bar waits for Ctrl pressed anew")
 {
     // Ctrl+click is a Thief's steal in the world; the armed bar swallowed it (issue #73).
@@ -830,4 +1033,57 @@ TEST_CASE("every window over play takes every touch and stops the world, from th
     screen.readableScrollOverlay().active = true;
     CHECK(screen.modalOverlayOpen());
     CHECK(takesEveryTouch());
+}
+
+TEST_CASE("a bow talent finds the bow drawn in the Marksman's blaster, not in the Ranger's (OY-696)")
+{
+    using namespace OpenYAMM;
+    using namespace OpenYAMM::Game;
+    constexpr uint32_t HuntingBow = 56;
+    constexpr uint32_t Blaster = 866;
+    const std::filesystem::path sourceRoot = OPENYAMM_SOURCE_DIR;
+    Engine::AssetFileSystem assets;
+    REQUIRE(assets.initialize(sourceRoot, sourceRoot / "assets_dev", Engine::AssetScaleTier::X1, "mm8"));
+    std::vector<RulesetDefinition> rulesets;
+    std::string error;
+    REQUIRE_MESSAGE(loadAvailableRulesets(assets, rulesets, error), error);
+    const auto ruleset = std::find_if(rulesets.begin(), rulesets.end(),
+        [](const RulesetDefinition &definition) { return definition.id == StandardRulesetId; });
+    REQUIRE(ruleset != rulesets.end());
+    GameDataLoader loader;
+    loader.setActiveRuleset(*ruleset);
+    REQUIRE(loader.loadCommonForGameplay(assets));
+    GameDataRepository data;
+    data.bind(loader);
+    GameSession session;
+    session.bindDataRepository(&data);
+    RulesetSelection selection = session.ruleset();
+    selection.options.soloRun = true;
+    session.setRuleset(selection);
+    GameplayScreenRuntime &screen = session.gameplayScreenRuntime();
+    REQUIRE(screen.soloRun());
+    Character marksman;
+    marksman.className = "Marksman";
+    marksman.health = 100;
+    Character ranger = marksman;
+    ranger.className = "Ranger";
+    marksman.equipment.mainHand = Blaster;
+    ranger.equipment.mainHand = Blaster;
+    ranger.equipment.bow = HuntingBow;
+    CHECK(GameplayInteractionController::soloBowTalentDrawn(screen, &marksman));
+    CHECK_FALSE(GameplayInteractionController::soloBowTalentDrawn(screen, &ranger));
+    // With the bow swapped in both shoot, and so does the Ranger without a main-hand weapon.
+    screen.viewModelLink().bowSelected = true;
+    CHECK(GameplayInteractionController::soloBowTalentDrawn(screen, &marksman));
+    CHECK(GameplayInteractionController::soloBowTalentDrawn(screen, &ranger));
+    screen.viewModelLink().bowSelected = false;
+    ranger.equipment.mainHand = 0;
+    CHECK(GameplayInteractionController::soloBowTalentDrawn(screen, &ranger));
+    // A broken blaster shoots nothing, and a party has no drawn bow at all.
+    marksman.equipmentRuntime.mainHand.broken = true;
+    CHECK_FALSE(GameplayInteractionController::soloBowTalentDrawn(screen, &marksman));
+    marksman.equipmentRuntime.mainHand.broken = false;
+    selection.options.soloRun = false;
+    session.setRuleset(selection);
+    CHECK_FALSE(GameplayInteractionController::soloBowTalentDrawn(screen, &marksman));
 }

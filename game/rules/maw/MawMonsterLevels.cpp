@@ -1,5 +1,6 @@
 #include "game/rules/maw/MawMonsterLevels.h"
 
+#include "game/rules/BossAffixes.h"
 #include "game/rules/maw/MawExperienceCurve.h"
 
 #include <yaml-cpp/yaml.h>
@@ -62,6 +63,11 @@ bool MawMapLevels::loadFromYaml(const std::string &text, std::string &errorMessa
         for (const YAML::Node &map : root["ranged_free_maps"])
         {
             m_rangedFreeMaps.insert(lowerCopy(map.as<std::string>()));
+        }
+
+        for (const YAML::Node &map : root["reset_unasked_maps"])
+        {
+            m_unaskedMaps.insert(lowerCopy(map.as<std::string>()));
         }
 
         for (const YAML::Node &map : root["madness"]["starting_maps"])
@@ -218,6 +224,17 @@ bool MawMapLevels::loadWorldBalance(const std::string &text, std::string &errorM
                 continue;
             }
 
+            for (const YAML::Node &row : map["madness_traps"])
+            {
+                const int id = row.as<int>();
+                if (id <= 0 || !m_madnessTraps[mapFileName].insert(id).second)
+                {
+                    errorMessage =
+                        mapFileName + ": madness_traps: invalid or repeated B row " + std::to_string(id);
+                    return false;
+                }
+            }
+
             DensityFactors &density = m_density[mapFileName];
             density = fileDensity;
             density.map = map["density"].as<double>(1.0);
@@ -250,6 +267,22 @@ bool MawMapLevels::loadWorldBalance(const std::string &text, std::string &errorM
             if (map["ranged_free"].as<bool>(false))
             {
                 m_rangedFreeMaps.insert(mapFileName);
+            }
+
+            if (const YAML::Node excluded = map["excluded_affixes"])
+            {
+                if (const std::string problem =
+                        readExcludedBossAffixes(excluded, m_excludedBossAffixes[mapFileName]);
+                    !problem.empty())
+                {
+                    errorMessage = mapFileName + ": " + problem;
+                    return false;
+                }
+            }
+
+            if (map["reset_unasked"].as<bool>(false))
+            {
+                m_unaskedMaps.insert(mapFileName);
             }
 
             if (const int level = map["madness_level"].as<int>(0); level > 0)
@@ -457,6 +490,11 @@ bool MawMapLevels::lists(const std::string &mapFileName) const
     return m_bands.contains(lowerCopy(mapFileName));
 }
 
+bool MawMapLevels::placeholderBand(const std::string &mapFileName) const
+{
+    return band(mapFileName) == std::array<double, 3>{1, 1, 1};
+}
+
 bool MawMapLevels::isHorizontalStarterMap(const std::string &mapFileName) const
 {
     return m_horizontalStarterMaps.contains(lowerCopy(mapFileName));
@@ -472,9 +510,27 @@ bool MawMapLevels::isRangedFreeMap(const std::string &mapFileName) const
     return m_rangedFreeMaps.contains(lowerCopy(mapFileName));
 }
 
+const std::vector<MawBossAffix> &MawMapLevels::excludedBossAffixes(const std::string &mapFileName) const
+{
+    static const std::vector<MawBossAffix> None;
+    const auto excluded = m_excludedBossAffixes.find(lowerCopy(mapFileName));
+    return excluded != m_excludedBossAffixes.end() ? excluded->second : None;
+}
+
+bool MawMapLevels::entersUnasked(const std::string &mapFileName) const
+{
+    return m_unaskedMaps.contains(lowerCopy(mapFileName));
+}
+
 bool MawMapLevels::usesMadnessMapLevel(int familyB) const
 {
     return !m_madnessMapLevelExclusions.contains(familyB);
+}
+
+bool MawMapLevels::isMadnessTrap(const std::string &mapFileName, int familyB) const
+{
+    const auto traps = m_madnessTraps.find(lowerCopy(mapFileName));
+    return traps != m_madnessTraps.end() && traps->second.contains(familyB);
 }
 
 int MawMapLevels::madnessLevel(const std::string &mapFileName) const
@@ -712,6 +768,10 @@ std::unordered_map<int, int> resolveMawMonsterLevels(
         double adjust = 0;
         // A missing slot should contribute no offset. Zero subtracts twice the band mean (DEVIATIONS 225).
         double nativeSlot = fixedMadnessLevel && mapLevels.usesMadnessMapLevel(family.row(2)) ? mean : 0;
+        if (fixedMadnessLevel && mapLevels.isMadnessTrap(inputs.mapFileName, family.row(2)))
+        {
+            nativeSlot = familyLevel + extraBolster;
+        }
 
         for (size_t index = 0; index < natives.size(); ++index)
         {

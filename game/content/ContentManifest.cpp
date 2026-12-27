@@ -878,6 +878,17 @@ bool parseManifestRoot(const YAML::Node &root, WorldManifest &manifest, std::str
         manifest.surfaceGlowContent = glowNode.as<bool>();
     }
 
+    if (const YAML::Node spritesNode = root["originalMonsterSprites"])
+    {
+        if (!spritesNode.IsScalar())
+        {
+            errorMessage = "world.yml originalMonsterSprites must be true or false";
+            return false;
+        }
+
+        manifest.originalMonsterSprites = spritesNode.as<bool>();
+    }
+
     if (const YAML::Node cullingNode = root["backFaceCulling"])
     {
         const std::optional<BackFaceCulling> culling =
@@ -889,6 +900,17 @@ bool parseManifestRoot(const YAML::Node &root, WorldManifest &manifest, std::str
         }
 
         manifest.backFaceCulling = *culling;
+    }
+
+    if (const YAML::Node cullingNode = root["backFaceCullingOutdoor"])
+    {
+        manifest.backFaceCullingOutdoor =
+            cullingNode.IsScalar() ? parseBackFaceCulling(cullingNode.as<std::string>()) : std::nullopt;
+        if (!manifest.backFaceCullingOutdoor)
+        {
+            errorMessage = "world.yml backFaceCullingOutdoor must be original, twins or off";
+            return false;
+        }
     }
 
     if (const YAML::Node chestArtifactsNode = root["chestArtifactsOnly"])

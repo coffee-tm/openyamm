@@ -5,6 +5,7 @@
 #include "game/app/KeyboardBindings.h"
 #include "game/gameplay/CharacterAttackTuning.h"
 #include "game/maps/BackFaceCulling.h"
+#include "game/render/OriginalSprites.h"
 #include "game/ui/PetHudLayout.h"
 
 #include <SDL3/SDL.h>
@@ -290,6 +291,9 @@ struct GameSettings
     // Slain creatures keep their bodies until looted instead of sinking away and leaving a loot satchel (each body is
     // a creature model or sprite to draw).
     bool keepCorpses = false;
+    // MM6-MM8 monsters as their original sprites, plain or at twice the resolution, instead of 3D models
+    // (docs/ORIGINAL_SPRITES.md).
+    OriginalSpriteSet originalMonsterSprites = OriginalSpriteSet::Off;
     bool coloredLights = true;
     // Torch Light glows firelight orange instead of the original neutral grey.
     bool warmTorchLight = false;
@@ -548,6 +552,8 @@ struct GameSettings
     // On by default; only MM9 marks quest givers, so the other worlds show nothing either way.
     bool questMarkers = true;
     bool entranceMarkers = true;
+    // How the journal lists quests the party has not met: "rows" (a ??? each), "hint" (and where to ask) or "count".
+    std::string unmetQuests = "rows";
     // Maps with a painted map (MM9's) show it on the minimap and the journal map; false shows the MM6-MM8 line map
     // where the map also has outlines (MM9's dungeons, the default). Maps without outlines always show the painted map.
     bool paintedMaps = false;

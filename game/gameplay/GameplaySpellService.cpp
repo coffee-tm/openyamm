@@ -2,6 +2,7 @@
 
 #include "engine/Localization.h"
 
+#include "game/app/GamepadBindings.h"
 #include "game/app/GameSession.h"
 #include "game/audio/GameAudioSystem.h"
 #include "game/gameplay/ClassAbilityLooks.h"
@@ -9,6 +10,7 @@
 #include "game/gameplay/CombatLog.h"
 #include "game/gameplay/GameMechanics.h"
 #include "game/gameplay/GameplayHeldItemController.h"
+#include "game/gameplay/GameplayInputFrame.h"
 #include "game/gameplay/GameplayRuntimeInterfaces.h"
 #include "game/gameplay/GameplayScreenRuntime.h"
 #include "game/gameplay/PlayerCommands.h"
@@ -717,6 +719,7 @@ GameplaySpellService::SpellRequestResolution GameplaySpellService::resolveSpellR
         request.skillMasteryOverride = selection.skillMasteryOverride;
         request.bypassRequiredMastery = selection.bypassRequiredMastery;
         request.bypassGameplayCasterValidation = selection.bypassGameplayCasterValidation;
+        request.scrollItemId = selection.scrollItemId;
         request.spendMana = selection.spendMana;
         request.applyRecovery = selection.applyRecovery;
     }
@@ -731,7 +734,7 @@ GameplaySpellService::SpellRequestResolution GameplaySpellService::resolveSpellR
 
     resolution.castResult = m_session.playerCommands().castSpell(LocalPlayer, runtime, request);
 
-    // A solo run has one character: a heal, cure or buff that wants a character goes to the hero without asking.
+    // A first-person hero is alone: a heal, cure or buff that wants a character goes to the hero without asking.
     // MM9 hirelings, which come along but never act, are not picked this way.
     if (resolution.castResult.status == PartySpellCastStatus::NeedCharacterTarget)
     {
@@ -742,7 +745,8 @@ GameplaySpellService::SpellRequestResolution GameplaySpellService::resolveSpellR
         const std::optional<CoopCharacterTarget> other = pParty != nullptr
             ? coopCharacterTarget(runtime, request.casterMemberIndex, request.spellId, true) : std::nullopt;
 
-        if (pParty != nullptr && (other || pParty->soloRun()) && pParty->member(request.casterMemberIndex) != nullptr)
+        if (pParty != nullptr && (other || runtime.firstPersonHero())
+            && pParty->member(request.casterMemberIndex) != nullptr)
         {
             request.targetCharacterIndex = other ? other->memberIndex : request.casterMemberIndex;
             request.targetPlayer = other ? other->player : std::nullopt;
@@ -768,6 +772,7 @@ GameplaySpellService::SpellRequestResolution GameplaySpellService::resolveSpellR
             overlay.skillMasteryOverride = request.skillMasteryOverride;
             overlay.bypassRequiredMastery = request.bypassRequiredMastery;
             overlay.bypassGameplayCasterValidation = request.bypassGameplayCasterValidation;
+            overlay.scrollItemId = request.scrollItemId;
             overlay.spendMana = request.spendMana;
             overlay.applyRecovery = request.applyRecovery;
         }
@@ -815,6 +820,7 @@ void GameplaySpellService::armPendingTargetSelection(
     pendingTargetState.skillLevelOverride = request.skillLevelOverride;
     pendingTargetState.skillMasteryOverride = request.skillMasteryOverride;
     pendingTargetState.bypassRequiredMastery = request.bypassRequiredMastery;
+    pendingTargetState.scrollItemId = request.scrollItemId;
     pendingTargetState.spendMana = request.spendMana;
     pendingTargetState.applyRecovery = request.applyRecovery;
     pendingTargetState.targetKind = targetKind;
@@ -845,9 +851,26 @@ PartySpellCastRequest GameplaySpellService::makePendingTargetSelectionRequest() 
     request.skillLevelOverride = pendingTargetState.skillLevelOverride;
     request.skillMasteryOverride = pendingTargetState.skillMasteryOverride;
     request.bypassRequiredMastery = pendingTargetState.bypassRequiredMastery;
+    request.scrollItemId = pendingTargetState.scrollItemId;
     request.spendMana = pendingTargetState.spendMana;
     request.applyRecovery = pendingTargetState.applyRecovery;
     return request;
+}
+
+std::optional<std::string> GameplaySpellService::gamepadTargetControlsText(const GameplayScreenRuntime &runtime)
+{
+    const GameplayInputFrame *pInput = runtime.currentGameplayInputFrame();
+
+    if (pInput == nullptr || !pInput->gamepadPointerActive)
+    {
+        return std::nullopt;
+    }
+
+    const GameSettings::GamepadSettings &gamepad = runtime.settingsSnapshot().gamepad;
+    const GamepadStyle style = gamepadPromptStyle(gamepad.prompts).value_or(pInput->gamepadStyle);
+    return Engine::tr("  {select} cast  {cancel} cancel",
+        {{"select", gamepadButtonDisplayName(GamepadButton::A, style, gamepad.swapAb)},
+         {"cancel", gamepadButtonDisplayName(GamepadButton::B, style, gamepad.swapAb)}});
 }
 
 std::string GameplaySpellService::pendingTargetSelectionPromptText(bool includeControls) const
@@ -869,7 +892,19 @@ std::string GameplaySpellService::pendingTargetSelectionPromptText(bool includeC
     {
 #if defined(__ANDROID__) || defined(OPENYAMM_IOS)
         const bool mobileGroundTargetConfirmSpell = usesGroundTargetMarker(pendingTargetState.spellId);
+#else
+        const bool mobileGroundTargetConfirmSpell = false;
+#endif
+        const std::optional<std::string> gamepadControls =
+            gamepadTargetControlsText(m_session.gameplayScreenRuntime());
 
+        // A gamepad drives the pointer (OY-1150).
+        if (gamepadControls && !mobileGroundTargetConfirmSpell)
+        {
+            return prompt + *gamepadControls;
+        }
+
+#if defined(__ANDROID__) || defined(OPENYAMM_IOS)
         if (mobileGroundTargetConfirmSpell)
         {
             prompt += Engine::tr("  Drag target  Spell button cast  Pause cancel");
@@ -986,8 +1021,38 @@ GameplaySpellService::PendingTargetResolution GameplaySpellService::resolvePendi
     }
 
     applyFailureFeedback(runtime, request, resolution.castResult);
+
+    if (resolution.castResult.targetRefused)
+    {
+        returnPendingScroll(runtime);
+    }
+
     clearPendingTargetSelection(runtime);
     return resolution;
+}
+
+// The read scroll goes back to the reader's bag, or in hand when the bag is full (as GameplayItemService hands back a
+// scroll the rules keep).
+void GameplaySpellService::returnPendingScroll(GameplayScreenRuntime &runtime) const
+{
+    const GameplayScreenState::PendingSpellTargetState &pending = m_session.gameplayScreenState().pendingSpellTarget();
+    Party *pParty = runtime.party();
+    Character *pReader = pParty != nullptr ? pParty->member(pending.casterMemberIndex) : nullptr;
+
+    if (!pending.scroll || pReader == nullptr || pReader->addInventoryItem(*pending.scroll))
+    {
+        return;
+    }
+
+    GameplayUiController::HeldInventoryItemState &held = runtime.heldInventoryItem();
+
+    if (!held.active)
+    {
+        held = {};
+        held.active = true;
+        held.item = *pending.scroll;
+        pParty->setHeldItemForQueries(held.item);
+    }
 }
 
 bool GameplaySpellService::tryValidateCasterForGameplayCast(GameplayScreenRuntime &runtime, size_t casterMemberIndex)

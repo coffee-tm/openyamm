@@ -17,7 +17,7 @@ This file is the hand-off: each phase lists what is done, where, and what is lef
 | Time Stop recovery | 30 ticks (0.5 s) in party and solo play alike, plus a 30 s cooldown (`spells.txt` Cooldown Seconds) | User (2026-12-08, replacing party 500 / solo 20 ticks): "uniform across solo play and normal play", low recovery, internal cooldown 30 s, shown at a glance and on inspect, respected on the solo bar |
 | Arcane Missiles, solo | a channel: the missiles leave one per interval while the hero holds still; each is paid as it flies, moving or any other action ends the channel (unfired missiles are not paid); recovery after the channel 30 ticks instead of 60 | A channel roots only the lone hero (the reason the volley was chosen for parties does not apply); paying per missile makes stopping early fair |
 | Arcane Missiles, party | the volley (study): whole cost at the cast, fire-and-forget, recovery = volley + 60 | Study round 5 |
-| Turn-based | a volley or channel fires every missile in the one action; Time Stop ends turn-based mode, which cannot start again while the stop holds (user, 2026-12-08, replacing 1 + 1 per 15 skill free rounds) | Study; projectiles not yet spawned would not hold the queue |
+| Turn-based | a volley or channel fires every missile in the one action, one per interval as in real time (since 2026-12-24; all at once they flew inside each other and looked like one); the queue waits for a volley with missiles to send; Time Stop ends turn-based mode, which cannot start again while the stop holds (user, 2026-12-08, replacing 1 + 1 per 15 skill free rounds) | Study; players' report |
 | Co-op | the host runs volleys and Time Stop; missiles keep the caster's PlayerId; Time Stop is a per-actor freeze replicated with the actor records | No global world message exists; actor records already replicate effects |
 | Time Stop casts a day | per caster, reset at dawn, saved (new field; Armageddon's counter is neither saved nor reset indoors: fixed for both here) | Study |
 
@@ -116,9 +116,9 @@ This file is the hand-off: each phase lists what is done, where, and what is lef
      `markDamagePercent`, `reaverRadius`, `reavedResistance`, `powerDrawRefund`, `cageSeconds`, `manaStormRange`,
      `insideCone`, `standardCrowdControl`). Costs, recovery and dice stay in `spells.txt` / MAW's `spells_patch.txt`.
      Units: 105 world units to the metre (Force Wave 4 m = 420, pushes 2/3/4/5 m = 210-525, Silence GM 5 m = 525,
-     Reaver 3/4/5 m = 315-525, Cage 3/4 m = 315/420, Mana Storm 15/20 m = 1575/2100). Durations: a game minute is 60
-     effect seconds, as `GameplayActorService::minutesToSeconds` counts every monster debuff (Silence 1/1.5 min a
-     point = 60/90 s, Mark and Reaver 1 min a point); Cage's are the study's seconds. MAW's Silence and Cage come from
+     Reaver 3/4/5 m = 315-525, Cage 3/4 m = 315/420, Mana Storm 15/20 m = 1575/2100). Durations: a game minute is 2
+     effect seconds, as `ActorEffectTime.h` counts every monster debuff (Silence 1/1.5 min a
+     point = 2/3 s, Mark and Reaver 1 min a point); Cage's are the study's seconds. MAW's Silence and Cage come from
      its crowd-control rows (`MawSpellFormulas.cpp` CCMAP: `{135, 6, 2, ...}`, `{141, 3, 3, ...}`; a game minute is
      2 s there, doubled for a party of one); Cage never holds past 6 s under any ruleset.
    - **Cast routing** (`PartySpellSystem.cpp` `resolveBackendSpellRule`): 133 actor/projectile (homing: the request's

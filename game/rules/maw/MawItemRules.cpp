@@ -8,6 +8,7 @@
 #include "game/items/ItemEnchantTables.h"
 #include "game/items/ItemGenerator.h"
 #include "game/items/ItemRuntime.h"
+#include "game/party/LentSkills.h"
 #include "game/party/Party.h"
 #include "game/party/SkillData.h"
 #include "game/party/SpellIds.h"
@@ -19,6 +20,7 @@
 #include "game/rules/maw/MawCombatRules.h"
 #include "game/rules/maw/MawPotionRules.h"
 #include "game/rules/maw/MawRules.h"
+#include "game/rules/maw/MawSpellRules.h"
 #include "game/rules/maw/MawTexts.h"
 #include "game/rules/ClassWeapons.h"
 #include "game/rules/RandomStreams.h"
@@ -70,6 +72,10 @@ constexpr uint16_t DragonSpecial = 46;
 // (content/special_item_enchants_schools_patch.txt): a skill bonus as MAW's other schools (26-34).
 constexpr uint16_t ArcaneMagicSpecial = 81;
 constexpr uint16_t SummoningSpecial = 82;
+// of Identifying: Identify Item and Identify Monster.
+constexpr uint16_t IdentifyingSpecial = 62;
+// Those that raise Meditation: of Mana, of The Eclipse, of The Unicorn, of Plenty.
+constexpr std::array<uint16_t, 4> MeditationSpecials = {38, 47, 55, 66};
 
 enum class LegendaryAffix : uint16_t
 {
@@ -122,6 +128,40 @@ MawRarity mawNameRarity(const InventoryItem &item, const MawItemData &data)
 bool isSkillEnchant(int type)
 {
     return type >= FirstSkillEnchant && type <= LastSkillEnchant;
+}
+
+// Specials that give nothing under MAW: Monks', Thieves', the Elemental, Undead and Titan slayers, Assassins',
+// Barbarians', of the Storm, of the Ocean. The engine gave them, but MAW sets every item stat and skill bonus from its
+// own table, which has no row for them (bonusEffects), turns the engine's item damage and its extra off and rolls the
+// blow anew (events.CalcStatBonusByItems, GetSkill, ModifyItemDamage, ItemAdditionalDamage; weapon-recompute, DM:555).
+// Identifying (62) is put back.
+constexpr std::array<uint16_t, 9> SpecialsWithoutEffect = {60, 61, 63, 64, 65, 67, 68, 69, 70};
+
+// Whether a special enchantment raises a skill under MAW (applyMawSpecial): the magic schools, Meditation, Identify.
+bool isSkillSpecial(int type)
+{
+    return (type >= 26 && type <= 34) || type == ArcaneMagicSpecial || type == SummoningSpecial
+        || type == IdentifyingSpecial
+        || std::find(MeditationSpecials.begin(), MeditationSpecials.end(), type) != MeditationSpecials.end();
+}
+
+// Whether wearing the item raises a skill under MAW: by either base enchantment, by its special one or by nature (a
+// world's artifact or set piece, MAW's budget artifacts).
+bool raisesSkill(const InventoryItem &item, const ItemDefinition &itemDefinition, const MawItemData &data)
+{
+    const auto raises = [](const auto &bonus) { return bonus.second > 0; };
+    const std::unordered_map<std::string, int> &own = itemDefinition.contentEffect.skillBonuses;
+
+    if (isSkillEnchant(item.standardEnchantId) || isSkillEnchant(item.rulesetFields.secondStandardEnchantId)
+        || isSkillSpecial(item.specialEnchantId) || std::any_of(own.begin(), own.end(), raises))
+    {
+        return true;
+    }
+
+    const MawArtifact *pArtifact = data.artifact(itemDefinition.itemId);
+    return pArtifact != nullptr
+        && (!pArtifact->spellBonus.empty()
+            || std::any_of(pArtifact->skills.begin(), pArtifact->skills.end(), raises));
 }
 
 bool isResistanceEnchant(int type)
@@ -394,7 +434,7 @@ std::optional<std::string> mawSpecialText(uint16_t specialId, int itemPower, boo
         case 2:
             return plus(Engine::trNoop("+{amount} to all Seven Statistics."));
         // MAW recomputes every monster hit, so the table's half missile damage never acts: Shielding is x0.85 physical
-        // damage taken, from one item or more (IT:3405-3418), and the Storm keeps only its Air Resistance.
+        // damage taken, from one item or more (IT:3405-3418).
         case 36:
             return Engine::tr("Reduces physical damage taken by 15% (does not stack).");
         case 38:
@@ -434,8 +474,6 @@ std::optional<std::string> mawSpecialText(uint16_t specialId, int itemPower, boo
             return plus(Engine::trNoop("+{amount} Intellect and Personality."));
         case 66:
             return Engine::tr("Regenerates Hit Points and Meditation Skill +{amount}", {{"amount", meditation}});
-        case 69:
-            return Engine::tr("+20 Air Resistance.");
         case 74:
             return plus(Engine::trNoop("+{amount} Personality and Accuracy."));
         case 75:
@@ -482,7 +520,6 @@ void applyMawSpecial(
         "AirMagic", "BodyMagic", "DarkMagic", "EarthMagic", "FireMagic", "LightMagic", "MindMagic", "SpiritMagic",
         "WaterMagic",
     };
-    static const std::array<uint16_t, 4> MeditationSpecials = {38, 47, 55, 66};
     static const std::array<uint16_t, 10> EffectElsewhere = {16, 36, 37, 38, 40, 41, 44, 50, 54, 59};
     bool handled = false;
 
@@ -554,7 +591,7 @@ void applyMawSpecial(
         case 25:
             immune({CharacterCondition::Dead, CharacterCondition::Eradicated});
             return;
-        case 62:
+        case IdentifyingSpecial:
             addCappedSkillBonus(bonuses, wearer, "IdentifyItem", 3);
             addCappedSkillBonus(bonuses, wearer, "IdentifyMonster", 3);
             return;
@@ -621,6 +658,15 @@ std::vector<std::string> artifactPowerLines(
         lines.push_back(Engine::tr("Permanent Feather Fall for the party"));
     }
 
+    // What a world's artifact gives outside MAW's budgets (Xeen's Dominion). Its Energy resistance is not named: MAW
+    // resists Energy with the weakest of the six resistances.
+    if (const int percent = itemDefinition.contentEffect.physicalDamageTakenPercent; percent != 0)
+    {
+        const std::string amount = (percent > 0 ? "+" : "") + std::to_string(percent) + "%";
+        lines.push_back(Engine::tr(
+            "{stat} {amount}", {{"stat", Engine::tr("Physical damage taken")}, {"amount", amount}}));
+    }
+
     // Poison and disease are one word each to the player.
     struct Immunity
     {
@@ -638,7 +684,7 @@ std::vector<std::string> artifactPowerLines(
         {{CharacterCondition::DiseaseWeak, CharacterCondition::DiseaseMedium, CharacterCondition::DiseaseSevere},
             Engine::trNoop("Disease")},
         {{CharacterCondition::Paralyzed}, Engine::trNoop("Paralysis")},
-        {{CharacterCondition::Petrified}, Engine::trNoop("Stone")},
+        {{CharacterCondition::Petrified}, Engine::trcNoop("condition", "Stone")},
         {{CharacterCondition::Dead}, Engine::trNoop("Death")},
         {{CharacterCondition::Eradicated}, Engine::trNoop("Eradication")},
     }};
@@ -650,7 +696,7 @@ std::vector<std::string> artifactPowerLines(
                 [&worn](CharacterCondition condition)
                 { return worn.magicalConditionImmunities.test(size_t(condition)); }))
         {
-            names.push_back(Engine::tr(immunity.name));
+            names.push_back(Engine::localize(immunity.name, "condition"));
         }
     }
 
@@ -726,10 +772,11 @@ int mawWornItemCount(const Character &character, std::initializer_list<uint32_t>
     return count;
 }
 
-bool mawIsHalberd(uint32_t itemId)
+bool mawIsHalberd(const ItemDefinition &itemDefinition)
 {
     static constexpr std::array<uint32_t, 12> Halberds = {46, 47, 48, 49, 50, 507, 838, 839, 840, 1638, 1639, 1640};
-    return std::find(Halberds.begin(), Halberds.end(), itemId) != Halberds.end();
+    return std::find(Halberds.begin(), Halberds.end(), itemDefinition.itemId) != Halberds.end()
+        || itemDefinition.hasContentFlag("Halberd");
 }
 
 std::string mawWeaponSkill(const Character &character, const ItemDefinition &itemDefinition)
@@ -743,7 +790,7 @@ std::string mawWeaponSkill(const Character &character, const ItemDefinition &ite
         return pBlaster != nullptr ? pBlaster->skill : skill;
     }
 
-    if (skill != "Spear" || !mawIsHalberd(itemDefinition.itemId))
+    if (skill != "Spear" || !mawIsHalberd(itemDefinition))
     {
         return skill;
     }
@@ -767,6 +814,48 @@ bool mawRegenerationArtifact(uint32_t itemId, bool spellPoints)
                        : std::find(HealthArtifacts.begin(), HealthArtifacts.end(), itemId) != HealthArtifacts.end();
 }
 
+namespace
+{
+// A world's artifact that regenerates by its own effect row (MM9's Green Man, Xeen's Silverbough) counts as MAW's
+// regeneration artifacts do, the flat rate being dropped as MAW drops every item's (applyStandardItemEffects).
+bool itemRegenerates(const ItemDefinition &itemDefinition, bool spellPoints)
+{
+    const ItemContentEffect &effect = itemDefinition.contentEffect;
+    return mawRegenerationArtifact(itemDefinition.itemId, spellPoints)
+        || (spellPoints ? effect.spellRegenPerSecond : effect.healthRegenPerSecond) > 0.0f;
+}
+
+// Ethric's Staff, and a world's artifact that drains its wearer by its own effect row (Xeen's Marrow).
+bool itemDrainsHealth(const ItemDefinition &itemDefinition)
+{
+    return itemDefinition.itemId == 1317 || itemDefinition.contentEffect.healthRegenPerSecond < 0.0f;
+}
+}
+
+int mawWornDrainingArtifacts(const MawRules &rules, const Character &character)
+{
+    const ItemTable *pItemTable = rules.itemTable();
+
+    if (pItemTable == nullptr)
+    {
+        return mawWornItemCount(character, {1317});
+    }
+
+    int count = 0;
+
+    for (const EquippedSlot &slot : equippedSlots(character))
+    {
+        const ItemDefinition *pItem = slot.itemId != 0 ? pItemTable->get(slot.itemId) : nullptr;
+
+        if (pItem != nullptr && !slot.pState->broken && itemDrainsHealth(*pItem))
+        {
+            ++count;
+        }
+    }
+
+    return count;
+}
+
 int mawWornRegenerationArtifacts(const MawRules &rules, const Character &character, bool spellPoints)
 {
     const ItemTable *pItemTable = rules.itemTable();
@@ -779,15 +868,9 @@ int mawWornRegenerationArtifacts(const MawRules &rules, const Character &charact
             continue;
         }
 
-        // MM9's artifacts keep their fixed effects under MAW (MM9_BALANCE_DESIGN.md): one that regenerates (the Green
-        // Man, items.txt effect profile) counts as MAW's regeneration artifacts do, the flat rate being dropped as
-        // MAW drops every item's (applyStandardItemEffects).
         const ItemDefinition *pItem = pItemTable != nullptr ? pItemTable->get(slot.itemId) : nullptr;
-        const float ownRegeneration = pItem == nullptr ? 0.0f
-            : spellPoints ? pItem->contentEffect.spellRegenPerSecond
-                          : pItem->contentEffect.healthRegenPerSecond;
 
-        if (mawRegenerationArtifact(slot.itemId, spellPoints) || ownRegeneration > 0.0f)
+        if (pItem != nullptr ? itemRegenerates(*pItem, spellPoints) : mawRegenerationArtifact(slot.itemId, spellPoints))
         {
             ++count;
         }
@@ -1962,6 +2045,19 @@ void MawItemRules::applyItemEffects(
             bonuses.magicalBonuses.armorClass +=
                 itemDefinition.itemId == Galahad || itemDefinition.itemId == Pellinore ? 20 : 0;
             bonuses.itemSkillBonuses = skillsBefore;
+
+            // The enchantment a Special artifact is named for (Sun Cloak "of Light Magic", Minotaur's Axe "of Might")
+            // acts at item power 0: MAW gives every worn item its own (collectEnchant, collectEquipEffects).
+            if (runtimeState.specialEnchantId != 0)
+            {
+                applyMawSpecial(bonuses, wearer, runtimeState.specialEnchantId, 0, false, pSpecialTable);
+            }
+
+            if (runtimeState.standardEnchantId != 0)
+            {
+                addBaseEnchant(bonuses, wearer, runtimeState.standardEnchantId, runtimeState.standardEnchantPower,
+                    wears(wearer, LegendaryAffix::EnchantEcho));
+            }
         }
 
         if (itemDefinition.itemId == 1332)
@@ -2015,8 +2111,10 @@ void MawItemRules::applyItemEffects(
                 ? pStandardTable->get(runtimeState.standardEnchantId)
                 : nullptr)
         {
-            ItemEnchantRuntime::applyStandardEnchantBonus(
-                bonuses, pEntry->kind, std::max(1, int(runtimeState.standardEnchantPower)));
+            // A skill enchantment (Clanker's Amulet "of Alchemy") at most doubles the trained skill here too: MAW's
+            // GetSkill caps every item's.
+            addBaseEnchant(bonuses, wearer, int(pEntry->kind), std::max(1, int(runtimeState.standardEnchantPower)),
+                wears(wearer, LegendaryAffix::EnchantEcho));
         }
 
         applyMawSpecial(bonuses, wearer, runtimeState.specialEnchantId, fields.itemPower, celestial, pSpecialTable);
@@ -2085,7 +2183,7 @@ ItemWield MawItemRules::wield(const Character &character, const ItemDefinition &
         wield.twoHanded = false;
         wield.offHand = false;
     }
-    else if ((skill == "Axe" || mawIsHalberd(itemDefinition.itemId))
+    else if ((skill == "Axe" || mawIsHalberd(itemDefinition))
         && (character.raceId == Dwarf || character.raceId == Minotaur))
     {
         if (!wield.twoHanded)
@@ -2313,7 +2411,12 @@ std::string MawItemRules::specialText(
     const SpecialItemEnchantTable *pSpecialTable,
     const Character *pViewer) const
 {
-    if (m_rules.itemData().baseItem(itemDefinition.itemId) == nullptr)
+    // An artifact named for a special enchantment (Sun Cloak "of Light Magic") tells what it gives at item power 0, the
+    // damage ones at the party's level (applyItemEffects, weaponLevelDamage).
+    const MawArtifact *pArtifact = m_rules.itemData().artifact(itemDefinition.itemId);
+    const bool namedArtifact = pArtifact != nullptr && !pArtifact->ownEffects && item.specialEnchantId != 0;
+
+    if (!namedArtifact && m_rules.itemData().baseItem(itemDefinition.itemId) == nullptr)
     {
         return ItemInspectLine::enchantment(item, pStandardTable, pSpecialTable).text;
     }
@@ -2335,16 +2438,17 @@ std::string MawItemRules::specialText(
 
     // A damage enchantment shows the range it rolls at the item's level; stat, school and Meditation specials their
     // numbers at the item's power (checktext, IT:1801-1890).
-    const int itemPower = item.rulesetFields.itemPower;
-    const bool celestial = MawRarity(item.rulesetFields.lootRarity) == MawRarity::Celestial;
+    const int itemPower = namedArtifact ? 0 : item.rulesetFields.itemPower;
+    const bool celestial = !namedArtifact && MawRarity(item.rulesetFields.lootRarity) == MawRarity::Celestial;
 
     if (const MawDamageEnchant *pEnchant = mawDamageEnchant(item.specialEnchantId))
     {
         MawBalanceModel &model = m_rules.model(1);
+        const double damageLevel = namedArtifact ? m_rules.state().totalLevel() : itemPower * 5.0;
         const double levelDamage = pEnchant->spellOnly && !model.config().austerity
-            ? model.spellHit(itemPower * 5.0) * MawBalanceModel::SpellEnchantShare
+            ? model.spellHit(damageLevel) * MawBalanceModel::SpellEnchantShare
                 * (isTwoHanded(itemDefinition) ? 2 : 1)
-            : model.weaponLevelDamage(itemPower * 5.0, isTwoHanded(itemDefinition), 0, celestial);
+            : model.weaponLevelDamage(damageLevel, isTwoHanded(itemDefinition), 0, celestial);
         const MawEnchantRange range = mawEnchantDamageRange(levelDamage,
             pEnchant->minimum, pEnchant->maximum, pEnchant->coefficient, isTwoHanded(itemDefinition));
         // The viewer's Legendary 19 is in the range (GetLegendary19Mult, IT:1817-1826).
@@ -2377,6 +2481,13 @@ std::string MawItemRules::specialText(
     if (const std::optional<std::string> text = mawSpecialText(item.specialEnchantId, itemPower, celestial))
     {
         return *text;
+    }
+
+    // Shadow's Mask "Thieves'" and Lady Carmine's Dagger "Assassins'" among them: no promise of what they do not give.
+    if (std::find(SpecialsWithoutEffect.begin(), SpecialsWithoutEffect.end(), item.specialEnchantId)
+        != SpecialsWithoutEffect.end())
+    {
+        return {};
     }
 
     InventoryItem special = item;
@@ -2654,14 +2765,19 @@ std::vector<ItemInspectLine> MawItemRules::inspectLines(
             lines.push_back({power, 0x96c8ff});
         }
 
-        if (mawRegenerationArtifact(itemDefinition.itemId, false))
+        if (itemRegenerates(itemDefinition, false))
         {
             lines.push_back({Engine::tr("Regenerates Hit Points"), 0x96c8ff});
         }
 
-        if (mawRegenerationArtifact(itemDefinition.itemId, true))
+        if (itemRegenerates(itemDefinition, true))
         {
             lines.push_back({Engine::tr("Regenerates Spell Points"), 0x96c8ff});
+        }
+
+        if (itemDrainsHealth(itemDefinition))
+        {
+            lines.push_back({Engine::tr("Drains Hit Points"), 0xff3232});
         }
 
         if (pArtifact->attackDelayMultiplier < 1)
@@ -3337,6 +3453,7 @@ std::optional<LootFilterFacts> MawItemRules::lootFilterFacts(
     facts.itemLevel = item.rulesetFields.dropLevel;
     facts.alwaysKept = rarity >= MawRarity::Legendary || item.rulesetFields.legendaryAffixId != 0
         || itemDefinition.rarity == ItemRarity::Artifact || itemDefinition.rarity == ItemRarity::Relic;
+    facts.skillBonus = facts.group.has_value() && raisesSkill(item, itemDefinition, m_rules.itemData());
     return facts;
 }
 
@@ -3479,27 +3596,61 @@ float MawItemRules::shopServiceMultiplier(const ItemDefinition &itemDefinition, 
     return identify ? float(difficulty * difficulty) : 5.0f;
 }
 
-MawAusterityMerchant mawAusterityMerchantFactors(const Party &party)
+namespace
+{
+MawAusterityMerchant austerityMerchantFactors(const Character &member)
 {
     static constexpr std::array<double, 5> ServiceDiscount = {0, 0.2, 0.3, 0.4, 0.5};
     static constexpr std::array<double, 5> SaleMultiplier = {1, 1.15, 1.5, 2, 2.5};
     MawAusterityMerchant factors;
+    const CharacterSkill *pSkill = member.findSkill("Merchant");
+    const int mastery = pSkill != nullptr ? std::min(int(pSkill->mastery), 4) : 0;
+    const int level = pSkill != nullptr ? int(pSkill->level) + member.skillBonus("Merchant") : 0;
 
-    for (const Character &member : party.members())
+    if (mastery > 0 && level > 0)
     {
-        const CharacterSkill *pSkill = member.findSkill("Merchant");
-        const int mastery = pSkill != nullptr ? std::min(int(pSkill->mastery), 4) : 0;
-        const int level = pSkill != nullptr ? int(pSkill->level) + member.skillBonus("Merchant") : 0;
-
-        if (mastery > 0 && level > 0)
-        {
-            factors.service =
-                std::min(factors.service, (1 - ServiceDiscount[size_t(mastery)]) * std::pow(0.99, level));
-            factors.sale = std::max(factors.sale, SaleMultiplier[size_t(mastery)] * std::pow(1.01, level));
-        }
+        factors.service = (1 - ServiceDiscount[size_t(mastery)]) * std::pow(0.99, level);
+        factors.sale = SaleMultiplier[size_t(mastery)] * std::pow(1.01, level);
     }
 
     return factors;
+}
+}
+
+MawAusterityMerchant mawAusterityMerchantFactors(const Party &party)
+{
+    MawAusterityMerchant factors;
+    const auto countMerchant = [&factors](const Character &member)
+    {
+        const MawAusterityMerchant own = austerityMerchantFactors(member);
+        factors.service = std::min(factors.service, own.service);
+        factors.sale = std::max(factors.sale, own.sale);
+    };
+
+    for (const Character &member : party.members())
+    {
+        countMerchant(member);
+    }
+
+    if (const Character *pLent = party.lentSkillMember(SharedSkill::ServiceMerchant))
+    {
+        countMerchant(*pLent);
+    }
+
+    return factors;
+}
+
+int MawItemRules::shopServiceMerchantValue(const Character &member) const
+{
+    const CharacterSkill *pSkill = member.findSkill("Merchant");
+
+    if (m_rules.options().challengeMode != RulesetChallengeMode::Austerity || pSkill == nullptr || pSkill->level == 0)
+    {
+        return 0;
+    }
+
+    const MawAusterityMerchant factors = austerityMerchantFactors(member);
+    return int(std::min(1000.0 * factors.sale / factors.service, 1e9));
 }
 
 std::optional<int> MawItemRules::shopServicePrice(const Party &party, const HouseEntry &, bool) const
@@ -3593,11 +3744,12 @@ namespace
 {
 // The skill x mastery, items included, of every member who is up (not dead, eradicated, stoned, paralysed, unconscious
 // or asleep) and has the skill (rollers, zzzzzzMaw_RepairIdentify.lua:97-115).
-std::vector<int> repairIdentifyRollers(const Party &party, const std::string &skillName)
+// A skill another player's party lends is one roller more.
+std::vector<int> repairIdentifyRollers(const Party &party, SharedSkill skill)
 {
+    const std::string &skillName = sharedSkillName(skill);
     std::vector<int> rollers;
-
-    for (const Character &member : party.members())
+    const auto addRoller = [&rollers, &skillName](const Character &member)
     {
         const CharacterSkill *pSkill = member.findSkill(skillName);
         const int level = (pSkill != nullptr ? int(pSkill->level) : 0) + member.skillBonus(skillName);
@@ -3607,6 +3759,16 @@ std::vector<int> repairIdentifyRollers(const Party &party, const std::string &sk
         {
             rollers.push_back(expertise);
         }
+    };
+
+    for (const Character &member : party.members())
+    {
+        addRoller(member);
+    }
+
+    if (const Character *pLent = party.lentSkillMember(skill))
+    {
+        addRoller(*pLent);
     }
 
     return rollers;
@@ -3734,7 +3896,7 @@ std::optional<bool> MawItemRules::identifyOutsideBags(
     }
 
     // An identify hireling always identifies; without one, nobody with the skill uses up nothing.
-    const std::vector<int> identifiers = repairIdentifyRollers(party, "IdentifyItem");
+    const std::vector<int> identifiers = repairIdentifyRollers(party, SharedSkill::IdentifyItem);
     bool identified = party.canIdentifyItem(definition);
 
     if (!identified && identifiers.empty())
@@ -3780,8 +3942,8 @@ std::vector<std::string> MawItemRules::rollRepairIdentify(Party &party, uint64_t
     }
 
     RepairIdentifyRollers rollers;
-    rollers.repairers = repairIdentifyRollers(party, "RepairItem");
-    rollers.identifiers = repairIdentifyRollers(party, "IdentifyItem");
+    rollers.repairers = repairIdentifyRollers(party, SharedSkill::RepairItem);
+    rollers.identifiers = repairIdentifyRollers(party, SharedSkill::IdentifyItem);
     rollers.totalLevel = m_rules.state().totalLevel();
     bool wornRepaired = false;
 
@@ -3902,46 +4064,73 @@ std::vector<ItemInspectLine> MawItemRules::comparisonLines(
         "Ring", "Amulet"};
     const Character *pMember = party.member(memberIndex);
 
-    if (pMember == nullptr || party.itemTable() == nullptr
-        || std::find(Wearable.begin(), Wearable.end(), itemDefinition.equipStat) == Wearable.end())
+    const bool comparable = std::find(Wearable.begin(), Wearable.end(), itemDefinition.equipStat) != Wearable.end();
+
+    // A wand's blows are no weapon's numbers: it gets the refusal alone.
+    if (pMember == nullptr || party.itemTable() == nullptr || (!comparable && itemDefinition.equipStat != "WeaponW"))
     {
         return {};
     }
 
-    if (m_lastComparison && m_lastComparison->item == item && m_lastComparison->memberIndex == memberIndex
-        && m_lastComparison->equipment == pMember->equipment
-        && m_lastComparison->equipmentRuntime == pMember->equipmentRuntime)
+    // Why it would not go on, in place of numbers it cannot give (DEVIATIONS).
+    if (const std::optional<std::string> refusal = party.wearRefusal(memberIndex, item))
     {
-        return m_lastComparison->lines;
+        return {ItemInspectLine{.text = *refusal, .color = 0xff0000u}};
     }
 
-    m_lastComparison = Comparison{item, memberIndex, pMember->equipment, pMember->equipmentRuntime, {}};
-    const std::optional<CharacterEquipPlan> plan = GameMechanics::resolveCharacterEquipPlan(
-        *pMember, itemDefinition, party.itemTable(), nullptr, std::nullopt, false);
+    if (!comparable)
+    {
+        return {};
+    }
 
-    // The party's numbers as worn and with the item worn instead: two copies of it, rebuilt alike.
+    const std::optional<CharacterEquipPlan> plan =
+        GameMechanics::resolveEitherHandEquipPlan(*pMember, itemDefinition, party.itemTable(), nullptr);
+
+    // A level too low is already said by the popup's red "Level required".
+    if (!plan || int(pMember->level) < levelRequirement(itemDefinition, item.rulesetFields))
+    {
+        return {};
+    }
+
+    // The party's numbers as worn and with the item worn instead: two copies of it, rebuilt alike. What the item
+    // pushes out of another slot (a two-hander the shield, a shield the two-hander, the Marksman's other ranged weapon)
+    // comes off in the trial too.
     Party baseline = party;
     Party trial = party;
 
-    if (!plan || !trial.replaceEquippedItem(memberIndex, plan->targetSlot, item))
+    for (const std::optional<EquipmentSlot> &slot :
+        {plan->displacedSlot, ClassWeapons::excludedSlot(*pMember, itemDefinition, party.itemTable())})
     {
-        return {};
+        if (slot && *slot != plan->targetSlot)
+        {
+            trial.forceEquippedItem(memberIndex, *slot, InventoryItem{});
+        }
     }
 
-    baseline.refreshDerivedState();
-    baseline.refreshMemberResources(memberIndex);
-    trial.refreshMemberResources(memberIndex);
+    trial.forceEquippedItem(memberIndex, plan->targetSlot, item);
+
+    baseline.refreshAfterGearChange(memberIndex);
     const int partyCount = int(party.members().size());
-    const auto report = [&](const Party &source)
+    std::optional<MawClassBlasterShot> shot;
+    // Gear works through the party's auras too (a staff's resistance, Herondale's Lost Shield, the Lucky Hat), which
+    // the rules keep for the party in play: each copy's own for its numbers, and the party's put back after them.
+    const auto report = [&](Party &source)
     {
-        return mawPowerReport(m_rules, *source.member(memberIndex), *source.itemTable(),
+        const MawPartyRuntime kept = m_rules.partyRuntime();
+        m_rules.spellRules().updateAuras(source, 0.0f);
+        const Character &wearer = *source.member(memberIndex);
+        const MawPowerReport numbers = mawPowerReport(m_rules, wearer, *source.itemTable(),
             source.standardItemEnchantTable(), source.specialItemEnchantTable(), partyCount);
+        shot = mawClassBlasterShot(m_rules, wearer, *source.itemTable(), source.standardItemEnchantTable(),
+            source.specialItemEnchantTable());
+        m_rules.partyRuntime() = kept;
+        return numbers;
     };
     const MawPowerReport before = report(baseline);
     const MawPowerReport after = report(trial);
     const double powerBefore = std::max({before.melee, before.ranged, before.spell});
     const double powerAfter = std::max({after.melee, after.ranged, after.spell});
-    std::vector<ItemInspectLine> &lines = m_lastComparison->lines;
+    std::vector<ItemInspectLine> lines;
     const auto addLine = [&lines](std::string_view name, double before, double after)
     {
         const double change = before > 0 ? mawRound((after / before - 1) * 10000) / 100 : 0;
@@ -3959,9 +4148,9 @@ std::vector<ItemInspectLine> MawItemRules::comparisonLines(
     addLine(Engine::trNoop("Power"), powerBefore, powerAfter);
     addLine(Engine::trNoop("Vitality"), before.vitality, after.vitality);
 
-    // A blaster in the hands of a class that shoots it as a bow (the Marksman's): the shot it would fire.
-    if (const std::optional<MawClassBlasterShot> shot = mawClassBlasterShot(m_rules, *trial.member(memberIndex),
-            *trial.itemTable(), trial.standardItemEnchantTable(), trial.specialItemEnchantTable()))
+    // A blaster in the hands of a class that shoots it as a bow (the Marksman's): the shot it would fire (the trial's,
+    // reported last).
+    if (shot)
     {
         lines.push_back({Engine::tr("Your shot: {minimum}-{maximum} damage, recovery {recovery}",
                              {{"minimum", shot->minimum}, {"maximum", shot->maximum},

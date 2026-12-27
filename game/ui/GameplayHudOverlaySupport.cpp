@@ -8,6 +8,7 @@
 
 #include "game/gameplay/GameMechanics.h"
 #include "game/gameplay/GameplayInputFrame.h"
+#include "game/gameplay/MasteryTeacherDialog.h"
 #include "game/gameplay/SummoningSpellCasts.h"
 #include "game/items/InventoryBags.h"
 #include "game/items/QuickItemSlots.h"
@@ -111,6 +112,31 @@ SkillMastery spellInspectCasterMasteryForSpell(const Character *pCaster, uint32_
 constexpr const char *SpellInspectNumberColorCode = "\f65535";
 constexpr const char *SpellInspectGoldColorCode = "\f58930";
 constexpr const char *SpellInspectResetColorCode = "\f00000";
+
+// "Heals 84 hit points" in the damage line's gold with a white number.
+std::string spellInspectHealLine(const PartySpellSystem::HealPreview &heal)
+{
+    const std::string amount = SpellInspectNumberColorCode + std::to_string(heal.amount) + SpellInspectGoldColorCode;
+    const uint64_t count = uint64_t(std::max(0, heal.amount));
+    std::string line = SpellInspectGoldColorCode;
+
+    switch (heal.reach)
+    {
+        case PartySpellSystem::HealReach::OneMember:
+            line += Engine::trn("Heals {amount} hit point", "Heals {amount} hit points", count, {{"amount", amount}});
+            break;
+        case PartySpellSystem::HealReach::EveryMember:
+            line += Engine::trn("Heals each party member for {amount} hit point",
+                "Heals each party member for {amount} hit points", count, {{"amount", amount}});
+            break;
+        case PartySpellSystem::HealReach::SharedPool:
+            line += Engine::trn("Adds {amount} hit point to those the party shares",
+                "Adds {amount} hit points to those the party shares", count, {{"amount", amount}});
+            break;
+    }
+
+    return line + SpellInspectResetColorCode;
+}
 
 // "Damage: 12-36, average 24" in gold with white numbers ("9 x 12-36" for a fan of missiles), and under it in ivory a
 // ruleset's crit (MAW's): what one hit deals before the target's resistances. On a map that takes a share of every
@@ -621,10 +647,10 @@ CharacterSkillUiData buildCharacterSkillUiData(const Character *pCharacter)
     return data;
 }
 
-// 0: reachable now, 1: after a promotion, 2: never. The rules may lift the class's cap (MAW's solo Lone Discipline).
+// masteryAvailability for the character: the rules may lift the class's caps (SkillRules::masteryReach).
 int skillMasteryAvailability(
     const ClassSkillTable *pClassSkillTable,
-    const SkillRules *pSkillRules,
+    const Party *pParty,
     const Character *pCharacter,
     const std::string &skillName,
     SkillMastery mastery)
@@ -634,22 +660,14 @@ int skillMasteryAvailability(
         return 0;
     }
 
-    SkillMastery now = pClassSkillTable->getEffectiveCap(pCharacter->className, pCharacter->raceId, skillName);
-    SkillMastery promoted =
-        pClassSkillTable->getHighestPromotionEffectiveCap(pCharacter->className, pCharacter->raceId, skillName);
-
-    if (pSkillRules != nullptr)
-    {
-        now = pSkillRules->masteryCap(*pCharacter, skillName, now);
-        promoted = pSkillRules->promotedMasteryCap(*pCharacter, skillName, promoted);
-    }
-
-    if (now >= mastery)
-    {
-        return 0;
-    }
-
-    return promoted >= mastery ? 1 : 2;
+    return masteryAvailability(
+        gameRulesFor(pParty).skills.masteryReach(
+            *pCharacter,
+            skillName,
+            pClassSkillTable->getEffectiveCap(pCharacter->className, pCharacter->raceId, skillName),
+            pClassSkillTable->getHighestPromotionEffectiveCap(pCharacter->className, pCharacter->raceId, skillName),
+            pParty != nullptr ? pParty->members().size() : 0),
+        mastery);
 }
 }
 
@@ -1163,6 +1181,20 @@ void GameplayHudOverlaySupport::updateCharacterInspectOverlay(
                     overlay.footer = ruled.footer;
                 }
 
+                if (pCharacter != nullptr)
+                {
+                    const std::string need = secondMasteryRequirementText(gameRulesFor(context.partyReadOnly()).skills,
+                        *pCharacter, row.canonicalName, SkillMastery::Grandmaster);
+                    grandmasterDescription += need.empty() ? "" : " (" + need + ")";
+                }
+
+                if (row.canonicalName == "Cover" && context.coversOtherPlayers())
+                {
+                    overlay.body += "\n\n" + Engine::tr(
+                        "Co-op: when nobody of their own party does, the character also covers other players nearby, "
+                        "and takes the whole blow.");
+                }
+
                 // The class's shot passives (the Marksman's) under its shooting skills.
                 if (row.canonicalName == "Bow" || row.canonicalName == "Blaster")
                 {
@@ -1172,12 +1204,11 @@ void GameplayHudOverlaySupport::updateCharacterInspectOverlay(
                     }
                 }
 
-                const SkillRules *popupSkillRules =
-                    context.partyReadOnly() != nullptr ? &gameRulesFor(context.partyReadOnly()).skills : nullptr;
+                const Party *pPopupParty = context.partyReadOnly();
                 overlay.normal.text = Engine::tr("Normal: {effect}", {{"effect", normalDescription}});
                 overlay.normal.availability = skillMasteryAvailability(
                     context.classSkillTable(),
-                    popupSkillRules,
+                    pPopupParty,
                     pCharacter,
                     row.canonicalName,
                     SkillMastery::Normal);
@@ -1185,7 +1216,7 @@ void GameplayHudOverlaySupport::updateCharacterInspectOverlay(
                 overlay.expert.text = Engine::tr("Expert: {effect}", {{"effect", expertDescription}});
                 overlay.expert.availability = skillMasteryAvailability(
                     context.classSkillTable(),
-                    popupSkillRules,
+                    pPopupParty,
                     pCharacter,
                     row.canonicalName,
                     SkillMastery::Expert);
@@ -1193,7 +1224,7 @@ void GameplayHudOverlaySupport::updateCharacterInspectOverlay(
                 overlay.master.text = Engine::tr("Master: {effect}", {{"effect", masterDescription}});
                 overlay.master.availability = skillMasteryAvailability(
                     context.classSkillTable(),
-                    popupSkillRules,
+                    pPopupParty,
                     pCharacter,
                     row.canonicalName,
                     SkillMastery::Master);
@@ -1201,7 +1232,7 @@ void GameplayHudOverlaySupport::updateCharacterInspectOverlay(
                 overlay.grandmaster.text = Engine::tr("Grandmaster: {effect}", {{"effect", grandmasterDescription}});
                 overlay.grandmaster.availability = skillMasteryAvailability(
                     context.classSkillTable(),
-                    popupSkillRules,
+                    pPopupParty,
                     pCharacter,
                     row.canonicalName,
                     SkillMastery::Grandmaster);
@@ -1240,6 +1271,19 @@ void GameplayHudOverlaySupport::updateCharacterInspectOverlay(
     tryShowSkillPopup("CharacterSkillsTechListRegion", "CharacterSkillsTechLevelHeader", skillUiData.techRows);
 }
 
+// The screens whose page covers the whole HUD: the portraits, gems and bars under it take no hover.
+static bool screenCoversHud(GameplayHudScreenState state)
+{
+    return state == GameplayHudScreenState::Journal
+        || state == GameplayHudScreenState::SaveGame
+        || state == GameplayHudScreenState::LoadGame
+        || state == GameplayHudScreenState::Controls
+        || state == GameplayHudScreenState::Keyboard
+        || state == GameplayHudScreenState::VideoOptions
+        || state == GameplayHudScreenState::TownPortal
+        || state == GameplayHudScreenState::LloydsBeacon;
+}
+
 void GameplayHudOverlaySupport::updateBuffInspectOverlay(
     GameplayScreenRuntime &context, int width, int height, bool showGameplayHud)
 {
@@ -1248,7 +1292,7 @@ void GameplayHudOverlaySupport::updateBuffInspectOverlay(
     const Party *pParty = context.partyReadOnly();
     const GameplayInputFrame *pInput = context.currentGameplayInputFrame();
     if (width <= 0 || height <= 0 || pParty == nullptr || pInput == nullptr || !showGameplayHud
-        || context.itemInspectOverlayReadOnly().active)
+        || screenCoversHud(context.currentHudScreenState()) || context.itemInspectOverlayReadOnly().active)
     {
         return;
     }
@@ -1330,6 +1374,20 @@ void GameplayHudOverlaySupport::updateBuffInspectOverlay(
             }
             overlay.above = false;
             anchor(hit->rect);
+        }
+        else if (const std::optional<GameplayResolvedHudLayoutElement> crest =
+                     GameplaySoloHud::crestAt(context, width, height, pInput->pointerX, pInput->pointerY))
+        {
+            // The emblem in the unit frame's corner: which way of playing this is.
+            overlay.title = pParty->soloRun() ? Engine::tr("Solo run") : Engine::tr("Lone hero");
+            overlay.body = pParty->loneHero()
+                ? Engine::tr("MAW's challenge for one adventurer: double base HP and SP, a fifth of the experience, "
+                             "no companions.")
+                : context.soloTalents()
+                ? Engine::tr("One adventurer in first person, with talents in place of companions.")
+                : Engine::tr("One adventurer in first person, without companions.");
+            overlay.above = false;
+            anchor(*crest);
         }
     }
     for (size_t i = 0;
@@ -1963,6 +2021,12 @@ void GameplayHudOverlaySupport::updateSpellInspectOverlay(
     {
         overlay.damage = spellInspectDamageLine(*damage, mapPercent);
     }
+    else if (const std::optional<PartySpellSystem::HealPreview> heal = pActiveMember != nullptr
+                 ? PartySpellSystem::healPreview(*pParty, *pActiveMember, *context.spellTable(), spellId)
+                 : std::nullopt)
+    {
+        overlay.damage = spellInspectHealLine(*heal);
+    }
     // A Summoning spell's numbers for the caster (its creature, ward, heal, ...) in the damage line's place.
     else if (pActiveMember != nullptr && context.monsterTable() != nullptr)
     {
@@ -2417,6 +2481,28 @@ bool GameplayHudOverlaySupport::nestedInventoryTabsShown(const GameplayScreenRun
         && InventoryBags::tabCount(gameRulesFor(pParty).items.bagCount(*pParty)) > 1;
 }
 
+GameplayHudOverlaySupport::ItemInspectViewer GameplayHudOverlaySupport::itemInspectViewer(
+    const GameplayScreenRuntime &context)
+{
+    const Party *pParty = context.partyReadOnly();
+
+    if (pParty == nullptr)
+    {
+        return {};
+    }
+
+    if (context.isAdventurersInnCharacterSourceActive())
+    {
+        return {.pCharacter = context.selectedCharacterScreenCharacter(), .memberIndex = std::nullopt};
+    }
+
+    const GameplayUiController::ItemInspectOverlayState &overlay = context.itemInspectOverlayReadOnly();
+    const bool owned = overlay.sourceType == GameplayUiController::ItemInspectSourceType::Inventory
+        || overlay.sourceType == GameplayUiController::ItemInspectSourceType::Equipment;
+    const size_t memberIndex = owned ? overlay.sourceMemberIndex : context.selectedCharacterScreenSourceIndex();
+    return {.pCharacter = pParty->member(memberIndex), .memberIndex = memberIndex};
+}
+
 std::optional<ItemPouch> GameplayHudOverlaySupport::inventoryPouchShown(const GameplayScreenRuntime &context)
 {
     const Party *pParty = context.partyReadOnly();
@@ -2611,6 +2697,13 @@ std::optional<GameplayResolvedHudLayoutElement> GameplayHudOverlaySupport::inven
 {
     std::optional<GameplayResolvedHudLayoutElement> box =
         context.resolveHudLayoutElement("CharacterInventorySearch", width, height, 0, 0);
+    const Party *pParty = context.partyReadOnly();
+
+    // The players' shared pouch has its button at the row's end, where the box ends without it.
+    if (box && pParty != nullptr && pParty->hasPouch(ItemPouch::Shared))
+    {
+        box->width = std::max(0.0f, box->width - std::round(32.0f * box->scale));
+    }
 
     if (!box || !inventoryTabsShown(context))
     {
@@ -3031,6 +3124,7 @@ void GameplayHudOverlaySupport::renderPouchIcon(
         pouch == ItemPouch::Crafting  ? "obsidian_bag_tag_crafting"
         : pouch == ItemPouch::Alchemy ? "obsidian_bag_tag_alchemy"
         : pouch == ItemPouch::Quest   ? "obsidian_bag_tag_quest"
+        : pouch == ItemPouch::Shared  ? "obsidian_bag_tag_shared"
                                       : "obsidian_bag_tag_loot");
 
     if (icon)
@@ -3039,10 +3133,17 @@ void GameplayHudOverlaySupport::renderPouchIcon(
     }
 }
 
-std::array<std::optional<ItemPouch>, 4> GameplayHudOverlaySupport::pouchButtons(const Party &party)
+std::array<std::optional<ItemPouch>, GameplayHudOverlaySupport::PouchButtonCount>
+GameplayHudOverlaySupport::pouchButtons(const Party &party)
 {
-    std::array<std::optional<ItemPouch>, 4> slots = {};
-    size_t slot = slots.size();
+    std::array<std::optional<ItemPouch>, PouchButtonCount> slots = {};
+    size_t slot = slots.size() - 1;
+
+    // The players' shared pouch has a slot of its own, so the party's own stay where they are without it.
+    if (party.hasPouch(ItemPouch::Shared))
+    {
+        slots[slot] = ItemPouch::Shared;
+    }
 
     for (const ItemPouch pouch : {ItemPouch::Quest, ItemPouch::Alchemy, ItemPouch::Crafting, ItemPouch::Loot})
     {
@@ -3055,8 +3156,15 @@ std::array<std::optional<ItemPouch>, 4> GameplayHudOverlaySupport::pouchButtons(
     return slots;
 }
 
-std::string GameplayHudOverlaySupport::pouchHoverText(ItemPouch pouch)
+std::string GameplayHudOverlaySupport::pouchHoverText(const Party &party, ItemPouch pouch)
 {
+    if (pouch == ItemPouch::Shared)
+    {
+        return party.campaign().sharedPouchOpen()
+            ? Engine::tr("Shared with all players; it stays in the host's world")
+            : Engine::tr("Shared with all players: closed, things can only be taken out");
+    }
+
     return pouch == ItemPouch::Crafting  ? Engine::tr("The party's crafting materials (Shift+B)")
         : pouch == ItemPouch::Alchemy ? Engine::tr("The party's potions, bottles and reagents")
         : pouch == ItemPouch::Quest   ? Engine::tr("The party's quest items")

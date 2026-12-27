@@ -19,6 +19,7 @@
 #include "game/items/InventoryBags.h"
 #include "game/items/ItemGenerator.h"
 #include "game/maps/MapIdentity.h"
+#include "game/party/LentSkills.h"
 #include "game/party/WorldSpells.h"
 #include "game/rules/RandomStreams.h"
 #include "game/rules/maw/MawRulesFactory.h"
@@ -76,6 +77,7 @@ const char *turnBasedStageName(TurnBasedCombatStage stage)
 void synchronizeTurnBasedPendingWorldActions(
     TurnBasedCombatRuntime &turnBasedCombatRuntime,
     IGameplayWorldRuntime *pWorldRuntime,
+    size_t missileVolleys,
     size_t &syncedPendingWorldActions)
 {
     if (!turnBasedCombatRuntime.active() || pWorldRuntime == nullptr)
@@ -84,9 +86,10 @@ void synchronizeTurnBasedPendingWorldActions(
         return;
     }
 
-    // The queue waits for a dash as it does for a missile: no monster acts on a party still on its way.
-    const size_t pendingWorldActions =
-        pWorldRuntime->turnBasedPendingWorldActionCount() + (pWorldRuntime->partyDashActive() ? 1 : 0);
+    // The queue waits for a dash as it does for a missile: no monster acts on a party still on its way. It waits for
+    // the missiles a volley has still to send too.
+    const size_t pendingWorldActions = pWorldRuntime->turnBasedPendingWorldActionCount() + missileVolleys
+        + (pWorldRuntime->partyDashActive() ? 1 : 0);
 
     while (syncedPendingWorldActions < pendingWorldActions)
     {
@@ -172,6 +175,39 @@ void migrateBlazenRescueRosterUnlock(Party &party)
         "save_migration name=blazen_rescue_roster_unlock"
         " source_qbit=" + std::to_string(RescuedBlazenStormlanceQBit)
         + " restored_qbit=" + std::to_string(BlazenStormlanceRosterUnlockQBit));
+}
+
+// Xeen's halberds and Hesper's Ion Pike were one-or-two-handed spears under MAW until 2026-12-23. A save may hold one in
+// an off hand the rules now keep it from, or a two-handed one beside a shield or weapon: what the off hand holds goes to
+// the packs. A grip the rules allow (a Master Lizardfolk's, a Minotaur's) stays.
+void migrateWorldHalberdGrips(Party &party)
+{
+    const ItemTable *pItemTable = party.itemTable();
+
+    if (pItemTable == nullptr)
+    {
+        return;
+    }
+
+    for (size_t index = 0; index < party.members().size(); ++index)
+    {
+        const Character &member = party.members()[index];
+        const ItemRules &rules = party.rules().items;
+        const ItemDefinition *pMainHand = pItemTable->get(member.equipment.mainHand);
+        const ItemDefinition *pOffHand = pItemTable->get(member.equipment.offHand);
+        const bool offHandBarred = pOffHand != nullptr && pOffHand->hasContentFlag("Halberd")
+            && !rules.wield(member, *pOffHand).offHand;
+        const bool bothHandsNeeded = pMainHand != nullptr && pMainHand->hasContentFlag("Halberd")
+            && rules.wield(member, *pMainHand).twoHanded;
+        InventoryItem item;
+
+        if ((offHandBarred || bothHandsNeeded)
+            && party.takeEquippedItemFromMember(index, EquipmentSlot::OffHand, item)
+            && !party.tryGrantInventoryItemStartingAt(index, item))
+        {
+            party.waitingGivenItems().push_back(item);
+        }
+    }
 }
 
 void synchronizeGameplayActiveMemberToReadyMember(
@@ -362,6 +398,7 @@ const PlaythroughStatistics &GameSession::playthroughStatistics() const
 void GameSession::setPartyState(const Party &party)
 {
     m_partyState = party;
+    m_partyState->setWatchingCinematic(false);
     bindPartyStateCampaign();
     m_partyState->setRules(rulesetGameRules());
     m_partyState->setSoloRun(m_ruleset.options.soloRun);
@@ -372,6 +409,7 @@ void GameSession::setPartyState(const Party &party)
 void GameSession::setPartyState(Party &&party)
 {
     m_partyState = std::move(party);
+    m_partyState->setWatchingCinematic(false);
     bindPartyStateCampaign();
     m_partyState->setRules(rulesetGameRules());
     m_partyState->setSoloRun(m_ruleset.options.soloRun);
@@ -393,6 +431,43 @@ void GameSession::setCoopSession(bool coopSession)
 {
     m_coopSession = coopSession;
     setQuestPouchShared(coopSession);
+    setCoopRules(coopSession ? SessionCoopRules : CoopRules{});
+}
+
+void GameSession::setCoopRules(const CoopRules &rules)
+{
+    m_coopRules = rules;
+    // The loaded map's party may still have a campaign of its own (setQuestPouchShared).
+    bindLoadedPartyToCampaign();
+    Party *pLocalParty = partyOfPlayer(LocalPlayer);
+
+    for (CampaignState *pCampaign : {&m_campaign, pLocalParty != nullptr ? &pLocalParty->campaign() : &m_campaign,
+             m_partyState ? &m_partyState->campaign() : &m_campaign})
+    {
+        pCampaign->setSharedPouchOpen(rules.sharedPouch);
+    }
+
+    // At once, not with the auras: those stand still while the world does (a travel vote, or a shop left open when
+    // the session ends).
+    updateLentSkills();
+}
+
+void GameSession::noteSharedPouchUse(SharedPouchUse use)
+{
+    if (!m_guestPlayers.empty())
+    {
+        m_sharedPouchUses.push_back(std::move(use));
+    }
+}
+
+std::vector<GameSession::SharedPouchUse> GameSession::takeSharedPouchUses()
+{
+    return std::exchange(m_sharedPouchUses, {});
+}
+
+const CoopRules &GameSession::coopRules() const
+{
+    return m_coopRules;
 }
 
 void GameSession::bindLoadedPartyToCampaign()
@@ -438,12 +513,15 @@ void GameSession::setQuestPouchShared(bool shared)
 
     // Shared, the quest items go to the world's pouch and the alchemy pouch of the Party pouches setting into the
     // bags; ended, they come back out of them where the setting is on, else the quest items go back into the bags.
+    // What is no quest item in a session only (a horseshoe, Party::pouchFor) goes the other way each time.
+    pLocalParty->gatherPouchItems();
+    pLocalParty->sortPouchItems();
+
     if (shared)
     {
-        pLocalParty->gatherPouchItems();
+        pLocalParty->gatherLooseQuestItems();
+        pLocalParty->takeOwnItemsFromQuestPouch();
     }
-
-    pLocalParty->sortPouchItems();
 }
 
 void GameSession::setLootPouch(bool enabled)
@@ -586,6 +664,18 @@ bool GameSession::removeGuestPlayer(PlayerId player)
         if (EventRuntimeState *pEventRuntimeState = m_pActiveWorldRuntime->eventRuntimeState())
         {
             pEventRuntimeState->coopParties.clear();
+            pEventRuntimeState->coopNotices.clear();
+        }
+    }
+
+    // A quest item in the leaver's hand is the world's, and stays in it.
+    if (GuestPlayer *pGuest = guestPlayer(player))
+    {
+        const GameplayUiController::HeldInventoryItemState &held = pGuest->ui.heldInventoryItem();
+
+        if (held.active && pGuest->party.pouchFor(held.item) == ItemPouch::Quest)
+        {
+            pGuest->party.addToPouch(ItemPouch::Quest, held.item);
         }
     }
 
@@ -712,6 +802,39 @@ bool GameSession::playersInAidSight(PlayerId first, PlayerId second)
     return firstBody && secondBody
         && m_pActiveWorldRuntime->hasClearLineBetween({firstBody->x, firstBody->y, firstBody->footZ + eye},
             {secondBody->x, secondBody->y, secondBody->footZ + eye});
+}
+
+std::vector<PlayerId> GameSession::playersWhoMayCover(PlayerId struck)
+{
+    std::vector<PlayerId> players;
+
+    if (!m_coopRules.coverOthers)
+    {
+        return players;
+    }
+
+    const auto consider = [&](PlayerId player)
+    {
+        const Party *pParty = player != struck ? partyOfPlayer(player) : nullptr;
+
+        // The clear line last: it is a walk through the map for each blow, and most parties have nobody who covers.
+        if (pParty != nullptr && pParty->inTheFight() && pParty->rules().combat.mayCover(*pParty)
+            && playersInAidSight(player, struck))
+        {
+            players.push_back(player);
+        }
+    };
+    consider(LocalPlayer);
+
+    for (const std::unique_ptr<GuestPlayer> &pGuest : m_guestPlayers)
+    {
+        if (!pGuest->loadingMap)
+        {
+            consider(pGuest->id);
+        }
+    }
+
+    return players;
 }
 
 void GameSession::notePendingMoveProposer(PlayerId player)
@@ -1138,12 +1261,15 @@ void GameSession::updateGuestPlayers(IGameplayWorldRuntime &worldRuntime, float 
 
     for (const std::unique_ptr<GuestPlayer> &pGuest : m_guestPlayers)
     {
-        // As a party's own movement frame does for it: recovery in real time, timed states by the game's clock.
+        // As a party's own movement frame does for it: recovery in real time, timed states by the game's clock. While
+        // its own game shows a cinematic they stand still (Party::advanceTimedStates), and are not caught up after it.
+        pGuest->party.setWatchingCinematic(pGuest->watchingCinematic);
         pGuest->party.setGameMinutes(gameMinutes);
         pGuest->party.updateRecovery(deltaSeconds);
 
         // The class bars drain in real time only, as the host's own party's (updateClassResources).
-        pGuest->party.updateClassResources(deltaSeconds, !m_turnBasedCombatRuntime.active());
+        pGuest->party.updateClassResources(
+            deltaSeconds, !m_turnBasedCombatRuntime.active() && !pGuest->watchingCinematic);
         pGuest->party.advanceTimedStates(std::max(0.0f, gameMinutes - pGuest->timedStatesGameMinutes) * 60.0f);
         pGuest->timedStatesGameMinutes = gameMinutes;
         pGuest->downSeconds = pGuest->party.hasActableMember() ? 0.0f : pGuest->downSeconds + deltaSeconds;
@@ -1156,6 +1282,22 @@ void GameSession::updateGuestPlayers(IGameplayWorldRuntime &worldRuntime, float 
 
     if (EventRuntimeState *pEventRuntimeState = worldRuntime.eventRuntimeState())
     {
+        // What the others were told since the last frame (a shrine's gift, a cleared map).
+        for (const auto &[pParty, text] : std::exchange(pEventRuntimeState->coopNotices, {}))
+        {
+            const auto guest = std::find_if(m_guestPlayers.begin(), m_guestPlayers.end(),
+                [pParty](const std::unique_ptr<GuestPlayer> &pGuest) { return &pGuest->party == pParty; });
+
+            if (guest != m_guestPlayers.end())
+            {
+                (*guest)->outcome.statusTexts.emplace_back(text, 4.0f);
+            }
+            else if (pParty == worldRuntime.party())
+            {
+                pEventRuntimeState->statusMessages.push_back(text);
+            }
+        }
+
         pEventRuntimeState->coopParties.clear();
 
         if (!m_guestPlayers.empty())
@@ -1199,12 +1341,19 @@ void GameSession::bindPartyStateCampaign()
     const bool questPouchShared = m_campaign.questPouchShared();
     m_campaign = m_partyState->campaign();
     m_campaign.setQuestPouchShared(questPouchShared);
+    m_campaign.setSharedPouchOpen(m_coopRules.sharedPouch);
     m_partyState->bindCampaign(&m_campaign);
 
     if (questPouchShared)
     {
         m_partyState->gatherPouchItems();
         m_partyState->sortPouchItems();
+
+        // A guest's game loads the host's world: what lies in that pouch is not its player's to take.
+        if (m_coopRole != CoopRole::Guest)
+        {
+            m_partyState->takeOwnItemsFromQuestPouch();
+        }
     }
 }
 
@@ -1400,6 +1549,31 @@ MawRules *GameSession::mawRules()
     return m_pMawRules.get();
 }
 
+void GameSession::updateFleetFootSpeed(IGameplayWorldRuntime &worldRuntime, float deltaSeconds)
+{
+    Party *pParty = worldRuntime.party();
+
+    if (pParty == nullptr)
+    {
+        return;
+    }
+
+    const PartyBuffState *pFleetFoot = pParty->partyBuff(PartyBuffId::FleetFoot);
+
+    if (pFleetFoot == nullptr)
+    {
+        m_fleetFootPace = {};
+        pParty->setSpellMovementMultiplier(1.0f);
+        return;
+    }
+
+    const FleetFootThreat threat = partyHasGreenAlert(worldRuntime) ? FleetFootThreat::None
+        : partyHasAlertedHostileNear(worldRuntime)                 ? FleetFootThreat::Alerted
+                                                                    : FleetFootThreat::HostileNear;
+    pParty->setSpellMovementMultiplier(
+        fleetFootSpeedMultiplier(pFleetFoot->power, m_fleetFootPace.update(threat, deltaSeconds)));
+}
+
 void GameSession::updateSummonerPets(IGameplayWorldRuntime &worldRuntime, float deltaSeconds)
 {
     // A co-op guest's pets' bodies carry its player's number in the host's world.
@@ -1513,7 +1687,72 @@ void GameSession::updateLentAuras(float deltaSeconds)
     }
 
     setRulesPartyInPlay(LocalPlayer);
+    updateLentSkills();
     m_aurasLent = !m_guestPlayers.empty();
+}
+
+void GameSession::updateLentSkills()
+{
+    Party *pLocalParty = partyOfPlayer(LocalPlayer);
+
+    if (coopReplica())
+    {
+        // The host's message brings a guest's (CoopSession::guestHandleSessionRules).
+        if (pLocalParty != nullptr && !m_coopRules.sharedSkills)
+        {
+            pLocalParty->setLentSkills({});
+        }
+
+        return;
+    }
+
+    std::vector<std::pair<PlayerId, std::vector<LentSkill>>> lenders;
+
+    if (m_coopRules.sharedSkills)
+    {
+        if (pLocalParty != nullptr)
+        {
+            lenders.emplace_back(LocalPlayer, skillsToLend(*pLocalParty));
+        }
+
+        for (const std::unique_ptr<GuestPlayer> &pGuest : m_guestPlayers)
+        {
+            // A party whose game is loading the map is not in the map yet.
+            if (!pGuest->loadingMap)
+            {
+                lenders.emplace_back(pGuest->id, skillsToLend(pGuest->party));
+            }
+        }
+    }
+
+    // No distance counts: a player is alone in a shop.
+    const auto lentTo = [&lenders](PlayerId player, const Party &borrower)
+    {
+        std::vector<LentSkill> lent;
+
+        for (const auto &[lender, skills] : lenders)
+        {
+            for (size_t index = 0; lender != player && index < skills.size(); ++index)
+            {
+                addLentSkill(lent, skills[index], borrower);
+            }
+        }
+
+        std::sort(lent.begin(), lent.end(),
+            [](const LentSkill &left, const LentSkill &right) { return left.skill < right.skill; });
+        return lent;
+    };
+
+    if (pLocalParty != nullptr)
+    {
+        pLocalParty->setLentSkills(lentTo(LocalPlayer, *pLocalParty));
+    }
+
+    for (const std::unique_ptr<GuestPlayer> &pGuest : m_guestPlayers)
+    {
+        pGuest->lentSkills = lentTo(pGuest->id, pGuest->party);
+        pGuest->party.setLentSkills(pGuest->lentSkills);
+    }
 }
 
 void GameSession::setRulesPartyInPlay(PlayerId player)
@@ -2047,6 +2286,23 @@ void GameSession::updateGameplay(
     const uint64_t totalBeginTickCount = collectPerformanceDiagnostics ? SDL_GetTicksNS() : 0;
     // While a cinematic plays the party takes no input: the frame runs on an input with nothing held.
     const bool cinematicPlaying = updateCinematics(rawInput, deltaSeconds);
+    // Nor is it fought or hurt, and its buffs keep their time (OY-866). Set anew every frame, so that no way out of a
+    // cinematic (its end, a skip, a map change, a load) can leave a party marked.
+    if (IGameplayWorldRuntime *pWatchedWorld = activeWorldRuntime())
+    {
+        if (Party *pOwnParty = pWatchedWorld->party())
+        {
+            pOwnParty->setWatchingCinematic(cinematicPlaying);
+        }
+    }
+
+    // In a co-op session the others fight on, unless each of them watches too or is down.
+    const bool cinematicStopsFight = cinematicPlaying
+        && std::none_of(m_guestPlayers.begin(), m_guestPlayers.end(),
+            [](const std::unique_ptr<GuestPlayer> &pGuest)
+            {
+                return !pGuest->loadingMap && pGuest->party.inTheFight();
+            });
     m_gameplayScreenRuntime.updateVoiceLines(deltaSeconds, cinematicPlaying);
     const GameplayInputFrame &unownedInput = cinematicPlaying ? m_cinematicInputFrame : rawInput;
     // A press belongs to the screen it began on. When another screen opens under a finger or button still down (a tap
@@ -2309,10 +2565,26 @@ void GameSession::updateGameplay(
             turnBasedMovementStep =
                 m_turnBasedCombatRuntime.noteMovementInput(worldInput, deltaSeconds, classicTurnKeys);
             worldMovementDeltaSeconds = m_turnBasedCombatRuntime.movementDeltaSecondsForFrame(deltaSeconds);
-            if (!turnBasedMovementStep && pWorldRuntime->partyNeedsTurnBasedPhysicsUpdate())
+            if (!turnBasedMovementStep)
             {
-                worldInput.turnBasedPhysicsStep = true;
-                worldMovementDeltaSeconds = deltaSeconds;
+                GameplayButtonInputState &flyUp = worldInput.actions[keyboardActionIndex(KeyboardAction::FlyUp)];
+                GameplayButtonInputState &flyDown = worldInput.actions[keyboardActionIndex(KeyboardAction::FlyDown)];
+                // In the movement stage the party rises, sinks and lands without spending movement points (OY-654).
+                const bool flightStep = m_turnBasedCombatRuntime.stage() == TurnBasedCombatStage::Movement
+                    && pWorldRuntime->partyNeedsTurnBasedFlightUpdate(flyUp.held || flyDown.held);
+
+                if (!flightStep)
+                {
+                    // The same keys climb ladders and swim: neither is free.
+                    flyUp = {};
+                    flyDown = {};
+                }
+
+                if (flightStep || pWorldRuntime->partyNeedsTurnBasedPhysicsUpdate())
+                {
+                    worldInput.turnBasedPhysicsStep = true;
+                    worldMovementDeltaSeconds = deltaSeconds;
+                }
             }
         }
 
@@ -2351,6 +2623,7 @@ void GameSession::updateGameplay(
         synchronizeTurnBasedPendingWorldActions(
             m_turnBasedCombatRuntime,
             pWorldRuntime,
+            m_playerCommands.missileVolleyCount(),
             m_turnBasedPendingWorldActions);
 
         logTurnBasedFrameTraceIfNeeded(
@@ -2368,6 +2641,8 @@ void GameSession::updateGameplay(
         if (!gameplayWorldPaused)
         {
             updateSummonerPets(*pWorldRuntime, deltaSeconds);
+            // Also through the player's phases of turn-based combat, in which the party walks.
+            updateFleetFootSpeed(*pWorldRuntime, deltaSeconds);
         }
 
         if (!gameplayWorldPaused && !turnBasedWorldPaused)
@@ -2386,17 +2661,14 @@ void GameSession::updateGameplay(
             // A ruleset's timers (MAW's poison, monster regeneration and auras, solo talents) follow the game clock,
             // which turn-based combat moves once per completed turn (GameplayController); actor AI time is not it.
             const bool turnBased = m_turnBasedCombatRuntime.active();
-            const float rulesSeconds = turnBased ? 0.0f : deltaSeconds;
-            gameRulesFor(pWorldRuntime->party()).monsters.updateMonsters(*pWorldRuntime, rulesSeconds);
+            // A cinematic holds them for the party that watches it (OY-866), and the monsters' once nobody fights.
+            const bool partyTimersHeld = turnBased || cinematicPlaying;
+            const float rulesSeconds = partyTimersHeld ? 0.0f : deltaSeconds;
+            gameRulesFor(pWorldRuntime->party()).monsters.updateMonsters(
+                *pWorldRuntime, turnBased || cinematicStopsFight ? 0.0f : deltaSeconds);
 
             if (Party *pParty = pWorldRuntime->party())
             {
-                // MM9's Fleet Foot: its speed, the speed-up a quarter larger while no hostile is near.
-                const PartyBuffState *pFleetFoot = pParty->partyBuff(PartyBuffId::FleetFoot);
-                pParty->setSpellMovementMultiplier(pFleetFoot != nullptr
-                    ? fleetFootSpeedMultiplier(pFleetFoot->power, partyHasGreenAlert(*pWorldRuntime))
-                    : 1.0f);
-
                 // Hesper's Berserker's Seed works while a hostile is in melee reach: tested a few times a second, and
                 // only while a member wears one.
                 if (pParty->implantMeleeReachCheckDue(deltaSeconds))
@@ -2407,14 +2679,14 @@ void GameSession::updateGameplay(
                 updateLentAuras(deltaSeconds);
 
                 // A zero step applies the auras at once, so turn-based frames leave them to the turn.
-                if (!turnBased)
+                if (!partyTimersHeld)
                 {
                     pParty->rules().spells.updateAuras(*pParty, deltaSeconds);
                     pParty->rules().skills.updateRegeneration(*pParty, *pWorldRuntime, deltaSeconds);
                 }
 
                 // The class bars drain in real time only (user, 2026-12-11); their per-second limit counts always.
-                pParty->updateClassResources(deltaSeconds, !turnBased);
+                pParty->updateClassResources(deltaSeconds, !partyTimersHeld);
 
                 pParty->rules().combat.updateCombat(*pParty, *pWorldRuntime, rulesSeconds);
                 pParty->rules().classes.update(*pParty, *pWorldRuntime, rulesSeconds);
@@ -2441,6 +2713,12 @@ void GameSession::updateGameplay(
         else if (turnBasedWorldPaused)
         {
             pWorldRuntime->updateTurnBasedPausedActorAnimations(deltaSeconds);
+
+            // A turn's volley flies while the monsters wait.
+            if (!gameplayWorldPaused)
+            {
+                m_playerCommands.updateMissileVolleys(deltaSeconds);
+            }
         }
 
         if (!gameplayWorldPaused)
@@ -2451,6 +2729,7 @@ void GameSession::updateGameplay(
         synchronizeTurnBasedPendingWorldActions(
             m_turnBasedCombatRuntime,
             pWorldRuntime,
+            m_playerCommands.missileVolleyCount(),
             m_turnBasedPendingWorldActions);
 
         // A Time Stop ends turn-based combat: time stands still for the party to act in real time, not turn by turn
@@ -2462,7 +2741,9 @@ void GameSession::updateGameplay(
             m_gameplayScreenRuntime.setStatusBarEvent(Engine::tr("Realtime mode"));
         }
 
-        if (!gameplayWorldPaused)
+        // A cinematic holds the attack stage where it is: the monsters' queued turns would pass without a blow.
+        if (!gameplayWorldPaused
+            && !(cinematicStopsFight && m_turnBasedCombatRuntime.stage() == TurnBasedCombatStage::Attack))
         {
             m_turnBasedCombatRuntime.update(pWorldRuntime->party(), pWorldRuntime, deltaSeconds);
         }
@@ -2495,7 +2776,15 @@ void GameSession::updateGameplay(
                         return partyOfPlayer(player);
                     },
                     pWorldRuntime,
-                    &m_gameplayScreenRuntime);
+                    &m_gameplayScreenRuntime,
+                    {[this](PlayerId player) { return playersWhoMayCover(player); },
+                        [this](PlayerId player, const std::string &text)
+                        {
+                            if (GuestPlayer *pGuest = guestPlayer(player))
+                            {
+                                pGuest->outcome.statusTexts.emplace_back(text, 2.0f);
+                            }
+                        }});
                 setRulesPartyInPlay(LocalPlayer);
             }
         }
@@ -2599,11 +2888,26 @@ public:
             return;
         }
 
+        // What the story does to the party during its own cinematic counts: a cue that hurts it hurts it, and one
+        // that lets time pass ages its buffs.
+        Party *pParty = m_world.party();
+        const bool watching = pParty != nullptr && pParty->watchingCinematic();
+
+        if (watching)
+        {
+            pParty->setWatchingCinematic(false);
+        }
+
         size_t previousMessageCount = 0;
 
         if (!m_world.executeMapEvent(eventId, previousMessageCount))
         {
             std::cerr << "Cinematic: map event " << eventId << " did not run\n";
+        }
+
+        if (watching)
+        {
+            pParty->setWatchingCinematic(true);
         }
     }
 
@@ -3191,6 +3495,62 @@ void GameSession::updateQuestHandInMarkerCache()
     m_questHandInMarkerCache.update(stamp, m_questMarkerHouseDoors, actors, sources);
 }
 
+std::shared_ptr<const QuestJournal> GameSession::buildQuestJournal()
+{
+    Party *pParty = m_pActiveWorldRuntime != nullptr ? m_pActiveWorldRuntime->party() : nullptr;
+
+    if (m_pDataRepository == nullptr || !m_pDataRepository->isBound() || pParty == nullptr)
+    {
+        return nullptr;
+    }
+
+    const QuestHandInMarkerSources sources = {
+        .pParty = pParty,
+        .pJournalQuestTable = &data().journalQuestTable(),
+        .pNpcDialogTable = &data().npcDialogTable(),
+        .pHouseTable = &data().houseTable(),
+        .pEventRuntimeState = std::as_const(*m_pActiveWorldRuntime).eventRuntimeState(),
+        .pGlobalProgram = m_pActiveWorldRuntime->globalEventProgram(),
+        .pSceneEventContext = m_pActiveWorldRuntime->sceneEventContext(),
+    };
+    const bool eventsLoaded =
+        sources.pEventRuntimeState != nullptr && sources.pGlobalProgram != nullptr && *sources.pGlobalProgram;
+    const JournalQuestTable &quests = data().journalQuestTable();
+    const Mm9RudeDialogueTable &rudeDialogue = data().mm9RudeDialogueTable();
+    const Mm9QuestInteractionTable &interactions = data().mm9QuestInteractionTable();
+    const auto handInReady = [&](const QuestPerson &person, uint32_t qbitId)
+    {
+        const JournalQuestEntry *pEntry = quests.find(qbitId);
+
+        if (pEntry != nullptr && !pEntry->links.needs.empty())
+        {
+            return questNeedsHold(pEntry->links.needs, *pParty);
+        }
+
+        return person.npcId != 0
+            ? eventsLoaded && m_questHandInMarkerCache.takesNow(person.npcId, qbitId, sources)
+            : Mm9QuestMarkerResolver().takesNow(person.name, qbitId, *pParty, rudeDialogue, interactions);
+    };
+    return std::make_shared<const QuestJournal>(Game::buildQuestJournal(quests, *pParty,
+        {
+            .pDetails = &data().questJournalTable(),
+            .pNpcDialogTable = &data().npcDialogTable(),
+            .pGlobalProgram = eventsLoaded ? &**sources.pGlobalProgram : nullptr,
+            .pMm9RudeDialogueTable = &rudeDialogue,
+            .pMm9QuestInteractionTable = &interactions,
+            .handInReady = handInReady,
+            .continentOfMap = [this, pParty](const std::string &mapFileName)
+            {
+                const MapStatsEntry *pMap = data().mapStats().findByFileName(mapFileName);
+                const TrainerDirectory *pDirectory =
+                    pParty->trainerDirectory() != nullptr ? &pParty->trainerDirectory()->forParty(*pParty) : nullptr;
+                const std::optional<uint32_t> continent = pMap != nullptr && pDirectory != nullptr
+                    ? pDirectory->cardContinent(pMap->mergedContinentId) : std::nullopt;
+                return continent ? pDirectory->continentName(*continent) : std::string();
+            },
+        }));
+}
+
 void GameSession::clearSharedInputFrameResult(bool blockWorldInput)
 {
     m_sharedInputFrameResult = {};
@@ -3687,6 +4047,7 @@ void GameSession::captureOutdoorRuntimeState(
     m_currentSceneKind = SceneKind::Outdoor;
     m_currentMapFileName = mapFileName;
     m_partyState = party;
+    m_partyState->setWatchingCinematic(false);
     bindPartyStateCampaign();
     m_partyState->setStatistics(&m_playthroughStatistics);
     m_outdoorPartyState = partySnapshot;
@@ -3702,6 +4063,7 @@ void GameSession::captureOutdoorRuntimeState(
     {
         // A kept state names no party: the list is the running map's (EventRuntimeState::coopParties).
         normalizedWorldSnapshot.eventRuntimeState->coopParties.clear();
+        normalizedWorldSnapshot.eventRuntimeState->coopNotices.clear();
         mergeNamedGlobalVarsFromRuntime(*normalizedWorldSnapshot.eventRuntimeState);
         applyNamedGlobalVarsToRuntime(*normalizedWorldSnapshot.eventRuntimeState);
     }
@@ -3718,6 +4080,7 @@ void GameSession::captureIndoorRuntimeState(
     m_currentSceneKind = SceneKind::Indoor;
     m_currentMapFileName = mapFileName;
     m_partyState = party;
+    m_partyState->setWatchingCinematic(false);
     bindPartyStateCampaign();
     m_partyState->setStatistics(&m_playthroughStatistics);
     m_gameMinutes = std::max(0.0f, snapshot.worldRuntime.gameMinutes);
@@ -3732,6 +4095,7 @@ void GameSession::captureIndoorRuntimeState(
     if (normalizedSnapshot.eventRuntimeState)
     {
         normalizedSnapshot.eventRuntimeState->coopParties.clear();
+        normalizedSnapshot.eventRuntimeState->coopNotices.clear();
         mergeNamedGlobalVarsFromRuntime(*normalizedSnapshot.eventRuntimeState);
         applyNamedGlobalVarsToRuntime(*normalizedSnapshot.eventRuntimeState);
     }
@@ -3953,6 +4317,11 @@ void GameSession::restoreFromSaveData(const GameSaveData &saveData)
     if (m_partyState && saveData.sourceSaveVersion < SaveVersionFormationsEverywhere)
     {
         m_partyState->arrangeDefaultFormationByHealth();
+    }
+
+    if (m_partyState)
+    {
+        migrateWorldHalberdGrips(*m_partyState);
     }
 
     // Saves from before the random streams get their root seed when first loaded.

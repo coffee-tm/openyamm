@@ -699,7 +699,8 @@ bool ScenarioRuntimeDriver::startNewGame(
     const std::string &startMapFileName,
     std::string &failure,
     const PartySeed *pSeed,
-    const RulesetSelection &ruleset)
+    const RulesetSelection &ruleset,
+    bool loneHero)
 {
     if (!initialize(failure))
     {
@@ -752,6 +753,10 @@ bool ScenarioRuntimeDriver::startNewGame(
     {
         makeSoloRunParty(sessionParty);
         giveSoloRunStartScrolls(sessionParty);
+    }
+    else if (loneHero)
+    {
+        makeLoneHeroParty(sessionParty);
     }
     session.setGameMinutes(9.0f * 60.0f);
     static_cast<void>(continentId);
@@ -943,6 +948,7 @@ bool ScenarioRuntimeDriver::holdGamepad(const GamepadState &state, float seconds
         mapperInput.pBindings = &bindings;
         mapperInput.inPlay =
             session.gameplayScreenRuntime().currentHudScreenState() == GameplayHudScreenState::Gameplay;
+        mapperInput.targeting = session.gameplayScreenState().pendingSpellTarget().active;
         mapperInput.screenWidth = ScenarioViewWidth;
         mapperInput.screenHeight = ScenarioViewHeight;
         mapperInput.mousePointerX = input.pointerX;
@@ -3829,6 +3835,21 @@ void ScenarioRuntimeDriver::clickHud(float x, float y)
     session.bindCurrentGameplayInputFrame(nullptr);
 }
 
+void ScenarioRuntimeDriver::pressEscape()
+{
+    GameSession &session = ScenarioGameApplicationAccess::gameSession(m_application);
+    GameplayInputFrame input = {};
+    input.screenWidth = ScenarioViewWidth;
+    input.screenHeight = ScenarioViewHeight;
+    input.pointerX = ScenarioViewWidth * 0.5f;
+    input.pointerY = ScenarioViewHeight * 0.5f;
+    input.keyboardHeld[SDL_SCANCODE_ESCAPE] = true;
+    session.updateGameplay(input, RuntimeStepSeconds, false);
+    input.keyboardHeld[SDL_SCANCODE_ESCAPE] = false;
+    session.updateGameplay(input, RuntimeStepSeconds, false);
+    session.bindCurrentGameplayInputFrame(nullptr);
+}
+
 bool ScenarioRuntimeDriver::clickPetOrder(size_t order, std::string &failure)
 {
     GameSession &session = ScenarioGameApplicationAccess::gameSession(m_application);
@@ -4081,6 +4102,41 @@ bool ScenarioRuntimeDriver::shopSlot(size_t slot, uint32_t &itemId, int &price, 
     return true;
 }
 
+bool ScenarioRuntimeDriver::readLookOnlyLetter(uint32_t itemId)
+{
+    GameplayScreenRuntime &runtime =
+        ScenarioGameApplicationAccess::gameSession(m_application).gameplayScreenRuntime();
+    Party *pParty = runtime.party();
+
+    for (size_t memberIndex = 0; pParty != nullptr && memberIndex < pParty->members().size(); ++memberIndex)
+    {
+        const std::optional<BagItemRef> found = findCarriedItem(*pParty, memberIndex, itemId);
+
+        if (!found || !InventoryBags::lookOnlyText(*pParty, found->bag))
+        {
+            continue;
+        }
+
+        const InventoryItem *pItem =
+            InventoryBags::itemInBagAt(*pParty, memberIndex, found->bag, found->gridX, found->gridY);
+
+        if (pItem == nullptr || !runtime.itemService().readLetterInPlace(runtime, memberIndex, *pItem))
+        {
+            return false;
+        }
+
+        // The click that opened it is let go, and a second one closes it.
+        const bool stayed = runtime.itemService().keepScrollUntilClick(true)
+            && runtime.itemService().keepScrollUntilClick(false)
+            && runtime.readableScrollOverlayReadOnly().active && !runtime.readableScrollOverlayReadOnly().body.empty();
+        runtime.itemService().keepScrollUntilClick(true);
+        runtime.itemService().keepScrollUntilClick(false);
+        return stayed && !runtime.readableScrollOverlayReadOnly().active;
+    }
+
+    return false;
+}
+
 bool ScenarioRuntimeDriver::liftCarriedItem(uint32_t itemId, std::string &refusal)
 {
     GameplayScreenRuntime &runtime =
@@ -4239,13 +4295,15 @@ bool ScenarioRuntimeDriver::equipCarriedItemByPaperdoll(
     // As GameplayPartyOverlayInputController's drop on the paperdoll (no doll type: no doll's own restriction): a
     // hand has no slot of its own there, the doll's right half prefers the off hand.
     const bool hand = slot == EquipmentSlot::MainHand || slot == EquipmentSlot::OffHand;
-    const std::optional<CharacterEquipPlan> plan = GameMechanics::resolveCharacterEquipPlan(*pMember,
-        *pItemDefinition, pParty->itemTable(), nullptr, hand ? std::nullopt : std::optional<EquipmentSlot>(slot),
-        slot == EquipmentSlot::OffHand);
+    const std::optional<EquipmentSlot> explicitSlot = hand ? std::nullopt : std::optional<EquipmentSlot>(slot);
+    const bool preferOffHand = slot == EquipmentSlot::OffHand;
+    const std::optional<CharacterEquipPlan> plan = GameMechanics::resolveCharacterEquipPlan(
+        *pMember, *pItemDefinition, pParty->itemTable(), nullptr, explicitSlot, preferOffHand);
 
     if (!plan)
     {
-        status = GameMechanics::equipRefusalReason(*pMember, *pItemDefinition, nullptr)
+        status = GameMechanics::equipPlanRefusalReason(
+            *pMember, *pItemDefinition, pParty->itemTable(), nullptr, explicitSlot, preferOffHand)
                      .value_or(Engine::tr("Can't equip that item there"));
         return true;
     }
@@ -4265,10 +4323,10 @@ bool ScenarioRuntimeDriver::equipCarriedItemByPaperdoll(
     if (!pParty->tryEquipItemOnMember(
             memberIndex, plan->targetSlot, item, plan->displacedSlot, plan->autoStoreDisplacedItem, held))
     {
+        status = pParty->lastStatus();
         std::optional<InventoryItem> replaced;
         InventoryBags::placeInBag(
             *pParty, found->memberIndex, found->bag, bagCount, item, found->gridX, found->gridY, replaced);
-        status = pParty->lastStatus();
         return true;
     }
 

@@ -2,6 +2,7 @@
 
 #include "engine/AssetFileSystem.h"
 #include "game/arcomage/ArcomageTypes.h"
+#include "game/gameplay/QuestJournal.h"
 #include "game/gameplay/TrainerDirectory.h"
 #include "game/content/ContentModHandIns.h"
 #include "game/content/ContentModMapAdditions.h"
@@ -187,6 +188,9 @@ public:
     // Actor models (settings `actor_models`): the merged models/actors.yml of every mounted world, or only
     // overrideManifestPath when it is set. Map loads then skip the sprites of the monsters they bind.
     void setActorModels(bool enabled, const std::string &overrideManifestPath);
+    // Draws the MM6-MM8 monsters from their original sprites where that optional content is installed (settings
+    // `original_monster_sprites`); takes effect at once.
+    void setOriginalMonsterSprites(bool shown);
     // Whether map loads read the surface material maps of face textures (video.surface_materials).
     void setSurfaceMaterials(bool enabled) { m_surfaceMaterials = enabled; }
     // Every map's back-face culling instead of its world's ([debug] back_face_culling); none: the world's.
@@ -279,6 +283,7 @@ public:
     const MergedTeacherTopicTable &getMergedTeacherTopicTable() const;
     const MergedTeacherAutonoteTable &getMergedTeacherAutonoteTable() const;
     const TrainerDirectory &getTrainerDirectory() const;
+    const QuestJournalTable &getQuestJournalTable() const;
     const MergedNpcProfessionTable &getMergedNpcProfessionTable() const;
     const MergedNpcNameTable &getMergedNpcNameTable() const;
     const MergedNpcBtbTable &getMergedNpcBtbTable() const;
@@ -470,6 +475,7 @@ private:
     // Every skill teacher from the loaded tables, with trainer_places.txt (and the mounted worlds' own rows), the
     // Ledger of Teachers' teacher_ledger.yml and, when MM9 is mounted, Chedian's actor teachers.
     bool loadTrainerDirectory(const Engine::AssetFileSystem &assetFileSystem);
+    bool loadQuestJournalTable(const Engine::AssetFileSystem &assetFileSystem);
     // The mounted worlds' map entrances (tableContributions `map_entrances`, mode append), checked against map stats;
     // no contribution, no entrance markers.
     bool loadMapEntranceTable(const Engine::AssetFileSystem &assetFileSystem);
@@ -611,6 +617,7 @@ private:
     bool m_surfaceMaterials = false;
     std::optional<BackFaceCulling> m_backFaceCullingOverride;
     std::string m_actorModelManifestOverride;
+    bool m_originalMonsterSprites = false;
     std::shared_ptr<const ActorModelManifest> m_pActorModelManifest;
     // The world and asset content m_pActorModelManifest was read for.
     std::string m_actorModelManifestWorldId;
@@ -675,6 +682,7 @@ private:
     MergedTeacherTopicTable m_mergedTeacherTopicTable;
     MergedTeacherAutonoteTable m_mergedTeacherAutonoteTable;
     TrainerDirectory m_trainerDirectory;
+    QuestJournalTable m_questJournalTable;
     MergedNpcProfessionTable m_mergedNpcProfessionTable;
     MergedNpcNameTable m_mergedNpcNameTable;
     MergedNpcBtbTable m_mergedNpcBtbTable;

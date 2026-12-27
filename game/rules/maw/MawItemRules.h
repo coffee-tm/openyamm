@@ -30,10 +30,13 @@ int mawWornItemCount(const Character &character, std::initializer_list<uint32_t>
 // among them.
 bool mawRegenerationArtifact(uint32_t itemId, bool spellPoints);
 int mawWornRegenerationArtifacts(const MawRules &rules, const Character &character, bool spellPoints);
+// How many worn artifacts drain hit points: Ethric's Staff and Xeen's Marrow.
+int mawWornDrainingArtifacts(const MawRules &rules, const Character &character);
 // The product of the attack delay multipliers of the artifacts the character wears (x0.9 each, GetAttackDelay).
 double mawArtifactAttackDelayMultiplier(const MawRules &rules, const Character &character);
 // MAW's halberds (halberdItems, IT:1410): two-handed spears that count as two-handed axes too.
-bool mawIsHalberd(uint32_t itemId);
+// A world's halberds carry the content flag "Halberd", from the ruleset's patch of the world's items.
+bool mawIsHalberd(const ItemDefinition &itemDefinition);
 // The skill the character wields the weapon with: a halberd takes Axe when Axe is the higher skill (level, then
 // mastery), else Spear; every other weapon its own skill (GetWeaponSkillFor, IT:4446-4456, MAW 8967ae88).
 std::string mawWeaponSkill(const Character &character, const ItemDefinition &itemDefinition);
@@ -161,6 +164,8 @@ public:
     // cost; 7 more, no reputation term
     // (GetMerchantTotalSkill, zzMAW-Skills.lua).
     std::optional<int> merchantValue(const Character &member) const override;
+    // Austerity's: what a seller gets over what a repair costs with this member, in thousandths.
+    int shopServiceMerchantValue(const Character &member) const override;
     std::optional<int> shopRerollCost(const Party &party, const HouseEntry &house) const override;
     // Magic shops and alchemists (CRAFTING.md §6.2, all alchemists by decision): every gem and three in ten other
     // non-equipment items become a crafting material: a special with chance min((gold / 20,000,000)^0.7, 1), else a
@@ -242,8 +247,10 @@ public:
     // `firstTick`, over the bags and worn items of the members still alive and the party's pouches; each tick draws
     // from its own stream. The status texts in order (MAW shows the last); nothing outside Austerity.
     std::vector<std::string> rollRepairIdentify(Party &party, uint64_t firstTick, uint64_t ticks) const;
-    // "Power: +x %" and "Vitality: -y %" when the member wears the item in place of what they wear in its slot; nothing
-    // for an empty slot or no change (Tooltip.lua:589-665). Power is the best of melee, ranged and spell power.
+    // "Power: +x %" and "Vitality: -y %" when the member wears the item in place of what it would take off, or in an
+    // empty slot (MAW: nothing there, Tooltip.lua:589-665); nothing for no change. Power is the best of melee, ranged
+    // and spell power. An item the member cannot wear says why instead (Party::wearRefusal; MAW: numbers). Copies the
+    // party twice: callers that ask on every frame keep the answer a moment.
     std::vector<ItemInspectLine> comparisonLines(
         const Party &party,
         size_t memberIndex,
@@ -324,18 +331,7 @@ private:
         bool countFind,
         std::mt19937 &rng) const;
 
-    // The last comparison, kept while the popup shows the same item to the same member wearing the same things.
-    struct Comparison
-    {
-        InventoryItem item;
-        size_t memberIndex = 0;
-        CharacterEquipment equipment;
-        CharacterEquipmentRuntimeState equipmentRuntime;
-        std::vector<ItemInspectLine> lines;
-    };
-
     MawRules &m_rules;
-    mutable std::optional<Comparison> m_lastComparison;
     // This session's drops the loot filter saw (not saved).
     mutable RecentLootDrops m_recentLootDrops;
     // The items without a failure count (artifacts) that had their one identify try outside the bags this session

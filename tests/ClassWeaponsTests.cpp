@@ -5,6 +5,7 @@
 #include "game/content/RulesetDefinition.h"
 #include "game/content/RulesetOptions.h"
 #include "game/data/GameDataLoader.h"
+#include "game/gameplay/ActorEffectTime.h"
 #include "game/gameplay/GameMechanics.h"
 #include "game/items/ItemRuntime.h"
 #include "game/party/Party.h"
@@ -298,6 +299,38 @@ TEST_CASE("class weapons: who holds what in which hand, and the refusals")
         CHECK_FALSE(ClassWeapons::excludedSlot(archer, item(*tables, HuntingBow), pItems).has_value());
     }
 
+    SUBCASE("the solo bow talents count the Marksman line's blaster as its bow, no other class's (OY-696)")
+    {
+        const ItemTable *pItems = &tables->loader.getItemTable();
+
+        for (const char *pClass : {"Marksman", "Sharpshooter", "Deadeye"})
+        {
+            CAPTURE(pClass);
+            Character shooter = member(pClass);
+            CHECK_FALSE(ClassWeapons::classBlasterInHand(shooter, pItems));
+            CHECK_FALSE(ClassWeapons::classBlasterTooltip(shooter).empty());
+            shooter.equipment.mainHand = Blaster;
+            CHECK(ClassWeapons::classBlasterInHand(shooter, pItems));
+            CHECK(ClassWeapons::shootsAsBow(shooter, CharacterAttackMode::Blaster, pItems));
+            CHECK(ClassWeapons::shootsAsBow(shooter, CharacterAttackMode::Bow, pItems));
+            CHECK_FALSE(ClassWeapons::shootsAsBow(shooter, CharacterAttackMode::Melee, pItems));
+            shooter.equipmentRuntime.mainHand.broken = true;
+            CHECK_FALSE(ClassWeapons::classBlasterInHand(shooter, pItems));
+        }
+
+        // The Ranger's talents say bow and arrows: the blaster he may hold beside a bow stays a blaster.
+        for (const char *pClass : {"Ranger", "Archer", "Knight"})
+        {
+            CAPTURE(pClass);
+            Character other = member(pClass);
+            other.equipment.mainHand = Blaster;
+            CHECK_FALSE(ClassWeapons::classBlasterInHand(other, pItems));
+            CHECK_FALSE(ClassWeapons::shootsAsBow(other, CharacterAttackMode::Blaster, pItems));
+            CHECK(ClassWeapons::shootsAsBow(other, CharacterAttackMode::Bow, pItems));
+            CHECK(ClassWeapons::classBlasterTooltip(other).empty());
+        }
+    }
+
     SUBCASE("Party::tryEquipItemOnMember: the refusal's status line, the other ranged weapon to the packs")
     {
         Character marksman = member("Marksman");
@@ -325,6 +358,100 @@ TEST_CASE("class weapons: who holds what in which hand, and the refusals")
         CHECK_EQ(worn.equipment.bow, 0u);
         CHECK(std::any_of(worn.inventory.begin(), worn.inventory.end(),
             [](const InventoryItem &carried) { return carried.objectDescriptionId == HuntingBow; }));
+    }
+}
+
+TEST_CASE("refusal reasons under MAW: the two-handed halberd and the Marksman's blaster (OY-943)")
+{
+    constexpr uint32_t Voulge = 46;
+    const std::unique_ptr<LoadedTables> tables = loadTables("maw");
+    REQUIRE_EQ(item(*tables, Voulge).equipStat, "Weapon2");
+    MawRules rules(RulesetOptions{}, MawMapLevels{});
+    bindGameRules(&rules.gameRules());
+    const auto reason = [&tables](const Character &character, uint32_t itemId)
+    {
+        return GameMechanics::equipPlanRefusalReason(character, item(*tables, itemId),
+            &tables->loader.getItemTable(), nullptr, std::nullopt, true).value_or("");
+    };
+
+    // Spear Master would only swap the halberd for the shield: no mastery holds both.
+    Character knight = member("Knight");
+    teach(knight, "Spear", SkillMastery::Expert);
+    teach(knight, "Shield");
+    knight.equipment.mainHand = Voulge;
+    CHECK_EQ(reason(knight, TrollishShield), "Both hands are full");
+    // A Lizardfolk Master holds the halberd in one hand.
+    knight.raceId = 11;
+    CHECK_EQ(reason(knight, TrollishShield), "Needs Spear at Master to hold something in the other hand");
+
+    // MAW's Marksman trains blasters on Bow; the others on Blaster.
+    CHECK_EQ(reason(member("Marksman"), Blaster), "Requires the Bow skill");
+    CHECK_EQ(reason(member("Archer"), Blaster), "Requires the Blaster skill");
+    bindGameRules(nullptr);
+}
+
+TEST_CASE("a Minotaur's MAW halberd leaves the off hand free, a spear below Master does not (OY-1216)")
+{
+    constexpr uint32_t StoneAxe = 31;
+    constexpr uint32_t SteelSpear = 42;
+    constexpr uint32_t Halberd = 47;
+    const auto minotaur = [](SkillMastery axe, SkillMastery spear)
+    {
+        Character character = member("Minotaur");
+        character.raceId = 3;
+        teach(character, "Axe", axe);
+        teach(character, "Shield");
+
+        if (spear != SkillMastery::None)
+        {
+            teach(character, "Spear", spear);
+        }
+
+        return character;
+    };
+
+    SUBCASE("MAW")
+    {
+        const std::unique_ptr<LoadedTables> tables = loadTables(MawRulesetId);
+        MawRules rules(RulesetOptions{}, MawMapLevels{});
+        bindGameRules(&rules.gameRules());
+        const auto offHand = [&tables](Character character, uint32_t mainHandId, uint32_t itemId)
+        {
+            character.equipment.mainHand = mainHandId;
+            return planSlot(*tables, character, itemId, EquipmentSlot::OffHand);
+        };
+
+        // From Expert Axe an axe, from Master a second halberd, and a shield at any mastery, as beside a two-handed
+        // axe.
+        const Character expert = minotaur(SkillMastery::Expert, SkillMastery::None);
+        CHECK_EQ(offHand(expert, Halberd, StoneAxe), std::optional<EquipmentSlot>(EquipmentSlot::OffHand));
+        CHECK_EQ(offHand(expert, Halberd, TrollishShield), std::optional<EquipmentSlot>(EquipmentSlot::OffHand));
+        CHECK_EQ(offHand(expert, TwoHandedAxe, StoneAxe), std::optional<EquipmentSlot>(EquipmentSlot::OffHand));
+        CHECK_NE(offHand(expert, Halberd, Halberd), std::optional<EquipmentSlot>(EquipmentSlot::OffHand));
+        const Character master = minotaur(SkillMastery::Master, SkillMastery::None);
+        CHECK_EQ(offHand(master, Halberd, Halberd), std::optional<EquipmentSlot>(EquipmentSlot::OffHand));
+
+        // A plain spear still takes both hands below Master Spear, whatever the axe.
+        CHECK_FALSE(offHand(minotaur(SkillMastery::Master, SkillMastery::Expert), SteelSpear, StoneAxe).has_value());
+        CHECK_FALSE(
+            offHand(minotaur(SkillMastery::Master, SkillMastery::Expert), SteelSpear, TrollishShield).has_value());
+        CHECK_EQ(offHand(minotaur(SkillMastery::Master, SkillMastery::Master), SteelSpear, StoneAxe),
+            std::optional<EquipmentSlot>(EquipmentSlot::OffHand));
+
+        // Others hold a halberd in both hands: no shield goes beside it.
+        Character knight = member("Knight");
+        teach(knight, "Spear", SkillMastery::Expert);
+        teach(knight, "Shield");
+        CHECK_FALSE(offHand(knight, Halberd, TrollishShield).has_value());
+        bindGameRules(nullptr);
+    }
+
+    SUBCASE("Standard: the same halberd is a spear")
+    {
+        const std::unique_ptr<LoadedTables> tables = loadTables(StandardRulesetId);
+        Character character = minotaur(SkillMastery::Master, SkillMastery::Expert);
+        character.equipment.mainHand = Halberd;
+        CHECK_FALSE(planSlot(*tables, character, TrollishShield, EquipmentSlot::OffHand).has_value());
     }
 }
 
@@ -548,6 +675,43 @@ TEST_CASE("class weapons: a mace's stun or paralysis rolls once a swing, from th
     }
 
     CHECK_EQ(offHandRolls, 0);
+}
+
+TEST_CASE("a Grandmaster mace's paralysis is resisted as Earth, never renews itself and lasts a game minute a point")
+{
+    const CombatRules &combat = standardGameRules().combat;
+    const ActorRulesetFacts facts = {};
+    const auto holds = [&](int level, int earthResistance, bool paralyzed)
+    {
+        int held = 0;
+
+        for (uint32_t seed = 0; seed < 2000; ++seed)
+        {
+            std::mt19937 rng(seed);
+            CharacterAttackOnMonster context;
+            context.pTargetFacts = &facts;
+            context.targetLevel = level;
+            context.targetEarthResistance = earthResistance;
+            context.targetParalyzed = paralyzed;
+            context.pRng = &rng;
+            CharacterAttackResult attack;
+            attack.mode = CharacterAttackMode::Melee;
+            attack.hit = true;
+            attack.paralyzeTarget = true;
+            combat.resolveCharacterAttack(attack, context);
+            held += attack.paralyzeTarget ? 1 : 0;
+        }
+
+        return held;
+    };
+
+    CHECK_EQ(holds(1, 0, false), 2000);
+    CHECK_EQ(holds(1, 0, true), 0);
+    // Queen Medusa (level 40, immune to Earth).
+    CHECK_EQ(holds(40, 200, false), 0);
+    // 30 chances in 30 + 20 + 40 / 4.
+    CHECK_EQ(double(holds(40, 20, false)) / 2000.0, doctest::Approx(0.5).epsilon(0.1));
+    CHECK_EQ(blowEffectSeconds(10), doctest::Approx(20.0f));
 }
 
 TEST_CASE("Knight-only items: the Barbarian and Jarl lines pass at every step, the Marksman does not")

@@ -1,5 +1,6 @@
 #include "game/content/ContentModTables.h"
 #include "engine/BoundedYaml.h"
+#include "game/tables/JournalQuestEntry.h"
 
 #include <yaml-cpp/yaml.h>
 
@@ -54,6 +55,13 @@ bool parseInteger(const std::string &text, int64_t &value)
 
     value = std::stoll(text);
     return true;
+}
+
+// UTF-8: every byte but a continuation byte starts a character.
+size_t characterCount(const std::string &text)
+{
+    return size_t(std::count_if(text.begin(), text.end(),
+        [](unsigned char byte) { return (byte & 0xC0) != 0x80; }));
 }
 
 std::string quoted(const std::string &value)
@@ -413,7 +421,7 @@ std::string checkContentModFieldValue(const ContentModField &field, const std::s
             return field.clearable ? std::string() : "cannot be empty";
         }
 
-        return normalized.size() > 4000 ? "is longer than 4000 characters" : std::string();
+        return characterCount(normalized) > 4000 ? "is longer than 4000 characters" : std::string();
     }
 
     if (std::any_of(value.begin(), value.end(), [](unsigned char character) { return character < 0x20; }))
@@ -440,7 +448,8 @@ std::string checkContentModFieldValue(const ContentModField &field, const std::s
     switch (field.type)
     {
         case ContentModFieldType::Text:
-            return normalized.size() > 200 ? "is longer than 200 characters" : std::string();
+            return characterCount(normalized) > field.maximumLength
+                ? "is longer than " + std::to_string(field.maximumLength) + " characters" : std::string();
 
         case ContentModFieldType::Scale:
         {
@@ -471,6 +480,32 @@ std::string checkContentModFieldValue(const ContentModField &field, const std::s
             }
 
             normalized = std::to_string(number);
+            return {};
+        }
+
+        case ContentModFieldType::Decimal:
+        {
+            const size_t dot = normalized.find('.');
+            const std::string whole = normalized.substr(0, dot);
+            std::string decimals = dot != std::string::npos ? normalized.substr(dot + 1) : std::string();
+            int64_t number = 0;
+            int64_t hundredths = 0;
+
+            if (whole.starts_with('-') || whole.size() > 9 || !parseInteger(whole, number) || decimals.size() > 2
+                || (dot != std::string::npos && (decimals.starts_with('-') || !parseInteger(decimals, hundredths))))
+            {
+                return "must be a number with at most two decimals, such as 1.5";
+            }
+
+            hundredths = number * 100 + hundredths * (decimals.size() == 1 ? 10 : 1);
+
+            if (hundredths < field.minimum * 100 || hundredths > field.maximum * 100)
+            {
+                return "must lie from " + std::to_string(field.minimum) + " to " + std::to_string(field.maximum);
+            }
+
+            decimals.erase(decimals.find_last_not_of('0') + 1);
+            normalized = std::to_string(number) + (decimals.empty() ? "" : "." + decimals);
             return {};
         }
 
@@ -725,6 +760,11 @@ static std::string rowProblem(const ContentModTableDescriptor &descriptor, const
     else if (descriptor.table == "houses" && (set(20) != set(21) || (set(22) && !set(20))))
     {
         return "an extra exit needs both exit_picture and exit_map";
+    }
+    else if (descriptor.table == "quests")
+    {
+        JournalQuestEntry entry;
+        return readQuestPageColumns(row, entry);
     }
     else if (descriptor.table == "outdoor_travels")
     {

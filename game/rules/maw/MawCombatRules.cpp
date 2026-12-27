@@ -261,8 +261,15 @@ bool conscious(const Character &member)
         && !member.conditions.test(size_t(CharacterCondition::Eradicated));
 }
 
+// Able to step in front of a blow, whatever the blow is.
+bool coversNow(const Character &member)
+{
+    return member.hasSkill("Cover") && !member.rulesetState.coverDisabled && conscious(member);
+}
+
 // Auto-repair: the best Repair skill x mastery of the members who can act; it mends every broken item whose repair
-// difficulty it reaches (S:1314-1333).
+// difficulty it reaches (S:1314-1333). In a co-op session that shares the skill, another player's counts too, as for a
+// click.
 int autoRepairLevel(const Party &party)
 {
     int repair = 0;
@@ -274,6 +281,11 @@ int autoRepairLevel(const Party &party)
         {
             repair = std::max(repair, skillLevel(member, "RepairItem") * int(skillMastery(member, "RepairItem")));
         }
+    }
+
+    if (const Character *pLent = party.lentSkillMember(SharedSkill::RepairItem))
+    {
+        repair = std::max(repair, skillLevel(*pLent, "RepairItem") * int(skillMastery(*pLent, "RepairItem")));
     }
 
     return repair;
@@ -936,6 +948,14 @@ std::optional<MawEnchantRange> artifactHitRange(const MawRules &rules, const Cha
     range.minimum *= scale;
     range.maximum *= scale;
     return range;
+}
+
+// The fixed elemental rolls of a weapon's item_effects row; none when its artifact row scales them (`on_hit`).
+const std::vector<ItemElementalDamage> &fixedElementalDamage(const MawRules &rules, const ItemDefinition &weapon)
+{
+    static const std::vector<ItemElementalDamage> None;
+    const MawArtifact *pArtifact = rules.itemData().artifact(weapon.itemId);
+    return pArtifact != nullptr && !pArtifact->onHitType.empty() ? None : weapon.contentEffect.elementalDamage;
 }
 
 // The spells MAW rolls itself (spellPowers in zzMaw-Spells.lua, dice in the ruleset's spells.txt), and the Arcane
@@ -1780,7 +1800,7 @@ MawAttackDelay mawCharacterAttackDelay(
                 isTwoHanded(*pItem)));
             // A Minotaur's two-handed axe or halberd in the off hand pays no skill speed (S:482).
             const bool offHandTwoHandedAxe = handIndex == 0 && isTwoHanded(*pItem)
-                && (canonicalSkillName(pItem->skillGroup) == "Axe" || mawIsHalberd(pItem->itemId));
+                && (canonicalSkillName(pItem->skillGroup) == "Axe" || mawIsHalberd(*pItem));
 
             // Swiftness (41, 59): +0.3 for a two-hander, +0.15 for each one-handed weapon (S:464, 495-497).
             if (isSwift(*pRuntime))
@@ -2199,8 +2219,7 @@ void MawCombatRules::resolveCharacterAttack(
             attack.rulesElementalDamage.fire +=
                 int(weaponFireAuraDamage(m_rules, character, weapon, true, context.partyCount) * enchantCrit());
 
-            // World artifacts can give fixed elemental rolls in item_effects alongside MAW's scaled on-hit effects.
-            for (const ItemElementalDamage &element : weapon.pItem->contentEffect.elementalDamage)
+            for (const ItemElementalDamage &element : fixedElementalDamage(m_rules, *weapon.pItem))
             {
                 attack.rulesLateDamage[size_t(artifactHitType(element.element))] +=
                     std::uniform_int_distribution<int>(element.minimum, element.maximum)(*context.pRng);
@@ -2333,6 +2352,26 @@ void MawCombatRules::resolveCharacterAttack(
     }
 }
 
+MawSheetCrits mawSheetCrits(
+    const MawRules &rules,
+    const Character &character,
+    const CharacterSheetSummary &sheet,
+    const ItemTable &itemTable,
+    int referenceLevel)
+{
+    MawCritInputs inputs = meleeCritInputs(rules, character, sheet, itemTable, referenceLevel);
+    inputs.overcrit = mawWearsLegendaryAffix(character, LegendaryOvercrit);
+    MawSheetCrits crits;
+    crits.melee = mawCrit(inputs);
+    inputs.masterDaggerSkills = {};
+    inputs.grandmasterAxeSkill = 0;
+    crits.weapon = mawCrit(inputs);
+    inputs.kind = MawCritKind::Spell;
+    inputs.intellect = sheet.intellect.actual;
+    crits.spell = mawCrit(inputs);
+    return crits;
+}
+
 double mawDamageTakenPercent(
     const MawRules &rules,
     const Character &character,
@@ -2453,7 +2492,7 @@ MawPowerReport mawPowerReport(
         {
             damage += weaponFireAuraDamage(rules, character, weapon, true, partyCount);
 
-            for (const ItemElementalDamage &element : weapon.pItem->contentEffect.elementalDamage)
+            for (const ItemElementalDamage &element : fixedElementalDamage(rules, *weapon.pItem))
             {
                 damage += (element.minimum + element.maximum) / 2.0;
             }
@@ -3266,9 +3305,14 @@ void MawCombatRules::applyRetaliation(CharacterAttackResult &attack, const Chara
     attack.recoverySeconds *= float(std::max(1 - 0.3 * stacks, 0.0));
 }
 
-std::optional<CoverOutcome> MawCombatRules::coverMonsterAttack(Party &party, const MonsterAttackCover &attack) const
+bool MawCombatRules::mayCover(const Party &party) const
 {
-    const bool solo = party.members().size() == 1;
+    return std::any_of(party.members().begin(), party.members().end(), coversNow);
+}
+
+std::optional<CoverOutcome> MawCombatRules::rollCover(const Party &party, const MonsterAttackCover &attack) const
+{
+    const bool solo = attack.targetIndex && party.members().size() == 1;
     const SkillMastery required = mawCoverRequiredMastery(attack.spell, attack.type == CombatDamageType::Physical);
     std::uniform_real_distribution<double> unit(0.0, 1.0);
     std::optional<size_t> coverer;
@@ -3277,8 +3321,8 @@ std::optional<CoverOutcome> MawCombatRules::coverMonsterAttack(Party &party, con
     {
         const Character &member = party.members()[memberIndex];
 
-        if ((memberIndex == attack.targetIndex) != solo || !member.hasSkill("Cover")
-            || member.rulesetState.coverDisabled || skillMastery(member, "Cover") < required || !conscious(member))
+        if ((memberIndex == attack.targetIndex) != solo || !coversNow(member)
+            || skillMastery(member, "Cover") < required)
         {
             continue;
         }
@@ -3294,20 +3338,21 @@ std::optional<CoverOutcome> MawCombatRules::coverMonsterAttack(Party &party, con
         }
     }
 
-    if (!coverer)
-    {
-        return std::nullopt;
-    }
+    return coverer ? std::optional<CoverOutcome>(CoverOutcome {*coverer, solo}) : std::nullopt;
+}
 
-    const Character &member = party.members()[*coverer];
+void MawCombatRules::coverTaken(Party &party, size_t memberIndex, std::mt19937 &rng) const
+{
+    std::uniform_real_distribution<double> unit(0.0, 1.0);
+    const Character &member = party.members()[memberIndex];
 
     // Legendary 23: covering an ally restores 3 % of full HP (zzMAW-Skills.lua:1294-1296).
     if (mawWearsLegendaryAffix(member, LegendaryCoverHeal))
     {
-        party.healMember(*coverer, int(Party::effectiveMaximumHealth(member) * 0.03));
+        party.healMember(memberIndex, int(Party::effectiveMaximumHealth(member) * 0.03));
     }
 
-    if (member.hasSkill("Retaliation") && unit(*attack.pRng) <= skillLevel(member, "Retaliation") / 100.0)
+    if (member.hasSkill("Retaliation") && unit(rng) <= skillLevel(member, "Retaliation") / 100.0)
     {
         CharacterRulesRuntime &state = member.rulesetState.runtime;
         const int maximum = skillMastery(member, "Retaliation") >= SkillMastery::Grandmaster ? 3 : 1;
@@ -3315,8 +3360,6 @@ std::optional<CoverOutcome> MawCombatRules::coverMonsterAttack(Party &party, con
         // Five game minutes.
         state.retaliationSeconds = 10;
     }
-
-    return CoverOutcome {*coverer, solo};
 }
 
 int MawCombatRules::absorbCharacterDamage(Party &party, size_t memberIndex, int damage) const
@@ -3626,7 +3669,7 @@ void MawCombatRules::updateArtifacts(Party &party, IGameplayWorldRuntime &world)
         // The Lich class alone, not the Death Knights' Lich King (artifactDrain ExemptClass, ITM-A8).
         if (canonicalClassName(className) != "Lich")
         {
-            party.adjustMemberHealth(index, -3 * mawWornItemCount(wearer, {1317}));
+            party.adjustMemberHealth(index, -3 * mawWornDrainingArtifacts(m_rules, wearer));
         }
 
         // Each worn HP regeneration special (37, 44, 50, 54) gives about 1 % of full HP, each SP one (38, 47, 55) 1 %

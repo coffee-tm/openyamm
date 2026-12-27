@@ -5,6 +5,7 @@
 #include "game/coop/ReplicaWorldCalls.h"
 #include "game/maps/SaveSections.h"
 
+#include "game/gameplay/ActorEffectTime.h"
 #include "game/gameplay/MonsterTargetChoice.h"
 #include "game/gameplay/CinematicRuntime.h"
 #include "game/gameplay/ArcaneWorldEffects.h"
@@ -48,6 +49,7 @@
 #include "game/outdoor/OutdoorGameView.h"
 #include "game/tables/ItemTable.h"
 #include "game/outdoor/OutdoorDecorationMeshCollision.h"
+#include "game/maps/TerrainTileData.h"
 #include "game/outdoor/OutdoorGeometryUtils.h"
 #include "game/outdoor/OutdoorGameplayInputController.h"
 #include "game/outdoor/OutdoorInteractionController.h"
@@ -475,44 +477,6 @@ std::optional<int32_t> localMonsterRelation(
         : std::nullopt;
 }
 
-bool chestViewContainsItem(const GameplayChestViewState &view, uint32_t itemId)
-{
-    for (const GameplayChestItemState &item : view.items)
-    {
-        if (!item.isGold && (item.itemId == itemId || item.item.objectDescriptionId == itemId))
-        {
-            return true;
-        }
-    }
-
-    for (const GameplayChestItemState &item : view.hiddenItems)
-    {
-        if (!item.isGold && (item.itemId == itemId || item.item.objectDescriptionId == itemId))
-        {
-            return true;
-        }
-    }
-
-    return false;
-}
-
-std::optional<GameplayChestItemState> buildFixedChestItem(uint32_t itemId, const ItemTable *pItemTable)
-{
-    if (itemId == 0 || pItemTable == nullptr)
-    {
-        return std::nullopt;
-    }
-
-    GameplayChestItemState item = {};
-    item.item = ItemGenerator::makeInventoryItem(itemId, *pItemTable, ItemGenerationMode::ChestLoot);
-    item.itemId = item.item.objectDescriptionId;
-    item.quantity = item.item.quantity;
-
-    const ItemDefinition *pDefinition = pItemTable->get(item.itemId);
-    item.width = pDefinition != nullptr ? pItemTable->inventoryWidth(*pDefinition) : 1;
-    item.height = pDefinition != nullptr ? pItemTable->inventoryHeight(*pDefinition) : 1;
-    return item;
-}
 constexpr float ActorMeleeRange = 307.2f;
 // An Energy Guns Grandmaster's shots turn onto their target at most this fast, for this long.
 constexpr float WeaponHomingRadiansPerSecond = 6.2831853f;
@@ -766,6 +730,9 @@ constexpr float OeNonFlyingActorRadius = 40.0f;
 float ActorUpdateStepSeconds = 1.0f / 128.0f;
 constexpr bool OutdoorActorPathfindingEnabled = true;
 constexpr size_t OutdoorActorPathNodeLimit = 8000;
+// While another walker's full search holds (OutdoorWideSearches). Of 1500 ways between random places on ten maps, 500
+// nodes found 98 % of those that 8000 found, and led as near to the targets that cannot be reached.
+constexpr size_t OutdoorActorPathShortNodeLimit = 500;
 constexpr size_t OutdoorActorPathPlanBudgetPerStep = 2;
 constexpr size_t OutdoorActorPathWorkerCount = 2;
 constexpr float OutdoorGroundPathStepLength = 64.0f;
@@ -2418,16 +2385,6 @@ bool resolveObjectProjectileDefinition(
     return true;
 }
 
-float minutesToSeconds(float minutes)
-{
-    return minutes * 60.0f;
-}
-
-float hoursToSeconds(float hours)
-{
-    return hours * 3600.0f;
-}
-
 GameplayProjectileService::ProjectilePartyImpactDamageInput buildProjectilePartyImpactDamageInput(
     const OutdoorWorldRuntime::ProjectileState &projectile,
     const MonsterTable *pMonsterTable,
@@ -3039,9 +2996,11 @@ OutdoorWorldRuntime::MapActorState buildMapActorState(
 
     const MonsterTable::MonsterStatsEntry *pStats = monsterTable.findStatsById(state.monsterId);
     const MonsterEntry *pMonsterEntry = resolveMonsterEntry(monsterTable, state.monsterId, pStats);
+    GameplayBolsterRuntimeContext actorContext = bolsterContext;
+    actorContext.uniqueNameId = actor.uniqueNameIndex;
     const GameplayMonsterBolsterResult bolster =
         pStats != nullptr
-            ? gameRulesFor(bolsterContext.pParty).monsters.resolveMonster(bolsterContext, *pStats, pMonsterEntry)
+            ? gameRulesFor(actorContext.pParty).monsters.resolveMonster(actorContext, *pStats, pMonsterEntry)
             : GameplayMonsterBolsterResult {};
     const int baseMaxHp = pStats != nullptr ? pStats->hitPoints : std::max(0, static_cast<int>(actor.hp));
     state.displayName = resolveMapDeltaActorName(monsterTable, actor, npcNames);
@@ -4102,8 +4061,10 @@ OutdoorWorldRuntime::MapActorState buildSpawnedMapActorState(
     state.ally = 0;
     state.hostilityType = static_cast<uint8_t>(stats.hostility);
     const MonsterEntry *pMonsterEntry = resolveMonsterEntry(monsterTable, state.monsterId, &stats);
+    GameplayBolsterRuntimeContext actorContext = bolsterContext;
+    actorContext.uniqueNameId = int32_t(uniqueNameId);
     const GameplayMonsterBolsterResult bolster =
-        gameRulesFor(bolsterContext.pParty).monsters.resolveMonster(bolsterContext, stats, pMonsterEntry);
+        gameRulesFor(actorContext.pParty).monsters.resolveMonster(actorContext, stats, pMonsterEntry);
     state.maxHp = bolster.maxHp;
     state.currentHp = bolster.maxHp;
     state.bolsterRewardMultiplier = bolster.rewardMultiplier;
@@ -5342,6 +5303,7 @@ void OutdoorWorldRuntime::initialize(
     m_mm9GuardActorIndices.clear();
     m_yellFleeingActorIndices.clear();
     m_spawnPoints.clear();
+    m_friendlyAtFill.clear();
     m_mapActorCorpseViews.clear();
     m_mapActorRevealedLoot.clear();
     m_activeCorpseView.reset();
@@ -5433,6 +5395,7 @@ void OutdoorWorldRuntime::initialize(
     m_logOutdoorPathfinding = false;
     m_outdoorPathMapSnapshot.reset();
     m_outdoorLandPathMapSnapshot.reset();
+    m_outdoorWideSearches.clear();
     m_actorPathRuntime.clear();
     m_actorPathRuntimeSeconds = 0.0;
     m_actorSightCache.clear();
@@ -8876,6 +8839,84 @@ bool OutdoorWorldRuntime::outdoorBodySpotFree(float x, float y, float z, float r
     return true;
 }
 
+std::vector<size_t> OutdoorWorldRuntime::outdoorModelsHolding(float x, float y, float z, float height) const
+{
+    std::vector<size_t> holding;
+
+    if (m_pOutdoorMapData == nullptr)
+    {
+        return holding;
+    }
+
+    const float footZ = std::max(z, sampleOutdoorActorPlacementFloorHeight(*m_pOutdoorMapData, x, y, z));
+    const float middle = footZ + height * 0.5f;
+    std::vector<size_t> faceIndices;
+    collectOutdoorFaceCandidates(x, y, x, y, faceIndices);
+
+    for (const size_t faceIndex : faceIndices)
+    {
+        if (faceIndex >= m_outdoorFaces.size())
+        {
+            continue;
+        }
+
+        const OutdoorFaceGeometryData &face = m_outdoorFaces[faceIndex];
+
+        if (!outdoorFaceBlocksMovement(face) || !face.hasPlane || std::abs(face.normal.z) <= 0.001f
+            || face.maxZ <= middle || !isPointInsideOutdoorPolygon(x, y, face.vertices)
+            || calculateOutdoorFaceHeight(face, x, y) <= middle)
+        {
+            continue;
+        }
+
+        // Each face crossed turns the model from out to in or back.
+        const std::vector<size_t>::iterator found = std::find(holding.begin(), holding.end(), face.bModelIndex);
+
+        if (found != holding.end())
+        {
+            holding.erase(found);
+        }
+        else
+        {
+            holding.push_back(face.bModelIndex);
+        }
+    }
+
+    return holding;
+}
+
+bool OutdoorWorldRuntime::outdoorBodyHangs(float x, float y, float z, float radius, float height) const
+{
+    constexpr float LongestDrop = 512.0f;
+
+    if (m_pOutdoorMapData == nullptr || outdoorMapUsesBModelGround(*m_pOutdoorMapData)
+        || z - sampleOutdoorActorPlacementFloorHeight(*m_pOutdoorMapData, x, y, z) <= LongestDrop)
+    {
+        return false;
+    }
+
+    std::vector<size_t> faceIndices;
+    collectOutdoorFaceCandidates(x - radius, y - radius, x + radius, y + radius, faceIndices);
+
+    for (const size_t faceIndex : faceIndices)
+    {
+        if (faceIndex >= m_outdoorFaces.size())
+        {
+            continue;
+        }
+
+        const OutdoorFaceGeometryData &face = m_outdoorFaces[faceIndex];
+
+        if (outdoorFaceBlocksMovement(face) && std::abs(face.normal.z) >= 0.7f && face.minZ <= z + height
+            && face.maxZ >= z - LongestDrop && isPointInsideOrNearOutdoorPolygon(x, y, face.vertices, radius))
+        {
+            return false;
+        }
+    }
+
+    return true;
+}
+
 bx::Vec3 OutdoorWorldRuntime::freeEncounterSpawnPosition(float x, float y, float z, uint16_t spawnRadius,
     const MonsterTable::MonsterStatsEntry &stats, const MonsterEntry *pMonsterEntry, uint32_t ordinal,
     uint32_t count) const
@@ -8888,13 +8929,47 @@ bx::Vec3 OutdoorWorldRuntime::freeEncounterSpawnPosition(float x, float y, float
     const float bodyHeight = pMonsterEntry != nullptr && pMonsterEntry->height > 0 ? float(pMonsterEntry->height)
         : bodyRadius * 2.0f + 2.0f;
     const bx::Vec3 first = calculateEncounterSpawnPosition(x, y, z, spawnRadius, ringRadius, ordinal);
+    // The original puts the whole pack on the point; our ring must not carry a monster into a house beside it (Eel
+    // Infested Waters) or past the edge of the tower it guards (Frozen Highlands), OY-877. What is true of the point
+    // itself is the map's own placement and stays.
+    std::optional<std::vector<size_t>> pointModels;
+    std::optional<bool> pointHangs;
+    const auto leavesThePoint = [&](const bx::Vec3 &place) -> bool
+    {
+        for (const size_t modelIndex : outdoorModelsHolding(place.x, place.y, place.z, bodyHeight))
+        {
+            if (!pointModels)
+            {
+                pointModels = outdoorModelsHolding(x, y, z, bodyHeight);
+            }
+
+            if (std::find(pointModels->begin(), pointModels->end(), modelIndex) == pointModels->end())
+            {
+                return true;
+            }
+        }
+
+        if (stats.canFly || !outdoorBodyHangs(place.x, place.y, place.z, bodyRadius, bodyHeight))
+        {
+            return false;
+        }
+
+        if (!pointHangs)
+        {
+            pointHangs = outdoorBodyHangs(x, y, z, bodyRadius, bodyHeight);
+        }
+
+        return !*pointHangs;
+    };
 
     for (uint32_t later = 0; later <= LaterPlaces; ++later)
     {
-        const bx::Vec3 place = later == 0 ? first : calculateEncounterSpawnPosition(
-            x, y, z, spawnRadius, ringRadius, ordinal + later * std::max<uint32_t>(count, 1));
+        const uint32_t placeOrdinal = ordinal + later * std::max<uint32_t>(count, 1);
+        const bx::Vec3 place = later == 0
+            ? first : calculateEncounterSpawnPosition(x, y, z, spawnRadius, ringRadius, placeOrdinal);
 
-        if (outdoorBodySpotFree(place.x, place.y, place.z, bodyRadius, bodyHeight))
+        if (outdoorBodySpotFree(place.x, place.y, place.z, bodyRadius, bodyHeight)
+            && (placeOrdinal == 0 || !leavesThePoint(place)))
         {
             return place;
         }
@@ -9235,17 +9310,49 @@ void OutdoorWorldRuntime::updateTurnBasedPausedActorAnimations(float deltaSecond
         actor.moveDirectionY = 0.0f;
         actor.attackImpactTriggered = false;
 
-        const MonsterTable::MonsterStatsEntry *pStats =
-            m_pMonsterTable != nullptr ? m_pMonsterTable->findStatsById(actor.monsterId) : nullptr;
-        if (pStats != nullptr)
-        {
-            applyOutdoorActorPhysicsStep(actorIndex, *pStats, inactiveActorMask);
-        }
-
         if (deathFrame.finishedDying)
         {
             setMapActorDead(actorIndex, true, false);
         }
+    }
+
+    // A falling body falls whoever's turn it is, at the real-time pace, as indoors (K-24) and in the original, whose
+    // turn-based mode runs the actors' physics in every stage (OY-255): a walker that ran off a roof or a ledge and the
+    // corpse of a flyer come down; nobody walks or flies.
+    m_turnBasedFallAccumulatorSeconds = std::min(m_turnBasedFallAccumulatorSeconds + deltaSeconds,
+        MaxAccumulatedActorUpdateSeconds * m_gameSpeed);
+
+    while (m_turnBasedFallAccumulatorSeconds >= ActorUpdateStepSeconds)
+    {
+        m_turnBasedFallAccumulatorSeconds -= ActorUpdateStepSeconds;
+
+        for (size_t actorIndex = 0; actorIndex < m_mapActors.size(); ++actorIndex)
+        {
+            MapActorState &actor = m_mapActors[actorIndex];
+
+            if (!actor.movementStateInitialized || !actor.movementState.airborne || actor.isInvisible
+                || outdoorActorIsTerminalCorpse(actor) || actorTimeStopped(actor))
+            {
+                continue;
+            }
+
+            const MonsterTable::MonsterStatsEntry *pStats =
+                m_pMonsterTable != nullptr ? m_pMonsterTable->findStatsById(actor.monsterId) : nullptr;
+
+            if (pStats == nullptr || pStats->canFly)
+            {
+                continue;
+            }
+
+            // The paused presentation above stands the actor still every frame; its fall goes on at the speed the last
+            // step left it with, straight down.
+            actor.velocityX = 0.0f;
+            actor.velocityY = 0.0f;
+            actor.velocityZ = actor.movementState.verticalVelocity;
+            applyOutdoorActorPhysicsStep(actorIndex, *pStats, inactiveActorMask);
+        }
+
+        applyOutdoorActorCorpsePhysicsSteps(inactiveActorMask, {});
     }
 }
 
@@ -9775,7 +9882,7 @@ void OutdoorWorldRuntime::burnWithImmolation(PlayerId player, const Party &party
             spellId,
             actor.preciseX,
             actor.preciseY,
-            actor.preciseZ + static_cast<float>(actor.height) * 0.5f,
+            actor.preciseZ + mapActorDrawnHeightShare(actor, 0.5f),
             true,
             true,
             actorIndex,
@@ -9990,58 +10097,22 @@ const std::vector<uint8_t> *OutdoorWorldRuntime::journalMapPartiallyRevealedCell
 
 int OutdoorWorldRuntime::restFoodRequired() const
 {
-    int foodRequired = 2;
+    constexpr int DefaultFood = 2;
 
-    if (m_pPartyRuntime != nullptr)
+    if (m_pPartyRuntime == nullptr || m_pOutdoorMapData == nullptr)
     {
-        const OutdoorMoveState &moveState = m_pPartyRuntime->movementState();
-
-        if (moveState.supportKind == OutdoorSupportKind::Terrain
-            && !moveState.airborne
-            && !moveState.supportOnWater
-            && m_pOutdoorMapData != nullptr)
-        {
-            const std::string tilesetName = toLowerCopy(m_pOutdoorMapData->groundTilesetName);
-
-            if (tilesetName.find("grass") != std::string::npos || tilesetName.find("gras") != std::string::npos)
-            {
-                foodRequired = 1;
-            }
-            else if (tilesetName.find("desert") != std::string::npos
-                     || tilesetName.find("dsrt") != std::string::npos
-                     || tilesetName.find("sand") != std::string::npos)
-            {
-                foodRequired = 5;
-            }
-            else if (tilesetName.find("snow") != std::string::npos
-                     || tilesetName.find("snw") != std::string::npos
-                     || tilesetName.find("ice") != std::string::npos
-                     || tilesetName.find("swamp") != std::string::npos
-                     || tilesetName.find("swmp") != std::string::npos)
-            {
-                foodRequired = 3;
-            }
-            else if (tilesetName.find("badland") != std::string::npos || tilesetName.find("bad") != std::string::npos)
-            {
-                foodRequired = 4;
-            }
-        }
-
-        const Party &partyState = m_pPartyRuntime->party();
-
-        for (const Character &member : partyState.members())
-        {
-            constexpr uint32_t DragonRaceId = 5;
-
-            if (member.raceId == DragonRaceId)
-            {
-                ++foodRequired;
-                break;
-            }
-        }
+        return DefaultFood;
     }
 
-    return std::max(1, foodRequired);
+    const OutdoorMoveState &moveState = m_pPartyRuntime->movementState();
+
+    if (moveState.supportKind != OutdoorSupportKind::Terrain || moveState.airborne || moveState.supportOnWater)
+    {
+        return DefaultFood;
+    }
+
+    const std::optional<uint8_t> tileset = sampleOutdoorTerrainTileset(*m_pOutdoorMapData, moveState.x, moveState.y);
+    return tileset ? terrainTilesetCampFood(*tileset) : DefaultFood;
 }
 
 OutdoorWorldRuntime::Snapshot OutdoorWorldRuntime::snapshot() const
@@ -10673,6 +10744,7 @@ void OutdoorWorldRuntime::advanceGameMinutesInternal(float minutes)
     if (currentWeatherDay > previousWeatherDay)
     {
         applyDailyWeatherRollover(currentWeatherDay);
+        removeExpiredBountyTargets(*this, true);
     }
 
     if (m_pParty != nullptr)
@@ -11416,6 +11488,8 @@ ActorAiFrameFacts OutdoorWorldRuntime::collectOutdoorActorAiFrameFacts(
         m_pGameplayActorService != nullptr ? m_pGameplayActorService->meleeVerticalReach() : 0.0f;
     facts.partyHitReach = partyHitReach();
     facts.monsterSpellcastingAllowed = allowsMonsterSpellcasting();
+    facts.cinematicHoldsFight =
+        cinematicHoldsFight(m_pPartyRuntime != nullptr ? &m_pPartyRuntime->party() : m_pParty, m_guestBodies);
     facts.deltaSeconds = deltaSeconds;
     facts.fixedStepSeconds = ActorUpdateStepSeconds;
     facts.party.position = GameplayWorldPoint{partyX, partyY, partyZ};
@@ -11830,6 +11904,7 @@ std::optional<ActorAiFacts> OutdoorWorldRuntime::collectOutdoorActorAiFacts(
     facts.runtime.motionState = actorAiMotionStateFromOutdoor(actor.aiState);
     facts.runtime.animationState = actorAiAnimationStateFromOutdoor(actor.animation);
     facts.runtime.queuedAttackAbility = gameplayAttackAbilityFromOutdoor(actor.queuedAttackAbility);
+    facts.runtime.attackVictim = actor.attackVictim;
     facts.runtime.animationTimeTicks = actor.animationTimeTicks;
     facts.runtime.hitstopActive = m_actorHitFeedback.hitstopActive(actorIndex);
     facts.runtime.recoverySeconds = actor.recoverySeconds;
@@ -12769,6 +12844,11 @@ void OutdoorWorldRuntime::applyOutdoorActorStateUpdate(
     {
         actor.queuedAttackAbility = outdoorAttackAbilityFromGameplay(*state.queuedAttackAbility);
     }
+
+    if (state.attackVictim)
+    {
+        actor.attackVictim = *state.attackVictim;
+    }
 }
 
 void OutdoorWorldRuntime::applyOutdoorActorAnimationUpdate(
@@ -13488,6 +13568,16 @@ void OutdoorWorldRuntime::applyOutdoorActorMovementIntegration(
             // Each actor replans at most once a second (minReplanIntervalSeconds); the step budget only spreads the
             // new plans over the steps.
             pathRequest.allowPlan = m_actorPathPlansThisStep < OutdoorActorPathPlanBudgetPerStep;
+            // Terrain maps only: MM9's own maps have cooked ground without steep terrain.
+            const bool takesTurns =
+                !waterCapable && m_pOutdoorMapData->sceneProfile != OutdoorSceneProfile::BModelWorld;
+
+            if (takesTurns && pathRequest.allowPlan
+                && m_outdoorWideSearches.held(pathRequest.source, pathRequest.target, pathRequest.nowSeconds))
+            {
+                pathRequest.nodeLimit = OutdoorActorPathShortNodeLimit;
+            }
+
             pathRequestReady = true;
 
             pathResult = m_actorPathRuntime.resolveWaypoint(pathMap, pathRequest);
@@ -13495,6 +13585,18 @@ void OutdoorWorldRuntime::applyOutdoorActorMovementIntegration(
             if (pathResult.requested)
             {
                 ++m_actorPathPlansThisStep;
+
+                if (takesTurns && pathRequest.nodeLimit == OutdoorActorPathNodeLimit)
+                {
+                    m_outdoorWideSearches.hold(pathRequest.source, pathRequest.target, pathRequest.nowSeconds);
+                }
+            }
+
+            // Also for a plan thrown away because the target has moved on.
+            if (takesTurns && pathResult.planStatus == PathPlanStatus::Success)
+            {
+                m_outdoorWideSearches.release(
+                    pathResult.planDebug.requestSource, pathResult.planDebug.requestTarget);
             }
 
             if (pathResult.pathActive)
@@ -14680,7 +14782,7 @@ std::vector<MonsterTargetCandidate> OutdoorWorldRuntime::monsterTargetCandidates
     {
         const Party &localParty = m_pPartyRuntime->party();
         candidates.push_back(MonsterTargetCandidate{LocalPlayer, m_pPartyRuntime->partyX(), m_pPartyRuntime->partyY(),
-            m_pPartyRuntime->partyFootZ(), localParty.hasActableMember(),
+            m_pPartyRuntime->partyFootZ(), localParty.inTheFight(),
             localParty.hasPartyBuff(PartyBuffId::Invisibility)});
     }
 
@@ -14689,7 +14791,7 @@ std::vector<MonsterTargetCandidate> OutdoorWorldRuntime::monsterTargetCandidates
         if (guest.pParty != nullptr)
         {
             candidates.push_back(MonsterTargetCandidate{guest.player, guest.body.x, guest.body.y, guest.body.footZ,
-                guest.pParty->hasActableMember(), guest.pParty->hasPartyBuff(PartyBuffId::Invisibility)});
+                guest.pParty->inTheFight(), guest.pParty->hasPartyBuff(PartyBuffId::Invisibility)});
         }
     }
 
@@ -15289,13 +15391,18 @@ bool OutdoorWorldRuntime::castSpellFromMapActor(
     return castSpell(request);
 }
 
+float OutdoorWorldRuntime::mapActorDrawnHeightShare(const MapActorState &actor, float factor) const
+{
+    return m_pMonsterTable != nullptr
+        ? actorLaunchHeight(*m_pMonsterTable, m_pActorSpriteFrameTable, actor.monsterId, actor.height, actor.height,
+            actor.drawScale, mapActorVisualScale(actor), factor)
+        : GameMechanics::actorLaunchHeight(actor.height, factor, 0.0f);
+}
+
 std::array<float, 3> OutdoorWorldRuntime::mapActorBodyLaunchPoint(const MapActorState &actor) const
 {
     constexpr float LaunchHeightFactor = 0.7f;
-    const float launchHeight = m_pMonsterTable != nullptr
-        ? actorLaunchHeight(*m_pMonsterTable, m_pActorSpriteFrameTable, actor.monsterId, actor.height, actor.height,
-            actor.drawScale, mapActorVisualScale(actor), LaunchHeightFactor)
-        : GameMechanics::actorLaunchHeight(actor.height, LaunchHeightFactor, 0.0f);
+    const float launchHeight = mapActorDrawnHeightShare(actor, LaunchHeightFactor);
     return {actor.preciseX, actor.preciseY, actor.preciseZ + std::max(24.0f, launchHeight)};
 }
 
@@ -16115,6 +16222,7 @@ void OutdoorWorldRuntime::invalidateOutdoorPathMaps(bool clearActorPaths)
     m_outdoorLandPathMapValid = false;
     m_outdoorPathMapSnapshot.reset();
     m_outdoorLandPathMapSnapshot.reset();
+    m_outdoorWideSearches.clear();
 
     if (clearActorPaths)
     {
@@ -18768,7 +18876,8 @@ void OutdoorWorldRuntime::applyEventRuntimeState(bool syncPersistentHostilityMas
         }
     }
 
-    for (const auto &[chestId, requests] : m_eventRuntimeState->chestItemRequests)
+    // One-shot: a request left in the state would refill the chest at every later event.
+    for (const auto &[chestId, requests] : std::exchange(m_eventRuntimeState->chestItemRequests, {}))
     {
         if (chestId >= m_chests.size())
         {
@@ -18789,17 +18898,7 @@ void OutdoorWorldRuntime::applyEventRuntimeState(bool syncPersistentHostilityMas
 
         for (const EventRuntimeState::ChestItemRequest &request : requests)
         {
-            if (chestViewContainsItem(view, request.itemId))
-            {
-                continue;
-            }
-
-            const std::optional<GameplayChestItemState> item = buildFixedChestItem(request.itemId, m_pItemTable);
-
-            if (item)
-            {
-                tryPlaceChestItemAt(view, *item, request.gridX, request.gridY);
-            }
+            ensureChestItem(view, request.itemId, request.gridX, request.gridY, m_pItemTable);
         }
 
         if (m_activeChestView && m_activeChestView->chestId == chestId)
@@ -19876,6 +19975,8 @@ bool OutdoorWorldRuntime::actorInspectState(
     state.fearRemainingSeconds = pActor->fearRemainingSeconds;
     state.shrinkRemainingSeconds = pActor->shrinkRemainingSeconds;
     state.darkGraspRemainingSeconds = pActor->darkGraspRemainingSeconds;
+    state.blindRemainingSeconds = pActor->blindRemainingSeconds;
+    state.armorClassHalvedRemainingSeconds = pActor->armorClassHalvedRemainingSeconds;
     state.silenceRemainingSeconds = pActor->silenceRemainingSeconds;
     state.moveSlowRemainingSeconds = pActor->moveSlowRemainingSeconds;
     state.demoralizeRemainingSeconds = pActor->demoralizeRemainingSeconds;
@@ -20020,6 +20121,7 @@ std::optional<GameplayCombatActorInfo> OutdoorWorldRuntime::combatActorInfoById(
                         .bolsterMonstersEnabled = m_bolsterMonstersEnabled,
                         .playerCount = healthPlayerCountFor(actor),
                         .pExistingFacts = &actor.rulesetFacts,
+                        .uniqueNameId = int32_t(actor.uniqueNameId),
                     },
                     *pStats,
                     pMonsterEntry);
@@ -20919,42 +21021,78 @@ bool OutdoorWorldRuntime::applyMonsterAttackToMapActor(
 void OutdoorWorldRuntime::growDoomfallPacks()
 {
     const size_t originalCount = m_mapActors.size();
+
     for (size_t index = 0; index < originalCount; ++index)
     {
-        const MapActorState &source = m_mapActors[index];
-        const MonsterTable::MonsterStatsEntry *pStats = m_pMonsterTable->findStatsById(source.monsterId);
-        const MapDeltaActor *pPlacement = index < m_pOutdoorMapDeltaData->actors.size()
-            ? &m_pOutdoorMapDeltaData->actors[index] : nullptr;
-        if (!pStats || !source.hostileToParty || source.isDead || source.isInvisible || source.immobile
-            || source.anchored || source.questTarget || source.dormant || (!pPlacement && !source.fromSpawnPoint)
-            || m_actorBehaviors.scripted(index, source.monsterId))
+        if (m_mapActors[index].hostileToParty)
+        {
+            growDoomfallPack(index);
+        }
+        else
+        {
+            m_friendlyAtFill.push_back(index);
+        }
+    }
+}
+
+void OutdoorWorldRuntime::keepPacksOfHostileAsFilled()
+{
+    std::erase_if(m_friendlyAtFill,
+        [this](size_t index) { return index >= m_mapActors.size() || m_mapActors[index].hostileToParty; });
+}
+
+void OutdoorWorldRuntime::growPacksMadeHostile()
+{
+    for (size_t index : std::exchange(m_friendlyAtFill, {}))
+    {
+        if (index < m_mapActors.size() && m_mapActors[index].hostileToParty)
+        {
+            growDoomfallPack(index);
+        }
+    }
+}
+
+void OutdoorWorldRuntime::growDoomfallPack(size_t index)
+{
+    const MapActorState &source = m_mapActors[index];
+    const MonsterTable::MonsterStatsEntry *pStats = m_pMonsterTable->findStatsById(source.monsterId);
+    const MapDeltaActor *pPlacement = index < m_pOutdoorMapDeltaData->actors.size()
+        ? &m_pOutdoorMapDeltaData->actors[index] : nullptr;
+
+    // Only a placed actor's stillness keeps it alone: a spawn point's Treants never walk either (doomfallPack).
+    if (!pStats || source.isDead || source.isInvisible || (pPlacement && source.immobile) || source.anchored
+        || source.questTarget || source.dormant || (!pPlacement && !source.fromSpawnPoint)
+        || m_actorBehaviors.scripted(index, source.monsterId))
+    {
+        return;
+    }
+
+    DoomfallPack pack = doomfallPack(m_pParty->doomfall(), *pStats, pPlacement, index, m_mapActors.size(),
+        source.preciseX, source.preciseY, float(source.radius));
+
+    for (const auto &[x, y] : pack.candidates)
+    {
+        if (!pack.wanted)
+        {
+            break;
+        }
+
+        const std::optional<float> footZ =
+            checkMapActorSpot(index, x, y, 24.0f, std::nullopt, nullptr, std::nullopt, nullptr);
+
+        if (!footZ)
         {
             continue;
         }
 
-        DoomfallPack pack = doomfallPack(m_pParty->doomfall(), *pStats, pPlacement, index, m_mapActors.size(),
-            source.preciseX, source.preciseY, float(source.radius));
-        for (const auto &[x, y] : pack.candidates)
-        {
-            if (!pack.wanted)
-            {
-                break;
-            }
-            const std::optional<float> footZ =
-                checkMapActorSpot(index, x, y, 24.0f, std::nullopt, nullptr, std::nullopt, nullptr);
-            if (!footZ)
-            {
-                continue;
-            }
-            const MapActorState &anchor = m_mapActors[index];
-            MapActorState actor = buildSpawnedMapActorState(*m_pMonsterTable, m_pSpellTable, m_pOutdoorMapData,
-                *pStats, monsterRulesContext(), m_nextActorId++, 0, true, anchor.spawnPointIndex, anchor.group, 0,
-                x, y, *footZ);
-            actor.hostileToParty = true;
-            appendEncounterActor(std::move(actor), *pStats, resolveMonsterEntry(*m_pMonsterTable,
-                anchor.monsterId, pStats));
-            --pack.wanted;
-        }
+        const MapActorState &anchor = m_mapActors[index];
+        MapActorState actor = buildSpawnedMapActorState(*m_pMonsterTable, m_pSpellTable, m_pOutdoorMapData,
+            *pStats, monsterRulesContext(), m_nextActorId++, 0, true, anchor.spawnPointIndex, anchor.group, 0,
+            x, y, *footZ);
+        actor.hostileToParty = true;
+        appendEncounterActor(std::move(actor), *pStats, resolveMonsterEntry(*m_pMonsterTable,
+            anchor.monsterId, pStats));
+        --pack.wanted;
     }
 }
 
@@ -21043,8 +21181,13 @@ bool OutdoorWorldRuntime::spawnEncounterFromResolvedData(
 
         const MonsterEntry *pMonsterEntry =
             resolveMonsterEntry(*m_pMonsterTable, static_cast<int16_t>(pStats->id), pStats);
+        // A spawn point high over the map (New Sorpigal's 29 at z 19499, OY-877) puts its walkers on the floor under
+        // it, where they fell to before, seen by the party. The tier's draw above keeps the point's own height.
+        const float placeZ = fromSpawnPoint && !pStats->canFly && m_pOutdoorMapData != nullptr
+            && outdoorBodyHangs(x, y, z, OeNonFlyingActorRadius, 0.0f)
+            ? sampleOutdoorActorPlacementFloorHeight(*m_pOutdoorMapData, x, y, z) : z;
         const bx::Vec3 spawnPosition =
-            freeEncounterSpawnPosition(x, y, z, radius, *pStats, pMonsterEntry, spawnOrdinal, count);
+            freeEncounterSpawnPosition(x, y, placeZ, radius, *pStats, pMonsterEntry, spawnOrdinal, count);
         MapActorState actor = buildSpawnedMapActorState(
             *m_pMonsterTable,
             m_pSpellTable,
@@ -21278,7 +21421,10 @@ void OutdoorWorldRuntime::refreshRulesetMonsters(uint32_t onlyGroup)
 {
     for (MapActorState &actor : m_mapActors)
     {
-        if (!actor.isDead && (onlyGroup ? actor.group == onlyGroup : !actor.rulesetFacts.empty()))
+        const bool sizedByRules = !actor.rulesetFacts.empty()
+            || (m_pMonsterTable != nullptr && m_pMonsterTable->placedNumbers(int32_t(actor.uniqueNameId)) != nullptr);
+
+        if (!actor.isDead && (onlyGroup ? actor.group == onlyGroup : sizedByRules))
         {
             refreshRulesetMonster(actor);
         }
@@ -21376,7 +21522,8 @@ uint64_t OutdoorWorldRuntime::replicaActorSignature(size_t actorIndex) const
         | (actor.arcane.markRemainingSeconds > 0.0f ? 2 : 0) | (actor.arcane.reaverRemainingSeconds > 0.0f ? 4 : 0)
         | (actor.arcane.cageRemainingSeconds > 0.0f ? 8 : 0) | (actor.arcane.powerDrawn ? 16 : 0)
         | (actor.arcane.rootRemainingSeconds > 0.0f ? 32 : 0)
-        | (actor.arcane.timeStopRemainingSeconds > 0.0f ? 64 : 0)));
+        | (actor.arcane.timeStopRemainingSeconds > 0.0f ? 64 : 0)
+        | (actor.arcane.tauntRemainingSeconds > 0.0f ? 128 : 0)));
     return signature;
 }
 
@@ -21858,6 +22005,7 @@ void OutdoorWorldRuntime::refreshRulesetMonster(MapActorState &actor)
     GameplayBolsterRuntimeContext context = monsterRulesContext();
     context.playerCount = healthPlayerCountFor(actor);
     context.pExistingFacts = &actor.rulesetFacts;
+    context.uniqueNameId = int32_t(actor.uniqueNameId);
     const MonsterRules &rules = gameRulesFor(m_pParty).monsters;
     GameplayMonsterBolsterResult bolster = rules.resolveMonster(
         context, *pStats, resolveMonsterEntry(*m_pMonsterTable, actor.monsterId, pStats));
@@ -21992,8 +22140,9 @@ void OutdoorWorldRuntime::rewardRulesetMapProgress()
         return;
     }
 
-    const std::string message = m_pParty->rules().experience.rewardMapProgress(*m_pParty, progress);
     EventRuntimeState *pEventRuntimeState = eventRuntimeState();
+    const std::string message =
+        m_pParty->rules().experience.rewardMapProgress(*m_pParty, progress, pEventRuntimeState);
 
     if (!message.empty() && pEventRuntimeState != nullptr)
     {
@@ -22096,7 +22245,7 @@ bool OutdoorWorldRuntime::applyPartyAttackToMapActor(
     if (observesDamage() && actor.hostileToParty && !partyAlly)
     {
         modifyPartyHit(modHit.emplace(), attack, actorIndex, actor.monsterId, critical,
-            actor.currentHp, damage);
+            actor.currentHp, actor.maxHp, damage);
         if (damage == 0)
         {
             finishDamage(*modHit, modHit->hpBefore, false);
@@ -22483,7 +22632,7 @@ void OutdoorWorldRuntime::applyPartyAttackMeleeEffects(
     const GameplayActorModifiers::BossBlowControl bossControl = m_actorModifiers.applyBossBlowCrowdControl(
         blow, actor.monsterId, mapActorKey(mapName(), actorIndex), m_gameMinutes * 2.0);
     const uint32_t skillLevel = std::max<uint32_t>(1, blow.skillLevel);
-    const float skillSeconds = static_cast<float>(skillLevel) * 60.0f;
+    const float skillSeconds = blowEffectSeconds(skillLevel);
 
     if (blow.stunTarget)
     {
@@ -22774,7 +22923,7 @@ bool OutdoorWorldRuntime::applyDirectSpellImpactToMapActor(
             spellId,
             actor.preciseX,
             actor.preciseY,
-            actor.preciseZ + static_cast<float>(actor.height) * 0.5f,
+            actor.preciseZ + mapActorDrawnHeightShare(actor, 0.5f),
             impact.centerVisual,
             impact.preferImpactObject,
             actorIndex);
@@ -22785,7 +22934,7 @@ bool OutdoorWorldRuntime::applyDirectSpellImpactToMapActor(
             spellId,
             actor.preciseX,
             actor.preciseY,
-            actor.preciseZ + static_cast<float>(actor.height) * 0.8f,
+            actor.preciseZ + mapActorDrawnHeightShare(actor, 0.8f),
             impact.centerVisual,
             impact.preferImpactObject,
             actorIndex);
@@ -22928,7 +23077,7 @@ bool OutdoorWorldRuntime::applyPartySpellToMapActor(
             spellId,
             actor.preciseX,
             actor.preciseY,
-            actor.preciseZ + static_cast<float>(actor.height) * 0.8f,
+            actor.preciseZ + mapActorDrawnHeightShare(actor, 0.8f),
             false,
             false);
 
@@ -23145,9 +23294,8 @@ bool OutdoorWorldRuntime::applyPartySpellToMapActor(
         {
             actor.fearRemainingSeconds = std::max(
                 actor.fearRemainingSeconds,
-                skillMastery == SkillMastery::Expert
-                    ? minutesToSeconds(5.0f + static_cast<float>(skillLevel))
-                    : minutesToSeconds(3.0f + static_cast<float>(skillLevel)));
+                actorEffectSecondsFromGameMinutes(
+                    (skillMastery >= SkillMastery::Expert ? 5.0f : 3.0f) + static_cast<float>(skillLevel)));
             actor.hasDetectedParty = false;
             spawnTargetDebuffParticles();
         }
@@ -23393,6 +23541,37 @@ bool OutdoorWorldRuntime::healMapActor(size_t actorIndex, int amount)
     return actor.currentHp > previousHp;
 }
 
+void OutdoorWorldRuntime::orderMapActorHidden(size_t actorIndex, bool hidden)
+{
+    MapActorState &actor = m_mapActors[actorIndex];
+    actor.isInvisible = hidden;
+
+    if (!m_eventRuntimeState)
+    {
+        return;
+    }
+
+    std::vector<uint32_t> group;
+
+    for (size_t index = 0; index < m_mapActors.size(); ++index)
+    {
+        if (m_mapActors[index].group == actor.group)
+        {
+            group.push_back(uint32_t(index));
+        }
+    }
+
+    orderActorHidden(*m_eventRuntimeState, uint32_t(actorIndex), actor.group, group, hidden);
+}
+
+void OutdoorWorldRuntime::hideMapActor(size_t actorIndex)
+{
+    if (actorIndex < m_mapActors.size())
+    {
+        orderMapActorHidden(actorIndex, true);
+    }
+}
+
 // evt.ReviveMapActor: the dead actor stands again at its home (where the map placed it), at full hit points and seen,
 // its corpse and blood gone; its attitude as it was.
 bool OutdoorWorldRuntime::reviveMapActor(size_t actorIndex)
@@ -23410,7 +23589,9 @@ bool OutdoorWorldRuntime::reviveMapActor(size_t actorIndex)
     }
 
     setMapActorDead(actorIndex, false, false);
-    actor.isInvisible = false;
+    // Its next death counts for whoever deals it.
+    actor.killedByParty = false;
+    orderMapActorHidden(actorIndex, false);
     actor.preciseX = actor.homePreciseX;
     actor.preciseY = actor.homePreciseY;
     actor.preciseZ = actor.homePreciseZ;
@@ -23424,6 +23605,7 @@ bool OutdoorWorldRuntime::reviveMapActor(size_t actorIndex)
     actor.moveDirectionY = 0.0f;
     actor.attackImpactTriggered = false;
     actor.attackCooldownSeconds = actor.recoverySeconds;
+    m_actorBehaviors.restartRevivedActor(actorIndex);
     return true;
 }
 
@@ -23472,7 +23654,7 @@ bool OutdoorWorldRuntime::resurrectMapActor(size_t actorIndex, int health, bool 
     effectState.hostileToParty = false;
     effectState.hasDetectedParty = false;
     effectState.controlMode = friendlyToParty ? GameplayActorControlMode::Reanimated : GameplayActorControlMode::None;
-    effectState.controlRemainingSeconds = friendlyToParty ? hoursToSeconds(24.0f) : 0.0f;
+    effectState.controlRemainingSeconds = friendlyToParty ? ActorEffectUntilMapLeftSeconds : 0.0f;
     applyGameplayActorSpellEffectState(effectState, actor);
     actor.hostilityType = friendlyToParty ? 0 : actor.hostilityType;
     actor.alertStatusBit = false;
@@ -25568,6 +25750,62 @@ bool OutdoorWorldRuntime::removePetBody(uint32_t actorId, bool fade)
     return false;
 }
 
+bool OutdoorWorldRuntime::removeSummonedMonster(size_t actorIndex, bool onlyUnseen)
+{
+    if (m_replica || actorIndex >= m_mapActors.size())
+    {
+        return false;
+    }
+
+    MapActorState &actor = m_mapActors[actorIndex];
+
+    if (!actor.spawnedAtRuntime || actor.fromSpawnPoint || actor.petKind != SummonedPetKind::None
+        || actor.isDead || actor.currentHp <= 0 || actor.isInvisible)
+    {
+        return false;
+    }
+
+    if (onlyUnseen && m_pPartyRuntime != nullptr)
+    {
+        // As far as monsters are drawn (OutdoorGameView's ActorBillboardRenderDistance), whichever way a player looks.
+        constexpr float SeenDistance = 18000.0f;
+        const float eyeHeight = m_pPartyRuntime->partyEyeZ() - m_pPartyRuntime->partyFootZ();
+        const bx::Vec3 head = {actor.preciseX, actor.preciseY, actor.preciseZ + float(actor.height)};
+        const auto seenFrom = [&](float x, float y, float footZ) -> bool
+        {
+            const float deltaX = head.x - x;
+            const float deltaY = head.y - y;
+            return deltaX * deltaX + deltaY * deltaY <= SeenDistance * SeenDistance
+                && hasClearOutdoorLineOfSight({x, y, footZ + eyeHeight}, head);
+        };
+
+        if (seenFrom(m_pPartyRuntime->partyX(), m_pPartyRuntime->partyY(), m_pPartyRuntime->partyFootZ()))
+        {
+            return false;
+        }
+
+        for (const GameplayGuestBody &guest : m_guestBodies)
+        {
+            if (seenFrom(guest.body.x, guest.body.y, guest.body.footZ))
+            {
+                return false;
+            }
+        }
+    }
+
+    // As a dead monster that left no corpse, without the death: setMapActorDead would count a kill.
+    actor.isDead = true;
+    actor.isInvisible = true;
+    actor.currentHp = 0;
+    actor.aiState = ActorAiState::Dead;
+    actor.animation = ActorAnimation::Dead;
+    actor.velocityX = 0.0f;
+    actor.velocityY = 0.0f;
+    actor.velocityZ = 0.0f;
+    m_actorPathRuntime.resetActor(actorIndex);
+    return true;
+}
+
 bool OutdoorWorldRuntime::movePetBody(uint32_t actorId, float x, float y, float z)
 {
     const std::optional<size_t> actorIndex = m_replica ? std::nullopt : petBodyIndex(actorId);
@@ -26033,13 +26271,22 @@ GameplayWorldPoint OutdoorWorldRuntime::chooseBountyHuntSpawnPoint(uint32_t seed
 
     constexpr int MinCoordinate = -22528;
     constexpr int MaxCoordinate = 22528;
-    constexpr size_t MaxAttempts = 32;
+    constexpr size_t MaxAttempts = 256;
     constexpr float MinimumPartyDistance = 8192.0f;
     constexpr float MinimumPartyDistanceSquared = MinimumPartyDistance * MinimumPartyDistance;
+    // A plain body for the test of the ground: the hunt's monster is not known here.
+    constexpr float TargetHeight = 160.0f;
+    constexpr float ModelFloorSlack = 64.0f;
     std::mt19937 rng(seed);
     std::uniform_int_distribution<int> coordinateDistribution(MinCoordinate, MaxCoordinate);
     GameplayWorldPoint fallback = IGameplayWorldRuntime::chooseBountyHuntSpawnPoint(seed);
-    bool foundLandFallback = false;
+    int fallbackRank = -1;
+    // The target stands on open ground the party can walk to: not on a roof, under one, in a rock or on a slope nobody
+    // climbs (OY-742). Of the places that are not all of that the best is kept: reachable, open, any land. A map whose
+    // ground is its models has no terrain to judge by.
+    const bool modelGround = outdoorMapUsesBModelGround(*m_pOutdoorMapData);
+    const std::vector<uint8_t> reachable = modelGround ? std::vector<uint8_t>() : outdoorWalkableCellsFrom(
+        *m_pOutdoorMapData, m_outdoorLandMask ? &*m_outdoorLandMask : nullptr, partyX(), partyY());
 
     for (size_t attempt = 0; attempt < MaxAttempts; ++attempt)
     {
@@ -26058,19 +26305,44 @@ GameplayWorldPoint OutdoorWorldRuntime::chooseBountyHuntSpawnPoint(uint32_t seed
             continue;
         }
 
-        fallback = candidate;
-        foundLandFallback = true;
+        int ground = 2;
+
+        if (!modelGround)
+        {
+            const int cells = m_pOutdoorMapData->terrainSide - 1;
+            const int cellX =
+                std::clamp(int(std::floor(outdoorWorldToGridXFloat(*m_pOutdoorMapData, x))), 0, cells - 1);
+            const int cellY =
+                std::clamp(int(std::floor(outdoorWorldToGridYFloat(*m_pOutdoorMapData, y))), 0, cells - 1);
+            const bool open = candidate.z <= terrainZ + ModelFloorSlack
+                && !isOutdoorVoidCell(*m_pOutdoorMapData, cellX, cellY)
+                && !outdoorTerrainSlopeTooHigh(*m_pOutdoorMapData, x, y)
+                && outdoorBodySpotFree(x, y, candidate.z, OeNonFlyingActorRadius, TargetHeight)
+                && outdoorModelsHolding(x, y, candidate.z, TargetHeight).empty();
+            const size_t cellIndex = size_t(cellY) * size_t(cells) + size_t(cellX);
+            ground = !open ? 0 : cellIndex < reachable.size() && reachable[cellIndex] != 0 ? 2 : 1;
+        }
 
         const float partyDeltaX = x - partyX();
         const float partyDeltaY = y - partyY();
+        const bool awayFromParty =
+            partyDeltaX * partyDeltaX + partyDeltaY * partyDeltaY >= MinimumPartyDistanceSquared;
 
-        if (partyDeltaX * partyDeltaX + partyDeltaY * partyDeltaY >= MinimumPartyDistanceSquared)
+        if (ground == 2 && awayFromParty)
         {
             return candidate;
         }
+
+        const int rank = ground * 2 + (awayFromParty ? 1 : 0);
+
+        if (rank >= fallbackRank)
+        {
+            fallback = candidate;
+            fallbackRank = rank;
+        }
     }
 
-    return foundLandFallback ? fallback : IGameplayWorldRuntime::chooseBountyHuntSpawnPoint(seed);
+    return fallback;
 }
 
 float OutdoorWorldRuntime::partyX() const
@@ -26269,6 +26541,18 @@ bool OutdoorWorldRuntime::partyNeedsTurnBasedPhysicsUpdate() const
     return m_pPartyRuntime != nullptr
         && ((m_pPartyRuntime->movementState().airborne && !m_pPartyRuntime->partyMovementState().flying)
             || m_pPartyRuntime->specialJumpActive() || m_pPartyRuntime->dashActive());
+}
+
+bool OutdoorWorldRuntime::partyNeedsTurnBasedFlightUpdate(bool flightKeyHeld) const
+{
+    if (m_pPartyRuntime == nullptr)
+    {
+        return false;
+    }
+
+    const bool canFly = m_pPartyRuntime->partyMovementState().flying
+        || m_pPartyRuntime->party().hasPartyBuff(PartyBuffId::Fly);
+    return (flightKeyHeld && canFly) || m_pPartyRuntime->landingRequested();
 }
 
 bool OutdoorWorldRuntime::partyDashActive() const

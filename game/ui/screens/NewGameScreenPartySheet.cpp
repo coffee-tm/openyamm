@@ -4,7 +4,9 @@
 
 #include "engine/Localization.h"
 #include "engine/Utf8Text.h"
+#include "game/gameplay/MasteryTeacherDialog.h"
 #include "game/rules/GameRules.h"
+#include "game/ui/AloneEmblems.h"
 #include "game/ui/ClassInfoPanel.h"
 #include "game/ui/GameplayUiSkin.h"
 
@@ -365,6 +367,9 @@ void NewGameScreen::drawCharacterCreation(float deltaSeconds)
     case SheetPopup::PartyBoard:
         drawPartyBoard();
         break;
+    case SheetPopup::StartingAlone:
+        drawStartingAlonePopup();
+        break;
     case SheetPopup::None:
         break;
     }
@@ -392,8 +397,7 @@ void NewGameScreen::drawCreationHeader()
 
     if (m_pGameData != nullptr && !isGodLichSelected())
     {
-        const CreationPartyCoverage coverage =
-            creationPartyCoverage(m_pGameData->classSkillTable(), creationPartyMembers());
+        const CreationPartyCoverage coverage = ruledPartyCoverage(creationPartyMembers());
         summary = Engine::tr("Party covers {covered} of {reachable} reachable skills · {grandmaster} to Grandmaster",
                              {{"covered", coverage.covered}, {"reachable", coverage.reachable},
                               {"grandmaster", coverage.grandmaster}})
@@ -531,57 +535,209 @@ void NewGameScreen::drawCreationRoster(bool input)
         }
     }
 
-    // The solo run (docs/solo_action/README.md): one adventurer played in first person with the solo HUD. It is
-    // offered for a party of one and keeps the party at one.
-    const bool soloOffered = m_partySize == 1 && !godLich;
-    setSoloRun(m_soloRun && soloOffered);
-
-    if (soloOffered)
+    // How a party of one starts: the rows are one choice, and only an open party can add adventurers.
+    const bool alone = m_partySize == 1 && !godLich;
+    if (!alone || (m_aloneStyle == AloneStyle::LoneHero && m_ruleset.id != MawRulesetId))
     {
-        const Rect solo{roster.x, roster.y + 137 * u + (m_soloRun ? 0 : 78 * u), roster.width, 58 * u};
-        const Hotspot soloInput = hotspot("solo-run", solo, input);
-        skin(m_soloRun ? "save_row_selected" : "save_row", solo, true);
-        outline(solo, soloInput.hovered ? Gold : 0xff4a5649u);
-        const Rect box{solo.x + 12 * u, solo.y + solo.height / 2 - 9 * u, 18 * u, 18 * u};
-        drawSolidRect(box, 0xe614160eu);
-        outline(box, m_soloRun ? Gold : 0xff9ab0b8u);
-
-        if (m_soloRun)
-        {
-            glyph("check", {box.x + 3 * u, box.y + 3 * u, 12 * u, 12 * u}, Gold);
-        }
-
-        sheetText({box.x + 28 * u, solo.y + 6 * u, solo.width - 46 * u, 24 * u}, Engine::tr("Solo run"), "fondamento",
-                  20, soloInput.hovered ? HoverEdge : 0xffd8e6ecu);
-        sheetText({box.x + 28 * u, solo.y + 30 * u, solo.width - 46 * u, 20 * u},
-                  Engine::tr("One adventurer in first person, with an action bar"), "menu_lucida", 12, 0xff93aeb6u);
-
-        if (!m_soloRun && m_ruleset.id == MawRulesetId)
-        {
-            sheetText({roster.x, solo.y + solo.height + 8 * u, roster.width, 22 * u},
-                      Engine::tr("Starting alone in MAW gives bonuses and locks recruitment."),
-                      "menu_lucida", 12, Gold);
-        }
-
-        if (soloInput.activated)
-        {
-            setSoloRun(!m_soloRun);
-            return;
-        }
+        setAloneStyle(AloneStyle::OpenParty);
     }
 
-    if (m_partySize < Party::MaxMembers && !godLich && !m_soloRun)
+    if (m_partySize < Party::MaxMembers && !godLich)
     {
+        const bool open = m_aloneStyle == AloneStyle::OpenParty;
         const Rect add{roster.x, roster.y + m_partySize * pitch * u, roster.width, 70 * u};
-        const Hotspot addInput = hotspot("add-adventurer", add, input);
+        const Hotspot addInput = hotspot("add-adventurer", add, input && open);
         skin("save_row", add, true);
         outline(add, addInput.hovered ? Gold : 0xff4a5649u);
-        sheetText(add, Engine::tr("+ Add adventurer"), "fondamento", 22, addInput.hovered ? HoverEdge : 0xff93aeb6u, 0);
+        sheetText(add, Engine::tr("+ Add adventurer"), "fondamento", 22,
+                  !open ? 0xff4e5d61u : addInput.hovered ? HoverEdge : 0xff93aeb6u, 0);
 
         if (addInput.activated)
         {
             addPartySlot();
+            return;
         }
+    }
+
+    if (alone)
+    {
+        drawAloneStyles(roster, roster.y + 220 * u, input);
+    }
+}
+
+bool NewGameScreen::drawAloneStyles(const Rect &roster, float top, bool input)
+{
+    struct Row
+    {
+        AloneStyle style;
+        const char *pId;
+        std::string name;
+        std::string text;
+        const char *pEmblem;
+    };
+
+    const bool maw = m_ruleset.id == MawRulesetId;
+    std::vector<Row> rows = {
+        {AloneStyle::OpenParty, "alone-open", Engine::tr("Open party"), Engine::tr("Recruit companions on the way."),
+            nullptr},
+        {AloneStyle::SoloRun, "solo-run", Engine::tr("Solo run"),
+            maw ? Engine::tr("First person, action bar and talents. No companions.")
+                : Engine::tr("First person with an action bar. No companions."),
+            AloneEmblems::SoloRun}};
+
+    if (maw)
+    {
+        rows.push_back({AloneStyle::LoneHero, "alone-lone-hero", Engine::tr("Lone hero"),
+            Engine::tr("MAW challenge in first person: double base HP and SP, a fifth of the XP. No companions."),
+            AloneEmblems::LoneHero});
+    }
+
+    const float u = sheetPx(1);
+    const float textSize = 13 * BrowserToLogical * FaithfulFontScale;
+    sheetText({roster.x, top, roster.width, 20 * u}, Engine::tr("Starting alone"), "menu_lucida", 12, CaptionText);
+    float y = top + 21 * u;
+
+    for (const Row &row : rows)
+    {
+        // As tall as its text needs, in any language.
+        const bool chosen = m_aloneStyle == row.style;
+        const float textWidth = roster.width - 44 * u;
+        const float textHeight = textBlockHeight(row.text, "menu_lucida", textSize, textWidth);
+        const Rect rect{roster.x, y, roster.width, 32 * u + textHeight + 9 * u};
+        const Hotspot rowInput = hotspot(row.pId, rect, input);
+        skin(chosen ? "save_row_selected" : "save_row", rect, true);
+        outline(rect, rowInput.hovered || chosen ? Gold : 0xff4a5649u);
+        glyph(chosen ? "dot" : "ring", {rect.x + 12 * u, rect.y + 11 * u, 16 * u, 16 * u}, chosen ? Gold : 0xff9ab0b8u);
+        const float emblem = row.pEmblem != nullptr ? 28 * u : 0.0f;
+        sheetText({rect.x + 37 * u, rect.y + 5 * u, textWidth - emblem, 26 * u}, row.name, "fondamento", 21,
+                  rowInput.hovered || chosen ? HoverEdge : 0xffd8e6ecu);
+
+        if (row.pEmblem != nullptr)
+        {
+            drawTexture(row.pEmblem, {rect.x + rect.width - 35 * u, rect.y + 4 * u, emblem, emblem});
+        }
+
+        textInRect({rect.x + 37 * u, rect.y + 32 * u, textWidth, textHeight}, row.text, "menu_lucida", textSize,
+                   0xffa2bec6u);
+        y += rect.height + 7 * u;
+
+        if (rowInput.activated)
+        {
+            setAloneStyle(row.style);
+            return true;
+        }
+    }
+
+    if (button("alone-compare", {roster.x, y + 4 * u, roster.width, 36 * u}, Engine::tr("Compare"), "button_small",
+            input))
+    {
+        openSheetPopup(SheetPopup::StartingAlone);
+        return true;
+    }
+
+    return false;
+}
+
+void NewGameScreen::drawStartingAlonePopup()
+{
+    const bool maw = m_ruleset.id == MawRulesetId;
+    const size_t columns = maw ? 3 : 2;
+    constexpr float LabelWidth = 170;
+    constexpr float ColumnWidth = 250;
+    const float width = 88 + LabelWidth + ColumnWidth * columns;
+    const float x = (1600 - width) / 2;
+    constexpr float Y = 130;
+    const float H = maw ? 540.0f : 360.0f;
+
+    if (!drawPopupFrame(Engine::tr("Starting alone"), x, Y, width, H))
+    {
+        return;
+    }
+
+    enum class Tone
+    {
+        Plain,
+        Gain,
+        Cost
+    };
+    struct Cell
+    {
+        std::string text;
+        Tone tone = Tone::Plain;
+    };
+    struct Row
+    {
+        std::string name;
+        std::array<Cell, 3> cells;
+    };
+
+    const std::string none = Engine::tr("None");
+    const std::string normal = Engine::trc("starting alone", "Normal");
+    const std::string firstPerson = Engine::tr("First person, action bar");
+    std::vector<Row> rows = {
+        {Engine::tr("Companions"), {{{Engine::tr("Recruit any time")}, {none}, {none}}}},
+        {Engine::tr("View"),
+            {{{Engine::tr("Classic party view")}, {firstPerson, Tone::Gain}, {firstPerson, Tone::Gain}}}}};
+
+    if (maw)
+    {
+        rows.push_back({Engine::tr("Talents"), {{{none}, {Engine::tr("Yes"), Tone::Gain}, {none}}}});
+        rows.push_back({Engine::tr("Base HP and SP"), {{{normal}, {normal}, {Engine::tr("Double"), Tone::Gain}}}});
+        rows.push_back({Engine::tr("Training points"), {{{normal}, {normal}, {Engine::tr("Double"), Tone::Gain}}}});
+        rows.push_back({Engine::tr("Recovery time"), {{{normal}, {"85 %", Tone::Gain}, {"70 %", Tone::Gain}}}});
+        rows.push_back({Engine::tr("Experience"), {{{Engine::tr("Full, split as the party grows")},
+            {Engine::trc("starting alone", "Full")}, {Engine::tr("A fifth, as in a party of five"), Tone::Cost}}}});
+    }
+
+    rows.push_back({Engine::tr("Later"), {{{maw ? Engine::tr("Can become a solo run while alone")
+                                                : Engine::tr("Stays an open party")},
+        {Engine::tr("Stays a solo run")}, {Engine::tr("Can become a solo run")}}}});
+
+    const float u = sheetPx(1);
+    const float textSize = 16 * BrowserToLogical * FaithfulFontScale;
+    const Rect table = sheetRect(x + 44, Y + 92, width - 88, H - 130);
+    const std::array<std::string, 3> names = {
+        Engine::tr("Open party"), Engine::tr("Solo run"), Engine::tr("Lone hero")};
+    const std::array<const char *, 3> emblems = {nullptr, AloneEmblems::SoloRun, AloneEmblems::LoneHero};
+    drawSolidRect({table.x + (LabelWidth + ColumnWidth * float(m_aloneStyle)) * u, table.y, ColumnWidth * u,
+                   table.height}, 0x3048768au);
+    const auto cellX = [&](size_t column) { return table.x + (LabelWidth + ColumnWidth * column + 12) * u; };
+
+    for (size_t column = 0; column < columns; ++column)
+    {
+        const float emblem = emblems[column] != nullptr ? 36 * u : 0.0f;
+        if (emblems[column] != nullptr)
+        {
+            drawTexture(emblems[column], {cellX(column), table.y + 5 * u, 28 * u, 28 * u});
+        }
+        sheetText({cellX(column) + emblem, table.y + 5 * u, (ColumnWidth - 20) * u - emblem, 30 * u}, names[column],
+                  "fondamento", 23, TitleText);
+    }
+
+    float y = table.y + 42 * u;
+
+    for (const Row &row : rows)
+    {
+        float height = textBlockHeight(row.name, "menu_lucida", textSize, (LabelWidth - 12) * u);
+        for (size_t column = 0; column < columns; ++column)
+        {
+            height = std::max(height, textBlockHeight(row.cells[column].text, "menu_lucida", textSize,
+                                                      (ColumnWidth - 20) * u));
+        }
+
+        drawSolidRect({table.x, y, table.width, std::max(1.0f, designScale() * 0.5f)}, Separator);
+        const float top = y + 8 * u;
+        textInRect({table.x, top, (LabelWidth - 12) * u, height}, row.name, "menu_lucida", textSize, CaptionText);
+
+        for (size_t column = 0; column < columns; ++column)
+        {
+            const Cell &cell = row.cells[column];
+            textInRect({cellX(column), top, (ColumnWidth - 20) * u, height}, cell.text, "menu_lucida", textSize,
+                       cell.tone == Tone::Gain ? GameplayUiSkin::Bonus
+                       : cell.tone == Tone::Cost ? GameplayUiSkin::Penalty : 0xffb5cfd9u);
+        }
+
+        y = top + height + 8 * u;
     }
 }
 
@@ -1317,6 +1473,13 @@ void NewGameScreen::drawCreationSkillCard(size_t slotIndex, const std::string &s
         text = rules.skills.skillTooltip(party, *party.member(0), skill, text);
     }
 
+    if (const std::string need = secondMasteryRequirementText(
+            creationRules().skills, character, canonicalSkillName(skill), SkillMastery::Grandmaster);
+        !need.empty())
+    {
+        text.masteryLines[3] += " (" + need + ")";
+    }
+
     const ClassSkillTable &table = m_pGameData->classSkillTable();
     const std::string className = classNameForState(state);
     const uint32_t raceId = candidateForState(state).raceId;
@@ -1373,17 +1536,7 @@ void NewGameScreen::drawCreationSkillCard(size_t slotIndex, const std::string &s
         LevelRow row;
         row.mastery = SkillMastery(level);
         row.description = text.masteryLines[size_t(level - 1)];
-        row.availability = creationMasteryAvailability(table, className, raceId, skill, row.mastery);
-
-        // Where the rules lift the class's reach, the level comes sooner than the class table says.
-        if (reach.now >= row.mastery)
-        {
-            row.availability = 0;
-        }
-        else if (row.availability == 2 && reach.best >= row.mastery)
-        {
-            row.availability = 1;
-        }
+        row.availability = masteryAvailability(reach, row.mastery);
 
         if (row.availability == 0)
         {
@@ -1454,12 +1607,12 @@ void NewGameScreen::drawCreationSkillCard(size_t slotIndex, const std::string &s
     for (const LevelRow &row : rows)
     {
         const bool never = row.availability == 2;
-        const uint32_t textColour = never ? GameplayUiSkin::Penalty : 0xffb5cfd9u;
+        const uint32_t textColour = GameplayUiSkin::masteryAvailabilityColor(row.availability, 0xffb5cfd9u);
         drawSolidRect({panel.x + pad, y, inner, std::max(1.0f, designScale() * 0.5f)}, Separator);
         const float top = y + 4 * u;
         sheetText({panel.x + pad, top, levelWidth, bodySize * designScale()},
                   Engine::tr(MasteryNames[size_t(row.mastery)]),
-                  "menu_lucida", 15, never ? GameplayUiSkin::Penalty : masteryColour(row.mastery));
+                  "menu_lucida", 15, never ? GameplayUiSkin::MasteryNever : masteryColour(row.mastery));
         const float descriptionHeightRow =
             textBlockHeight(row.description, "menu_lucida", bodySize, descriptionWidth);
         textInRect({panel.x + pad + levelWidth, top, descriptionWidth, descriptionHeightRow}, row.description,
@@ -1478,7 +1631,7 @@ void NewGameScreen::drawCreationSkillCard(size_t slotIndex, const std::string &s
             const float reachSize = 13 * BrowserToLogical * FaithfulFontScale;
             textInRect({reachRect.x, top, reachWidth, textBlockHeight(row.reach, "menu_lucida", reachSize,
                                                                       reachWidth)},
-                       row.reach, "menu_lucida", reachSize, never ? GameplayUiSkin::Penalty : 0xffb5cfd9u);
+                       row.reach, "menu_lucida", reachSize, textColour);
         }
 
         y += row.height;
@@ -1602,14 +1755,15 @@ void NewGameScreen::drawPortraitPicker()
         }
     }
 
-    // World filter: the worlds whose portraits are offered here, named after their new-game cards' short titles (a world's card
-    // is the continent whose start map is in it), in the cards' order.
+    // World filter: the worlds whose portraits are offered here, named after their new-game cards' short titles (a
+    // world's card is the continent whose start map is in it), in the cards' order. Custom, last, holds the portraits
+    // of no world.
     struct PortraitWorld
     {
-        std::string worldId;
+        std::optional<std::string> worldId;
         std::string label;
     };
-    std::vector<PortraitWorld> worlds = {{"", Engine::tr("All worlds")}};
+    std::vector<PortraitWorld> worlds = {{std::nullopt, Engine::tr("All worlds")}};
     std::vector<const MergedCharacterSelectionContinent *> cards;
     for (const MergedCharacterSelectionContinent &continent : m_pGameData->mergedCharacterSelectionTable().continents())
     {
@@ -1636,6 +1790,7 @@ void NewGameScreen::drawPortraitPicker()
             worlds.push_back({pMap->worldId, Engine::localize(pCard->cardShortTitle)});
         }
     }
+    worlds.push_back({std::string(), Engine::tr("Custom")});
     // A button fits its label: Fondamento at the button's 13.87 logical size, plus its padding. The buttons sit between
     // the World caption and Close; when they do not fit there (more worlds, longer translations), they drop their
     // minimum width and part of the padding, and when even that is too wide they take a row of their own under the
@@ -1649,7 +1804,7 @@ void NewGameScreen::drawPortraitPicker()
 
     for (const PortraitWorld &world : worlds)
     {
-        bool offered = world.worldId.empty();
+        bool offered = !world.worldId.has_value();
 
         for (size_t index = 0; index < candidateCount() && !offered; ++index)
         {
@@ -1704,12 +1859,12 @@ void NewGameScreen::drawPortraitPicker()
 
     for (const WorldButton &worldButton : worldButtons)
     {
-        const std::string &worldId = worldButton.pWorld->worldId;
+        const std::optional<std::string> &worldId = worldButton.pWorld->worldId;
+        const std::string buttonId = !worldId ? "all" : worldId->empty() ? "custom" : *worldId;
         const float width = std::max(minWidth, worldButton.labelWidth + padding);
         const Rect rect = sheetRect(worldX, worldY, width, 34);
 
-        if (button("world-" + (worldId.empty() ? std::string("all") : worldId), rect, worldButton.pWorld->label,
-                   "button_small"))
+        if (button("world-" + buttonId, rect, worldButton.pWorld->label, "button_small"))
         {
             m_portraitWorldFilter = worldId;
             m_popupScroll = 0;
@@ -1770,7 +1925,7 @@ void NewGameScreen::drawPortraitPicker()
 
             if ((m_portraitFilter == 1 && pEntry->defaultSex != 0)
                 || (m_portraitFilter == 2 && pEntry->defaultSex != 1)
-                || (!m_portraitWorldFilter.empty() && pEntry->worldId != m_portraitWorldFilter))
+                || (m_portraitWorldFilter && pEntry->worldId != *m_portraitWorldFilter))
             {
                 continue;
             }
@@ -2132,7 +2287,7 @@ void NewGameScreen::drawClassPicker()
         {
             for (const std::string &skill : group.skills)
             {
-                if (creationSkillReach(table, className, candidate.raceId, skill).best == SkillMastery::Grandmaster)
+                if (ruledSkillReach(className, candidate.raceId, skill).best == SkillMastery::Grandmaster)
                 {
                     grandmaster.push_back(Engine::localize(displaySkillName(skill)));
                 }
@@ -2197,7 +2352,8 @@ void NewGameScreen::drawClassPicker()
     const float detailY = DetailTop - m_tableScroll / BrowserToLogical;
     const float textHeight = ClassInfoPanel::drawText(canvas, content, panelX, detailY, panelWidth - 14);
     const float tableHeight = ClassInfoPanel::drawLineTable(canvas, table,
-        {previewName, candidate.raceId, previewName, {}}, panelX, detailY + textHeight + TableGap, panelWidth - 14);
+        {previewName, candidate.raceId, previewName, {}, ruledClassReach(candidate.raceId)}, panelX,
+        detailY + textHeight + TableGap, panelWidth - 14);
     m_tableContentHeight = (textHeight + TableGap + tableHeight) * BrowserToLogical;
     setDesignClip(std::nullopt);
 }
@@ -2226,7 +2382,8 @@ void NewGameScreen::drawMasteryTablePopup()
     NewGameScreenClassCanvas canvas(*this);
     const float height = m_pGameData == nullptr ? 0.0f
         : ClassInfoPanel::drawLineTable(canvas, m_pGameData->classSkillTable(),
-              {selectedClassName(), selectedCandidate().raceId, selectedClassName(), {}}, X + 44,
+              {selectedClassName(), selectedCandidate().raceId, selectedClassName(), {},
+                  ruledClassReach(selectedCandidate().raceId)}, X + 44,
               tableTop - m_popupScroll / BrowserToLogical, W - 88 - 20);
     m_popupContentHeight = height * BrowserToLogical;
     setDesignClip(std::nullopt);
@@ -2245,9 +2402,8 @@ void NewGameScreen::drawPartyBoard()
     }
 
     const float u = sheetPx(1);
-    const ClassSkillTable &table = m_pGameData->classSkillTable();
     const std::vector<CreationPartyMember> members = creationPartyMembers();
-    const CreationPartyCoverage coverage = creationPartyCoverage(table, members);
+    const CreationPartyCoverage coverage = ruledPartyCoverage(members);
     sheetText(sheetRect(X + 300, Y + 38, 900, 34),
               upperCase(Engine::tr("Party covers {covered} of {reachable} reachable skills · {grandmaster} to "
                                    "Grandmaster",
@@ -2312,7 +2468,7 @@ void NewGameScreen::drawPartyBoard()
 
                 for (const CreationPartyMember &member : members)
                 {
-                    reaches.push_back(creationSkillReach(table, member.className, member.raceId, skill));
+                    reaches.push_back(ruledSkillReach(member.className, member.raceId, skill));
                     states.push_back(creationSkillState(member.fixedSkills, member.optionalSkills, member.chosenSkills,
                                                         reaches.back(), skill));
                     partyBest = std::max(partyBest, reaches.back().best);

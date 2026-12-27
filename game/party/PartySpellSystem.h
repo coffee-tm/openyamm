@@ -112,6 +112,9 @@ struct PartySpellCastRequest
     bool bypassRequiredMastery = false;
     // Read from a scroll: the party's rules may hold its buff as a fixed aura (SpellRules::castSourceBuff).
     bool fromScroll = false;
+    // A co-op guest's cast that a scroll pays for: the scroll's item id (0: none). The host takes one with the cast
+    // (CoopSession), out of that player's hand or bags. Kept through the choice of a target, where fromScroll is not.
+    uint32_t scrollItemId = 0;
     // NPC and scripted casts can use a party member as the UI speaker without requiring that member to be ready.
     bool bypassGameplayCasterValidation = false;
     bool turnBasedPendingAction = false;
@@ -203,6 +206,8 @@ struct PartySpellCastResult
     uint32_t skillLevel = 0;
     SkillMastery skillMastery = SkillMastery::None;
     float recoverySeconds = 0.0f;
+    // Failed because the spell does nothing for the chosen target; it cost nothing, and a scroll goes back.
+    bool targetRefused = false;
     bool hasSourcePoint = false;
     float sourceX = 0.0f;
     float sourceY = 0.0f;
@@ -247,7 +252,8 @@ public:
     // The party buff the spell gives in the party's world (describeSpell's, but MM9's Fleet Foot for Fly's slot there).
     static std::optional<PartyBuffId> partyBuffOfSpell(const Party &party, uint32_t spellId);
     // Mana an ordinary cast would spend, or nullopt when the caster lacks the skill for the spell.
-    // What the spell costs this caster, under the party's rules.
+    // What the spell costs this caster, under the party's rules: a party's Arcane Missiles the whole volley, a solo
+    // hero's one missile.
     static std::optional<uint32_t> manaCost(
         const Party &party,
         const Character &caster,
@@ -366,6 +372,24 @@ public:
     // The HP the caster's heal spell would give one member, as a cast applies it (the ruleset's heal, else Standard's
     // Heal), before any crit; nothing for a spell that does not heal or a caster without the skill.
     static std::optional<int> healAmount(
+        const Party &party,
+        const Character &caster,
+        const SpellTable &spellTable,
+        uint32_t spellId);
+    // What the spell popup says a heal gives: healAmount's number, Standard's Power Cure and Shared Life included, and
+    // who gets it (Shared Life adds it to the hit points it shares out). Nothing below the spell's own mastery.
+    enum class HealReach
+    {
+        OneMember,
+        EveryMember,
+        SharedPool,
+    };
+    struct HealPreview
+    {
+        int amount = 0;
+        HealReach reach = HealReach::OneMember;
+    };
+    static std::optional<HealPreview> healPreview(
         const Party &party,
         const Character &caster,
         const SpellTable &spellTable,

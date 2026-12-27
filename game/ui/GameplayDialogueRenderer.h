@@ -10,6 +10,9 @@ namespace OpenYAMM::Game
 {
 class GameplayScreenRuntime;
 class Party;
+struct EventDialogContent;
+struct EventDialogPortraitRect;
+struct EventDialogTopicRows;
 struct HouseEntry;
 
 class GameplayDialogueRenderer
@@ -82,27 +85,36 @@ public:
         bool renderAboveHud,
         const std::vector<std::string> &dialogueBodyLines);
 
-    // The buttons of the event panel, laid out once for the panel that draws them and the input that hit-tests them.
-    // Up to five rows keep the topic row template's size; more (an event's choice box, Kore S-3) are drawn smaller,
-    // in steps, until they fit the height the panel leaves them.
-    struct EventTopicRows
-    {
-        float scale = 1.0f;
-        float lineHeight = 0.0f;
-        float rowGap = 0.0f;
-        std::vector<std::vector<std::string>> lines;
-        std::vector<float> rowHeights;
-        std::vector<float> textHeights;
-        float totalHeight = 0.0f;
-    };
-    static EventTopicRows layoutEventTopicRows(
+    // The buttons of the event panel (layoutEventDialogTopicRows), laid out once for the panel that draws them and the
+    // input that hit-tests them. Valid until the next call.
+    static const EventDialogTopicRows &layoutEventTopicRows(
         GameplayScreenRuntime &context,
         int width,
         int height,
         float panelScale,
         float panelInnerWidth,
         const std::vector<std::string> &labels,
-        float availableHeight);
+        float availableHeight,
+        size_t selectedAction);
+    static std::vector<std::string> eventTopicLabels(const EventDialogContent &dialog);
+    // The panel's heading: a transition's title, an event box's own title or the host house's name.
+    static std::string eventPanelHeading(const EventDialogContent &dialog, const HouseEntry *pHostHouseEntry);
+    // The height a heading or an NPC's name takes: its template's, or more when it wraps onto more lines. The hit
+    // test needs it to find the rows below where the panel draws them.
+    static float eventPanelTitleHeight(
+        const GameplayScreenRuntime &context,
+        const std::string &layoutId,
+        float width,
+        float templateHeight,
+        float scale,
+        const std::string &label);
+    // The portraits of a house with several residents, one for each action, for the panel that draws them and the input
+    // that hit-tests them.
+    static std::vector<EventDialogPortraitRect> residentPortraits(
+        const GameplayScreenRuntime &context,
+        int width,
+        int height,
+        const HouseEntry *pHostHouseEntry);
 
 private:
     // The popup over the scene that offers to reset a cleared dungeon on the way in (transitionResetPopupOpen).

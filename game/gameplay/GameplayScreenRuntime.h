@@ -51,6 +51,8 @@ class ItemTable;
 class MergedComplexItemPictureTable;
 class MonsterProjectileTable;
 class MapStats;
+class QuestJournalTable;
+struct QuestJournal;
 class MonsterTable;
 class Mm9HirelingTable;
 class Mm9TransportRouteTable;
@@ -131,10 +133,12 @@ public:
     const ItemTable *itemTable() const;
     // The active ruleset's player's guide address, empty for none.
     const std::string &rulesetGuideUrl() const;
-    // The augmented solo run (RulesetOptions::soloRun, chosen at new game): the one flag the solo presentation, the
-    // solo HUD and (later) the talents read. It changes no rule.
+    // The augmented solo run (RulesetOptions::soloRun, chosen at new game). It changes no rule.
     bool soloRun() const;
-    // Whether the solo HUD replaces the party frame: a solo run, or the [debug] solo_hud preview on any game.
+    // One hero played in first person: a solo run or MAW's Lone hero (Party::loneHero). The solo HUD, the arms, the
+    // bow swap and the other first-person controls go by it.
+    bool firstPersonHero() const;
+    // Whether the solo HUD replaces the party frame: a first-person hero, or the [debug] solo_hud preview on any game.
     bool soloHud() const;
     // Whether the party basebar carries the pet orders' compartment (PetHudLayout.h): while the party has a pet, off a
     // solo HUD; and the style chosen in Settings, Interface, Pet orders.
@@ -246,6 +250,7 @@ public:
 
     bool trySelectPartyMember(size_t memberIndex, bool requireGameplayReady);
     size_t selectedCharacterScreenSourceIndex() const;
+    bool autoWalkActive() const;
     const Character *selectedCharacterScreenCharacter() const;
     bool isAdventurersInnCharacterSourceActive() const;
     bool isAdventurersInnScreenActive() const;
@@ -572,8 +577,13 @@ public:
     std::vector<GameplayKnownMapEntrance> knownMapEntrances() const;
     // The current map's house doors with a quest hand-in marker (GameSession::questMarkerDoors).
     const std::vector<QuestMarkerDoor> &questMarkerDoors() const;
+    // Every quest with its state for the party now (GameSession::buildQuestJournal), and the tables behind it.
+    std::shared_ptr<const QuestJournal> buildQuestJournal();
+    const QuestJournalTable *questJournalTable() const;
     bool ensureTownPortalDestinationsLoaded();
     bool ensureDimensionDoorDestinationsLoaded();
+    // Makes the request the door it names, as this game's list has it for the party. False: no such door here.
+    bool chooseDimensionDoor(PartySpellCastRequest &request, const Party &party) const;
     const std::string &townPortalBackgroundTextureName() const;
     const std::vector<GameplayTownPortalDestination> &townPortalDestinations() const;
     const std::vector<GameplayTownPortalContinent> &townPortalContinents() const;
@@ -711,6 +721,8 @@ public:
     // A co-op session's other players and pointed-at places, for the HUD (GameSession::coopHudPlayers).
     const std::vector<CoopHudPlayer> &coopHudPlayers() const;
     const std::vector<CoopHudPing> &coopHudPings() const;
+    // Whether a Cover skill also protects the other players of the session (CoopRules::coverOthers).
+    bool coversOtherPlayers() const;
     ViewModelLink &viewModelLink()
     {
         return m_viewModelLink;

@@ -318,26 +318,56 @@ TEST_CASE("inventory item use learns composite skills atomically")
     CHECK(pTargetMember->hasSkill("Dagger"));
 }
 
-TEST_CASE("inventory item use rejects an ineligible composite skill without partial mutation")
+// Before OY-1095 a book was refused whole when the reader knew one of its skills or his class cannot learn one, so
+// he could never read it for the others.
+TEST_CASE("a book of several skills teaches the ones the reader lacks and may learn")
 {
     const OpenYAMM::Tests::RegressionGameData &gameData = requireRegressionGameData();
     OpenYAMM::Game::Party party = makeRegressionParty(gameData);
-    OpenYAMM::Game::ItemTable itemTable = makeSkillLearningItemTable("Sword|DarkMagic");
-    party.setItemTable(&itemTable);
     OpenYAMM::Game::Character *pTargetMember = party.member(0);
     REQUIRE(pTargetMember != nullptr);
-    pTargetMember->skills.erase("Sword");
-    pTargetMember->skills.erase("DarkMagic");
-
     OpenYAMM::Game::InventoryItem skillBook = {};
     skillBook.objectDescriptionId = 10000;
-    const OpenYAMM::Game::InventoryItemUseResult result =
-        OpenYAMM::Game::InventoryItemUseRuntime::useItemOnMember(party, 0, skillBook, itemTable, nullptr);
 
-    REQUIRE(result.handled);
-    CHECK_FALSE(result.consumed);
-    CHECK_FALSE(pTargetMember->hasSkill("Sword"));
+    const auto read =
+        [&](const std::string &skills)
+        {
+            const OpenYAMM::Game::ItemTable itemTable = makeSkillLearningItemTable(skills);
+            return OpenYAMM::Game::InventoryItemUseRuntime::useItemOnMember(party, 0, skillBook, itemTable, nullptr);
+        };
+
+    // A known skill keeps its level and mastery; the other is learned.
+    pTargetMember->skills.erase("Sword");
+    pTargetMember->skills["Dagger"] = {"Dagger", 7, OpenYAMM::Game::SkillMastery::Expert};
+    const OpenYAMM::Game::InventoryItemUseResult partlyKnown = read("Sword|Dagger");
+    REQUIRE(partlyKnown.handled);
+    CHECK(partlyKnown.consumed);
+    CHECK_FALSE(partlyKnown.alreadyKnown);
+    CHECK((partlyKnown.learnedSkills == std::vector<std::string>{"Sword"}));
+    CHECK(pTargetMember->hasSkill("Sword"));
+    CHECK_EQ(pTargetMember->skills["Dagger"].level, 7);
+    CHECK(pTargetMember->skills["Dagger"].mastery == OpenYAMM::Game::SkillMastery::Expert);
+
+    // Nothing left to learn: refused, and the book stays.
+    const OpenYAMM::Game::InventoryItemUseResult allKnown = read("Sword|Dagger");
+    CHECK(allKnown.handled);
+    CHECK_FALSE(allKnown.consumed);
+    CHECK(allKnown.alreadyKnown);
+
+    // A skill the class cannot learn is left out, not a reason to refuse the others.
+    pTargetMember->skills.erase("Sword");
+    pTargetMember->skills.erase("DarkMagic");
+    REQUIRE_FALSE(party.canMemberLearnSkill(0, "DarkMagic"));
+    const OpenYAMM::Game::InventoryItemUseResult partlyBarred = read("Sword|DarkMagic");
+    CHECK(partlyBarred.consumed);
+    CHECK((partlyBarred.learnedSkills == std::vector<std::string>{"Sword"}));
     CHECK_FALSE(pTargetMember->hasSkill("DarkMagic"));
+
+    // The rest is known or barred, or all of it is barred: refused.
+    CHECK_FALSE(read("Sword|DarkMagic").consumed);
+    const OpenYAMM::Game::InventoryItemUseResult barred = read("DarkMagic");
+    CHECK_FALSE(barred.consumed);
+    CHECK_FALSE(barred.alreadyKnown);
 }
 
 TEST_CASE("inventory item use spellbook fails when the spell is already known")
@@ -600,6 +630,31 @@ TEST_CASE("inventory item use Deck of Fate applies MMerge month and week reward"
     CHECK(decemberResult.consumed);
     CHECK_EQ(decemberResult.statusText, "+4 Body Resistance!");
     CHECK_EQ(pMember->permanentBonuses.resistances.body, 4);
+}
+
+TEST_CASE("MM7's Genie Lamp and MM6's Magic Lamp both give the lamp's reward")
+{
+    const OpenYAMM::Tests::RegressionGameData &gameData = requireRegressionGameData();
+
+    for (uint32_t lampItemId : {1418u, 2103u})
+    {
+        CAPTURE(lampItemId);
+        OpenYAMM::Game::Party party = makeRegressionParty(gameData);
+        OpenYAMM::Game::Character *pMember = party.member(0);
+        REQUIRE(pMember != nullptr);
+        const int might = pMember->permanentBonuses.might;
+        OpenYAMM::Game::InventoryItem lamp = {};
+        lamp.objectDescriptionId = lampItemId;
+
+        // January's first week.
+        const OpenYAMM::Game::InventoryItemUseResult result =
+            OpenYAMM::Game::InventoryItemUseRuntime::useItemOnMember(party, 0, lamp, gameData.itemTable, nullptr);
+        CHECK(result.action == OpenYAMM::Game::InventoryItemUseAction::UseGenieLamp);
+        CHECK(result.handled);
+        CHECK(result.consumed);
+        CHECK_EQ(result.statusText, "+1 Might Permanent");
+        CHECK_EQ(pMember->permanentBonuses.might, might + 1);
+    }
 }
 
 TEST_CASE("inventory item use potions and horseshoe apply the expected effects")
@@ -935,7 +990,88 @@ TEST_CASE("wetsuit equip rules require empty equipment except blasters")
         std::nullopt,
         false,
         heldReplacement));
-    CHECK_EQ(party.lastStatus(), "cannot equip");
+    CHECK_EQ(party.lastStatus(), "Nothing else can be worn with the wetsuit");
+}
+
+TEST_CASE("a refused item says why: the wetsuit, full hands, the spear's mastery (OY-943)")
+{
+    using namespace OpenYAMM::Game;
+    const ItemTable &items = requireRegressionGameData().itemTable;
+    Character character = {};
+    character.skills["Shield"] = {"Shield", 1, SkillMastery::Normal};
+    character.skills["Spear"] = {"Spear", 1, SkillMastery::Normal};
+    character.skills["Sword"] = {"Sword", 1, SkillMastery::Normal};
+    character.skills["Dagger"] = {"Dagger", 1, SkillMastery::Expert};
+    const auto reason = [&](uint32_t itemId, std::optional<EquipmentSlot> slot = std::nullopt, bool offHand = false)
+    {
+        const ItemDefinition *pItem = items.get(itemId);
+        REQUIRE(pItem != nullptr);
+        return GameMechanics::equipPlanRefusalReason(character, *pItem, &items, nullptr, slot, offHand);
+    };
+    constexpr uint32_t Wetsuit = 1406;
+    constexpr uint32_t Ring = 138;
+    constexpr uint32_t Helm = 109;
+    constexpr uint32_t Shield = 104;
+    constexpr uint32_t Spear = 52;
+    constexpr uint32_t Dagger = 30;
+    constexpr uint32_t LongSword = 1;
+    constexpr uint32_t TwoHandedSword = 6;
+    const std::string spearText = "Needs Spear at Master to hold something in the other hand";
+
+    // What goes on has no reason; an item over another slot is told by the caller.
+    CHECK_FALSE(reason(Wetsuit));
+    CHECK_FALSE(reason(Helm, EquipmentSlot::Boots));
+    character.equipment.ring1 = Ring;
+    CHECK_EQ(reason(Wetsuit).value_or(""), "Take off all other equipment first");
+    CHECK_EQ(reason(Wetsuit, EquipmentSlot::Armor).value_or(""), "Take off all other equipment first");
+    character.equipment = {};
+    character.equipment.armor = Wetsuit;
+    CHECK_EQ(reason(Ring).value_or(""), "Nothing else can be worn with the wetsuit");
+    CHECK_EQ(reason(Helm, EquipmentSlot::Helm).value_or(""), "Nothing else can be worn with the wetsuit");
+
+    character.equipment = {};
+    character.equipment.mainHand = LongSword;
+    character.equipment.offHand = Shield;
+    CHECK_EQ(reason(TwoHandedSword).value_or(""), "Both hands are full");
+    CHECK_EQ(reason(Spear).value_or(""), spearText);
+    character.equipment = {};
+    character.equipment.mainHand = Spear;
+    CHECK_EQ(reason(Shield).value_or(""), spearText);
+    CHECK_EQ(reason(Dagger, std::nullopt, true).value_or(""), spearText);
+    character.skills["Spear"].mastery = SkillMastery::Master;
+    CHECK_FALSE(reason(Shield));
+
+    // A skill the character lacks keeps its own reason.
+    character.skills.erase("Shield");
+    CHECK_EQ(reason(Shield), GameMechanics::equipRefusalReason(character, *items.get(Shield), nullptr));
+}
+
+TEST_CASE("Party::wearRefusal agrees with the attempt to wear the item (OY-572, OY-943)")
+{
+    using namespace OpenYAMM::Game;
+    const OpenYAMM::Tests::RegressionGameData &gameData = requireRegressionGameData();
+    Party party = makeRegressionParty(gameData);
+    Character *pMember = party.member(0);
+    REQUIRE(pMember != nullptr);
+    pMember->equipment = {};
+    pMember->equipmentRuntime = {};
+    InventoryItem suit;
+    suit.objectDescriptionId = 1406;
+    suit.identified = true;
+    InventoryItem ring = suit;
+    ring.objectDescriptionId = 138;
+    CHECK_FALSE(party.wearRefusal(0, suit));
+    CHECK_FALSE(party.wearRefusal(0, ring));
+
+    pMember->equipment.ring1 = 138;
+    CHECK_EQ(party.wearRefusal(0, suit).value_or(""), "Take off all other equipment first");
+    std::optional<InventoryItem> held;
+    CHECK_FALSE(party.tryEquipItemOnMember(0, EquipmentSlot::Armor, suit, std::nullopt, false, held));
+    CHECK_EQ(party.lastStatus(), "Take off all other equipment first");
+
+    pMember->equipment = {};
+    pMember->equipment.armor = 1406;
+    CHECK_EQ(party.wearRefusal(0, ring).value_or(""), "Nothing else can be worn with the wetsuit");
 }
 
 TEST_CASE("blaster shotgun fans seven half-strength bolts with slower recovery than the blaster rifle")
@@ -1258,6 +1394,47 @@ TEST_CASE("artifact shield blocks condition application")
         CHECK_FALSE(party.applyMemberCondition(0, condition));
         CHECK_FALSE(pMember->conditions.test(static_cast<size_t>(condition)));
     }
+}
+
+TEST_CASE("gear with Meditation levels moves the maximum spell points at once and never fills them (OY-572)")
+{
+    using namespace OpenYAMM::Game;
+    const OpenYAMM::Tests::RegressionGameData &gameData = requireRegressionGameData();
+    Party party = makeRegressionParty(gameData);
+    Character &sorceress = *party.member(3);
+    sorceress.skills["Meditation"] = {"Meditation", 4, SkillMastery::Normal};
+    party.refreshMemberResources(3);
+    const int bareMaximum = sorceress.maxSpellPoints;
+    sorceress.spellPoints = 5;
+
+    // Ethric's Staff: Meditation +15.
+    InventoryItem staff = ItemGenerator::makeInventoryItem(1317, gameData.itemTable, ItemGenerationMode::Generic);
+    REQUIRE(party.forceEquippedItem(3, EquipmentSlot::MainHand, staff));
+    REQUIRE_EQ(sorceress.skillBonus("Meditation"), 15);
+    const int staffMaximum = sorceress.maxSpellPoints;
+    CHECK_GT(staffMaximum, bareMaximum);
+    CHECK_EQ(staffMaximum,
+        GameMechanics::calculateBaseCharacterMaxSpellPoints(sorceress, &gameData.classMultiplierTable));
+    CHECK_EQ(sorceress.spellPoints, 5);
+
+    // Full with the staff on: broken or taken off, the points are cut to the maximum left.
+    sorceress.spellPoints = GameMechanics::calculateEffectiveCharacterMaxSpellPoints(sorceress);
+    staff.broken = true;
+    REQUIRE(party.replaceEquippedItem(3, EquipmentSlot::MainHand, staff));
+    CHECK_EQ(sorceress.maxSpellPoints, bareMaximum);
+    CHECK_EQ(sorceress.spellPoints, GameMechanics::calculateEffectiveCharacterMaxSpellPoints(sorceress));
+    staff.broken = false;
+    REQUIRE(party.replaceEquippedItem(3, EquipmentSlot::MainHand, staff));
+    CHECK_EQ(sorceress.maxSpellPoints, staffMaximum);
+    REQUIRE(party.takeEquippedItemFromMember(3, EquipmentSlot::MainHand, staff));
+    CHECK_EQ(sorceress.maxSpellPoints, bareMaximum);
+
+    // Full without it: putting it on makes room and fills nothing.
+    const int bareFull = GameMechanics::calculateEffectiveCharacterMaxSpellPoints(sorceress);
+    sorceress.spellPoints = bareFull;
+    REQUIRE(party.forceEquippedItem(3, EquipmentSlot::MainHand, staff));
+    CHECK_GT(GameMechanics::calculateEffectiveCharacterMaxSpellPoints(sorceress), bareFull);
+    CHECK_EQ(sorceress.spellPoints, bareFull);
 }
 
 TEST_CASE("special antidotes enchant blocks poison application")
@@ -1905,4 +2082,74 @@ TEST_CASE("special items carry the enchantment their item row names (OY-553)")
     party.assignSpecialItemEnchants();
     CHECK(pMember->rulesetState.storedBags[1].back().specialEnchantId == pBow->specialItemSpecialEnchantId);
     CHECK(pMember->equipmentRuntime.bow.specialEnchantId == pBow->specialItemSpecialEnchantId);
+}
+
+TEST_CASE("a MAW Lizardfolk pairs two spears below Spear Master; a shield still needs Master")
+{
+    using namespace OpenYAMM::Game;
+    const OpenYAMM::Tests::RegressionGameData &gameData = requireRegressionGameData();
+    const ItemDefinition *pSteelSpear = gameData.itemTable.get(42);
+    const ItemDefinition *pWarSpear = gameData.itemTable.get(44);
+    const ItemDefinition *pShield = gameData.itemTable.get(101);
+    const ItemDefinition *pSword = gameData.itemTable.get(1);
+    REQUIRE(pSteelSpear != nullptr);
+    REQUIRE(pWarSpear != nullptr);
+    REQUIRE(pShield != nullptr);
+    REQUIRE(pSword != nullptr);
+
+    MawRules rules(RulesetOptions{}, MawMapLevels{});
+    bindGameRules(&rules.gameRules());
+
+    Character lizard = {};
+    lizard.raceId = 11;
+    lizard.skills["Spear"] = {"Spear", 4, SkillMastery::Expert};
+    lizard.skills["Shield"] = {"Shield", 1, SkillMastery::Normal};
+    lizard.skills["Sword"] = {"Sword", 1, SkillMastery::Normal};
+    lizard.equipment.mainHand = 42;
+
+    const auto plan = [&](const ItemDefinition &item, bool preferOffHand)
+    {
+        return GameMechanics::resolveCharacterEquipPlan(
+            lizard, item, &gameData.itemTable, nullptr, std::nullopt, preferOffHand);
+    };
+
+    std::optional<CharacterEquipPlan> offHandSpear = plan(*pWarSpear, true);
+    REQUIRE(offHandSpear.has_value());
+    CHECK(offHandSpear->targetSlot == EquipmentSlot::OffHand);
+    CHECK_FALSE(offHandSpear->displacedSlot.has_value());
+    CHECK_FALSE(plan(*pShield, true).has_value());
+    CHECK_EQ(GameMechanics::equipPlanRefusalReason(
+        lizard, *pShield, &gameData.itemTable, nullptr, std::nullopt, true).value_or(""),
+        "Needs Spear at Master to hold something in the other hand");
+    // A sword (Novice) cannot go in the off hand: it takes the spear's place.
+    std::optional<CharacterEquipPlan> sword = plan(*pSword, true);
+    REQUIRE(sword.has_value());
+    CHECK(sword->targetSlot == EquipmentSlot::MainHand);
+
+    // With a spear in the off hand, the main-hand spear may be swapped.
+    lizard.equipment.offHand = 44;
+    std::optional<CharacterEquipPlan> mainHandSpear = plan(*pSteelSpear, false);
+    REQUIRE(mainHandSpear.has_value());
+    CHECK(mainHandSpear->targetSlot == EquipmentSlot::MainHand);
+
+    // Below Expert the spear stays in the main hand; a human does not get the passive.
+    lizard.equipment.offHand = 0;
+    lizard.skills["Spear"].mastery = SkillMastery::Normal;
+    std::optional<CharacterEquipPlan> noviceSpear = plan(*pWarSpear, true);
+    REQUIRE(noviceSpear.has_value());
+    CHECK(noviceSpear->targetSlot == EquipmentSlot::MainHand);
+    lizard.raceId = 0;
+    lizard.skills["Spear"].mastery = SkillMastery::Expert;
+    std::optional<CharacterEquipPlan> humanSpear = plan(*pWarSpear, true);
+    REQUIRE(humanSpear.has_value());
+    CHECK(humanSpear->targetSlot == EquipmentSlot::MainHand);
+
+    // A halberd MAW trains on Axe is still a spear in the hands: the reason names the skill the rule asks for.
+    lizard.equipment.mainHand = 46;
+    lizard.skills["Axe"] = {"Axe", 10, SkillMastery::Master};
+    const std::optional<std::string> halberd = GameMechanics::equipPlanRefusalReason(
+        lizard, *pShield, &gameData.itemTable, nullptr, std::nullopt, true);
+    CHECK_EQ(halberd.value_or(""), "Needs Spear at Master to hold something in the other hand");
+
+    bindGameRules(nullptr);
 }

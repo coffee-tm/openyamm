@@ -459,7 +459,7 @@ void NewGameScreen::initializeCharacterCreationForSelectedContinent()
 
     rebuildCandidates();
     m_partySize = 1;
-    m_soloRun = false;
+    m_aloneStyle = AloneStyle::OpenParty;
     m_activePartySlot = 0;
     m_partyStates.clear();
 
@@ -935,7 +935,7 @@ void NewGameScreen::refreshSkillChoices(bool applyCandidateDefaults)
 
         // A solo run starts with SoloRunStartSkill (makeSoloRunParty) where its rules let the class learn it: a
         // fixed starting skill here, never one of the picks.
-        if (m_soloRun && m_partySize == 1)
+        if (soloRunChosen())
         {
             Character character = {};
             character.className = selectedClassName();
@@ -981,14 +981,19 @@ void NewGameScreen::refreshSkillChoices(bool applyCandidateDefaults)
     }
 }
 
-void NewGameScreen::setSoloRun(bool soloRun)
+bool NewGameScreen::soloRunChosen() const
 {
-    if (m_soloRun == soloRun)
+    return m_aloneStyle == AloneStyle::SoloRun && m_partySize == 1;
+}
+
+void NewGameScreen::setAloneStyle(AloneStyle style)
+{
+    if (m_aloneStyle == style)
     {
         return;
     }
 
-    m_soloRun = soloRun;
+    m_aloneStyle = style;
     // The fixed skill of a solo run comes or goes; the picks that still stand are kept.
     const std::vector<std::string> picks = m_state.selectedOptionalSkills;
     refreshSkillChoices(false);
@@ -1495,7 +1500,7 @@ const GameRules &NewGameScreen::creationRules()
     // The rules of the game this party would start: a solo run's have its option on (Lone Discipline, the solo
     // numbers in the skill texts).
     RulesetSelection selection = m_ruleset;
-    selection.options.soloRun = m_soloRun && m_partySize == 1;
+    selection.options.soloRun = soloRunChosen();
 
     if (!m_pCreationRules || m_creationRulesSelection != selection)
     {
@@ -1509,17 +1514,33 @@ const GameRules &NewGameScreen::creationRules()
 CreationSkillReach NewGameScreen::ruledSkillReach(
     const std::string &className, uint32_t raceId, const std::string &skill)
 {
-    CreationSkillReach reach = creationSkillReach(m_pGameData->classSkillTable(), className, raceId, skill);
+    const CreationSkillReach reach = creationSkillReach(m_pGameData->classSkillTable(), className, raceId, skill);
     Character character = {};
     character.className = className;
     character.raceId = raceId;
-    const SkillRules &skills = creationRules().skills;
-    reach.now = skills.masteryCap(character, skill, reach.now);
-    reach.best = std::max(reach.now, skills.promotedMasteryCap(character, skill, reach.best));
-    return reach;
+    return creationRules().skills.masteryReach(character, skill, reach.now, reach.best, m_partySize);
 }
 
-std::vector<std::pair<std::string, uint32_t>> NewGameScreen::creationSkillMatrixLines(const Character &character) const
+CreationPartyCoverage NewGameScreen::ruledPartyCoverage(const std::vector<CreationPartyMember> &members)
+{
+    return creationPartyCoverage(
+        [this](const CreationPartyMember &member, const std::string &skill)
+        {
+            return ruledSkillReach(member.className, member.raceId, skill);
+        },
+        members);
+}
+
+std::function<SkillMastery(const std::string &className, const std::string &skill)> NewGameScreen::ruledClassReach(
+    uint32_t raceId)
+{
+    return [this, raceId](const std::string &className, const std::string &skill)
+    {
+        return ruledSkillReach(className, raceId, skill).now;
+    };
+}
+
+std::vector<std::pair<std::string, uint32_t>> NewGameScreen::creationSkillMatrixLines(const Character &character)
 {
     std::vector<std::pair<std::string, uint32_t>> lines;
 
@@ -1528,7 +1549,6 @@ std::vector<std::pair<std::string, uint32_t>> NewGameScreen::creationSkillMatrix
         return lines;
     }
 
-    const ClassSkillTable &table = m_pGameData->classSkillTable();
     std::array<std::string, 5> skillsByCap;
     bool promoted = false;
 
@@ -1539,9 +1559,7 @@ std::vector<std::pair<std::string, uint32_t>> NewGameScreen::creationSkillMatrix
             continue;
         }
 
-        const SkillMastery start = table.getEffectiveCap(character.className, character.raceId, skill);
-        const SkillMastery best =
-            std::max(start, table.getHighestPromotionEffectiveCap(character.className, character.raceId, skill));
+        const auto [start, best] = ruledSkillReach(character.className, character.raceId, skill);
 
         if (best == SkillMastery::None)
         {
@@ -1891,7 +1909,8 @@ void NewGameScreen::confirmCreation()
         options.continentId = m_selectedContinent.id;
         options.preserveDebugLoadout = godLichParty;
         options.ruleset = m_ruleset;
-        options.ruleset.options.soloRun = m_soloRun && m_partySize == 1 && !godLichParty;
+        options.ruleset.options.soloRun = soloRunChosen() && !godLichParty;
+        options.loneHero = m_aloneStyle == AloneStyle::LoneHero && m_partySize == 1 && !godLichParty;
         m_continueAction(characters, options);
     }
 }
@@ -2628,7 +2647,8 @@ void NewGameScreen::drawRulesPanel()
                         if (index >= 0)
                         {
                             m_rulesDraft.preferences.lootFilter = rulesetLootFilterWithPreset(
-                                RulesetLootFilterPreset(index), m_rulesDraft.preferences.lootFilter.leaveOnGround);
+                                RulesetLootFilterPreset(index), m_rulesDraft.preferences.lootFilter.leaveOnGround,
+                                m_rulesDraft.preferences.lootFilter.keepSkillBonuses);
                         }
                     },
                     true);

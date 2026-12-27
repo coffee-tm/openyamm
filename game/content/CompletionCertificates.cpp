@@ -2,6 +2,7 @@
 
 #include "engine/Localization.h"
 #include "game/party/SkillData.h"
+#include "game/ui/AloneEmblems.h"
 #include "game/ui/CalendarText.h"
 
 #include <yaml-cpp/yaml.h>
@@ -232,17 +233,7 @@ std::string certificateRulesetLabel(const RulesetSelection &selection, const std
     }
 
     const RulesetOptions &options = selection.options;
-    std::vector<std::string> details;
-
-    if (options.challengeMode != RulesetChallengeMode::None)
-    {
-        details.push_back(Engine::tr(rulesetChallengeModeName(options.challengeMode)));
-    }
-
-    if (!rulesetChallengeModeDifficulty(options.challengeMode))
-    {
-        details.push_back(Engine::tr(rulesetDifficultyName(options.difficulty)));
-    }
+    std::vector<std::string> details = {rulesetDifficultyLabel(options.difficulty, options.challengeMode)};
 
     if (options.randomizer)
     {
@@ -299,6 +290,11 @@ CompletionCertificate buildCompletionCertificate(
     certificate.art = definition.art;
     certificate.grand = !definition.worldIds.empty();
     certificate.originalLayout = definition.layout;
+    if (const char *pEmblem = AloneEmblems::forParty(party))
+    {
+        certificate.aloneEmblem = pEmblem;
+        certificate.aloneLine = party.soloRun() ? Engine::tr("Solo run") : Engine::tr("Lone hero");
+    }
     if (std::ranges::find(definition.scenarios, scenario) != definition.scenarios.end())
     {
         certificate.scenarioLine = Engine::tr(adventureScenarioName(scenario));

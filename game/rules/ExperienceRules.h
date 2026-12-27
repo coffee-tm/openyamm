@@ -10,6 +10,7 @@
 namespace OpenYAMM::Game
 {
 struct Character;
+struct EventRuntimeState;
 class Party;
 
 // A slain monster, as the experience rules see it.
@@ -77,12 +78,16 @@ public:
     // continent (MAW: more for a party with levels banked elsewhere, the rest banked once for all of them, so every
     // recipient gets the same). Standard: the value.
     virtual int64_t eventExperience(Party &party, int64_t value, uint32_t continentId, size_t recipientCount) const;
+    // What eventExperience would give each member now, for display: nothing is banked.
+    virtual int64_t eventExperiencePreview(const Party &party, int64_t value, uint32_t continentId) const;
     // Extra gold for an NPC topic that paid gold and experience (MAW: gold x L / 100 + 250 L for the levels L banked
     // outside the continent). Standard: none.
     virtual int questGoldBonus(int gold, uint32_t continentId) const;
     // After a kill: a ruleset may reward clearing the map (MAW's map completion). Returns the status text to show, or
-    // nothing. Standard has no map rewards.
-    virtual std::string rewardMapProgress(Party &party, const MapKillProgress &progress) const;
+    // nothing. Every other player's party of a co-op session (pEventRuntimeState's coopParties) is paid and told of it
+    // too. Standard has no map rewards.
+    virtual std::string rewardMapProgress(
+        Party &party, const MapKillProgress &progress, EventRuntimeState *pEventRuntimeState = nullptr) const;
     // The level a training hall trains up to (0: unlimited), from its table cap. Standard: the table's.
     virtual int trainingLevelCap(int tableCap) const;
     // The game minutes a training takes, from Standard's (a week, to the next dawn, plus 4 hours).

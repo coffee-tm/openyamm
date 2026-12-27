@@ -107,7 +107,7 @@ const std::vector<NestedKeys> AssertBlockKeys = {
     {"actor_visible", {"actor_index", "map", "name", "monster_id", "current_hp", "max_hp", "dead", "hidden",
         "hostile_to_party", "report_state", "near", "far", "faces", "has_aim_target", "has_detected_party",
         "combat_targeting_party", "shield_raised", "shield_fraction", "hp", "hp_below", "got_hit", "dying",
-        "over_water", "room_matches_place",
+        "over_water", "room_matches_place", "z_min", "z_max",
         // recorded:
         "world", "party", "yaw", "pitch", "actor_pos"}},
     {"ai_trace", {"actor_index", "arena_monster", "decision", "event", "target", "detail", "latest", "min_count",
@@ -115,7 +115,7 @@ const std::vector<NestedKeys> AssertBlockKeys = {
     {"mechanism", MechanismKeys},
     {"runtime_event_variable", {"id", "value", "min", "max", "member_index"}},
     {"combat_log", {"min_entries", "dealt_min", "taken_min", "with_stages_min", "loot_min", "critical_min",
-        "heal_min", "cover_min"}},
+        "heal_min", "cover_min", "cover_max"}},
     {"ruleset", {"id", "scenario", "difficulty", "progression", "challenge_mode", "rolled_items_min", "report_items",
         "crafted_items_min", "potion_effects_min", "potion_effects_max", "member_classes", "dimension_run",
         "dimension_quest", "madness_pending", "madness_deaths", "map_cleared", "map_slain_min",
@@ -146,7 +146,7 @@ const std::vector<StepKeys> &stepKeyTable()
 {
     static const std::vector<StepKeys> table = {
         {ScenarioStepKind::NewGameFlow, {"start_map", "continent", "member_count", "party", "ruleset", "party_pouches",
-            "smart_click", "quick_item_rings",
+            "smart_click", "quick_item_rings", "lone_hero",
             // recorded:
             "continent_id", "continent_key", "continent_name", "source"}},
         {ScenarioStepKind::LoadMap, {"map", "pos", "direction_degrees",

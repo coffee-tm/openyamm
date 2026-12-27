@@ -26,7 +26,6 @@
 #include "game/gameplay/GameplayInputFrame.h"
 #include "game/gameplay/HouseInteraction.h"
 #include "game/gameplay/JournalArcomageRuntime.h"
-#include "game/gameplay/JournalQuestRuntime.h"
 #include "game/events/EvtEnums.h"
 #include "game/gameplay/StoryTextFormatter.h"
 #include "game/gameplay/SummonerPetRuntime.h"
@@ -36,6 +35,7 @@
 #include "game/items/PriceCalculator.h"
 #include "game/party/CampaignState.h"
 #include "game/party/LloydsBeaconRuntime.h"
+#include "game/rules/ArcaneSpellRules.h"
 #include "game/rules/ClassResources.h"
 #include "game/rules/GameRules.h"
 #include "game/rules/MonsterInspect.h"
@@ -52,16 +52,20 @@
 #include "game/ui/GameplayJournalAuras.h"
 #include "game/ui/GameplayObsidianPainter.h"
 #include "game/ui/GameplayJournalProgress.h"
+#include "game/ui/GameplayJournalQuests.h"
 #include "game/ui/GameplayJournalTrainers.h"
 #include "game/ui/GameplayWebOfWorlds.h"
 #include "game/party/SkillData.h"
 #include "game/party/SpellCooldowns.h"
 #include "game/party/WorldSpells.h"
 #include "game/gameplay/GameplayScreenRuntime.h"
+#include "game/gameplay/GameplaySpellService.h"
 #include "game/ui/SpellbookUiLayout.h"
 #include "game/StringUtils.h"
 #include "game/ui/KeyboardScreenLayout.h"
+#include "game/gameplay/ActorActiveEffects.h"
 #include "game/gameplay/ActorNameText.h"
+#include "game/gameplay/GameplayActorService.h"
 
 #include <SDL3/SDL.h>
 #include <bx/math.h>
@@ -125,6 +129,14 @@ constexpr std::array<uint32_t, 6> CharacterAwardColorsAbgr = {{
     0xff60f4e8u, // Canary, #E8F460
     0xffc0fcf0u, // Mimosa, #F0FCC0
 }};
+
+// GameplayHudCommon::fittedTextScale for a layout label's own font and scale.
+float fittedTextScale(const GameplayScreenRuntime &context, const GameplayScreenRuntime::HudLayoutElement &label,
+    const std::string &text, float availableWidth, float resolvedScale, float minimumShare)
+{
+    return GameplayHudCommon::fittedTextScale(context.measureHudTextWidth(label.fontName, text), label.textScale,
+        availableWidth, resolvedScale, minimumShare);
+}
 
 PointerRenderInput pointerRenderInput(const GameplayScreenRuntime &context)
 {
@@ -1047,7 +1059,11 @@ void renderJournalMapTextFields(
         {
             GameplayScreenRuntime::HudLayoutElement hintStyle = *pNoteLayout;
             hintStyle.textColorAbgr = 0xff70818au;
-            context.renderLayoutLabel(hintStyle, *noteResolved, Engine::tr("Right-click the map to add your own note"));
+            // A longer translation shrinks to the bar.
+            const std::string hint = Engine::tr("Right-click the map to add your own note");
+            hintStyle.textScale = fittedTextScale(
+                context, hintStyle, hint, noteResolved->width / noteResolved->scale - 2, noteResolved->scale, 0.5f);
+            context.renderLayoutLabel(hintStyle, *noteResolved, hint);
         }
     }
 
@@ -1381,7 +1397,8 @@ std::vector<JournalStoryPage> buildJournalStoryPages(
         }
 
         const JournalStackedPageEntry wrapped = wrapJournalParagraphs(context, font,
-            StoryTextFormatter::format(Engine::localize(entry.text), *pParty, *gameMinutes), wrapWidth);
+            StoryTextFormatter::format(Engine::localize(entry.text), *pParty, *gameMinutes,
+                normalizedHistoryContinentId(historyContinentId)), wrapWidth);
         const std::vector<std::string> &wrappedLines = wrapped.lines;
 
         for (size_t lineIndex = 0; lineIndex < wrappedLines.size(); lineIndex += linesPerPage)
@@ -1877,6 +1894,14 @@ uint32_t quickReferenceComparisonColor(int actualValue, int baseValue)
     }
 
     return GameplayUiSkin::Ivory;
+}
+
+// The original's level column: green for a level above the character's own, and for one that training can raise.
+uint32_t quickReferenceLevelColor(const CharacterSheetSummary &summary)
+{
+    return summary.level.actual == summary.level.base && summary.canTrainToNextLevel
+        ? GameplayUiSkin::Bonus
+        : quickReferenceComparisonColor(summary.level.actual, summary.level.base);
 }
 
 uint32_t quickReferenceResourceColor(int currentValue, int maximumValue)
@@ -3541,21 +3566,12 @@ void GameplayPartyOverlayRenderer::renderQuickReferenceOverlay(GameplayScreenRun
             label.textColorAbgr = color;
             label.textAlignX = UiLayoutManager::TextAlignX::Center;
             label.textAlignY = UiLayoutManager::TextAlignY::Top;
-            const float naturalWidth = context.measureHudTextWidth(label.fontName, text);
-            // A text fitted exactly loses its last letter to rounding when it is clamped: keep a margin, and stay
-            // clear of a bitmap font's snap up to a whole scale.
+            // A text fitted exactly loses its last letter to rounding when it is clamped: keep a margin.
             // A long class name ("Elder Priest of the Light") or a named class bar ("Runic Power 35") shrinks further
             // rather than lose its end.
             const float minimumScale = rowIndex == 2 || rowIndex == 4 ? 0.4f : 14.0f / 19.0f;
-            label.textScale = std::clamp((column->width / column->scale - 10) / std::max(1.0f, naturalWidth),
-                minimumScale, 1.0f);
-            const float fontScale = row->scale * label.textScale;
-
-            if (label.textScale < 1.0f && fontScale >= 1.0f && std::round(fontScale) > fontScale
-                && std::round(fontScale) - fontScale <= 0.1f)
-            {
-                label.textScale = (std::round(fontScale) - 0.11f) / row->scale;
-            }
+            label.textScale =
+                fittedTextScale(context, label, text, column->width / column->scale - 10, row->scale, minimumScale);
             context.renderLayoutLabel(label, {column->x + 4 * row->scale, row->y,
                 column->width - 8 * row->scale, row->height, row->scale}, text);
         };
@@ -3578,11 +3594,7 @@ void GameplayPartyOverlayRenderer::renderQuickReferenceOverlay(GameplayScreenRun
                 : summary.combat.rangedDamageText;
 
         renderMemberRow(memberIndex, 0, character.displayName(), headerColor);
-        renderMemberRow(
-            memberIndex,
-            1,
-            std::to_string(summary.level.actual),
-            quickReferenceComparisonColor(summary.level.actual, summary.level.base));
+        renderMemberRow(memberIndex, 1, std::to_string(summary.level.actual), quickReferenceLevelColor(summary));
         renderMemberRow(memberIndex, 2, quickReferenceClassName(*pParty, character), defaultColor);
         renderMemberRow(
             memberIndex,
@@ -4772,9 +4784,7 @@ void GameplayPartyOverlayRenderer::renderJournalOverlay(GameplayScreenRuntime &c
     switch (journalScreen.view)
     {
         case GameplayUiController::JournalView::Map:
-            break;
         case GameplayUiController::JournalView::Quests:
-            renderTextureLayout("JournalQuestsTopLeftArt", "obsidian_journal_icon_quests");
             break;
         case GameplayUiController::JournalView::Story:
             renderTextureLayout("JournalStoryTopLeftArt", "obsidian_journal_icon_story");
@@ -4814,6 +4824,15 @@ void GameplayPartyOverlayRenderer::renderJournalOverlay(GameplayScreenRuntime &c
         if (pageResolved && ensureJournalProgress(context, journalScreen))
         {
             renderJournalProgress(context, journalScreen, *pageResolved, mouseX, mouseY);
+        }
+    }
+    else if (journalScreen.view == GameplayUiController::JournalView::Quests)
+    {
+        if (const std::optional<GameplayScreenRuntime::ResolvedHudLayoutElement> pageResolved =
+                resolveLayout("JournalQuestPage"))
+        {
+            renderJournalQuests(
+                context, journalScreen, *pageResolved, mouseX, mouseY, pointerInput.isLeftMousePressed);
         }
     }
     else if (journalScreen.view == GameplayUiController::JournalView::Auras)
@@ -5093,63 +5112,7 @@ void GameplayPartyOverlayRenderer::renderJournalOverlay(GameplayScreenRuntime &c
         std::vector<uint8_t> bodyParagraphEnds;
         std::string titleText;
 
-        if (journalScreen.view == GameplayUiController::JournalView::Quests)
-        {
-            titleText = Engine::tr("Current Quests");
-
-            std::vector<std::string> questTexts;
-            const JournalQuestTable *pJournalQuestTable = context.journalQuestTable();
-
-            if (pJournalQuestTable != nullptr && pParty != nullptr)
-            {
-                questTexts = buildCurrentQuestTexts(*pJournalQuestTable, *pParty, journalOwner(context, journalScreen));
-
-                for (std::string &questText : questTexts)
-                {
-                    questText = Engine::localizeKnown(questText);
-                }
-            }
-
-            const std::vector<JournalStackedPage> pages = buildJournalStackedPages(
-                context,
-                *bodyFont,
-                questTexts,
-                textResolved->width,
-                textResolved->height,
-                bodyFontScale);
-            const size_t pageIndex = pages.empty() ? 0 : std::min(journalScreen.questPage, pages.size() - 1);
-            journalScreen.questPage = pageIndex;
-            GameplayUiSkin::renderButton(context, "JournalPrevPageButton", width, height, false, pageIndex > 0);
-            GameplayUiSkin::renderButton(context, "JournalNextPageButton", width, height,
-                false, pageIndex + 1 < pages.size());
-
-            if (!pages.empty())
-            {
-                float textY = textResolved->y;
-                const float lineHeight = static_cast<float>(bodyFont->fontHeight) * bodyFontScale;
-                const std::optional<GameplayScreenRuntime::HudTextureHandle> dividerTexture = loadHudTexture("obsidian_value_divider");
-
-                for (size_t entryIndex = 0; entryIndex < pages[pageIndex].entries.size(); ++entryIndex)
-                {
-                    const JournalStackedPageEntry &entry = pages[pageIndex].entries[entryIndex];
-                    renderHudLines(context, *bodyFont, pTextLayout->textColorAbgr, entry.lines, textResolved->x, textY, bodyFontScale,
-                        textResolved->width, entry.paragraphEnds);
-                    textY += static_cast<float>(entry.lines.size()) * lineHeight;
-
-                    if (entryIndex + 1 < pages[pageIndex].entries.size() && dividerTexture)
-                    {
-                        const float dividerWidth =
-                            std::min(textResolved->width, static_cast<float>(dividerTexture->width) * textResolved->scale);
-                        const float dividerHeight = 0.533333f * textResolved->scale;
-                        const float dividerX = textResolved->x + (textResolved->width - dividerWidth) * 0.5f;
-                        textY += 6.0f * bodyFontScale;
-                        context.submitHudTexturedQuad(*dividerTexture, dividerX, textY, dividerWidth, dividerHeight);
-                        textY += 6.0f * bodyFontScale;
-                    }
-                }
-            }
-        }
-        else if (journalScreen.view == GameplayUiController::JournalView::Story)
+        if (journalScreen.view == GameplayUiController::JournalView::Story)
         {
 
             const JournalHistoryTable *pJournalHistoryTable = context.journalHistoryTable();
@@ -6678,7 +6641,8 @@ void GameplayPartyOverlayRenderer::renderItemInspectOverlay(GameplayScreenRuntim
             ? std::string {}
             : resolveItemInspectTypeText(pItemState, *pItemDefinition);
     const Party *pViewerParty = context.partyReadOnly();
-    const Character *pViewer = pViewerParty != nullptr ? pViewerParty->member(overlay.sourceMemberIndex) : nullptr;
+    const GameplayHudOverlaySupport::ItemInspectViewer viewer = GameplayHudOverlaySupport::itemInspectViewer(context);
+    const Character *pViewer = viewer.pCharacter;
     const ItemRules &itemRules = boundGameRules().items;
     const std::string itemDetail =
         showBrokenOnly || showUnidentifiedOnly
@@ -6696,8 +6660,8 @@ void GameplayPartyOverlayRenderer::renderItemInspectOverlay(GameplayScreenRuntim
     if (!showBrokenOnly && !showUnidentifiedOnly && !pItemDefinition->setId.empty())
     {
         const std::string &setId = pItemDefinition->setId;
-        const Party *pParty = context.partyReadOnly();
-        const size_t equippedPieces = pParty ? pParty->equippedItemSetPieceCount(overlay.sourceMemberIndex, setId) : 0;
+        const size_t equippedPieces =
+            pViewer != nullptr ? pViewerParty->equippedItemSetPieceCount(*pViewer, setId) : 0;
         const std::string setName = Engine::localize(itemSetDisplayName(setId));
         std::vector<size_t> thresholds;
         for (const ItemSetBonusDefinition &bonus : context.itemTable()->setBonuses())
@@ -6815,10 +6779,19 @@ void GameplayPartyOverlayRenderer::renderItemInspectOverlay(GameplayScreenRuntim
 
         ownRulesetLineCount = rulesetLines.size();
 
-        if (pViewer != nullptr)
+        // A worn item has nothing to compare with. The comparison copies the party twice: worked out four times a
+        // second, so whatever changes the member (a level, a skill, a buff, a break) shows without a cost every frame.
+        if (pViewer != nullptr && viewer.memberIndex
+            && overlay.sourceType != GameplayUiController::ItemInspectSourceType::Equipment)
         {
-            const std::vector<ItemInspectLine> comparison = itemRules.comparisonLines(
-                *pViewerParty, overlay.sourceMemberIndex, resolvedItemState, *pItemDefinition);
+            constexpr uint64_t MaxAgeMilliseconds = 250;
+            const std::vector<ItemInspectLine> &comparison = context.interactionState().itemComparison.get(
+                {resolvedItemState, *viewer.memberIndex}, SDL_GetTicks(), MaxAgeMilliseconds,
+                [&]()
+                {
+                    return itemRules.comparisonLines(
+                        *pViewerParty, *viewer.memberIndex, resolvedItemState, *pItemDefinition);
+                });
             rulesetLines.insert(rulesetLines.end(), comparison.begin(), comparison.end());
         }
     }
@@ -6837,6 +6810,13 @@ void GameplayPartyOverlayRenderer::renderItemInspectOverlay(GameplayScreenRuntim
         {
             itemDescription = Engine::localizeKnownRecord(
                 pItemDefinition->notes, "item", pItemDefinition->itemId, "description");
+        }
+
+        if (pViewerParty != nullptr && context.mergedPotionSettingTable() != nullptr)
+        {
+            const std::string soloDuration = InventoryItemUseRuntime::soloPotionDurationText(
+                *pViewerParty, context.mergedPotionSettingTable()->effects(), resolvedItemState);
+            itemDescription += (itemDescription.empty() || soloDuration.empty() ? "" : "\n") + soloDuration;
         }
     }
     const std::string itemStatusText = showBrokenOnly
@@ -7255,38 +7235,25 @@ void GameplayPartyOverlayRenderer::renderItemInspectOverlay(GameplayScreenRuntim
         context.submitHudTexturedQuad(*texture, resolved->x, resolved->y, resolved->width, resolved->height);
     }
 
-    const auto renderSingleLine =
-        [&context, &resolveItemInspectLayout](const char *pLayoutId, const std::string &text)
-        {
-            const GameplayScreenRuntime::HudLayoutElement *pLayout = context.findHudLayoutElement(pLayoutId);
-            const std::optional<GameplayScreenRuntime::ResolvedHudLayoutElement> resolved =
-                resolveItemInspectLayout(pLayoutId);
-
-            if (pLayout == nullptr || !resolved)
-            {
-                return;
-            }
-
-            context.renderLayoutLabel(*pLayout, *resolved, text);
-        };
-
     const std::optional<uint32_t> nameColor = itemRules.nameColor(resolvedItemState);
 
-    if (const GameplayScreenRuntime::HudLayoutElement *pNameLayout = context.findHudLayoutElement("ItemInspectName");
-        nameColor && pNameLayout != nullptr && !showStatusOnly)
-    {
-        GameplayScreenRuntime::HudLayoutElement coloredName = *pNameLayout;
-        coloredName.textColorAbgr = GameplayObsidianColors::abgr(*nameColor);
+    const GameplayScreenRuntime::HudLayoutElement *pNameLayout = context.findHudLayoutElement("ItemInspectName");
+    GameplayScreenRuntime::HudLayoutElement nameLayout =
+        pNameLayout != nullptr ? *pNameLayout : GameplayScreenRuntime::HudLayoutElement();
 
-        if (const std::optional<GameplayScreenRuntime::ResolvedHudLayoutElement> nameRect =
-                resolveItemInspectLayout("ItemInspectName"))
-        {
-            context.renderLayoutLabel(coloredName, *nameRect, itemName);
-        }
-    }
-    else
+    if (nameColor && !showStatusOnly)
     {
-        renderSingleLine("ItemInspectName", itemName);
+        nameLayout.textColorAbgr = GameplayObsidianColors::abgr(*nameColor);
+    }
+
+    // A long name ("Quality Steel Chain Mail of Water Walking") shrinks to the popup rather than lose its end.
+    if (const std::optional<GameplayScreenRuntime::ResolvedHudLayoutElement> nameRect =
+            resolveItemInspectLayout("ItemInspectName");
+        nameRect && pNameLayout != nullptr)
+    {
+        nameLayout.textScale = fittedTextScale(
+            context, nameLayout, itemName, nameRect->width / nameRect->scale - 2, nameRect->scale, 0.5f);
+        context.renderLayoutLabel(nameLayout, *nameRect, itemName);
     }
 
     std::optional<GameplayScreenRuntime::ResolvedHudLayoutElement> previewRect =
@@ -7329,10 +7296,20 @@ void GameplayPartyOverlayRenderer::renderItemInspectOverlay(GameplayScreenRuntim
         return;
     }
 
-    renderSingleLine("ItemInspectType", Engine::tr("Type: {type}", {{"type", itemType}}));
-
     const std::optional<GameplayScreenRuntime::ResolvedHudLayoutElement> typeRect =
         resolveItemInspectLayout("ItemInspectType");
+
+    // A long type ("Special Two-Handed Sword") shrinks as the name does.
+    if (const GameplayScreenRuntime::HudLayoutElement *pTypeLayout = context.findHudLayoutElement("ItemInspectType");
+        pTypeLayout != nullptr && typeRect)
+    {
+        const std::string typeText = Engine::tr("Type: {type}", {{"type", itemType}});
+        GameplayScreenRuntime::HudLayoutElement typeLayout = *pTypeLayout;
+        typeLayout.textScale = fittedTextScale(
+            context, typeLayout, typeText, typeRect->width / typeRect->scale - 2, typeRect->scale, 0.5f);
+        context.renderLayoutLabel(typeLayout, *typeRect, typeText);
+    }
+
     const std::optional<GameplayScreenRuntime::ResolvedHudLayoutElement> detailRowBaseRect =
         resolveItemInspectLayout("ItemInspectDetailRow");
     const std::optional<GameplayScreenRuntime::ResolvedHudLayoutElement> descriptionBaseRect =
@@ -7866,28 +7843,9 @@ void GameplayPartyOverlayRenderer::renderCharacterInspectOverlay(GameplayScreenR
             textY += bodyLineHeight;
         }
 
-        const auto masteryColorForAvailability =
-            [](int availability) -> uint32_t
-            {
-                switch (availability)
-                {
-                    case 0:
-                        return 0xffffffffu;
-
-                    case 1:
-                        return GameplayUiSkin::Low;
-
-                    case 2:
-                        return GameplayUiSkin::Penalty;
-
-                    default:
-                        return 0xffffffffu;
-                }
-            };
-
         float nextRowY = std::round(bodyBaseRect->y + bodyHeight + CharacterInspectBodyToRowsGap * popupScale);
         const auto renderMasteryRow =
-            [&context, popupScale, &masteryColorForAvailability](
+            [&context, popupScale](
                 const GameplayScreenRuntime::HudLayoutElement &baseLayout,
                 const GameplayScreenRuntime::ResolvedHudLayoutElement &baseResolved,
                 float rowY,
@@ -7909,7 +7867,8 @@ void GameplayPartyOverlayRenderer::renderCharacterInspectOverlay(GameplayScreenR
                 }
 
                 const GameplayHudFontLayer coloredMainLayer =
-                    context.hudFontMainLayer(*pFont, masteryColorForAvailability(line.availability));
+                    context.hudFontMainLayer(
+                        *pFont, GameplayUiSkin::masteryAvailabilityColor(line.availability, 0xffffffffu));
 
 
                 const float lineHeight = static_cast<float>(pFont->fontHeight) * popupScale;
@@ -9491,6 +9450,31 @@ struct CharacterOverlayFrameData
     CharacterSkillUiData skillUiData;
 };
 
+namespace
+{
+// Text wrapped to a box, from `y` units under its top, `size` units high.
+void renderInnText(GameplayScreenRuntime &context, const GameplayResolvedHudLayoutElement &box,
+    const std::string &fontName, const std::string &value, float y, float size, uint32_t color)
+{
+    const std::optional<GameplayHudFontHandle> font = context.findHudFont(fontName);
+
+    if (!font)
+    {
+        return;
+    }
+
+    const float fontScale = size * box.scale / float(std::max(1, font->fontHeight));
+    float lineY = box.y + y * box.scale;
+
+    for (const std::string &line : context.wrapHudTextToWidth(*font, value, box.width / fontScale))
+    {
+        context.renderHudFontLayer(*font, font->shadowLayer(), line, box.x, lineY, fontScale);
+        context.renderHudFontLayer(*font, context.hudFontMainLayer(*font, color), line, box.x, lineY, fontScale);
+        lineY += size * 1.15f * box.scale;
+    }
+}
+}
+
 void GameplayPartyOverlayRenderer::renderCharacterOverlay(
     GameplayScreenRuntime &context,
     int width,
@@ -10674,7 +10658,13 @@ void GameplayPartyOverlayRenderer::renderCharacterOverlay(
 #else
                 const std::string *pLabel = nullptr;
 #endif
-                GameplayUiSkin::renderButton(context, pLayout->id, width, height, false, true, pLabel);
+                // Nobody sorts the players' shared pouch: on its tab the button puts all new loot in.
+                const std::string shareLabel = Engine::tr("Share loot");
+                const bool share = pLabel == nullptr
+                    && GameplayHudOverlaySupport::inventoryPouchShown(context) == ItemPouch::Shared;
+                GameplayUiSkin::renderButton(context, pLayout->id, width, height, false,
+                    !share || (party.campaign().sharedPouchOpen() && !party.pouchItems(ItemPouch::Loot).empty()),
+                    share ? &shareLabel : pLabel);
             }
 
             continue;
@@ -10751,7 +10741,9 @@ void GameplayPartyOverlayRenderer::renderCharacterOverlay(
         {
             const size_t slot = size_t(normalizedLayoutId.back() - '1');
             const std::optional<ItemPouch> pouch =
-                slot < 4 ? GameplayHudOverlaySupport::pouchButtons(party)[slot] : std::nullopt;
+                slot < GameplayHudOverlaySupport::PouchButtonCount
+                    ? GameplayHudOverlaySupport::pouchButtons(party)[slot]
+                    : std::nullopt;
 
             if (!context.isAdventurersInnCharacterSourceActive() && pCharacter != nullptr && pouch)
             {
@@ -11368,24 +11360,11 @@ void GameplayPartyOverlayRenderer::renderCharacterOverlay(
             }
 
             // A long class name ("the Elder Priest of the Light", MAW's classes) shrinks to its label rather than
-            // run under the skill points (audit STD2-U4); clear of a bitmap font's snap up to a whole scale.
+            // run under the skill points (audit STD2-U4).
             if (normalizedLayoutId == "characterstatsclasslabel" || normalizedLayoutId == "characterskillsclasslabel")
             {
-                const float naturalWidth =
-                    context.measureHudTextWidth(layoutForRender.fontName, label) * layoutForRender.textScale;
-                const float available = resolved->width / resolved->scale - 2;
-
-                if (naturalWidth > available)
-                {
-                    layoutForRender.textScale *= std::max(0.5f, available / naturalWidth);
-                    const float fontScale = resolved->scale * layoutForRender.textScale;
-
-                    if (fontScale >= 1.0f && std::round(fontScale) > fontScale
-                        && std::round(fontScale) - fontScale <= 0.1f)
-                    {
-                        layoutForRender.textScale = (std::round(fontScale) - 0.11f) / resolved->scale;
-                    }
-                }
+                layoutForRender.textScale = fittedTextScale(
+                    context, layoutForRender, label, resolved->width / resolved->scale - 2, resolved->scale, 0.5f);
             }
 
             SplitCharacterStatValue splitValue = {};
@@ -11738,7 +11717,10 @@ void GameplayPartyOverlayRenderer::renderCharacterOverlay(
         promptRect.width = uiViewport.width;
         promptRect.height = std::round(24.0f * overlayScale);
         promptRect.scale = overlayScale;
-        context.renderLayoutLabel(promptLayout, promptRect, Engine::tr("Select item target  LMB cast  Esc cancel"));
+        const std::optional<std::string> gamepadControls = GameplaySpellService::gamepadTargetControlsText(context);
+        context.renderLayoutLabel(promptLayout, promptRect,
+            gamepadControls ? Engine::tr("Select item target") + *gamepadControls
+                            : Engine::tr("Select item target  LMB cast  Esc cancel"));
     }
 
     const auto renderSkillGroup =
@@ -12163,6 +12145,17 @@ void GameplayPartyOverlayRenderer::renderCharacterOverlay(
                 }
             }
         }
+
+        if (party.recruitmentLocked())
+        {
+            // Where Hire stands in other games: why it is not here.
+            renderInnText(context, {uiViewport.x + 500 * baseScale, uiViewport.y + 380 * baseScale, 125 * baseScale,
+                50 * baseScale, baseScale}, "SMALLNUM", party.loneHero()
+                    ? Engine::tr("A Lone hero takes no companions. You can still take their belongings.")
+                    : Engine::tr("A solo run takes no companions. You can still take their belongings."),
+                0, 9.5f, GameplayUiSkin::Ivory);
+        }
+
     }
 }
 
@@ -12238,7 +12231,8 @@ void GameplayPartyOverlayRenderer::renderActorInspectOverlay(GameplayScreenRunti
     if (reveal.attackAndDamage)
     {
         attackRows = {
-            Engine::localize(pStats->attack1Type),
+            Engine::localize(
+                actorState.attack1MissileType.empty() ? pStats->attack1Type : actorState.attack1MissileType),
             (actorState.attack2Chance > 0 || !pStats->attack2Type.empty())
                 ? Engine::localize(pStats->attack2Type) : std::string()};
         damageRows = {
@@ -12418,17 +12412,6 @@ void GameplayPartyOverlayRenderer::renderActorInspectOverlay(GameplayScreenRunti
             return std::max<size_t>(1, lineCount);
         };
     std::vector<std::string> activeEffects;
-    const auto addTimedEffect =
-        [&activeEffects](std::string_view name, float remainingSeconds)
-        {
-            if (remainingSeconds <= 0.0f)
-            {
-                return;
-            }
-
-            activeEffects.push_back(Engine::tr("{effect} {duration}", {{"effect", Engine::tr(name)},
-                {"duration", GameplayHudOverlaySupport::formatRemainingDuration(std::ceil(remainingSeconds))}}));
-        };
 
     if (actorState.isDead)
     {
@@ -12436,64 +12419,34 @@ void GameplayPartyOverlayRenderer::renderActorInspectOverlay(GameplayScreenRunti
     }
     else
     {
-        addTimedEffect(Engine::trNoop("Stunned"), actorState.stunRemainingSeconds);
+        ActorEffectSurroundings surroundings;
+        surroundings.gameMinutes = pWorldRuntime->gameMinutes();
 
-        addTimedEffect(Engine::trNoop("Paralyzed"), actorState.paralyzeRemainingSeconds);
+        if (pParty != nullptr && runtimeActorState.actorId != 0)
+        {
+            for (const Character &member : pParty->members())
+            {
+                if (member.talentState.markActorId == runtimeActorState.actorId)
+                {
+                    surroundings.markPreySeconds =
+                        std::max(surroundings.markPreySeconds, member.talentState.markSeconds);
+                }
+            }
+        }
 
-        addTimedEffect(Engine::trNoop("Slow"), actorState.slowRemainingSeconds);
-
-        addTimedEffect(Engine::trNoop("Afraid"), actorState.fearRemainingSeconds);
-
-        addTimedEffect(Engine::trNoop("Shrunk"), actorState.shrinkRemainingSeconds);
-
-        addTimedEffect(Engine::trNoop("Dark Grasp"), actorState.darkGraspRemainingSeconds);
-
-        addTimedEffect(Engine::trNoop("Day of Protection"), actorState.dayOfProtectionRemainingSeconds);
-
-        addTimedEffect(Engine::trNoop("Hour of Power"), actorState.hourOfPowerRemainingSeconds);
-
-        addTimedEffect(Engine::trNoop("Pain Reflection"), actorState.painReflectionRemainingSeconds);
-
-        addTimedEffect(Engine::trNoop("Hammerhands"), actorState.hammerhandsRemainingSeconds);
-
-        addTimedEffect(Engine::trNoop("Haste"), actorState.hasteRemainingSeconds);
-
-        addTimedEffect(Engine::trNoop("Shield"), actorState.shieldRemainingSeconds);
-
-        addTimedEffect(Engine::trNoop("Stoneskin"), actorState.stoneskinRemainingSeconds);
-
-        addTimedEffect(Engine::trNoop("Bless"), actorState.blessRemainingSeconds);
-
-        addTimedEffect(Engine::trNoop("Fate"), actorState.fateRemainingSeconds);
-
-        addTimedEffect(Engine::trNoop("Heroism"), actorState.heroismRemainingSeconds);
+        for (const ActorActiveEffect &effect : actorActiveEffects(actorState, surroundings))
+        {
+            activeEffects.push_back(effect.remainingSeconds <= 0.0f ? Engine::tr(effect.name)
+                : Engine::tr("{effect} {duration}", {{"effect", Engine::tr(effect.name)},
+                    {"duration",
+                        GameplayHudOverlaySupport::formatRemainingDuration(std::ceil(effect.remainingSeconds))}}));
+        }
 
         if (!actorState.pendingSelfBuffName.empty())
         {
             activeEffects.push_back(
                 Engine::tr("Casting {spell}",
                     {{"spell", actorInspectSpellDisplayName(actorState.pendingSelfBuffName)}}));
-        }
-
-        switch (actorState.controlMode)
-        {
-            case GameplayActorControlMode::Charm:
-                activeEffects.push_back(Engine::tr("Charmed"));
-                break;
-            case GameplayActorControlMode::Berserk:
-                activeEffects.push_back(Engine::tr("Berserk"));
-                break;
-            case GameplayActorControlMode::Enslaved:
-                activeEffects.push_back(Engine::tr("Enslaved"));
-                break;
-            case GameplayActorControlMode::ControlUndead:
-                activeEffects.push_back(Engine::tr("Controlled"));
-                break;
-            case GameplayActorControlMode::Reanimated:
-                activeEffects.push_back(Engine::tr("Reanimated"));
-                break;
-            case GameplayActorControlMode::None:
-                break;
         }
     }
 
@@ -12558,8 +12511,31 @@ void GameplayPartyOverlayRenderer::renderActorInspectOverlay(GameplayScreenRunti
     const size_t extraAttackLines = visualLineCountForLayout("ActorInspectAttackValue", attackRows) - 1;
     const size_t extraDamageLines = visualLineCountForLayout("ActorInspectDamageValue", damageRows) - 1;
     const size_t extraSpellLines = visualLineCountForLayout("ActorInspectSpellValue", spellRows) - 1;
-    // The effects box holds four lines before the panel grows.
-    const size_t effectLines = visualLineCountForLayout("ActorInspectEffectsBody", effectRows);
+    // The effects box holds four lines before the panel grows, at most to the height of the screen: a list too long
+    // for it is written on, comma after comma, and then loses its last effects: the monster's own buffs, then those
+    // the party laid on it that have an icon under its health bar (ActorActiveEffects.cpp).
+    const size_t growthLines = size_t(std::max(0.0f,
+        (uiViewport.height / popupScale - pRootLayout->height) / compactStatLineAdvance));
+    size_t effectLines = visualLineCountForLayout("ActorInspectEffectsBody", effectRows);
+
+    if (effectLines > 4 + growthLines && reveal.spellsAndEffects && activeEffects.size() > 1)
+    {
+        const std::string listed = joinNonEmptyTexts(activeEffects);
+        // Under a ruleset the effects are rows of their own, after the ruleset's lines.
+        const size_t firstRow = rulesNumbers ? rulesNumbers->effectLines.size() : 0;
+        const size_t rowCount = rulesNumbers ? activeEffects.size() : 1;
+        effectRows.erase(effectRows.begin() + firstRow, effectRows.begin() + firstRow + rowCount);
+        effectRows.insert(effectRows.begin() + firstRow, listed);
+        effectLines = visualLineCountForLayout("ActorInspectEffectsBody", effectRows);
+
+        while (effectLines > 4 + growthLines && activeEffects.size() > 1)
+        {
+            activeEffects.pop_back();
+            effectRows[firstRow] = joinNonEmptyTexts(activeEffects) + ", ...";
+            effectLines = visualLineCountForLayout("ActorInspectEffectsBody", effectRows);
+        }
+    }
+
     // An energy shield takes a row under the hit points and a meter above the health bar.
     const GameplayActorShieldView &shield = runtimeActorState.shield;
     const size_t extraRightLines = extraAttackLines + extraDamageLines + extraSpellLines + (showsLevel ? 1 : 0)
@@ -12578,7 +12554,7 @@ void GameplayPartyOverlayRenderer::renderActorInspectOverlay(GameplayScreenRunti
 
     rootX = std::clamp(rootX, uiViewport.x, uiViewport.x + uiViewport.width - rootWidth);
     float rootY = actorInspect.sourceY + (actorInspect.sourceHeight - rootHeight) * 0.5f;
-    rootY = std::clamp(rootY, uiViewport.y, uiViewport.y + uiViewport.height - rootHeight);
+    rootY = std::max(uiViewport.y, std::min(rootY, uiViewport.y + uiViewport.height - rootHeight));
     const GameplayResolvedHudLayoutElement rootRect = {
         std::round(rootX),
         std::round(rootY),
@@ -12887,6 +12863,23 @@ void GameplayPartyOverlayRenderer::renderActorInspectOverlay(GameplayScreenRunti
             adjusted.y += yOffset;
             context.renderLayoutLabel(*pLayout, adjusted, text);
         };
+    // A boss's "16000 / 16000" shrinks to its column rather than lose its last digits.
+    const auto renderPointsForLayout =
+        [&context, &resolveLayout](const char *pLayoutId, const std::string &text)
+        {
+            const GameplayScreenRuntime::HudLayoutElement *pLayout = context.findHudLayoutElement(pLayoutId);
+            const std::optional<GameplayResolvedHudLayoutElement> resolved = resolveLayout(pLayoutId);
+
+            if (pLayout == nullptr || !resolved)
+            {
+                return;
+            }
+
+            GameplayScreenRuntime::HudLayoutElement fitted = *pLayout;
+            fitted.textScale = fittedTextScale(
+                context, *pLayout, text, resolved->width / resolved->scale - 2, resolved->scale, 0.5f);
+            context.renderLayoutLabel(fitted, *resolved, text);
+        };
     const auto wrappedLinesForLayout =
         [&context, popupScale](const GameplayScreenRuntime::HudLayoutElement &layout, const std::string &text)
         {
@@ -12986,12 +12979,12 @@ void GameplayPartyOverlayRenderer::renderActorInspectOverlay(GameplayScreenRunti
         hitPointsText = currentHpText + " / " + unknownValueText;
     }
 
-    renderTextForLayout("ActorInspectHitPointsValue", hitPointsText);
+    renderPointsForLayout("ActorInspectHitPointsValue", hitPointsText);
 
     if (shield.present)
     {
         renderTextForLayout("ActorInspectArmorClassLabel", Engine::tr("Shield"));
-        renderTextForLayout("ActorInspectArmorClassValue", reveal.hitPointsAndArmorClass
+        renderPointsForLayout("ActorInspectArmorClassValue", reveal.hitPointsAndArmorClass
                 ? std::to_string(int(std::ceil(shield.points))) + " / " + std::to_string(int(std::lround(shield.pool)))
                 : unknownValueText);
     }
@@ -13041,10 +13034,18 @@ void GameplayPartyOverlayRenderer::renderActorInspectOverlay(GameplayScreenRunti
     renderMultilineTextForLayout("ActorInspectEffectsBody", effectRows, 0.0f);
 
     const MonsterRules &monsterRules = gameRulesFor(context.partyReadOnly()).monsters;
-    // Show the same mastery and active protections that apply to the pet in combat.
+    // Show the same mastery and active protections that apply to the pet in combat, and the magic resistances that
+    // count half under Spell Reaver (resolveDamageToMonster).
+    const bool reaved = GameplayActorService::arcaneHitModifiers(actorState.arcane).magicResistancesHalved;
     const auto resistanceText =
-        [&reveal, &unknownValueText, &monsterRules, &actorState, &runtimeActorState](int value, CombatDamageType type)
+        [&reveal, &unknownValueText, &monsterRules, &actorState, &runtimeActorState, reaved](
+            int value, CombatDamageType type)
         {
+            if (reaved && type != CombatDamageType::Physical)
+            {
+                value = ArcaneSpell::reavedResistance(value);
+            }
+
             return reveal.resistances
                 ? monsterRules.monsterResistanceText(
                       petBodyResistance(value, runtimeActorState.petNumbers, type), actorState.rulesetFacts)

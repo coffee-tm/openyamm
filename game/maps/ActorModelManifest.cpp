@@ -5,6 +5,7 @@
 #include "game/content/ContentModManifest.h"
 #include "game/gameplay/GameMechanics.h"
 #include "game/gameplay/GameplayActorAiTypes.h"
+#include "game/render/OriginalSprites.h"
 #include "game/tables/MonsterTable.h"
 #include "game/tables/SpriteTables.h"
 
@@ -16,7 +17,17 @@
 
 namespace OpenYAMM::Game
 {
-bool ActorModelManifest::checkBindingFiles(const std::string &descriptor, std::string &error) const
+ActorModelMonster actorModelMonster(const MonsterTable &monsters, const std::string &descriptor)
+{
+    const MonsterTable::MonsterStatsEntry *pStats = monsters.findStatsByPictureName(descriptor);
+    ActorModelMonster monster;
+    monster.wimp = pStats != nullptr && pStats->aiType == MonsterTable::MonsterAiType::Wimp;
+    monster.castsSpells = pStats != nullptr && (pStats->hasSpell1 || pStats->hasSpell2);
+    return monster;
+}
+
+bool ActorModelManifest::checkBindingFiles(const std::string &descriptor, const MonsterTable &monsters,
+    std::string &error) const
 {
     const Entry *pEntry = find(descriptor);
     if (pEntry == nullptr || m_pAssets == nullptr)
@@ -61,35 +72,15 @@ bool ActorModelManifest::checkBindingFiles(const std::string &descriptor, std::s
             error = "a binding needs a positive scale";
             return false;
         }
-        std::vector<std::pair<std::string, std::string>> clips;
-        for (const auto &clip : entry["clips"])
+        error = actorModelRoleProblem(entry, actorModelMonster(monsters, descriptor));
+        if (error.empty())
         {
-            clips.emplace_back("clips " + clip.first.as<std::string>(), clip.second.as<std::string>());
+            error = actorModelClipProblem(
+                entry, [&pModel](const std::string &clip) { return pModel->findClip(clip).has_value(); });
         }
-        for (const auto &clip : entry["script_clips"])
+        if (!error.empty())
         {
-            clips.emplace_back("script_clips " + clip.first.as<std::string>(), clip.second.as<std::string>());
-        }
-        const YAML::Node animation = entry["animation"];
-        if (!animation["run"])
-        {
-            error = "animation needs its run clip";
             return false;
-        }
-        for (const char *pKey : {"run", "cast", "sprint"})
-        {
-            if (animation[pKey])
-            {
-                clips.emplace_back(std::string("animation ") + pKey, animation[pKey].as<std::string>());
-            }
-        }
-        for (const auto &[what, clip] : clips)
-        {
-            if (!pModel->findClip(clip))
-            {
-                error = what + ": the model has no clip " + clip;
-                return false;
-            }
         }
     }
     catch (const YAML::Exception &exception)
@@ -117,10 +108,9 @@ bool ActorModelManifest::load(const Engine::AssetFileSystem &assets, const std::
                 "binds models to its own monsters only";
             return false;
         }
-        if (entry["scale_reference"])
+        if (const std::string problem = modActorModelEntryProblem(entry); !problem.empty())
         {
-            error = mod.modelsPath + ": " + descriptor + ": scale_reference sizes a model by the game's sprites; a "
-                "mod's binding gives its scale";
+            error = mod.modelsPath + ": " + descriptor + ": " + problem;
             return false;
         }
         std::vector<YAML::Node> modelNodes = {entry};
@@ -305,10 +295,15 @@ bool ActorModelManifest::load(const Engine::AssetFileSystem &assets, const std::
     const std::vector<MonsterEntry> &monsterEntries = monsters.getEntries();
     m_boundMonsterIds.resize(monsterEntries.size());
     m_entryByMonsterId.resize(monsterEntries.size());
+    const std::vector<std::string> originalSprites = loadOriginalSpriteMonsters(assets);
+    m_originalSpriteMonsters = {originalSprites.begin(), originalSprites.end()};
+    m_originalSpriteMonsterIds.assign(monsterEntries.size(), false);
     for (size_t monsterId = 0; monsterId < monsterEntries.size(); ++monsterId)
     {
         m_entryByMonsterId[monsterId] = find(monsterEntries[monsterId].internalName);
         m_boundMonsterIds[monsterId] = m_entryByMonsterId[monsterId] != nullptr;
+        m_originalSpriteMonsterIds[monsterId] =
+            m_originalSpriteMonsters.contains(monsterEntries[monsterId].internalName);
     }
     m_boundClipsRead = std::make_unique<std::once_flag[]>(monsterEntries.size());
     m_boundClips.assign(monsterEntries.size(), BoundClips{});

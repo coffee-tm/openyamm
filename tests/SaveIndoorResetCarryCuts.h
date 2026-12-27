@@ -96,6 +96,31 @@ inline std::vector<size_t> offsets(const OpenYAMM::Game::GameSaveData &save)
 // kind and Greater Summoning, and every actor's Bulwark taunt.
 inline constexpr uint32_t SummoningSpellMarker = 0x5a5a5a5au;
 
+// Version 240 added the party's quest history: its cleared quest bits and its quest marks, two lists that are empty in a
+// test's save, with the untracked flag between them, which finds them.
+inline std::vector<size_t> questHistoryOffsets(const OpenYAMM::Game::GameSaveData &save)
+{
+    OpenYAMM::Game::GameSaveData marked = save;
+    REQUIRE(marked.party.campaign.clearedQuestBits.empty());
+    REQUIRE(marked.party.questMarks.empty());
+    marked.party.campaign.questHistoryUntracked = !save.party.campaign.questHistoryUntracked;
+    const std::vector<uint8_t> plain = serialize(save);
+    const std::vector<uint8_t> changed = serialize(marked);
+    REQUIRE_EQ(plain.size(), changed.size());
+    const auto flag = std::mismatch(plain.begin(), plain.end(), changed.begin()).first;
+    REQUIRE(flag != plain.end());
+    const size_t offset = size_t(flag - plain.begin());
+    std::vector<size_t> cuts;
+
+    for (size_t index = offset - sizeof(uint64_t); index <= offset + sizeof(uint64_t); ++index)
+    {
+        REQUIRE((index == offset || plain.at(index) == 0));
+        cuts.push_back(index);
+    }
+
+    return cuts;
+}
+
 // Version 234 added the sixth member's row of character buffs (empty in a test's save): all of its bytes, found by its
 // first and last fields.
 inline std::vector<size_t> sixthMemberBuffOffsets(const OpenYAMM::Game::GameSaveData &save)
@@ -120,11 +145,44 @@ inline std::vector<size_t> sixthMemberBuffOffsets(const OpenYAMM::Game::GameSave
         cuts.push_back(size_t(it - plain.begin()));
     }
 
+    // Version 240's bytes come after: a save older than 234 lacks them too.
+    const std::vector<size_t> historyCuts = questHistoryOffsets(save);
+    cuts.insert(cuts.end(), historyCuts.begin(), historyCuts.end());
     return cuts;
 }
 
+// Version 241 added the co-op players' shared pouch at the end of the party's record: an empty list in a test's save,
+// its zero length.
+inline std::vector<size_t> sharedPouchOffsets(const OpenYAMM::Game::GameSaveData &save)
+{
+    REQUIRE(save.party.campaign.sharedPouch.empty());
+    OpenYAMM::Game::GameSaveData withItem = save;
+    withItem.party.campaign.sharedPouch.emplace_back();
+    const std::vector<uint8_t> plain = serialize(save);
+    const std::vector<uint8_t> changed = serialize(withItem);
+    const auto difference = std::mismatch(plain.begin(), plain.end(), changed.begin(), changed.end()).first;
+    const size_t first = size_t(difference - plain.begin());
+    REQUIRE(first + sizeof(uint64_t) <= plain.size());
+    std::vector<size_t> cuts;
+
+    for (size_t offset = first; offset < first + sizeof(uint64_t); ++offset)
+    {
+        REQUIRE_EQ(plain[offset], 0);
+        cuts.push_back(offset);
+    }
+
+    return cuts;
+}
+
+inline void eraseSharedPouch(const OpenYAMM::Game::GameSaveData &save, std::vector<uint8_t> &bytes)
+{
+    REQUIRE_EQ(serialize(save).size(), bytes.size());
+    const std::vector<size_t> cuts = sharedPouchOffsets(save);
+    bytes.erase(bytes.begin() + std::ptrdiff_t(cuts.front()), bytes.begin() + std::ptrdiff_t(cuts.back() + 1));
+}
+
 // Version 231 added every buff's display spell (PartyBuffState::displaySpellId; zero in a test's save): the party's
-// buffs, the members' and the MM9 hirelings'. A save older than it lacks version 234's row too.
+// buffs, the members' and the MM9 hirelings'. A save older than it lacks version 234's row and 241's pouch too.
 inline std::vector<size_t> buffDisplaySpellOffsets(const OpenYAMM::Game::GameSaveData &save)
 {
     using namespace OpenYAMM::Game;
@@ -163,6 +221,8 @@ inline std::vector<size_t> buffDisplaySpellOffsets(const OpenYAMM::Game::GameSav
     REQUIRE_EQ(cuts.size(), sizeof(uint32_t) * buffCount);
     const std::vector<size_t> rowCuts = sixthMemberBuffOffsets(save);
     cuts.insert(cuts.end(), rowCuts.begin(), rowCuts.end());
+    const std::vector<size_t> pouchCuts = sharedPouchOffsets(save);
+    cuts.insert(cuts.end(), pouchCuts.begin(), pouchCuts.end());
     std::sort(cuts.begin(), cuts.end());
     return cuts;
 }
@@ -501,9 +561,24 @@ inline std::vector<size_t> summonerPetOffsets(const OpenYAMM::Game::GameSaveData
     return cuts;
 }
 
-// Version 237 ends the summary with the content mods' count (none in a test's save): cuts it, for a save stamped older.
+// Version 242 ends the summary with whether the party is MAW's Lone hero.
+inline void eraseSummaryLoneHero(std::vector<uint8_t> &bytes)
+{
+    constexpr size_t SizeOffset = 12;
+    uint32_t size = 0;
+    REQUIRE(bytes.size() >= SizeOffset + sizeof(size));
+    std::memcpy(&size, bytes.data() + SizeOffset, sizeof(size));
+    REQUIRE(size >= sizeof(bool));
+    REQUIRE(SizeOffset + sizeof(size) + size <= bytes.size());
+    size -= uint32_t(sizeof(bool));
+    bytes.erase(bytes.begin() + std::ptrdiff_t(SizeOffset + sizeof(size) + size));
+    std::memcpy(bytes.data() + SizeOffset, &size, sizeof(size));
+}
+
+// Before it, version 237 wrote the content mods' count (none in a test's save): cuts both, for a save stamped older.
 inline void eraseSummaryContentMods(std::vector<uint8_t> &bytes)
 {
+    eraseSummaryLoneHero(bytes);
     constexpr size_t SizeOffset = 12;
     uint32_t size = 0;
     REQUIRE(bytes.size() >= SizeOffset + sizeof(size));
@@ -518,11 +593,34 @@ inline void eraseSummaryContentMods(std::vector<uint8_t> &bytes)
     std::memcpy(bytes.data() + SizeOffset, &size, sizeof(size));
 }
 
+// Version 243 ends the summary's ruleset with the loot filter's "keep gear that raises a skill". Nothing older tests cut
+// comes before it in the save but the ruleset's own fields, so its place is that in `save` as it serializes.
+inline void eraseLootFilterSkillBonus(const OpenYAMM::Game::GameSaveData &save, std::vector<uint8_t> &bytes)
+{
+    OpenYAMM::Game::GameSaveData marked = save;
+    bool &flag = marked.ruleset.options.preferences.lootFilter.keepSkillBonuses;
+    flag = !flag;
+    const std::vector<uint8_t> plain = serialize(save);
+    const std::vector<uint8_t> changed = serialize(marked);
+    REQUIRE_EQ(plain.size(), changed.size());
+    const auto difference = std::mismatch(plain.begin(), plain.end(), changed.begin()).first;
+    REQUIRE(difference != plain.end());
+    const std::ptrdiff_t offset = difference - plain.begin();
+    REQUIRE_EQ(bytes.at(size_t(offset)), *difference);
+    bytes.erase(bytes.begin() + offset);
+    constexpr size_t SizeOffset = 12;
+    uint32_t size = 0;
+    std::memcpy(&size, bytes.data() + SizeOffset, sizeof(size));
+    size -= uint32_t(sizeof(bool));
+    std::memcpy(bytes.data() + SizeOffset, &size, sizeof(size));
+}
+
 // Remove the last fields of the summary's ruleset, before the name, preview and playthrough; and the content mods'
-// count after them, since such a save is older than version 237.
+// count after them, since such a save is older than version 237, and version 243's byte, which is not in `count`.
 inline void eraseRulesetTail(
     const OpenYAMM::Game::GameSaveData &save, std::vector<uint8_t> &bytes, uint32_t count)
 {
+    eraseLootFilterSkillBonus(save, bytes);
     eraseSummaryContentMods(bytes);
     constexpr size_t SizeOffset = 12;
     uint32_t size = 0;

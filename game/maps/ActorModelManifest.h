@@ -1,5 +1,7 @@
 #pragma once
 
+#include "game/maps/ActorModelBindingCheck.h"
+
 #include <yaml-cpp/yaml.h>
 
 #include <array>
@@ -11,6 +13,7 @@
 #include <optional>
 #include <string>
 #include <unordered_map>
+#include <unordered_set>
 #include <vector>
 
 namespace OpenYAMM::Engine
@@ -24,6 +27,9 @@ class MonsterTable;
 class SpriteFrameTable;
 struct ActorAttackTiming;
 struct ActorClipChoices;
+
+// What the binding rules ask of the monster a descriptor names (its monster_data.txt picture).
+ActorModelMonster actorModelMonster(const MonsterTable &monsters, const std::string &descriptor);
 
 // Actor model bindings (worlds/<world>/models/actors.yml, and a layer's engine/layers/<id>/actors.yml, bound as a
 // world's that is never the active one, and a content mod's actor_models file, ModBindings): the monster descriptors
@@ -109,8 +115,9 @@ public:
     // The files of one binding as a content mod's preflight checks them (before any map's load, which quits on a
     // broken binding: WorldFxSystem::buildActorModelBinding stays the whole build): its model and each attachment's
     // load with their textures, its skins are variants of them, and each clip it names (clips, script_clips,
-    // animation run, cast and sprint) is a clip of its model.
-    bool checkBindingFiles(const std::string &descriptor, std::string &error) const;
+    // animation run, cast and sprint) is a clip of its model, and its roles and events have the clips its monster
+    // needs (actorModelRoleProblem).
+    bool checkBindingFiles(const std::string &descriptor, const MonsterTable &monsters, std::string &error) const;
     // Reads the existing manifests among paths, then activePath (empty for none), whose bindings replace theirs, then
     // each mod's files (whose every file must exist).
     bool load(const Engine::AssetFileSystem &assets, const std::vector<std::string> &paths,
@@ -126,6 +133,22 @@ public:
     bool bindsMonster(int16_t monsterId) const
     {
         return monsterId >= 0 && size_t(monsterId) < m_boundMonsterIds.size() && m_boundMonsterIds[size_t(monsterId)];
+    }
+    // Whether the player's choice shows a bound monster as its original sprite (OriginalSprites.h) instead of its
+    // model. Only the drawing follows it: the binding still times the attacks and gives the aim heights, so the game
+    // plays the same in both looks, also between the players of a co-op game. It may change while a map is shown.
+    bool drawsOriginalSprite(int16_t monsterId) const
+    {
+        return m_showOriginalSprites && monsterId >= 0 && size_t(monsterId) < m_originalSpriteMonsterIds.size()
+            && m_originalSpriteMonsterIds[size_t(monsterId)];
+    }
+    bool drawsOriginalSprite(const std::string &descriptor) const
+    {
+        return m_showOriginalSprites && m_originalSpriteMonsters.contains(descriptor);
+    }
+    void showOriginalSprites(bool shown) const
+    {
+        m_showOriginalSprites = shown;
     }
     const std::unordered_map<std::string, Entry> &entries() const
     {
@@ -144,6 +167,10 @@ private:
 
     std::unordered_map<std::string, Entry> m_entries;
     std::vector<bool> m_boundMonsterIds;
+    // The bound monsters the original sprites can draw; empty without that content.
+    std::unordered_set<std::string> m_originalSpriteMonsters;
+    std::vector<bool> m_originalSpriteMonsterIds;
+    mutable std::atomic<bool> m_showOriginalSprites = false;
     // By monster id: its entry (null when unbound) and its attack clips, read on first use.
     std::vector<const Entry *> m_entryByMonsterId;
     const Engine::AssetFileSystem *m_pAssets = nullptr;

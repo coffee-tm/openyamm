@@ -136,6 +136,8 @@ struct RulesetLootFilter
     uint8_t goldKinds = 0;
     // A filtered drop stays an item, greyed (no rarity glow), instead of turning into gold.
     bool leaveOnGround = false;
+    // Gear that raises a skill (LootFilterFacts::skillBonus) is always kept, under a preset and Custom alike.
+    bool keepSkillBonuses = false;
     // Custom only: the rules checked from the top, the first that fits deciding, and what becomes of a drop none fits.
     // Each rule carries its own action; goldKinds and leaveOnGround are the presets'.
     std::vector<RulesetLootFilterRule> rules;
@@ -255,11 +257,15 @@ std::optional<RulesetProgression> rulesetChallengeModeProgression(RulesetChallen
 // The difficulty a challenge mode sets: Doom, Road to Insanity and Beyond Madness play at Nightmare (MAW's bolster 600,
 // above Nightmare's 300, so every rule of the harder difficulties applies); Austerity keeps the chosen one.
 std::optional<RulesetDifficulty> rulesetChallengeModeDifficulty(RulesetChallengeMode challengeMode);
+// How a game's difficulty reads on certificates, in the statistics and in the save lists: the mode first, then the
+// difficulty unless the mode sets it ("Hell", "Doom", "Austerity, Hard").
+std::string rulesetDifficultyLabel(RulesetDifficulty difficulty, RulesetChallengeMode challengeMode);
 std::string_view rulesetLootFilterPresetId(RulesetLootFilterPreset preset);
 std::string_view rulesetLootFilterPresetName(RulesetLootFilterPreset preset);
 std::optional<RulesetLootFilterPreset> parseRulesetLootFilterPreset(std::string_view id);
 // A preset with the kinds without rarity it turns into gold, keeping what becomes of a filtered drop.
-RulesetLootFilter rulesetLootFilterWithPreset(RulesetLootFilterPreset preset, bool leaveOnGround = false);
+RulesetLootFilter rulesetLootFilterWithPreset(
+    RulesetLootFilterPreset preset, bool leaveOnGround = false, bool keepSkillBonuses = false);
 // The settings row's value for the whole filter, so any change to it counts: "regular:2:gold", and a Custom filter's
 // rules after a '|'.
 std::string rulesetLootFilterValue(const RulesetLootFilter &filter);
@@ -279,5 +285,7 @@ bool rulesetOptionsValid(const RulesetOptions &options);
 
 // The Load-screen badge, such as "MAW · Hell difficulty · Horizontal progression" or
 // "MAW · Nightmare difficulty · Free progression · Doom". Both rulesets show solo and Doomfall when active.
-std::string describeRulesetSelection(const RulesetSelection &selection, const std::string &rulesetName);
+// `loneHero`: the party is in MAW's one-hero challenge, which the party keeps and not the options (Party::loneHero).
+std::string describeRulesetSelection(
+    const RulesetSelection &selection, const std::string &rulesetName, bool loneHero = false);
 }

@@ -331,6 +331,10 @@ one is on.
   before content mods load as before while none is on. A save of another ruleset is refused when the mods that are
   on do not compose under it (`GameApplication::contentModLoadProblem`); a co-op guest's load is checked before it
   leaves its session.
+- **Items no table defines** (a map or script names a number the mod never added). A map loads without those its
+  monsters carry or that lie on its floor, and a save's load takes them off its maps, corpses, events' gifts to
+  monsters and NPCs (`dropUndefinedMapItems`, `dropUndefinedWorldItems`), each with a log line. One the party owns
+  (packs, chests, stores, dropped items) still refuses the load: "save references missing item definition".
 - **Continuing an older save.** Load Adventure shows the release changes and known map resets. Choose **Back up
   and load** to keep an exact recovery copy under the same playthrough. Quickload and Continue send you to this
   screen for approval. The next ordinary save uses the new versions. Maps are checked when entered. Rebuilt maps
@@ -341,7 +345,9 @@ one is on.
   from the title menu to restore the saved releases and restart. You may need the original files if neither the
   local archive nor the registry has them.
 - **Co-op** is refused while a gameplay content mod is on (`CoopSession::contentModsAllowCoop`): hosting and joining
-  say which mod to switch off. A translation add-on does not count.
+  say which mod to switch off. A translation add-on does not count. A co-op character file (`coop character save`)
+  names the mods the character carries something of, and joining with it needs them on, so a mod's portrait or item
+  does not reach games without the mod.
 - **A new map** (`maps: [{world, file, kind: new}]`): the mod ships `maps/<file>` and may ship its companions beside
   it (`<stem>.scene.yml`, `.lua`, `.lighting`, `.lamps`, `.landshade`, `.nav`, `.render`), and appends the map's
   `map_stats` row in the same mod (`world` set; `bindContentModMaps` refuses a row without its map and a map without
@@ -386,7 +392,9 @@ one is on.
   `npc_dialogue` (owned NPCs and topic slots), `map_timers` (map load, registration and timer controls),
   `map_objects` (actor and chest flags on maps this mod adds) and `summons` (spawn by monster ID).
   Revision 2 of `map_objects` adds `evt.DamageMonstersInBox` for traps on the mod's own maps, revision 3 an actor's
-  position and hostility. `party` 1 adds spell, ruleset, face and quest feedback calls, and `behaviors` 1 the
+  position and hostility. Revision 4 (`api` 1.2) reads and sets an actor's hit points and revives it, `npc_dialogue` 2 takes a topic's title
+  from its predicate, `party` 3 is `evt.QuestGold`, `combat` 2 gives a hit the target's hit points and `observers` 4
+  the map's file name as `map`. `party` 1 adds spell, ruleset, face and quest feedback calls, and `behaviors` 1 the
   mod's own [actor behaviours](modding/MONSTERS.md#behaviours-the-mods-own-actor-scripts).
   Not built: an `item_picked` observer. `lua_api: {version: "1.0", features: {observers: 1}}` in `mod.yml` names
   the mod Lua API its scripts need (`version` of `game/events/ModLuaApi.yml`: same major, its minor or a later one;
@@ -783,7 +791,8 @@ every hook in [MAW_MOD_AUDIT.md](plans/modding_finish/MAW_MOD_AUDIT.md)).
 - **Files.** `{kind: maw_items, file: rulesets/maw/items.yml}`, a world's `item_bases.yml` format (`bases`,
   `artifacts` with `drop: 0`), read by `MawItemData::loadWorldBases`, only for the mod's own items (package = mod).
   `{kind: maw_balance, file: rulesets/maw/balance.yml}`, a world's `balance.yml` format read by
-  `MawMapLevels::loadWorldBalance`: `maps` (the mod's new maps, each with its `band`), `bosses` and
+  `MawMapLevels::loadWorldBalance`: `maps` (the mod's new maps, each with its `band`, and `excluded_affixes` for the
+  affixes its bosses never have), `bosses` and
   `madness_map_level_exclusions` (the mod's own monsters); `band_overrides`, `implants` and the top-level `density`
   and `completion_exclude` are refused.
 - **Derived.** A plain weapon, armour piece or jewel without an entry borrows the base of the nearest MM6-MM8 item of

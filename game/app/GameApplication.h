@@ -242,6 +242,9 @@ private:
     // Why the party is on the map whose load events run now (EventRuntimeState::mapEnterCause): "load" from a save,
     // "new_game" at a new game's start, else "travel".
     std::string mapEnterCause() const;
+    // Shows the player's choice of monster sprites on the maps of a world that has them (world.yml
+    // originalMonsterSprites), and 3D monsters elsewhere.
+    void applyOriginalMonsterSprites();
     bool activateWorldForMap(const MapStatsEntry &map);
     bool activateWorldForMapFileName(const std::string &mapFileName);
     bool applyCurrentSessionToRuntime(bool initializeView);
@@ -643,6 +646,8 @@ private:
     std::string m_pendingInputText;
     std::string m_pendingInputStatusText;
     bool m_pendingInputTextActive = false;
+    // A finger was lifted while the answer line was open: a tap brings back an on-screen keyboard that was put away.
+    bool m_pendingInputTapped = false;
     bool m_skipGameplayUpdateUntilPromptSubmitKeysReleased = false;
     bool m_loadingSavedGameRuntime = false;
     bool m_loadingNewGameMap = false;

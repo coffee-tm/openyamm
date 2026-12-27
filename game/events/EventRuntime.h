@@ -103,6 +103,7 @@ struct ModGameplayEvent
     int amount = 0;
     int hpBefore = 0;
     int hpAfter = 0;
+    int maxHp = 0;
     bool killed = false;
     uint16_t event = 0;
     bool global = false;
@@ -202,6 +203,9 @@ struct EventRuntimeState
         // What the trip costs while it is not paid yet: in a world shared with other players the move waits for
         // their agreement, and every party pays as it sets off (TravelCost). Not saved.
         std::optional<TravelCost> unpaidCost;
+        // The cleared dungeon the player chose to reset on the way in, while the other players have not agreed to the
+        // trip: like the cost, it is reset as the party sets off, and never if the trip does not happen. Not saved.
+        std::optional<std::string> resetMapOnDeparture;
         // The item that leads there (ItemRules::planTravelItem): it is used for good as the party sets off, after
         // the autosave of the map being left, so that save holds the item unused. Until then it stays where it is, in
         // the player's hand or back in a bag.
@@ -860,6 +864,8 @@ struct EventRuntimeState
     std::unordered_map<uint32_t, uint32_t> npcPictureOverrides;
     std::unordered_map<uint32_t, uint32_t> npcProfessionOverrides;
     std::unordered_map<std::string, uint32_t> generatedNpcIdsByActorKey;
+    // The generated NPCs who are women. Set again whenever a talk with one opens, so saves need not hold it.
+    std::unordered_set<uint32_t> femaleGeneratedNpcIds;
     std::unordered_map<uint32_t, GeneratedMercenaryRecruit> generatedMercenaryRecruitsByNpcId;
     std::unordered_map<uint32_t, uint32_t> npcItemOverrides;
     std::unordered_map<uint32_t, uint32_t> actorItemOverrides;
@@ -895,6 +901,43 @@ struct EventRuntimeState
     // has other players and it is empty otherwise). What an event gives as a reward (experience, gold, an award)
     // goes to every one of them: quest rewards are for everyone in the session.
     std::vector<Party *> coopParties;
+    // Status lines for players of the session other than the acting one, by party (not saved): GameSession hands them
+    // over with its next frame.
+    std::vector<std::pair<Party *, std::string>> coopNotices;
+    // What the running handler gave characters in a co-op session, and whether every player gets it (not saved;
+    // shareHandlerGifts in EventRuntime.cpp). An outer handler keeps its own.
+    struct HandlerGifts
+    {
+        struct Gift
+        {
+            uint32_t rawId = 0;
+            // Raised to the amount (a SetValue), else by it.
+            bool raisedTo = false;
+            bool everyMember = false;
+            // By member of the acting party.
+            std::vector<int32_t> amounts;
+        };
+
+        // A bonus for a while given to the whole party (evt.ApplyPartyPrimaryStatBuff).
+        struct StatBuff
+        {
+            uint32_t statIndex = 0;
+            int power = 0;
+            float seconds = 0.0f;
+        };
+
+        std::vector<Gift> gifts;
+        std::vector<StatBuff> statBuffs;
+        // The numbered map variables the handler counts doses in (compared with more than 1): raising one uses up a
+        // dose, not the thing.
+        std::vector<uint32_t> doseCounters;
+        // The handler used the thing up for the whole world: a QBit or a numbered map variable went from unset to set,
+        // or the script said so (evt.ShareGift).
+        bool usedUp = false;
+        // The gift has a price or is meant for its taker: a player bit, a class, damage, a condition, a payment.
+        bool personal = false;
+    };
+    HandlerGifts handlerGifts;
     std::vector<uint32_t> openedChestIds;
     std::vector<OpenedChestRequest> openedChestRequests;
     bool activeEventOpenedByTelekinesis = false;
@@ -1008,6 +1051,12 @@ void advanceActorPresentations(EventRuntimeState &state, float deltaSeconds);
 // Starts a decoration's glide to offset (world units from its map position) over seconds (0: at once).
 void moveDecoration(EventRuntimeState &state, uint32_t key, const std::array<float, 3> &offset, float seconds);
 
+// Hides one actor or shows it again, in the event orders that every later event's end applies. An order for its whole
+// group that says the opposite would win over its own (group masks apply last): that order becomes one of each of the
+// group's other actors (`groupActorIds`, those now on the map), so they stay as they are.
+void orderActorHidden(EventRuntimeState &state, uint32_t actorId, uint32_t groupId,
+    const std::vector<uint32_t> &groupActorIds, bool hidden);
+
 class EventRuntime
 {
 public:
@@ -1085,12 +1134,14 @@ public:
         ISceneEventContext *pSceneEventContext = nullptr,
         std::optional<uint8_t> continueStep = std::nullopt
     ) const;
+    // pTitle: the title the topic's predicate gave as its second result, empty when it gave none.
     bool canShowTopic(
         const std::optional<ScriptedEventProgram> &globalProgram,
         uint16_t topicId,
         const EventRuntimeState &runtimeState,
         const Party *pParty,
-        const ISceneEventContext *pSceneEventContext = nullptr
+        const ISceneEventContext *pSceneEventContext = nullptr,
+        std::string *pTitle = nullptr
     ) const;
     bool executeHooks(
         const std::optional<ScriptedEventProgram> &localProgram,

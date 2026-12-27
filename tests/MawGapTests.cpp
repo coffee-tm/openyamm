@@ -6,6 +6,7 @@
 #include "game/items/ItemEnchantRuntime.h"
 #include "game/items/ItemEnchantTables.h"
 #include "game/events/EventRuntime.h"
+#include "game/gameplay/GameplayCombatController.h"
 #include "game/gameplay/GameplayMonsterSpawn.h"
 #include "game/gameplay/InteractiveDecorationRules.h"
 #include "game/gameplay/ReputationRuntime.h"
@@ -19,6 +20,7 @@
 #include "game/party/SpellIds.h"
 #include "game/rules/CorpseLoot.h"
 #include "game/rules/CraftingRules.h"
+#include "game/rules/DoomfallAffixes.h"
 #include "game/rules/GameRules.h"
 #include "game/rules/MonsterRules.h"
 #include "game/rules/maw/MawAuras.h"
@@ -3001,6 +3003,103 @@ TEST_CASE("MAW Swapper bosses swap places and turn hits aside; Pullers jump the 
     CHECK(world.launches[0][2] == doctest::Approx(382.68f).epsilon(0.001));
 }
 
+TEST_CASE("a boss's blow covered for another player moves the body it was aimed at, and harms the coverer alone")
+{
+    class StrikingWorld : public BossTestWorld
+    {
+    public:
+        std::optional<GameplayCombatActorInfo> combatActorInfoById(uint32_t actorId) const override
+        {
+            return info.actorId == actorId ? std::optional<GameplayCombatActorInfo>(info) : std::nullopt;
+        }
+
+        GameplayCombatActorInfo info;
+    };
+
+    MawRules rules(RulesetOptions{}, MawMapLevels{}, installedItemData());
+    constexpr PlayerId Guest = 1;
+    constexpr int Hits = 60;
+
+    // One of the two is struck and the other has the tank. The host's own body is the only one this game moves.
+    const auto movedBodies = [&](uint8_t affix, PlayerId struck)
+    {
+        int covers = 0;
+        int moves = 0;
+
+        for (int hit = 0; hit < Hits; ++hit)
+        {
+            PartySeed seed;
+            seed.members.resize(1);
+            seed.members[0].maxHealth = seed.members[0].health = 100000;
+            Party host;
+            Party guest;
+
+            for (Party *pParty : {&host, &guest})
+            {
+                pParty->seed(seed);
+                pParty->setRules(&rules.gameRules());
+            }
+
+            Party &aimedAt = struck == Guest ? guest : host;
+            Party &tank = struck == Guest ? host : guest;
+            tank.member(0)->skills["Cover"] = CharacterSkill{"Cover", 30, SkillMastery::Master};
+            StrikingWorld world;
+            world.bindParty(&host);
+            GameplayRuntimeActorState boss = bossActor(1, 195, MawBossAffix::None, 1000);
+            boss.rulesetFacts.bossAffix = affix;
+            boss.rulesetFacts.attack1Damage = 100;
+            world.addActor(boss);
+            world.info = GameplayCombatActorInfo{.actorId = 1, .monsterLevel = 1, .attackBonus = 1000};
+            world.info.rulesetFacts = boss.rulesetFacts;
+
+            GameplayCombatController controller;
+            controller.setRecordingPlayer(struck);
+            controller.recordMonsterMeleeImpact(
+                1, 100 + hit, 1000, CombatDamageType::Irresistible, GameplayActorAttackAbility::Attack1);
+            GameplayCombatController::CoverBetweenPlayers cover;
+            cover.coverersFor = [&](PlayerId player)
+            {
+                return std::vector<PlayerId>{player == Guest ? LocalPlayer : Guest};
+            };
+            controller.handleAndClearPendingCombatEvents(
+                [&](PlayerId player) { return player == Guest ? &guest : &host; }, &world, nullptr, cover);
+
+            const bool covered = tank.member(0)->health < 100000;
+            CHECK_NE(covered, aimedAt.member(0)->health < 100000);
+            covers += covered ? 1 : 0;
+            moves += int(world.swaps.size() + world.launches.size());
+
+            if (affix == uint8_t(MawBossAffix::Venomous))
+            {
+                const auto poisoned = [](Party &party)
+                {
+                    return party.member(0)->conditions.test(size_t(CharacterCondition::PoisonSevere));
+                };
+                CHECK_EQ(poisoned(tank), covered);
+                CHECK_EQ(poisoned(aimedAt), !covered);
+            }
+        }
+
+        CHECK_GT(covers, 5);
+        CHECK_LT(covers, Hits - 5);
+        return moves;
+    };
+
+    for (const uint8_t affix : {uint8_t(MawBossAffix::Swapper), uint8_t(MawBossAffix::Puller),
+             uint8_t(DoomfallAffix::Puller), uint8_t(DoomfallAffix::Ironram), uint8_t(DoomfallAffix::Skyshaker)})
+    {
+        CAPTURE(int(affix));
+        CHECK_EQ(movedBodies(affix, LocalPlayer), Hits);
+        CHECK_EQ(movedBodies(affix, Guest), 0);
+    }
+
+    // Doomfall's Swapper trades places on half its hits.
+    CHECK_GT(movedBodies(uint8_t(DoomfallAffix::Swapper), LocalPlayer), Hits / 5);
+    CHECK_EQ(movedBodies(uint8_t(DoomfallAffix::Swapper), Guest), 0);
+    CHECK_EQ(movedBodies(uint8_t(MawBossAffix::Venomous), LocalPlayer), 0);
+    CHECK_EQ(movedBodies(uint8_t(MawBossAffix::Venomous), Guest), 0);
+}
+
 TEST_CASE("MAW Venomous, Plagueborn and Fixator hits go past Protection from Magic")
 {
     MawRules rules(RulesetOptions{}, MawMapLevels{}, installedItemData());
@@ -3468,6 +3567,50 @@ TEST_CASE("MAW gives a lone character utility masteries by base level and gives 
     skills.updateRegeneration(grown, world, 0.1f);
     CHECK_EQ(grown.members()[0].findSkill("Merchant")->mastery, SkillMastery::Normal);
     CHECK(grown.members()[0].rulesetState.soloStoredMasteries.empty());
+}
+
+TEST_CASE("the skill popup shows what a lone MAW character reaches by level, and never less than it has (OY-205)")
+{
+    MawRules rules(RulesetOptions{}, MawMapLevels{}, installedItemData());
+    const SkillRules &skills = rules.gameRules().skills;
+    Character knight;
+    knight.className = "Knight";
+    const auto availability =
+        [&knight](const SkillRules &gameSkills, const char *pSkill, SkillMastery now, SkillMastery promoted,
+            SkillMastery mastery, size_t partySize)
+        {
+            return masteryAvailability(
+                gameSkills.masteryReach(knight, pSkill, now, promoted, partySize), mastery);
+        };
+
+    // Every skill updateRegeneration raises by level is shown so: Normal in the class table, Grandmaster now when the
+    // character is alone. In a party, in Standard and for other skills the class table stands.
+    for (const char *pSkill : MawSoloMasterySkills)
+    {
+        CAPTURE(pSkill);
+        CHECK(skills.masteriesByLevel(pSkill, 1));
+        CHECK_EQ(availability(skills, pSkill, SkillMastery::Normal, SkillMastery::Expert,
+            SkillMastery::Grandmaster, 1), 0);
+        CHECK_EQ(availability(skills, pSkill, SkillMastery::Normal, SkillMastery::Expert, SkillMastery::Expert, 2), 1);
+        CHECK_EQ(availability(skills, pSkill, SkillMastery::Normal, SkillMastery::Expert, SkillMastery::Master, 2), 2);
+        CHECK_EQ(availability(standardSkillRules(), pSkill, SkillMastery::Normal, SkillMastery::Expert,
+            SkillMastery::Master, 1), 2);
+        // A skill to be learned after a promotion, and one the class never learns.
+        CHECK_EQ(availability(skills, pSkill, SkillMastery::None, SkillMastery::Normal,
+            SkillMastery::Grandmaster, 1), 1);
+        CHECK_EQ(availability(skills, pSkill, SkillMastery::None, SkillMastery::None, SkillMastery::Normal, 1), 2);
+    }
+
+    CHECK_FALSE(skills.masteriesByLevel("Sword", 1));
+    CHECK_EQ(availability(skills, "Sword", SkillMastery::Master, SkillMastery::Grandmaster,
+        SkillMastery::Grandmaster, 1), 1);
+
+    // A mastery the character has, however it came by it, is never shown as out of reach.
+    knight.skills["Sword"] = {"Sword", 10, SkillMastery::Master};
+    CHECK_EQ(availability(standardSkillRules(), "Sword", SkillMastery::Normal, SkillMastery::Normal,
+        SkillMastery::Master, 6), 0);
+    CHECK_EQ(availability(standardSkillRules(), "Sword", SkillMastery::Normal, SkillMastery::Normal,
+        SkillMastery::Grandmaster, 6), 2);
 }
 
 TEST_CASE("MAW skill tooltips show live numbers: Mace paralysis, Retaliation, the switches, Supreme (L5.4, A5.7)")
@@ -4166,4 +4309,146 @@ TEST_CASE("MAW Scholar's Cap fixes health at one and Cloak of the Sheep grants s
     rules.gameRules().items.applyEquippedEnchantEffects(
         itemDefinition(1332, "Cloak", "Misc"), {}, nullptr, nullptr, wearer, bonuses);
     CHECK(bonuses.magicalConditionImmunities.all());
+}
+
+TEST_CASE("MAW artifacts named for an enchantment give it at item power 0, and their popup says so (OY-704)")
+{
+    REQUIRE(OpenYAMM::Tests::regressionGameDataLoaded());
+    const OpenYAMM::Tests::RegressionGameData &gameData = OpenYAMM::Tests::regressionGameData();
+    MawRules rules(RulesetOptions{}, MawMapLevels{}, installedItemData());
+    const ItemRules &itemRules = rules.gameRules().items;
+    Character wearer;
+
+    for (const char *pSchool : {"AirMagic", "DarkMagic", "EarthMagic", "LightMagic", "SpiritMagic"})
+    {
+        wearer.skills[pSchool] = {pSchool, 10, SkillMastery::Grandmaster};
+    }
+
+    // What the worn artifact gives with its named enchantment and with it taken away.
+    const auto worn = [&](uint32_t itemId, bool named)
+    {
+        const ItemDefinition *pItem = gameData.itemTable.get(itemId);
+        REQUIRE(pItem != nullptr);
+        EquippedItemRuntimeState state;
+
+        if (named)
+        {
+            state.specialEnchantId = pItem->specialItemSpecialEnchantId;
+            state.standardEnchantId = pItem->specialItemStandardEnchantId;
+            state.standardEnchantPower = pItem->specialItemStandardEnchantPower;
+            REQUIRE((state.specialEnchantId != 0 || state.standardEnchantId != 0));
+        }
+
+        Character bonuses;
+        itemRules.applyEquippedEnchantEffects(*pItem, state, &gameData.standardItemEnchantTable,
+            &gameData.specialItemEnchantTable, wearer, bonuses);
+        return bonuses;
+    };
+    const auto skillGain = [&](uint32_t itemId, const std::string &skill)
+    {
+        Character with = worn(itemId, true);
+        Character without = worn(itemId, false);
+        return with.itemSkillBonuses[skill] - without.itemSkillBonuses[skill];
+    };
+
+    // Sun Cloak, Moon Cloak, Zokarr's Axe, Ghost Ring, Faerie Ring: +5 in their school (floor(0 / 4) + 5).
+    CHECK_EQ(skillGain(1349, "LightMagic"), 5);
+    CHECK_EQ(skillGain(1350, "DarkMagic"), 5);
+    CHECK_EQ(skillGain(1351, "EarthMagic"), 5);
+    CHECK_EQ(skillGain(1347, "SpiritMagic"), 5);
+    CHECK_EQ(skillGain(1348, "AirMagic"), 5);
+    CHECK_EQ(skillGain(1349, "DarkMagic"), 0);
+    // The rings' half skill of their artifact row counts too, and all of it at most doubles the skill.
+    Character faerie = worn(1348, true);
+    CHECK_EQ(faerie.itemSkillBonuses["AirMagic"], 10);
+
+    // Vampire's Cape "of the Moon", Lieutenant's Cutlass "of The Dragon", Minotaur's Axe "of Might".
+    CHECK_EQ(worn(1352, true).magicalBonuses.intellect - worn(1352, false).magicalBonuses.intellect, 10);
+    CHECK_EQ(worn(1352, true).magicalBonuses.luck - worn(1352, false).magicalBonuses.luck, 10);
+    CHECK_EQ(worn(1340, true).magicalBonuses.might - worn(1340, false).magicalBonuses.might, 25);
+    CHECK_EQ(worn(1353, true).magicalBonuses.might - worn(1353, false).magicalBonuses.might, 25);
+
+    const auto popupHas = [&](uint32_t itemId, const std::string &wanted)
+    {
+        const ItemDefinition &definition = *gameData.itemTable.get(itemId);
+        InventoryItem item;
+        item.objectDescriptionId = itemId;
+        item.identified = true;
+        item.specialEnchantId = definition.specialItemSpecialEnchantId;
+        item.standardEnchantId = definition.specialItemStandardEnchantId;
+        item.standardEnchantPower = definition.specialItemStandardEnchantPower;
+        const std::vector<ItemInspectLine> lines = itemRules.inspectLines(item, definition,
+            &gameData.standardItemEnchantTable, &gameData.specialItemEnchantTable, &wearer, false);
+        return std::any_of(lines.begin(), lines.end(),
+            [&wanted](const ItemInspectLine &line) { return line.text.find(wanted) != std::string::npos; });
+    };
+    CHECK(popupHas(1349, "Light Magic Skill +5"));
+    CHECK(popupHas(1350, "Dark Magic Skill +5"));
+    CHECK(popupHas(1348, "Air Magic Skill +5"));
+    CHECK(popupHas(1352, "+10 Intellect and Luck."));
+    CHECK(popupHas(1353, "Might +25"));
+
+    // Thieves' (Shadow's Mask, a helm) and Assassins' (Lady Carmine's Dagger): MAW gives neither them nor an ordinary
+    // item so enchanted anything, and the popup promises nothing. Identifying is the one of the kind it puts back.
+    for (const char *pSkill : {"Stealing", "DisarmTraps", "IdentifyItem", "IdentifyMonster"})
+    {
+        wearer.skills[pSkill] = {pSkill, 10, SkillMastery::Grandmaster};
+    }
+
+    const auto ordinary = [&](uint32_t itemId, uint16_t specialId)
+    {
+        EquippedItemRuntimeState state;
+        state.specialEnchantId = specialId;
+        Character bonuses;
+        itemRules.applyEquippedEnchantEffects(*gameData.itemTable.get(itemId), state,
+            &gameData.standardItemEnchantTable, &gameData.specialItemEnchantTable, wearer, bonuses);
+        return bonuses.itemSkillBonuses;
+    };
+    constexpr uint32_t Helm = 109;
+    constexpr uint32_t Longsword = 1;
+    CHECK(ordinary(Helm, 61).empty());
+    CHECK(ordinary(Longsword, 67).empty());
+    CHECK_EQ(ordinary(Helm, 62)["IdentifyItem"], 3);
+    CHECK(worn(1346, true).itemSkillBonuses.empty());
+    CHECK(worn(1342, true).itemSkillBonuses.empty());
+    CHECK_FALSE(popupHas(1346, "Disarm"));
+    CHECK_FALSE(popupHas(1342, "Disarm"));
+    CHECK_FALSE(popupHas(1342, "Body damage"));
+
+    // The Storm (69; no bonusEffects row, zzMaw-Items.lua:1852) gives no resistance, and the slayers (63-65) no double
+    // damage: MAW rolls the blow anew. No line says otherwise; the Mace of the Sun keeps its own.
+    const auto ordinaryPopupHas = [&](uint16_t specialId, const std::string &wanted)
+    {
+        InventoryItem item;
+        item.objectDescriptionId = Longsword;
+        item.identified = true;
+        item.specialEnchantId = specialId;
+        const std::vector<ItemInspectLine> lines = itemRules.inspectLines(item, *gameData.itemTable.get(Longsword),
+            &gameData.standardItemEnchantTable, &gameData.specialItemEnchantTable, &wearer, false);
+        return std::any_of(lines.begin(), lines.end(),
+            [&wanted](const ItemInspectLine &line) { return line.text.find(wanted) != std::string::npos; });
+    };
+    CHECK(ordinaryPopupHas(36, "15%"));
+    CHECK_FALSE(ordinaryPopupHas(69, "Air Resistance"));
+    CHECK_FALSE(ordinaryPopupHas(63, "damage vs"));
+    CHECK_FALSE(ordinaryPopupHas(64, "damage on"));
+    CHECK_FALSE(ordinaryPopupHas(65, "damage on"));
+
+    for (uint16_t slayer : {63, 64, 65})
+    {
+        CHECK_FALSE(ordinaryPopupHas(slayer, "Double Damage"));
+    }
+
+    CHECK(popupHas(538, "x2 damage vs Elemental"));
+    CHECK_FALSE(popupHas(538, "Double Damage"));
+
+    // Clanker's Amulet "of Alchemy" (15) is no artifact of MAW's list, yet at most doubles the trained skill too.
+    wearer.skills["Alchemy"] = {"Alchemy", 10, SkillMastery::Grandmaster};
+    CHECK_EQ(worn(1339, true).itemSkillBonuses["Alchemy"], 10);
+    wearer.skills["Alchemy"].level = 20;
+    CHECK_EQ(worn(1339, true).itemSkillBonuses["Alchemy"], 15);
+    wearer.skills.erase("Alchemy");
+    CHECK_EQ(worn(1339, true).itemSkillBonuses["Alchemy"], 0);
+    // The DeathBlade "of Vigor", the other item on that path with an enchantment of its own, gives its 50 as before.
+    CHECK_EQ(worn(1372, true).magicalBonuses.endurance, 50);
 }

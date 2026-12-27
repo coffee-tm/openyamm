@@ -85,20 +85,6 @@ int minuteOfDayFromGameMinutes(float currentGameMinutes)
     return minuteOfDay;
 }
 
-float minutesUntilNextDawn(float currentGameMinutes)
-{
-    constexpr int DawnMinuteOfDay = 5 * 60;
-
-    int minutesUntilDawn = DawnMinuteOfDay - minuteOfDayFromGameMinutes(currentGameMinutes);
-
-    if (minutesUntilDawn <= 0)
-    {
-        minutesUntilDawn += MinutesPerDay;
-    }
-
-    return static_cast<float>(minutesUntilDawn);
-}
-
 bool trainingHouseUsesExtendedOeTrainingTime(const HouseEntry &houseEntry)
 {
     return houseEntry.id == Mm7PitTrainingHouseId
@@ -502,7 +488,7 @@ const Character *partyMerchantMember(const Party *pParty)
         return pRulesMerchant;
     }
 
-    const Character *pMerchant = pParty != nullptr ? pParty->bestPartyWideUtilitySkillMember("Merchant") : nullptr;
+    const Character *pMerchant = pParty != nullptr ? pParty->bestSharedSkillMember(SharedSkill::Merchant) : nullptr;
     return pMerchant != nullptr ? pMerchant : selectedMember(pParty);
 }
 
@@ -735,6 +721,20 @@ HouseEntry::TransportRoute effectiveTransportRoute(
     route.requiredQBit = overrideRoute.requiredQBit;
     route.useMapStartPosition = overrideRoute.useMapStartPosition;
     return route;
+}
+
+float minutesUntilNextDawn(float currentGameMinutes)
+{
+    constexpr int DawnMinuteOfDay = 5 * 60;
+
+    int minutesUntilDawn = DawnMinuteOfDay - minuteOfDayFromGameMinutes(currentGameMinutes);
+
+    if (minutesUntilDawn <= 0)
+    {
+        minutesUntilDawn += MinutesPerDay;
+    }
+
+    return static_cast<float>(minutesUntilDawn);
 }
 
 float innRestDurationMinutes(uint32_t houseId, float currentGameMinutes)

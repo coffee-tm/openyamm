@@ -40,6 +40,7 @@
 #include "game/outdoor/OutdoorMapData.h"
 #include "game/outdoor/OutdoorMovementController.h"
 #include "game/outdoor/OutdoorWeatherProfile.h"
+#include "game/outdoor/OutdoorWideSearches.h"
 #include "game/party/Party.h"
 #include "game/rules/CorpseLoot.h"
 #include "game/tables/SpellTable.h"
@@ -450,6 +451,8 @@ public:
         ActorMm9State mm9;
         ActorMm9WorldFacts mm9World;
         MonsterAttackAbility queuedAttackAbility = MonsterAttackAbility::Attack1;
+        // Whom the attack under way was started at (ActorRuntimeFacts::attackVictim); runtime only, not saved.
+        ActorAiAttackVictim attackVictim;
         OutdoorMoveState movementState = {};
         bool movementStateInitialized = false;
         float crowdSideLockRemainingSeconds = 0.0f;
@@ -800,6 +803,11 @@ public:
     void restoreSnapshot(const Snapshot &snapshot);
     void stampLastVisitTime();
     void applyMapReentryReset() override;
+    // After the load events of a map filled anew: the packs of the monsters they made hostile (the Tularean Forest's
+    // Treants), which growDoomfallPacks passed over as friendly.
+    void growPacksMadeHostile();
+    // Before the load events: monsters hostile by now (guards by the party's reputation) are not the events' doing.
+    void keepPacksOfHostileAsFilled();
     void refreshRulesetMonsters(uint32_t onlyGroup = 0) override;
     size_t monsterHealthPlayerCount() const override;
     void resizeMonstersForPlayers(size_t playerCount) override;
@@ -899,6 +907,7 @@ public:
     bool isMapActorDead(size_t actorIndex) const override;
     bool mapActorHp(size_t actorIndex, int &hp, int &maxHp) const override;
     bool reviveMapActor(size_t actorIndex) override;
+    void hideMapActor(size_t actorIndex) override;
     bool isMapActorWithinPartyDistance(size_t actorIndex, float distance) const override;
     bool searchLootProp(const std::string &sourceId) override;
     bool useMm9Barrel(const std::string &sourceId) override;
@@ -1222,6 +1231,7 @@ public:
     bool partyIsActivelyFlyingForHud() const override;
     bool partyIsWalkingOnWaterForHud() const override;
     bool partyNeedsTurnBasedPhysicsUpdate() const override;
+    bool partyNeedsTurnBasedFlightUpdate(bool flightKeyHeld) const override;
     bool partyDashActive() const override;
     void syncSpellMovementStatesFromPartyBuffs() override;
     void requestPartyJump(float verticalVelocity = 0.0f, float lift = 1.0f) override;
@@ -1401,6 +1411,7 @@ public:
     void showActorSpellBuff(size_t actorIndex, uint32_t spellId) override;
     void showActorTalentLook(size_t actorIndex, const std::string &talentId) override;
     bool removePetBody(uint32_t actorId, bool fade = true) override;
+    bool removeSummonedMonster(size_t actorIndex, bool onlyUnseen) override;
     bool movePetBody(uint32_t actorId, float x, float y, float z) override;
     std::vector<ReplicaWorldLook> takeReplicaWorldLooks() override;
     void playReplicaWorldLook(const ReplicaWorldLook &look) override;
@@ -1659,9 +1670,12 @@ private:
     // Whether a monster's body (its collision radius and height) can stand at (x, y) on the floor under z: no
     // decoration's collision model holds it, no wall cuts it and no decoration's cylinder overlaps it.
     bool outdoorBodySpotFree(float x, float y, float z, float radius, float height) const;
-    // The place round a spawn of its ordinal-th monster (calculateEncounterSpawnPosition), or when its body would stand
-    // in a solid there, the first free of its later ring places (ordinal + count, + 2 count, ...); the first place
-    // when none of them is free.
+    // The models round the middle of a body with its feet at (x, y, z): those a line straight up from it leaves through
+    // an odd number of faces (a house without its floor holds a body too).
+    std::vector<size_t> outdoorModelsHolding(float x, float y, float z, float height) const;
+    // Whether a walker's body at (x, y, z) stands on nothing: its floor is over 512 below and no floor face, a tower's
+    // parapet say, is under any part of its circle.
+    bool outdoorBodyHangs(float x, float y, float z, float radius, float height) const;
     // An allied actor of the row beside the point (a summon, a pet's body); its index.
     std::optional<size_t> spawnFriendlyActor(int16_t monsterId, float x, float y, float z, uint32_t ordinal,
         uint32_t count, float durationSeconds, int32_t summonerMemberIndex);
@@ -1677,6 +1691,10 @@ private:
     // Each frame: a pet's death (its fade and sound) and its ward shown while it holds (SummonerPetLooks::Tracker).
     void showPetLooks(float deltaSeconds);
     static void applyPetBodyNumbers(MapActorState &actor, const PetBodyNumbers &numbers);
+    // The place round a spawn of its ordinal-th monster (calculateEncounterSpawnPosition), or when its body would stand
+    // in a solid there, in a model that does not hold the spawn point itself (a house beside it), or over a drop the
+    // point has not (a tower's edge), the first good one of its later ring places (ordinal + count, + 2 count, ...);
+    // the first place when none of them is good.
     bx::Vec3 freeEncounterSpawnPosition(float x, float y, float z, uint16_t spawnRadius,
         const MonsterTable::MonsterStatsEntry &stats, const MonsterEntry *pMonsterEntry, uint32_t ordinal,
         uint32_t count) const;
@@ -1695,7 +1713,10 @@ private:
     bool steerOutdoorHomingProjectile(ProjectileState &projectile, float deltaSeconds, float partyX, float partyY,
         float partyZ);
     bool monsterNeverStaggers(int16_t monsterId) const;
+    // Doomfall's density on a map filled anew: every hostile monster's pack, noting the friendly ones for
+    // growPacksMadeHostile.
     void growDoomfallPacks();
+    void growDoomfallPack(size_t index);
     void appendEncounterActor(MapActorState actor, const MonsterTable::MonsterStatsEntry &stats,
         const MonsterEntry *pMonsterEntry);
     bool spawnEncounterFromResolvedData(
@@ -1769,6 +1790,9 @@ private:
     // The body launch point: max(24, 0.7 x height) above the feet, the height capped by the drawn model's top while
     // models are on (actorLaunchHeight).
     std::array<float, 3> mapActorBodyLaunchPoint(const MapActorState &actor) const;
+    // factor of the actor's height above its feet, or of its drawn model's top when that is lower, so an effect on a
+    // model shorter than its table height plays on the body and not in the air above it (OY-556).
+    float mapActorDrawnHeightShare(const MapActorState &actor, float factor) const;
     bool castSpellFromMapActor(
         const MapActorState &actor,
         const MonsterTable::MonsterStatsEntry &stats,
@@ -1811,6 +1835,7 @@ private:
     );
     void buildOutdoorFaceSpatialIndex();
     void rebuildOutdoorFaceGeometryCache();
+    void orderMapActorHidden(size_t actorIndex, bool hidden);
     void syncOutdoorFaceGeometryAttributesFromMapDelta();
     void setOutdoorFaceGeometryAttributes(size_t bModelIndex, size_t faceIndex, uint32_t attributes);
     void initializeOutdoorModelMechanismsFromMapData();
@@ -2029,6 +2054,8 @@ private:
     std::vector<size_t> m_yellFleeingActorIndices;
     std::vector<size_t> m_mm9GuardActorIndices;
     std::vector<SpawnPointState> m_spawnPoints;
+    // Actors friendly when Doomfall's packs grew (growPacksMadeHostile).
+    std::vector<size_t> m_friendlyAtFill;
     std::vector<MapDeltaChest> m_chests;
     std::vector<bool> m_openedChests;
     std::vector<std::optional<ChestViewState>> m_materializedChestViews;
@@ -2147,6 +2174,7 @@ private:
     bool m_logOutdoorPathfinding = false;
     std::shared_ptr<const PathMap> m_outdoorPathMapSnapshot;
     std::shared_ptr<const PathMap> m_outdoorLandPathMapSnapshot;
+    OutdoorWideSearches m_outdoorWideSearches;
     ActorPathRuntime m_actorPathRuntime;
     double m_actorPathRuntimeSeconds = 0.0;
     // Actor detection rays (actor to party, actor to actor) are reused for 0.125-0.23 s while both ends stay within
@@ -2202,6 +2230,9 @@ private:
     // written against, so leaving the setting unset reproduces it exactly.
     unsigned m_actorAiStepHz = 128;
     void logActorAiStepDiagnosticsIfNeeded();
+
+    // The time a turn-based pause owes the falling bodies' fixed physics steps (updateTurnBasedPausedActorAnimations).
+    float m_turnBasedFallAccumulatorSeconds = 0.0f;
     float m_mm9FoundPlayerAccumulatorSeconds = 0.0f;
     float m_actorAiTraceAccumulatorSeconds = 0.0f;
     float m_projectileUpdateAccumulatorSeconds = 0.0f;

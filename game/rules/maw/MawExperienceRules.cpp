@@ -1,6 +1,7 @@
 #include "game/rules/maw/MawExperienceRules.h"
 #include "engine/Localization.h"
 
+#include "game/events/EventRuntime.h"
 #include "game/gameplay/GameMechanics.h"
 #include "game/items/ItemGenerator.h"
 #include "game/party/Party.h"
@@ -84,12 +85,30 @@ int64_t MawExperienceRules::eventExperience(
         return value;
     }
 
+    const int64_t each = eventExperiencePreview(party, value, continentId);
+    const double partyCount = double(std::max<size_t>(1, party.members().size()));
+    m_rules.state().addBankedExperience(
+        scaledEventExperience(value, continentId) / partyCount * double(recipientCount), continentId);
+    return each;
+}
+
+double MawExperienceRules::scaledEventExperience(int64_t value, uint32_t continentId) const
+{
     const double partyLevel = m_rules.options().challengeMode == RulesetChallengeMode::BeyondMadness
         ? m_rules.state().totalLevel()
         : m_rules.state().levelOutside(continentId);
-    const double total = double(value) * (1 + partyLevel / 100) + 500 * partyLevel;
+    return double(value) * (1 + partyLevel / 100) + 500 * partyLevel;
+}
+
+int64_t MawExperienceRules::eventExperiencePreview(const Party &party, int64_t value, uint32_t continentId) const
+{
+    if (value <= 0)
+    {
+        return value;
+    }
+
+    const double total = scaledEventExperience(value, continentId);
     const double partyCount = double(std::max<size_t>(1, party.members().size()));
-    m_rules.state().addBankedExperience(total / partyCount * double(recipientCount), continentId);
     const double shares = party.members().size() == 1 && oneHeroChallenge(party.members().front()) ? 5 : partyCount;
     return int64_t(std::min(std::floor(total * 5 / shares), double(std::numeric_limits<int32_t>::max())));
 }
@@ -218,7 +237,10 @@ MawMemberKillExperience mawMemberKillExperience(
     return share;
 }
 
-std::string MawExperienceRules::rewardMapProgress(Party &party, const MapKillProgress &progress) const
+std::string MawExperienceRules::rewardMapProgress(
+    Party &party,
+    const MapKillProgress &progress,
+    EventRuntimeState *pEventRuntimeState) const
 {
     MawGameState &state = m_rules.state();
     const std::string mapFileName = lowercase(progress.mapFileName);
@@ -304,18 +326,25 @@ std::string MawExperienceRules::rewardMapProgress(Party &party, const MapKillPro
 
     state.completedMaps.insert(mapFileName);
     state.addBankedExperience(experience, progress.continentId);
-    party.addGold(int(gold), GoldReason::Event);
-    const size_t memberCount = std::max<size_t>(1, party.members().size());
-    const size_t shares = party.members().size() == 1 && oneHeroChallenge(party.members().front()) ? 5 : memberCount;
-    const double memberExperience = mawRound(experience * 5 / double(shares) / 1000) * 1000;
-
-    for (size_t memberIndex = 0; memberIndex < party.members().size(); ++memberIndex)
+    // Pays one party in full and returns each member's experience, by the party's own number of members.
+    const auto pay = [&](Party &paid)
     {
-        party.addExperienceToMember(memberIndex, int64_t(memberExperience), ExperienceReason::Event);
-    }
+        paid.addGold(int(gold), GoldReason::Event);
+        const size_t memberCount = std::max<size_t>(1, paid.members().size());
+        const size_t shares =
+            paid.members().size() == 1 && oneHeroChallenge(paid.members().front()) ? 5 : memberCount;
+        const double memberExperience = mawRound(experience * 5 / double(shares) / 1000) * 1000;
 
+        for (size_t memberIndex = 0; memberIndex < paid.members().size(); ++memberIndex)
+        {
+            paid.addExperienceToMember(memberIndex, int64_t(memberExperience), ExperienceReason::Event);
+        }
+
+        return memberExperience;
+    };
+    const double memberExperience = pay(party);
     const bool austerity = options.challengeMode == RulesetChallengeMode::Austerity;
-    const auto reward = [&](bool materials)
+    const auto reward = [&](double memberExperience, bool materials)
     {
         constexpr std::array<std::string_view, 4> Texts = {
             Engine::trNoop("Map Completed! You gain {experience} Exp, {gold} Gold"),
@@ -326,7 +355,19 @@ std::string MawExperienceRules::rewardMapProgress(Party &party, const MapKillPro
         const std::string_view text = Texts[(austerity ? 2 : 0) + (materials ? 1 : 0)];
         return Engine::tr(text, {{"experience", int64_t(memberExperience)}, {"gold", int64_t(gold)}});
     };
-    const std::string rewardText = reward(false);
+    const std::string rewardText = reward(memberExperience, false);
+
+    // A co-op session's other players cleared the map too; the crafting materials below stay one find.
+    if (pEventRuntimeState != nullptr)
+    {
+        for (Party *pOtherParty : pEventRuntimeState->coopParties)
+        {
+            if (pOtherParty != &party)
+            {
+                pEventRuntimeState->coopNotices.emplace_back(pOtherParty, reward(pay(*pOtherParty), false));
+            }
+        }
+    }
 
     if (party.itemTable() == nullptr)
     {
@@ -359,7 +400,7 @@ std::string MawExperienceRules::rewardMapProgress(Party &party, const MapKillPro
         }
     }
 
-    return reward(true);
+    return reward(memberExperience, true);
 }
 
 std::string MawExperienceRules::completeDimensionRun(Party &party, MawDimensionRun &run) const
@@ -461,13 +502,6 @@ std::optional<std::string> MawExperienceRules::loadWarning() const
 
 void MawExperienceRules::prepareNewParty(Party &party) const
 {
-    if (!m_rules.options().soloRun && party.members().size() == 1)
-    {
-        Character &hero = *party.member(0);
-        hero.rulesetState.oneHeroChallenge = true;
-        GameMechanics::refreshCharacterBaseResources(hero, true, party.classMultiplierTable());
-    }
-
     const RulesetChallengeMode mode = m_rules.options().challengeMode;
 
     if (!rulesetChallengeModeDifficulty(mode))

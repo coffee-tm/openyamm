@@ -126,8 +126,9 @@ In order. GAPS.md and DEVIATIONS.md hold the details of each row.
       (`DialogueShopSellTrashButton` in `dialogue.yml`, only where `ItemRules::lootFilter` exists). It picks the whole
       party's trash in every bag (`isSellTrash` in `game/rules/LootFilter.cpp` against the mean party level: Common
       and Uncommon weapons and armour, Rare 10+ and Epic 20+ levels below; Common jewellery, Uncommon 10+ and Rare
-      20+ below; every gem; never what the loot filter always keeps, unidentified items or what the shop does not
-      buy), lights it in gold and dims the rest, and a click on an item adds or removes it. The button becomes Cancel,
+      20+ below; every gem; never what the loot filter always keeps, gear that raises a skill (OY-1192), unidentified items
+      or what the shop does not buy), lights it in gold and dims the rest, and a click on an item adds or removes it.
+      The button becomes Cancel,
       and the two-line `DialogueShopSellTrashConfirmButton` above it ("Sell N items / for G gold") sells the pick
       (`HouseServiceRuntime::findSellTrash`, `trySellTrash`). Not saved. Crafting gems, the Crafting Cube and the other
       Workbench materials carry the Gem stat, so `MawItemRules::lootFilterFacts` leaves out everything
@@ -303,6 +304,8 @@ reports in play come first.
 | 196 | `SaveVersionMawMapsInCraftingPouch` | no new data: dimension maps lie in the Crafting pouch (2026-11-17); an older save's move there from the Quest pouch, where the Workbench did not list them |
 | 206 | `SaveVersionMawDailyLimits` | each member's next Divine Intervention and the gold the ordinary Arena bouts paid (MAW 88a9d7b4 sync, 2026-11-26); older saves have neither |
 | 224 | `SaveVersionMawOneHero` | One-hero challenge and highest qualifying Dimension level. Earlier saves have neither. |
+| 242 | `SaveVersionLoneHero` | The summary says whether the game is a Lone hero, for the Load screen; an older save shows it after its next save. |
+| 243 | `SaveVersionLootFilterSkillBonus` | The loot filter's "Keep gear that raises a skill"; older saves have it off. |
 
 `RulesetTests.cpp` carries the round trips and the legacy-save tests. A new version needs a round trip test and,
 for a reader change, a test of the older layout.

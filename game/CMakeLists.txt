@@ -101,6 +101,7 @@ add_library(openyamm_game STATIC
     gameplay/MonsterDeathExplosion.cpp
     gameplay/ChestRuntime.cpp
     gameplay/BountyHuntRuntime.cpp
+    gameplay/ActorActiveEffects.cpp
     gameplay/ActorNameText.cpp
     gameplay/ArenaRuntime.cpp
     gameplay/ArmageddonSpell.cpp
@@ -134,6 +135,7 @@ add_library(openyamm_game STATIC
     gameplay/GameplayInputController.cpp
     gameplay/GameplayInteractionController.cpp
     gameplay/GameplayItemService.cpp
+    gameplay/GameplayMouseLookPointer.cpp
     gameplay/PlayerCommands.cpp
     gameplay/GameplayWorldItemInteraction.cpp
     gameplay/InteractiveDecorationRules.cpp
@@ -152,8 +154,8 @@ add_library(openyamm_game STATIC
     gameplay/GenericActorDialog.cpp
     gameplay/HouseInteraction.cpp
     gameplay/HouseServiceRuntime.cpp
+    gameplay/SharedPouch.cpp
     gameplay/JournalArcomageRuntime.cpp
-    gameplay/JournalQuestRuntime.cpp
     gameplay/NpcFollowerRuntime.cpp
     gameplay/ReputationRuntime.cpp
     gameplay/StealingRuntime.cpp
@@ -234,6 +236,8 @@ add_library(openyamm_game STATIC
     tables/MapStats.cpp
     gameplay/MasteryTeacherDialog.cpp
     gameplay/HiveMindServices.cpp
+    gameplay/QuestJournal.cpp
+    gameplay/QuestScriptIndex.cpp
     gameplay/TrainerDirectory.cpp
     gameplay/HouseDoors.cpp
     gameplay/QuestHandInMarkers.cpp
@@ -308,6 +312,7 @@ add_library(openyamm_game STATIC
     tables/NpcDialogTable.cpp
     tables/ObjectTable.cpp
     render/SpriteAtlasCook.cpp
+    render/OriginalSprites.cpp
     render/SpriteAtlasCache.cpp
     render/ActorModelPreview.cpp
     render/FirstPersonViewModel.cpp
@@ -327,6 +332,7 @@ add_library(openyamm_game STATIC
     indoor/IndoorBakeSceneExport.cpp
     render/IndoorStaticLighting.cpp
     outdoor/OutdoorNavigationData.cpp
+    outdoor/OutdoorOldGround.cpp
     outdoor/OutdoorRenderData.cpp
     outdoor/OutdoorMechanismRuntime.cpp
     outdoor/OutdoorPresentationController.cpp
@@ -343,6 +349,7 @@ add_library(openyamm_game STATIC
     outdoor/WeatherAudio.cpp
     outdoor/WeatherModel.cpp
     outdoor/WeatherPresentation.cpp
+    party/LentSkills.cpp
     party/Party.cpp
     party/SpellCooldowns.cpp
     party/SummonerPets.cpp
@@ -428,6 +435,7 @@ add_library(openyamm_game STATIC
     ui/GameplayCraftingBenchView.cpp
     ui/GameplayJournalAuras.cpp
     ui/GameplayJournalProgress.cpp
+    ui/GameplayJournalQuests.cpp
     ui/GameplayJournalTrainers.cpp
     ui/GameplayMapEntrances.cpp
     ui/GameplayMapProgressBar.cpp

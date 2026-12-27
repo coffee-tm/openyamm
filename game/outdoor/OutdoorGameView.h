@@ -127,6 +127,8 @@ public:
         bool effects = true;
     };
     void setRenderLayers(const RenderLayers &layers);
+    // After SpriteAtlasCache::showOriginalSprites: atlas textures are looked up again when next drawn.
+    void forgetAtlasTextures();
     // Debug `sky preset`: forces an Enhanced sky preset by name; empty restores automatic selection.
     void setDebugSkyPreset(const std::string &presetName);
     // Rebuilds the materials terrain on its next frame (style or subdivision changed); returns a status line.
@@ -723,7 +725,7 @@ private:
     bool tryCastSpellRequest(const PartySpellCastRequest &request, const std::string &spellName) override;
     bool beginSaveWithPreview(const std::filesystem::path &path, const std::string &saveName, bool closeUiOnSuccess);
     void clearWorldInteractionInputLatches();
-    void syncGameplayMouseLookMode(SDL_Window *pWindow, bool enabled);
+    void syncGameplayMouseLookMode(SDL_Window *pWindow, bool enabled, bool screenOpen);
     void syncCursorToGameplayCrosshair(SDL_Window *pWindow = nullptr);
     void refreshViewDistanceCache();
     // The far clip in world units: what [video] decoration_cull_percent is a percentage of, and the only distance in

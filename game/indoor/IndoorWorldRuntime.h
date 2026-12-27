@@ -140,6 +140,8 @@ public:
         ActorAiMotionState motionState = ActorAiMotionState::Standing;
         ActorAiAnimationState animationState = ActorAiAnimationState::Standing;
         GameplayActorAttackAbility queuedAttackAbility = GameplayActorAttackAbility::Attack1;
+        // Whom the attack under way was started at (ActorRuntimeFacts::attackVictim); runtime only, not saved.
+        ActorAiAttackVictim attackVictim;
         GameplayActorSpellEffectState spellEffects = {};
         float preciseX = 0.0f;
         float preciseY = 0.0f;
@@ -393,6 +395,7 @@ public:
     bool reputationTurnsGuards() const override;
     bool partyClimbingLadder() const override;
     bool partySwimming() const override;
+    bool partyIsWalkingOnWaterForHud() const override;
     std::optional<float> partyBreathFraction() const override;
     bool allowsLloydsBeacon() const override;
     bool allowsTownPortal() const override;
@@ -546,6 +549,7 @@ public:
     bool killMapActor(size_t actorIndex) override;
     bool addMapActorLootItem(size_t actorIndex, const InventoryItem &item) override;
     bool reviveMapActor(size_t actorIndex) override;
+    void hideMapActor(size_t actorIndex) override;
     bool setMapActorHp(size_t actorIndex, int hp) override;
     bool setMapActorImmobile(size_t actorIndex, bool immobile) override;
     bool setMm9ActorCanReceiveDamage(size_t actorIndex, bool canReceiveDamage) override;
@@ -677,6 +681,7 @@ public:
     void showActorSpellBuff(size_t actorIndex, uint32_t spellId) override;
     void showActorTalentLook(size_t actorIndex, const std::string &talentId) override;
     bool removePetBody(uint32_t actorId, bool fade = true) override;
+    bool removeSummonedMonster(size_t actorIndex, bool onlyUnseen) override;
     bool movePetBody(uint32_t actorId, float x, float y, float z) override;
     std::vector<ReplicaWorldLook> takeReplicaWorldLooks() override;
     void playReplicaWorldLook(const ReplicaWorldLook &look) override;
@@ -947,6 +952,11 @@ public:
     Snapshot snapshot() const;
     void restoreSnapshot(const Snapshot &snapshot);
     void applyMapReentryReset() override;
+    // After the load events of a map filled anew: the packs of the monsters they made hostile, which growDoomfallPacks
+    // passed over as friendly.
+    void growPacksMadeHostile();
+    // Before the load events: monsters hostile by now (guards by the party's reputation) are not the events' doing.
+    void keepPacksOfHostileAsFilled();
     void refreshRulesetMonsters(uint32_t onlyGroup = 0) override;
     size_t monsterHealthPlayerCount() const override;
     void resizeMonstersForPlayers(size_t playerCount) override;
@@ -1147,7 +1157,10 @@ private:
     bool autoLootMapActorCorpse(size_t actorIndex);
     bool materializeTreasureSpawn(size_t spawnIndex, const IndoorSpawn &spawn);
     void materializeInitialMonsterSpawns();
+    // Doomfall's density on a map filled anew: every hostile monster's pack, noting the friendly ones for
+    // growPacksMadeHostile.
     void growDoomfallPacks(size_t placedCount);
+    void growDoomfallPack(size_t index, bool placed);
     void syncMapActorAiStates();
     // Records each first-fill actor's place for MAW's Nightmare revival (MapDeltaActor::fillPosition).
     void recordFillPositions();
@@ -1387,6 +1400,9 @@ private:
         IndoorActorAiPerformanceDiagnostics *pDiagnostics = nullptr);
     bool applyIndoorActorPhysicsStep(IndoorMovementController &movementController, size_t actorIndex);
     std::optional<GameplayWorldPoint> actorImpactPoint(size_t actorIndex) const;
+    // factor of the actor's height above its feet, or of its drawn model's top when that is lower (OY-556; outdoors
+    // OutdoorWorldRuntime::mapActorDrawnHeightShare).
+    float actorDrawnHeightShare(size_t actorIndex, float factor) const;
     bool spawnIndoorProjectileImpactVisual(
         const GameplayProjectileService::ProjectileState &projectile,
         const GameplayWorldPoint &point,
@@ -1503,6 +1519,8 @@ private:
     std::vector<DecorationClearRule> m_decorationClearRules;
     // The map is still taking its first fill (MAW Nightmare revival raises only that roster).
     bool m_firstFillOpen = false;
+    // Actors friendly when Doomfall's packs grew, with whether the scene placed them (growPacksMadeHostile).
+    std::vector<std::pair<size_t, bool>> m_friendlyAtFill;
     bool m_bolsterMonstersEnabled = false;
     ActorNpcNameTables m_actorNpcNames;
     size_t m_monsterHealthPlayerCount = 1;

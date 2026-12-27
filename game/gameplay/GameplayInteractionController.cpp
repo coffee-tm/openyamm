@@ -36,6 +36,7 @@
 #include "game/party/SpellIds.h"
 #include "game/rules/ClassAbilities.h"
 #include "game/rules/ClassResources.h"
+#include "game/rules/ClassWeapons.h"
 #include "game/rules/GameRules.h"
 #include "game/rules/ItemRules.h"
 #include "game/tables/ItemTable.h"
@@ -769,6 +770,35 @@ GameplayWorldItemPickupDecision decideWorldItemPickup(
         });
 }
 
+// What the player is told of a find: the text, the sound, the finder's words.
+void announceFoundGold(GameplayScreenRuntime &runtime, IGameplayWorldRuntime &worldRuntime, const FoundGold &foundGold)
+{
+    if (Party *pParty = runtime.party())
+    {
+        pParty->requestSound(SoundId::Gold);
+    }
+
+    runtime.setStatusBarEvent(foundGoldStatusText(foundGold));
+    recordWorldItemActivationResult(worldRuntime, "picked up " + std::to_string(foundGold.partyAmount) + " gold");
+}
+
+void announceFoundItem(
+    GameplayScreenRuntime &runtime,
+    IGameplayWorldRuntime &worldRuntime,
+    const std::string &itemName,
+    size_t memberIndex,
+    bool inHand)
+{
+    if (Party *pParty = runtime.party())
+    {
+        pParty->requestSound(SoundId::Gold);
+    }
+
+    runtime.playSpeechReaction(memberIndex, SpeechId::FoundItem, true);
+    runtime.setStatusBarEvent(formatFoundItemStatusText(itemName));
+    recordWorldItemActivationResult(worldRuntime, "picked up " + itemName + (inHand ? " into hand" : ""));
+}
+
 // The taken item to the party: its gold counted, the item into the bags or the hand.
 bool giveTakenWorldItem(
     GameplayScreenRuntime &runtime,
@@ -796,11 +826,7 @@ bool giveTakenWorldItem(
             static_cast<int>(foundGold.partyAmount),
             GoldReason::LootGround,
             worldRuntime.eventRuntimeState());
-        pParty->requestSound(SoundId::Gold);
-        runtime.setStatusBarEvent(foundGoldStatusText(foundGold));
-        recordWorldItemActivationResult(
-            worldRuntime,
-            "picked up " + std::to_string(foundGold.partyAmount) + " gold");
+        announceFoundGold(runtime, worldRuntime, foundGold);
         return true;
     }
 
@@ -823,10 +849,7 @@ bool giveTakenWorldItem(
             + std::to_string(removedItemState.item.objectDescriptionId)
             + gameplayDebugTraceItemSummary(removedItemState.item.objectDescriptionId, runtime.itemTable())
             + " member_index=" + std::to_string(stored->memberIndex));
-        pParty->requestSound(SoundId::Gold);
-        runtime.playSpeechReaction(stored->memberIndex, SpeechId::FoundItem, true);
-        runtime.setStatusBarEvent(formatFoundItemStatusText(itemName));
-        recordWorldItemActivationResult(worldRuntime, "picked up " + itemName);
+        announceFoundItem(runtime, worldRuntime, itemName, stored->memberIndex, false);
         return true;
     }
 
@@ -836,10 +859,7 @@ bool giveTakenWorldItem(
         "item_received destination=held source=world_item item_id="
         + std::to_string(removedItemState.item.objectDescriptionId)
         + gameplayDebugTraceItemSummary(removedItemState.item.objectDescriptionId, runtime.itemTable()));
-    pParty->requestSound(SoundId::Gold);
-    runtime.playSpeechReaction(pParty->activeMemberIndex(), SpeechId::FoundItem, true);
-    runtime.setStatusBarEvent(formatFoundItemStatusText(itemName));
-    recordWorldItemActivationResult(worldRuntime, "picked up " + itemName + " into hand");
+    announceFoundItem(runtime, worldRuntime, itemName, pParty->activeMemberIndex(), true);
     return true;
 }
 
@@ -877,8 +897,8 @@ bool tryActivateWorldItem(
         return false;
     }
 
-    // A guest's game asks the host for the item, whose world it lies in; it comes back through
-    // receiveTakenWorldItem, or not at all when another player was quicker.
+    // A guest's game asks the host for the item, whose world it lies in: the host gives it to this game's party, or
+    // does nothing when another player was quicker.
     if (IPlayerCommandRemote *pRemote = runtime.playerCommands().remote(); pRemote != nullptr)
     {
         const std::optional<uint32_t> itemKey = worldRuntime.worldItemKey(worldItemIndex);
@@ -1081,12 +1101,12 @@ float attackRecoverySeconds(GameplayScreenRuntime &runtime, const Party *pParty,
     return seconds;
 }
 
-// A solo run shoots at any range with the bow swapped in or an archer's empty main hand.
+// A first-person hero shoots at any range with the bow swapped in or an archer's empty main hand.
 bool soloBowDrawn(GameplayScreenRuntime &runtime, const Character *pMember)
 {
     const bool archer = pMember != nullptr && pMember->equipment.bow != 0 && !pMember->equipmentRuntime.bow.broken
         && (pMember->equipment.mainHand == 0 || pMember->equipmentRuntime.mainHand.broken);
-    return runtime.soloRun() && (runtime.viewModelLink().bowSelected || archer);
+    return runtime.firstPersonHero() && (runtime.viewModelLink().bowSelected || archer);
 }
 
 // Whether a solo dragon's attack press shows the breath rather than the claws: it can breathe and its target is out of
@@ -1291,7 +1311,8 @@ GameplayActionController::PartyAttackExecutionResult executePartyAttack(
     float chainShare = 0.0f;
     float chainRadius = 0.0f;
     if (const Character *pShooter = pParty->activeMember();
-        pTalentBlow == nullptr && runtime.soloTalents() && pShooter != nullptr && pShooter->equipment.bow != 0)
+        pTalentBlow == nullptr && runtime.soloTalents() && pShooter != nullptr
+        && (pShooter->equipment.bow != 0 || ClassWeapons::classBlasterInHand(*pShooter, runtime.itemTable())))
     {
         const TalentDefinition *pChaining = soloTalentTable().find("piercing_arrows");
         if (const int rank = talentRank(*pShooter, "piercing_arrows"); pChaining != nullptr && rank > 0)
@@ -1392,7 +1413,7 @@ GameplayActionController::PartyAttackExecutionResult executePartyAttack(
             .chainShare = chainShare,
             .chainRadius = chainRadius,
             .preferBow = bowDrawn && !spin,
-            .preferMelee = (runtime.soloRun() && !bowDrawn) || spin,
+            .preferMelee = (runtime.firstPersonHero() && !bowDrawn) || spin,
             .useTalentOrder = soloAttack ? useTalentOrder : std::function<bool(const std::string &)>{},
             .sweepAround = soloAttack && !bowDrawn ? sweepAround : std::function<void(size_t)>{},
         });
@@ -1405,11 +1426,11 @@ GameplayActionController::PartyAttackExecutionResult executePartyAttack(
 
     // A solo run's ordinary weapon attack shortens the cooldowns that say so (Charge's cooldown_per_attack; a hit's
     // cooldown_per_hit is taken where it lands).
-    if (attackResult.actionPerformed && pTalentBlow == nullptr && runtime.soloTalents()
-        && (attackResult.attack.mode == CharacterAttackMode::Melee
-            || attackResult.attack.mode == CharacterAttackMode::Bow))
+    if (attackResult.actionPerformed && pTalentBlow == nullptr && runtime.soloTalents())
     {
-        if (Character *pAttacker = pParty->member(attackResult.actingMemberIndex))
+        Character *pAttacker = pParty->member(attackResult.actingMemberIndex);
+        if (pAttacker != nullptr && (attackResult.attack.mode == CharacterAttackMode::Melee
+                || ClassWeapons::shootsAsBow(*pAttacker, attackResult.attack.mode, runtime.itemTable())))
         {
             shortenTalentCooldowns(soloTalentTable(), *pAttacker, false);
         }
@@ -1729,8 +1750,9 @@ std::string useSoloTalent(GameplayScreenRuntime &runtime, GameplaySpellService &
         viewModel.blowDirection.reset();
         viewModel.swingWaitSeconds = 0.0f;
         // The clip plays fitted to the talent's recovery (the attack's, times `recovery`), as a swing's does.
-        const CharacterAttackMode mode = std::string_view(pClip) == "volley" ? CharacterAttackMode::Bow
-                                                                            : CharacterAttackMode::Melee;
+        const CharacterAttackMode mode = std::string_view(pClip) != "volley" ? CharacterAttackMode::Melee
+            : ClassWeapons::classBlasterInHand(*pMember, runtime.itemTable()) ? CharacterAttackMode::Blaster
+                                                                              : CharacterAttackMode::Bow;
         viewModel.swingRecoverySeconds = attackRecoverySeconds(runtime, pParty, *pMember, mode) * recoveryScale;
         viewModel.waitIsCast = false;
         viewModel.quickCastWaiting = false;
@@ -1738,9 +1760,10 @@ std::string useSoloTalent(GameplayScreenRuntime &runtime, GameplaySpellService &
         startCooldown();
         showClip(pClip);
     };
-    // A bow talent waits only while the arms hold the bow; with the melee weapon in the arms it does not shoot at all
-    // (draw the bow first). Without the arms it shoots at once.
-    const bool bowShown = viewModel.meleeSwings && soloBowDrawn(runtime, pMember);
+    // A bow talent waits only while the arms hold the bow (or the class's blaster); with the melee weapon in the arms
+    // it does not shoot at all (draw the bow first). Without the arms it shoots at once.
+    const bool bowShown = viewModel.meleeSwings
+        && GameplayInteractionController::soloBowTalentDrawn(runtime, pMember);
     const bool bowStowed = viewModel.meleeSwings && !bowShown;
     // A talent's own sound (engine/audio/solo_talents/), from the party.
     const auto playTalentSound = [&](const char *pSound)
@@ -2511,6 +2534,50 @@ bool GameplayInteractionController::stealClickHoldsAttack(
     return stealClickLatch;
 }
 
+namespace
+{
+// The faces a spell can take as its target, for a gamepad's D-pad (OY-1150): the members' portraits and the MM9
+// hirelings' slots. A monster or a point in the world is aimed at with the right stick.
+void addSpellTargetGamepadTargets(
+    const GameplayScreenRuntime &runtime,
+    const GameplayInputFrame &input,
+    PartySpellCastTargetKind targetKind)
+{
+    const Party *pParty = runtime.partyReadOnly();
+    const bool facesAreTargets = targetKind == PartySpellCastTargetKind::Character
+        || targetKind == PartySpellCastTargetKind::CharacterOrWorldTarget
+        || targetKind == PartySpellCastTargetKind::ActorOrCharacter;
+
+    if (input.pGamepadTargets == nullptr || pParty == nullptr || !facesAreTargets)
+    {
+        return;
+    }
+
+    for (size_t index = 0; index < pParty->members().size() + pParty->hirelings().size(); ++index)
+    {
+        const std::optional<GameplayScreenRuntime::ResolvedHudLayoutElement> face = index < pParty->members().size()
+            ? runtime.resolvePartyPortraitRect(input.screenWidth, input.screenHeight, index)
+            : runtime.resolveHirelingSlotRect(input.screenWidth, input.screenHeight, index - pParty->members().size());
+
+        if (face)
+        {
+            input.addGamepadTarget(face->x, face->y, face->width, face->height);
+        }
+    }
+}
+} // namespace
+
+bool GameplayInteractionController::spellTargetClickTakesAction(
+    const GameplayScreenRuntime &runtime,
+    const GameplayScreenState &screenState,
+    KeyboardAction action)
+{
+    const InputBinding binding = runtime.settingsSnapshot().keyboard.binding(action);
+    return screenState.worldInteractionInputState().spellTargetClickLatch
+        && binding.kind == InputBindingKind::MouseButton
+        && binding.mouseButton == SDL_BUTTON_LEFT;
+}
+
 GameplayInteractionController::WorldInteractionFrameResult
 GameplayInteractionController::updateWorldInteractionFrame(
     GameplayScreenState &screenState,
@@ -2545,10 +2612,17 @@ GameplayInteractionController::updateWorldInteractionFrame(
     const bool pendingSpellCancelPressed = input.isScancodeHeld(SDL_SCANCODE_ESCAPE);
     // A click on the quick item ring is its own: Attack on the left button must not attack as well.
     // So is the solo bar selector's (the Ctrl click that opened it, the click that closed it), and a portrait's
-    // (the Classic scheme's Use on the left button would talk to the NPC behind the basebar, issue #97).
-    const auto pointerTakesAction = [&runtime](KeyboardAction action)
+    // (the Classic scheme's Use on the left button would talk to the NPC behind the basebar, issue #97), and so is
+    // the rest of the click that chose a spell's target.
+    if (!input.leftMouseButton.held)
     {
-        return GameplayQuickItems::takesPointerAction(runtime, action)
+        worldInteractionInputState.spellTargetClickLatch = false;
+    }
+
+    const auto pointerTakesAction = [&runtime, &screenState](KeyboardAction action)
+    {
+        return spellTargetClickTakesAction(runtime, screenState, action)
+            || GameplayQuickItems::takesPointerAction(runtime, action)
             || GameplaySoloBarSelector::takesPointerAction(runtime, action)
             || GameplayHudInputController::portraitTakesPointerAction(runtime, action);
     };
@@ -2557,7 +2631,8 @@ GameplayInteractionController::updateWorldInteractionFrame(
     const bool usePressed = input.action(KeyboardAction::Use).held && !pointerTakesAction(KeyboardAction::Use);
     const bool attackPressed =
         input.action(KeyboardAction::Attack).held && !pointerTakesAction(KeyboardAction::Attack);
-    const bool leftMousePressed = input.leftMouseButton.held && !GameplayQuickItems::takesPointer(runtime)
+    const bool leftMousePressed = input.leftMouseButton.held && !worldInteractionInputState.spellTargetClickLatch
+        && !GameplayQuickItems::takesPointer(runtime)
         && !GameplaySoloBarSelector::takesPointer(runtime);
     const bool rightMousePressed = input.rightMouseButton.held;
     const bool mouseLookActive = sharedInput.mouseLookPolicy.mouseLookActive;
@@ -2655,6 +2730,7 @@ GameplayInteractionController::updateWorldInteractionFrame(
 
     if (pendingSpellCast.active)
     {
+        addSpellTargetGamepadTargets(runtime, input, pendingSpellCast.targetKind);
         runtime.clearContextActionState();
         GameplayWorldPickRequest pendingSpellPickRequest = {};
         GameplayWorldPickRequest centerHoverPickRequest = {};
@@ -2796,6 +2872,11 @@ GameplayInteractionController::updateWorldInteractionFrame(
                 runtime,
                 spellService,
                 pendingTargetInput);
+
+        if (confirmFromPointer && !pendingSpellCast.active)
+        {
+            worldInteractionInputState.spellTargetClickLatch = true;
+        }
 
         if (pendingTargetResult.castSucceeded)
         {
@@ -3491,14 +3572,14 @@ GameplayInteractionController::updateWorldInteractionFrame(
         result.attackAttempted = true;
     }
 
-    // A solo run's weapon cycling (its keys or the action bar's swap slot): the arms draw the next of the melee weapon
-    // and the bow (of two weapons the next and the previous are the same one), and with the bow drawn Attack shoots
+    // A first-person hero's weapon cycling (its keys or the action bar's swap slot): the arms draw the next of the
+    // melee weapon and the bow (of two weapons the next and the previous are the same one), and with the bow drawn Attack shoots
     // even at melee range. Not while a swing waits for its blow, nor again within the wheel's guard, nor with the
     // right button held: the wheel then scrolls the inspected item's text.
     const bool swapRequested = input.action(KeyboardAction::NextWeapon).pressed
         || input.action(KeyboardAction::PreviousWeapon).pressed
         || std::exchange(runtime.interactionState().soloWeaponSwapRequested, false);
-    if (swapRequested && runtime.soloRun() && !viewModel.swingWaiting && !rightMousePressed
+    if (swapRequested && runtime.firstPersonHero() && !viewModel.swingWaiting && !rightMousePressed
         && pWorldRuntime != nullptr && pWorldRuntime->party() != nullptr
         && currentTickNanoseconds - viewModel.weaponCycleTickNanoseconds >= WeaponCycleGuardNanoseconds)
     {
@@ -3705,6 +3786,12 @@ GameplayInteractionController::updateWorldInteractionFrame(
     return result;
 }
 
+bool GameplayInteractionController::soloBowTalentDrawn(GameplayScreenRuntime &runtime, const Character *pMember)
+{
+    return soloBowDrawn(runtime, pMember) || (runtime.soloRun() && pMember != nullptr
+        && ClassWeapons::classBlasterInHand(*pMember, runtime.itemTable()));
+}
+
 bool GameplayInteractionController::dropHeldItemInFrontOfParty(GameplayScreenRuntime &runtime)
 {
     const IGameplayWorldRuntime *pWorldRuntime = runtime.worldRuntime();
@@ -3766,34 +3853,24 @@ bool GameplayInteractionController::isSameActivationTarget(
 
     return false;
 }
-void GameplayInteractionController::receiveTakenWorldItem(
-    GameplayScreenRuntime &runtime,
-    const GameplayWorldItemInspectState &takenItem)
+
+void GameplayInteractionController::announceTakenWorldItem(
+    GameplayScreenRuntime &runtime, const InventoryItem &item, size_t memberIndex, bool inHand)
 {
-    IGameplayWorldRuntime *pWorldRuntime = runtime.worldRuntime();
-    Party *pParty = runtime.party();
-
-    if (pWorldRuntime == nullptr || pParty == nullptr)
+    if (IGameplayWorldRuntime *pWorldRuntime = runtime.worldRuntime())
     {
-        return;
+        GameplayWorldItemInspectState taken;
+        taken.item = item;
+        announceFoundItem(
+            runtime, *pWorldRuntime, worldItemDisplayName(taken, runtime.itemTable()), memberIndex, inHand);
     }
+}
 
-    bool canStoreInInventory = false;
-    const GameplayWorldItemPickupDecision pickupDecision =
-        decideWorldItemPickup(runtime, *pParty, takenItem, canStoreInInventory);
-
-    if (pickupDecision.destination != GameplayWorldItemPickupDestination::None)
+void GameplayInteractionController::announceTakenWorldGold(GameplayScreenRuntime &runtime, const FoundGold &foundGold)
+{
+    if (IGameplayWorldRuntime *pWorldRuntime = runtime.worldRuntime())
     {
-        giveTakenWorldItem(runtime, *pWorldRuntime, takenItem, pickupDecision);
-        return;
-    }
-
-    // The bags filled and the hand was taken between the asking and the answer: the item goes back to the ground
-    // at the party's feet, as a dropped one.
-    if (std::optional<GameplayHeldItemDropRequest> dropRequest = pWorldRuntime->buildHeldItemDropRequest())
-    {
-        dropRequest->item = takenItem.item;
-        pWorldRuntime->dropHeldItemToWorld(*dropRequest);
+        announceFoundGold(runtime, *pWorldRuntime, foundGold);
     }
 }
 } // namespace OpenYAMM::Game

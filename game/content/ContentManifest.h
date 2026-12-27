@@ -327,10 +327,17 @@ struct WorldManifest
     // and draw their glow channel on the ordinary shading (MapCompanionLoadOptions::surfaceGlowWorlds). Xeen; default
     // false, so MM6-MM9 draw no glow with the setting off.
     bool surfaceGlowContent = false;
+    // world.yml originalMonsterSprites: true lets the player's "Original monster sprites" setting draw this world's
+    // maps with the 2D sprites (docs/ORIGINAL_SPRITES.md). MM6-MM8 only: MM9, Xeen and Hesper have no sprites of their
+    // own monsters, so the MM6-MM8 people they borrow stay 3D as well.
+    bool originalMonsterSprites = false;
     // world.yml backFaceCulling: `original` draws the world's BModel and BLV faces from their front side only, as the
     // original MM6-MM8 engines did; `twins` culls only the hidden side of back-to-back faces; `off` (default) draws
     // both sides (game/maps/BackFaceCulling.h, docs/BACK_FACE_CULLING.md).
     BackFaceCulling backFaceCulling = BackFaceCulling::Off;
+    // world.yml backFaceCullingOutdoor: the mode of the world's outdoor maps where it differs. MM6-MM8 use `twins`:
+    // roofs without an underside showed the sky through their eaves.
+    std::optional<BackFaceCulling> backFaceCullingOutdoor;
     // world.yml chestArtifactsOnly: true gives this world's random artifacts and relics only from level-7 chest slots
     // (no 5% roll on level-6 loot), and a level-7 slot with none left gives gold and a level-6 item instead of
     // nothing. MM9, whose black chests hold them (the user, 2026-11-06); default false.

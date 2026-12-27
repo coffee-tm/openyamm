@@ -317,13 +317,15 @@ std::optional<RulesetLootFilterPreset> parseRulesetLootFilterPreset(std::string_
     return parseOption<RulesetLootFilterPreset>(LootFilterPresetNames, id);
 }
 
-RulesetLootFilter rulesetLootFilterWithPreset(RulesetLootFilterPreset preset, bool leaveOnGround)
+RulesetLootFilter rulesetLootFilterWithPreset(
+    RulesetLootFilterPreset preset, bool leaveOnGround, bool keepSkillBonuses)
 {
     // Strict turns scrolls into gold as well, Very strict wands and scrolls.
     const auto bit = [](RulesetLootKind kind) { return uint8_t(1u << unsigned(kind)); };
     RulesetLootFilter filter;
     filter.preset = preset;
     filter.leaveOnGround = leaveOnGround;
+    filter.keepSkillBonuses = keepSkillBonuses;
 
     if (preset == RulesetLootFilterPreset::Strict || preset == RulesetLootFilterPreset::VeryStrict)
     {
@@ -341,7 +343,7 @@ RulesetLootFilter rulesetLootFilterWithPreset(RulesetLootFilterPreset preset, bo
 std::string rulesetLootFilterValue(const RulesetLootFilter &filter)
 {
     std::string value = std::string(rulesetLootFilterPresetId(filter.preset)) + ":" + std::to_string(filter.goldKinds)
-        + ":" + (filter.leaveOnGround ? "ground" : "gold");
+        + ":" + (filter.leaveOnGround ? "ground" : "gold") + (filter.keepSkillBonuses ? ":skills" : "");
 
     if (filter.preset == RulesetLootFilterPreset::Custom)
     {
@@ -474,7 +476,20 @@ bool rulesetOptionsValid(const RulesetOptions &options)
         && lootFilterRulesValid(options.preferences.lootFilter);
 }
 
-std::string describeRulesetSelection(const RulesetSelection &selection, const std::string &rulesetName)
+std::string rulesetDifficultyLabel(RulesetDifficulty difficulty, RulesetChallengeMode challengeMode)
+{
+    const std::string difficultyName = Engine::tr(rulesetDifficultyName(difficulty));
+
+    if (challengeMode == RulesetChallengeMode::None)
+    {
+        return difficultyName;
+    }
+
+    const std::string modeName = Engine::tr(rulesetChallengeModeName(challengeMode));
+    return rulesetChallengeModeDifficulty(challengeMode) ? modeName : modeName + ", " + difficultyName;
+}
+
+std::string describeRulesetSelection(const RulesetSelection &selection, const std::string &rulesetName, bool loneHero)
 {
     std::string badge;
     if (!selection.isStandard())
@@ -499,13 +514,13 @@ std::string describeRulesetSelection(const RulesetSelection &selection, const st
             badge += Engine::tr("Randomizer");
         }
     }
-    if (selection.options.soloRun)
+    if (selection.options.soloRun || loneHero)
     {
         if (!badge.empty())
         {
             badge += " · ";
         }
-        badge += Engine::tr("Solo run");
+        badge += selection.options.soloRun ? Engine::tr("Solo run") : Engine::tr("Lone hero");
     }
 
     if (selection.options.scenario != AdventureScenario::Original)

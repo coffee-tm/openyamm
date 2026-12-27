@@ -62,7 +62,9 @@
 #include "game/events/ISceneEventContext.h"
 #include "game/maps/MapIdentity.h"
 #include "game/maps/MapLayoutIdentity.h"
+#include "game/outdoor/OutdoorOldGround.h"
 #include "game/maps/SceneOverlayPaths.h"
+#include "game/gameplay/QuestJournal.h"
 #include "game/tables/CharacterDollTable.h"
 #include "game/tables/ClassMultiplierTable.h"
 #include "game/tables/ClassSkillTable.h"
@@ -1967,6 +1969,30 @@ std::string judgeSavedMapStateOnEntry(
     return Engine::tr("{map} has changed since this save: it starts afresh", {{"map", mapName}});
 }
 
+// A map whose ground was smoothed since the save: what its saved state, and a party saved there, held on the old ground
+// stands on the new one (OutdoorOldGround.h). A co-op guest's state comes from its host, which has done it.
+void putSavedStateOnNewGround(GameSession &session, const MapAssetInfo &mapAssetInfo, bool loadingSave)
+{
+    if (!mapAssetInfo.outdoorMapData || mapAssetInfo.outdoorMapData->oldHeightMap.empty() || session.coopReplica())
+    {
+        return;
+    }
+
+    if (OutdoorWorldRuntime::Snapshot *pSnapshot =
+            findSavedMapState(session.outdoorWorldStates(), session, mapAssetInfo))
+    {
+        moveToNewGround(*mapAssetInfo.outdoorMapData, *pSnapshot);
+    }
+
+    if (loadingSave && session.outdoorPartyState()
+        && sameMapFileName(session.currentMapFileName(), mapAssetInfo.map.fileName))
+    {
+        OutdoorPartyRuntime::Snapshot party = *session.outdoorPartyState();
+        moveToNewGround(*mapAssetInfo.outdoorMapData, party);
+        session.setOutdoorPartyState(std::move(party));
+    }
+}
+
 // A saved map state from before MMerge's campfire list or its small stat barrels: renumbers and refills its decoration
 // states now that the map's decorations are loaded (EventRuntimeState::legacyCampFireDecorVars and
 // legacySmallBarrelDecorVars).
@@ -3763,10 +3789,12 @@ void GameApplication::registerDebugConsoleCommands()
                  " | check <player> <hp|max_hp|hurt|xp|skill_points|gold|down|members> <op> <value>"
                  " | damage <player> <amount>"
                  " | chest <player> [show|take|close] | dialog <player> [<choice>|close] | shop [buy <slot>]"
+                 " | pouch show|hold|put|loot|take|look|sell|find [item id]"
                  " | rest [<player> yes|no]"
                  " | return <player>"
-                 " | vote <player> yes|no | vote force | stepout | stepback | away | sync [player] | propose <map file>"
-                 " | avatar [member] | targets [radius] [most switches]]",
+                 " | vote <player> yes|no | vote force | stepout | stepback | away | sync [player] | refuse_map"
+                 " | propose <map file>"
+                 " | avatar [member] | rule [skills|cover|pouch on|off] | targets [radius] [most switches]]",
         .callback = [this, activeGameplayWorld, commandResult](const DebugConsole::CommandContext &context)
         {
             const std::string action = context.args.empty() ? std::string() : toLowerCopy(context.args[0]);
@@ -3931,16 +3959,15 @@ void GameApplication::registerDebugConsoleCommands()
             {
                 std::string error;
                 std::optional<CharacterFile> character;
-                std::optional<std::filesystem::path> characterPath;
+                std::filesystem::path characterPath;
 
                 if (context.args.size() == 5)
                 {
-                    characterPath = characterFilePath(context.args[4]);
-                    character = characterPath ? readCharacterFile(*characterPath, error) : std::nullopt;
+                    character = m_pCoopSession->readJoinCharacter(context.args[4], characterPath, error);
 
                     if (!character)
                     {
-                        return commandResult(false, error.empty() ? "that is no character file's name" : error);
+                        return commandResult(false, error);
                     }
                 }
 
@@ -3952,7 +3979,7 @@ void GameApplication::registerDebugConsoleCommands()
 
                 if (character)
                 {
-                    m_pCoopSession->setJoinCharacter(std::move(*character), *characterPath);
+                    m_pCoopSession->setJoinCharacter(std::move(*character), std::move(characterPath));
                 }
 
                 return commandResult(true, "asking the lobby at " + context.args[3] + " for " + context.args[2]);
@@ -3969,16 +3996,15 @@ void GameApplication::registerDebugConsoleCommands()
 
                 std::string error;
                 std::optional<CharacterFile> character;
-                std::optional<std::filesystem::path> characterPath;
+                std::filesystem::path characterPath;
 
                 if (context.args.size() == 3)
                 {
-                    characterPath = characterFilePath(context.args[2]);
-                    character = characterPath ? readCharacterFile(*characterPath, error) : std::nullopt;
+                    character = m_pCoopSession->readJoinCharacter(context.args[2], characterPath, error);
 
                     if (!character)
                     {
-                        return commandResult(false, error.empty() ? "that is no character file's name" : error);
+                        return commandResult(false, error);
                     }
                 }
 
@@ -3990,7 +4016,7 @@ void GameApplication::registerDebugConsoleCommands()
                 if (character)
                 {
                     const std::string who = character->describe();
-                    m_pCoopSession->setJoinCharacter(std::move(*character), *characterPath);
+                    m_pCoopSession->setJoinCharacter(std::move(*character), std::move(characterPath));
                     return commandResult(true, "joining " + context.args[1] + " as " + who);
                 }
 
@@ -4053,6 +4079,47 @@ void GameApplication::registerDebugConsoleCommands()
                 const Character *pMember = pParty != nullptr ? pParty->member(avatar) : nullptr;
                 return commandResult(true, "the others see member " + std::to_string(avatar + 1)
                     + (pMember != nullptr ? ": " + pMember->name + " (" + pMember->className + ")" : std::string()));
+            }
+
+            // coop rule: what the players share, as this game has it. coop rule <name> on|off, for tests: the host's game
+            // turns one off or on for this session.
+            if (action == "rule")
+            {
+                if (context.args.size() != 1)
+                {
+                    const std::string name = context.args.size() == 3 ? toLowerCopy(context.args[1]) : std::string();
+                    const std::string value = context.args.size() == 3 ? toLowerCopy(context.args[2]) : std::string();
+                    CoopRules rules = m_gameSession.coopRules();
+                    bool *pRule = name == "skills" ? &rules.sharedSkills
+                        : name == "cover" ? &rules.coverOthers
+                        : name == "pouch" ? &rules.sharedPouch : nullptr;
+
+                    if (pRule == nullptr || (value != "on" && value != "off"))
+                    {
+                        return commandResult(false, "Usage: coop rule [skills|cover|pouch on|off]");
+                    }
+
+                    if (m_gameSession.coopReplica())
+                    {
+                        return commandResult(false, "the session's rules are the host's to change");
+                    }
+
+                    if (!m_gameSession.coopSession())
+                    {
+                        return commandResult(false, "no session is on");
+                    }
+
+                    *pRule = value == "on";
+                    m_gameSession.setCoopRules(rules);
+                }
+
+                const auto shown = [](const CoopRules &rules)
+                {
+                    const auto state = [](bool on) { return std::string(on ? "on" : "off"); };
+                    return "skills " + state(rules.sharedSkills) + ", cover " + state(rules.coverOthers) + ", pouch "
+                        + state(rules.sharedPouch);
+                };
+                return commandResult(true, "session rules: " + shown(m_gameSession.coopRules()));
             }
 
             if (action == "say")
@@ -4159,7 +4226,8 @@ void GameApplication::registerDebugConsoleCommands()
                         return commandResult(false, "a guest's character is written with coop character write");
                     }
 
-                    CharacterFile file = makeCharacterFile(pParty->snapshot(), m_gameSession.ruleset());
+                    CharacterFile file = makeCharacterFile(pParty->snapshot(), m_gameSession.ruleset(),
+                        m_gameDataLoader.contentMods());
 
                     if (!writeCharacterFile(*path, file, error))
                     {
@@ -4235,6 +4303,18 @@ void GameApplication::registerDebugConsoleCommands()
                 return commandResult(done, message);
             }
 
+            // coop refuse_map: for testing. The next map the host sends does not load in this guest's game.
+            if (action == "refuse_map")
+            {
+                if (!m_pCoopSession->joined())
+                {
+                    return commandResult(false, "only a guest can refuse the host's next map");
+                }
+
+                m_pCoopSession->refuseNextMap();
+                return commandResult(true, "the host's next map will not load here");
+            }
+
             if (action == "away")
             {
                 if (const std::optional<CoopSession::AwayFrom> &away = m_pCoopSession->awayFrom())
@@ -4253,7 +4333,9 @@ void GameApplication::registerDebugConsoleCommands()
                 }
 
                 m_pCoopSession->leave();
-                return commandResult(true, "left the network session");
+                return commandResult(true, m_pCoopSession->joined()
+                    ? "leaving the network session once the host has answered about the shared pouch"
+                    : "left the network session");
             }
 
             if (action == "net")
@@ -4266,6 +4348,11 @@ void GameApplication::registerDebugConsoleCommands()
                 if (context.args.size() != 1)
                 {
                     return commandResult(false, "coop takes on or off");
+                }
+
+                if (m_gameSession.coopReplica())
+                {
+                    return commandResult(false, "the session is the host's: coop leave leaves it");
                 }
 
                 if (action == "on" && m_gameSession.turnBasedCombatRuntime().active())
@@ -4475,6 +4562,11 @@ void GameApplication::registerDebugConsoleCommands()
                     // The world's quest pouch, which every party of the game shares.
                     actual = static_cast<long long>(pParty->campaign().questPouch().size());
                 }
+                else if (field == "shared_items")
+                {
+                    // The players' shared pouch, as this game has it.
+                    actual = static_cast<long long>(pParty->campaign().sharedPouch().size());
+                }
                 else if (field == "bag_items")
                 {
                     for (const Character &member : pParty->members())
@@ -4504,7 +4596,7 @@ void GameApplication::registerDebugConsoleCommands()
                 {
                     return commandResult(false,
                         "coop check knows hp, max_hp, hp_lost, hurt, xp, skill_points, actions, gold, food, down, day, "
-                        "auras, followers, quest_items, bag_items and pouch_items");
+                        "auras, followers, quest_items, shared_items, bag_items and pouch_items");
                 }
 
                 const bool holds = op == "<" ? actual < expected
@@ -4658,6 +4750,108 @@ void GameApplication::registerDebugConsoleCommands()
                 }
 
                 return commandResult(true, text);
+            }
+
+            // This game's player and the players' shared pouch, as clicks on its tab do: an item of the bags goes into
+            // the hand and from there into the pouch, all new loot goes in, an item comes out, things are sold.
+            if (action == "pouch" && context.args.size() >= 2)
+            {
+                static constexpr const char *Usage =
+                    "Usage: coop pouch show | hold <item id> | put [item id] | loot | take <item id> | "
+                    "look <item id> | sell <item id>|all | find <item id> [unidentified]";
+                const std::string pouchAction = toLowerCopy(context.args[1]);
+                const uint32_t itemId =
+                    context.args.size() >= 3 ? uint32_t(std::atoi(context.args[2].c_str())) : 0;
+                Party *pParty = m_gameSession.partyOfPlayer(LocalPlayer);
+
+                if (pParty == nullptr || pWorldRuntime == nullptr)
+                {
+                    return commandResult(false, "no active map");
+                }
+
+                // For testing: a thing as if found just now, in this player's new loot pouch.
+                if (pouchAction == "find")
+                {
+                    InventoryItem found;
+                    found.objectDescriptionId = itemId;
+                    found.identified = context.args.size() != 4;
+                    const bool stored = pParty->addToPouch(ItemPouch::Loot, found);
+                    return commandResult(stored, stored ? "in the new loot pouch" : "no such item, or no room");
+                }
+
+                GameplayUiController::HeldInventoryItemState &held =
+                    m_gameSession.gameplayScreenRuntime().heldInventoryItem();
+
+                if ((pouchAction == "hold" || pouchAction == "put") && itemId != 0 && !held.active)
+                {
+                    InventoryItem lifted;
+
+                    for (size_t index = 0; index < pParty->members().size() && !held.active; ++index)
+                    {
+                        const std::vector<InventoryItem> &items = pParty->members()[index].inventory;
+                        const auto found = std::find_if(items.begin(), items.end(),
+                            [itemId](const InventoryItem &item) { return item.objectDescriptionId == itemId; });
+
+                        if (found != items.end()
+                            && pParty->takeItemFromMemberInventoryCell(index, found->gridX, found->gridY, lifted))
+                        {
+                            GameplayHeldItemController::setHeldInventoryItem(held, lifted);
+                            pParty->setHeldItemForQueries(lifted);
+                        }
+                    }
+
+                    if (!held.active)
+                    {
+                        return commandResult(false, "no such item in the bags");
+                    }
+                }
+
+                SharedPouch::Request request;
+
+                for (const InventoryItem &item : pParty->campaign().sharedPouch())
+                {
+                    const bool wanted = item.objectDescriptionId == itemId
+                        || (pouchAction == "sell" && context.args.size() == 3 && context.args[2] == "all");
+
+                    const bool wantsOne = pouchAction == "take" || pouchAction == "look";
+
+                    if (wanted && (pouchAction == "sell" || (wantsOne && request.items.empty())))
+                    {
+                        request.items.push_back(item);
+                    }
+                }
+
+                if (pouchAction == "put" && held.active)
+                {
+                    request.items = {held.item};
+                }
+
+                request.operation = pouchAction == "take" ? SharedPouch::Operation::Take
+                    : pouchAction == "sell"               ? SharedPouch::Operation::Sell
+                    : pouchAction == "loot"               ? SharedPouch::Operation::PutNewLoot
+                    : pouchAction == "look"               ? SharedPouch::Operation::LookOver
+                                                          : SharedPouch::Operation::Put;
+
+                if (pouchAction == "loot" || (!request.items.empty() && pouchAction != "hold"))
+                {
+                    m_gameSession.playerCommands().sharedPouch(LocalPlayer, request);
+                }
+                else if (pouchAction != "show" && pouchAction != "hold")
+                {
+                    return commandResult(false, std::string("nothing to do it with. ") + Usage);
+                }
+
+                std::ostringstream out;
+                out << "shared pouch " << (pParty->campaign().sharedPouchOpen() ? "open" : "closed") << ", "
+                    << pParty->campaign().sharedPouch().size() << " item(s):";
+
+                for (const InventoryItem &item : pParty->campaign().sharedPouch())
+                {
+                    out << ' ' << item.objectDescriptionId << (item.identified ? "" : "?") << (item.broken ? "!" : "");
+                }
+
+                out << "; hand " << (held.active ? int(held.item.objectDescriptionId) : 0);
+                return commandResult(true, out.str());
             }
 
             if (action == "chest" && (context.args.size() == 2 || context.args.size() == 3))
@@ -7538,7 +7732,7 @@ void GameApplication::registerDebugConsoleCommands()
     m_debugConsole.registerCommand({
         .name = "render",
         .description = "Profiling: show or switch outdoor render layers and renderer settings (not saved).",
-        .usage = "render [<layer> on|off|toggle] | render lod <-1..3>",
+        .usage = "render [<layer> on|off|toggle] | render lod <-1..3> | render original_sprites off|x1|x2",
         .callback = [this, commandResult](const DebugConsole::CommandContext &context)
         {
             OutdoorGameView::RenderLayers layers = m_outdoorGameView.renderLayers();
@@ -7551,7 +7745,8 @@ void GameApplication::registerDebugConsoleCommands()
                 {"foliage", &m_renderFoliage}, {"instancing", &m_renderInstancing}, {"shadows", &m_settings.shadows},
                 {"ao", &m_settings.ambientOcclusion}, {"grading", &m_settings.cinematicGrading},
                 {"model_lods", &m_settings.modelLods}, {"lightmaps", &m_settings.lightmaps},
-                {"creature_outlines", &m_settings.creatureOutlines}, {"light_grid", &m_settings.lightGridEnabled},
+                {"creature_outlines", &m_settings.creatureOutlines},
+                {"light_grid", &m_settings.lightGridEnabled},
                 {"baked_lamps", &m_settings.bakedLampsEnabled},
                 {"surface_materials", &m_settings.surfaceMaterials}, {"surface_parallax", &m_settings.surfaceParallax},
                 {"surface_reflections", &m_settings.surfaceReflections},
@@ -7563,7 +7758,8 @@ void GameApplication::registerDebugConsoleCommands()
                 {
                     out << name << '=' << (*pValue ? "on" : "off") << ' ';
                 }
-                out << "lod=" << m_settings.modelLodOverride;
+                out << "lod=" << m_settings.modelLodOverride
+                    << " original_sprites=" << originalSpriteSetId(m_settings.originalMonsterSprites);
                 return out.str();
             };
             if (context.args.empty())
@@ -7579,6 +7775,15 @@ void GameApplication::registerDebugConsoleCommands()
                     return commandResult(false, "Usage: render lod <-1..3>");
                 }
                 m_settings.modelLodOverride = *level;
+            }
+            else if (layer == "original_sprites" && context.args.size() == 2)
+            {
+                const std::optional<OriginalSpriteSet> set = parseOriginalSpriteSet(toLowerCopy(context.args[1]));
+                if (!set)
+                {
+                    return commandResult(false, "Usage: render original_sprites off|x1|x2");
+                }
+                m_settings.originalMonsterSprites = *set;
             }
             else
             {
@@ -12157,6 +12362,11 @@ bool GameApplication::handlePendingInputPromptSdlEvent(const SDL_Event &event)
         return true;
     }
 
+    if (event.type == SDL_EVENT_FINGER_UP)
+    {
+        m_pendingInputTapped = true;
+    }
+
     if (event.type != SDL_EVENT_KEY_DOWN)
     {
         return false;
@@ -12209,6 +12419,7 @@ void GameApplication::clearPendingInputPromptUi(bool clearStatusBar)
 #endif
 
     m_pendingInputTextActive = false;
+    m_pendingInputTapped = false;
     m_pendingInputText.clear();
     m_pendingInputStatusText.clear();
 
@@ -12291,6 +12502,21 @@ void GameApplication::updatePendingInputPrompt()
                     pWorldRuntime->gameMinutes()));
         }
     }
+
+#if defined(__ANDROID__) || defined(OPENYAMM_IOS)
+    // The tap did not close the question. SDL still counts the text input as active after the player hides the
+    // keyboard, so it is stopped here and EngineApplication starts it again, which shows the keyboard.
+    if (m_pendingInputTapped)
+    {
+        SDL_Window *pWindow = SDL_GetKeyboardFocus();
+
+        if (pWindow != nullptr && !SDL_ScreenKeyboardShown(pWindow))
+        {
+            SDL_StopTextInput(pWindow);
+        }
+    }
+#endif
+    m_pendingInputTapped = false;
 
     const std::string statusText = Engine::tr("Answer: {answer}_", {{"answer", m_pendingInputText}});
 
@@ -12901,6 +13127,7 @@ static void applyModLootFilter(Party &party, const GameSession &session, const G
 void GameApplication::applyCurrentSettingsToActiveRuntime()
 {
     m_gameDataLoader.setActorModels(m_settings.actorModels, m_settings.actorModelsManifest);
+    applyOriginalMonsterSprites();
     m_gameDataLoader.setSurfaceMaterials(m_settings.surfaceMaterials);
     m_gameDataLoader.setBackFaceCullingOverride(m_settings.debugBackFaceCulling);
     m_gameSession.gameplayUiRuntime().bindSpriteAtlasCache(m_spriteAtlasCache);
@@ -13293,6 +13520,7 @@ bool GameApplication::activateRuleset(
     }
 
     m_gameDataLoader.setActiveRuleset(*ruleset, scenario);
+    applyOriginalMonsterSprites();
 
     if (ensureCommonGameDataLoaded())
     {
@@ -13371,6 +13599,20 @@ void GameApplication::updateDeferredMainMenuChildWarmup()
         warmupScreen.prepareForFirstFrame();
         m_mainMenuChildScreensPrepared = true;
         m_deferredMainMenuChildWarmupStage = 0;
+    }
+}
+
+void GameApplication::applyOriginalMonsterSprites()
+{
+    // A scenario (Rise of Baa) puts its own monsters on every map, and those exist as models only.
+    const bool offered = m_activeWorldManifest.originalMonsterSprites
+        && m_gameDataLoader.activeScenario() == AdventureScenario::Original;
+    const OriginalSpriteSet shown = offered ? m_settings.originalMonsterSprites : OriginalSpriteSet::Off;
+    m_gameDataLoader.setOriginalMonsterSprites(shown != OriginalSpriteSet::Off);
+    if (m_spriteAtlasCache.showOriginalSprites(shown))
+    {
+        m_outdoorGameView.forgetAtlasTextures();
+        m_indoorRenderer.forgetAtlasTextures();
     }
 }
 
@@ -13454,6 +13696,13 @@ bool GameApplication::activateWorldForMap(const MapStatsEntry &map)
 
     if (currentWorldId != targetWorldId)
     {
+        // Mounting the other world closes every open file: a movie or house video reads its own on its own thread.
+        m_gameSession.gameplayScreenRuntime().stopHouseVideoPlayback();
+        if (CutsceneVideoScreen *pCutscene = dynamic_cast<CutsceneVideoScreen *>(m_screenManager.activeScreen()))
+        {
+            pCutscene->stopPlayback();
+        }
+
         // The retained model textures belong to the world being left: nothing is kept across the switch, and holding
         // the old world's textures while the new one loads would only add to its peak.
         Engine::ModelRenderer::releaseRetainedTextures(true);
@@ -13520,6 +13769,7 @@ bool GameApplication::activateWorldForMap(const MapStatsEntry &map)
     Engine::setLocalizationWorld(targetWorldId);
     m_mapMusicAreas = nullptr;
     m_gameDataLoader.setActiveWorldId(targetWorldId);
+    applyOriginalMonsterSprites();
     m_gameDataLoader.setInitialMapFileName(m_activeWorldManifest.start.mapFileName);
 
     // Remembered, so the next start mounts this world first instead of the last session's: only the active world's
@@ -13857,6 +14107,7 @@ bool GameApplication::buildSelectedMapRuntime(bool initializeView)
     m_mapStateResetNotice = judgeSavedMapStateOnEntry(m_gameSession, *selectedMap, m_loadingSavedGameRuntime,
         mapProgressCarry, revision, placements, m_lastMapLayoutReset);
     m_lastMapLoadResetState = !m_mapStateResetNotice.empty();
+    putSavedStateOnNewGround(m_gameSession, *selectedMap, m_loadingSavedGameRuntime);
     // Check the old layout with the density it was built with. Only a fresh population uses the new sliders.
     const bool refill = !m_gameSession.coopReplica()
         && (savedSelectedMapStateNeedsFreshAssets(
@@ -14122,6 +14373,7 @@ bool GameApplication::buildSelectedMapRuntime(bool initializeView)
             // A replica's host has run the map's load events; their results are in the state it sent.
             if (!m_gameSession.coopReplica())
             {
+                m_pOutdoorWorldRuntime->keepPacksOfHostileAsFilled();
                 pEventRuntimeState->mapEnterCause = mapEnterCause();
                 eventRuntime.executeOnLoadEvents(
                     selectedMap->localEventProgram,
@@ -14141,10 +14393,18 @@ bool GameApplication::buildSelectedMapRuntime(bool initializeView)
             m_pOutdoorWorldRuntime->applyEventRuntimeState(true);
             m_pOutdoorPartyRuntime->applyEventRuntimeState(*pEventRuntimeState, false);
 
+            // A saved map keeps its monsters; a replica takes the host's.
+            if (!restoreSavedOutdoorState && !m_gameSession.coopReplica())
+            {
+                m_pOutdoorWorldRuntime->growPacksMadeHostile();
+            }
+
             // A bounty another map's office posted here (an MM9 Jarl's) gets its target now.
             if (!m_gameSession.coopReplica())
             {
                 spawnPendingBountyHunt(*m_pOutdoorWorldRuntime, &m_pOutdoorPartyRuntime->party());
+                // A loaded game may show an old hunt's target: only a map entered anew loses it whatever is in sight.
+                removeExpiredBountyTargets(*m_pOutdoorWorldRuntime, m_loadingSavedGameRuntime);
             }
         }
 
@@ -14458,6 +14718,7 @@ bool GameApplication::buildSelectedMapRuntime(bool initializeView)
             // A replica's host has run the map's load events; their results are in the state it sent.
             if (!m_gameSession.coopReplica())
             {
+                pIndoorSceneRuntime->worldRuntime().keepPacksOfHostileAsFilled();
                 pEventRuntimeState->mapEnterCause = mapEnterCause();
                 eventRuntime.executeOnLoadEvents(
                     selectedMap->localEventProgram,
@@ -14477,10 +14738,17 @@ bool GameApplication::buildSelectedMapRuntime(bool initializeView)
             pIndoorSceneRuntime->worldRuntime().applyEventRuntimeState(true);
             pIndoorSceneRuntime->party().applyEventRuntimeState(*pEventRuntimeState, false);
 
+            // A saved map keeps its monsters; a replica takes the host's.
+            if (!restoreSavedIndoorState && !m_gameSession.coopReplica())
+            {
+                pIndoorSceneRuntime->worldRuntime().growPacksMadeHostile();
+            }
+
             // A bounty another map's office posted here (an MM9 Jarl's) gets its target now.
             if (!m_gameSession.coopReplica())
             {
                 spawnPendingBountyHunt(pIndoorSceneRuntime->worldRuntime(), &pIndoorSceneRuntime->party());
+                removeExpiredBountyTargets(pIndoorSceneRuntime->worldRuntime(), m_loadingSavedGameRuntime);
             }
         }
 
@@ -14647,6 +14915,16 @@ std::string GameApplication::statisticsDifficulty(const RulesetSelection &rulese
 {
     return ruleset.isStandard() ? std::string() : std::string(rulesetDifficultyId(ruleset.options.difficulty));
 }
+
+namespace
+{
+std::string statisticsChallengeMode(const RulesetSelection &ruleset)
+{
+    const RulesetChallengeMode mode = ruleset.options.challengeMode;
+    return ruleset.isStandard() || mode == RulesetChallengeMode::None ? std::string()
+                                                                      : std::string(rulesetChallengeModeId(mode));
+}
+} // namespace
 
 void GameApplication::updatePlaythroughStatistics(float realDeltaSeconds, bool gameplayLoaded)
 {
@@ -17504,7 +17782,7 @@ bool GameApplication::quickLoadFromPath(const std::filesystem::path &path, bool 
             return false;
         }
 
-        m_pCoopSession->leave();
+        m_pCoopSession->leaveAtOnce();
     }
 
     return loadSaveData(*saveData, initializeView, &path, approvedDigest);
@@ -17780,6 +18058,16 @@ bool GameApplication::loadSaveData(GameSaveData &loadedData, bool initializeView
         return fail(error, switchesRuleset);
     }
 
+    // With every package of the save loaded, an item without a definition is one that never existed (a mod's map or
+    // script names it), not one of a mod that is off.
+    if (validateRequiredContentPackageSchemas(*saveData, m_gameDataLoader.getLoadedContentPackageSchemas(), error))
+    {
+        for (const std::string &line : dropUndefinedWorldItems(*saveData, m_gameDataLoader.getItemTable()))
+        {
+            std::cerr << "Load: " << line << '\n';
+        }
+    }
+
     if (!validateRequiredContentPackages(
             *saveData,
             m_gameDataLoader.getItemTable(),
@@ -17801,6 +18089,11 @@ bool GameApplication::loadSaveData(GameSaveData &loadedData, bool initializeView
     );
     pumpLoadingOverlayAnimation();
 
+    if (pPath != nullptr)
+    {
+        rememberFinishedQuests(m_gameDataLoader.getJournalQuestTable(), saveData->party);
+    }
+
     m_gameSession.restoreFromSaveData(*saveData);
 
     if (pPath != nullptr)
@@ -17814,7 +18107,8 @@ bool GameApplication::loadSaveData(GameSaveData &loadedData, bool initializeView
             isQuickSavePath(path) ? StatLoadKind::Quick : StatLoadKind::Menu,
             worldIdOfMap(saveData->mapFileName),
             saveData->ruleset.id,
-            statisticsDifficulty(saveData->ruleset));
+            statisticsDifficulty(saveData->ruleset),
+            statisticsChallengeMode(saveData->ruleset));
     }
     else
     {
@@ -17914,6 +18208,12 @@ void GameApplication::resumeMenuGameplay()
 {
     // Keep the Escape used to resume from opening the menu again until it is released.
     m_gameSession.gameplayScreenRuntime().interactionState().menuToggleLatch = true;
+
+    if (SDL_Window *pWindow = SDL_GetKeyboardFocus())
+    {
+        rememberPointerOverScreen(m_gameSession.gameplayScreenState().gameplayMouseLookState().pointer, pWindow);
+    }
+
     m_screenManager.setActiveScreen(nullptr);
     if (m_pMapSceneRuntime)
     {
@@ -18186,6 +18486,13 @@ void GameApplication::openMenuScreen(bool paused)
     }
     if (SDL_Window *pWindow = SDL_GetKeyboardFocus())
     {
+        if (paused && SDL_GetWindowRelativeMouseMode(pWindow))
+        {
+            // The pause menu is a screen like the others (OY-677).
+            placePointerAfterMouseLook(
+                m_gameSession.gameplayScreenState().gameplayMouseLookState().pointer, pWindow, true);
+        }
+
         SDL_SetWindowRelativeMouseMode(pWindow, false);
     }
     SDL_ShowCursor();
@@ -18327,19 +18634,22 @@ void GameApplication::openCoopMenuScreen()
 
             if (pMember != nullptr)
             {
-                state.players.push_back(pMember->name + " (" + Engine::localizeKnown(pMember->className, "class") + " "
+                state.players.push_back(pMember->name + " ("
+                    + Engine::localizeKnown(displayClassName(pMember->className), "class") + " "
                     + std::to_string(pMember->level) + ") - " + Engine::tr("you"));
             }
 
             for (size_t index = 0; index < memberCount; ++index)
             {
                 const Character &member = pParty->members()[index];
-                state.ownMembers.push_back(member.name + " (" + Engine::localizeKnown(member.className, "class") + ")");
+                state.ownMembers.push_back(
+                    member.name + " (" + Engine::localizeKnown(displayClassName(member.className), "class") + ")");
             }
 
             for (const CoopSession::OtherPlayer &player : m_pCoopSession->otherPlayers())
             {
-                state.players.push_back(player.name + " (" + Engine::localizeKnown(player.className, "class") + " "
+                state.players.push_back(player.name + " ("
+                    + Engine::localizeKnown(displayClassName(player.className), "class") + " "
                     + std::to_string(player.level) + ")"
                     + (player.id == LocalPlayer ? " - " + Engine::tr("the host") : std::string())
                     + (player.away ? " - " + Engine::tr("away") : player.loadingMap
@@ -18364,55 +18674,44 @@ void GameApplication::openCoopMenuScreen()
     };
     actions.joinPassword = [this](const std::string &password) { m_pCoopSession->setJoinPassword(password); };
     actions.setAvatar = [this](size_t member) { setCoopAvatarMember(member); };
-    const auto joinCharacter = [this](const std::string &character, std::string &error)
+    // Joins through `join`, with the character file of that name when one is given: read first, so that a character
+    // that cannot go along opens no connection.
+    const auto joinAs = [this](const std::string &character, std::string &error, const std::function<bool()> &join)
     {
-        if (character.empty())
+        std::filesystem::path path;
+        std::optional<CharacterFile> file;
+
+        if (!character.empty())
         {
-            return true;
+            file = m_pCoopSession->readJoinCharacter(character, path, error);
+
+            if (!file)
+            {
+                return false;
+            }
         }
 
-        const std::optional<std::filesystem::path> path = characterFilePath(character);
-        std::optional<CharacterFile> file = path ? readCharacterFile(*path, error) : std::nullopt;
-
-        if (!file)
+        if (!join())
         {
             return false;
         }
 
-        m_pCoopSession->setJoinCharacter(std::move(*file), *path);
+        if (file)
+        {
+            m_pCoopSession->setJoinCharacter(std::move(*file), std::move(path));
+        }
+
         return true;
     };
-    actions.joinAddress = [this, joinCharacter](const std::string &address, const std::string &character,
+    actions.joinAddress = [this, joinAs](const std::string &address, const std::string &character,
         std::string &error)
     {
-        if (!m_pCoopSession->join(address, error))
-        {
-            return false;
-        }
-
-        if (!joinCharacter(character, error))
-        {
-            m_pCoopSession->leave();
-            return false;
-        }
-
-        return true;
+        return joinAs(character, error, [&]() { return m_pCoopSession->join(address, error); });
     };
-    actions.joinCode = [this, joinCharacter](const std::string &lobby, const std::string &code,
+    actions.joinCode = [this, joinAs](const std::string &lobby, const std::string &code,
         const std::string &character, std::string &error)
     {
-        if (!m_pCoopSession->joinByCode(lobby, code, error))
-        {
-            return false;
-        }
-
-        if (!joinCharacter(character, error))
-        {
-            m_pCoopSession->leave();
-            return false;
-        }
-
-        return true;
+        return joinAs(character, error, [&]() { return m_pCoopSession->joinByCode(lobby, code, error); });
     };
     actions.leave = [this]() { m_pCoopSession->leave(); };
     actions.stepOut = [this](std::string &error) { return m_pCoopSession->stepOut(std::nullopt, error); };
@@ -18429,7 +18728,8 @@ void GameApplication::openCoopMenuScreen()
             return false;
         }
 
-        CharacterFile file = makeCharacterFile(pParty->snapshot(), m_gameSession.ruleset());
+        CharacterFile file = makeCharacterFile(pParty->snapshot(), m_gameSession.ruleset(),
+            m_gameDataLoader.contentMods());
         return writeCharacterFile(*path, file, error);
     };
     actions.keepWorld = [this](const std::string &name, std::string &error)
@@ -18866,7 +19166,8 @@ bool GameApplication::startNewSession(std::optional<uint32_t> rosterId, bool ini
     const MapStartDestination startupDestination = resolveStartupDestination();
     m_gameSession.setCurrentMapFileName(startupDestination.mapFileName);
     m_gameSession.playthroughStatistics().beginNewPlaythrough(
-        worldIdOfMap(startupDestination.mapFileName), ruleset.id, statisticsDifficulty(ruleset));
+        worldIdOfMap(startupDestination.mapFileName), ruleset.id, statisticsDifficulty(ruleset),
+        statisticsChallengeMode(ruleset));
     // The debug quick start (a roster party or the configured start, without character creation).
     m_gameSession.playthroughStatistics().markAssisted(std::string(Engine::trNoop("debug start")));
     m_playthroughStatisticsMap.clear();
@@ -19001,7 +19302,7 @@ bool GameApplication::startNewSessionFromCharacterCreation(
     // the new party into the old game's save).
     if (m_pCoopSession != nullptr && (m_pCoopSession->joined() || m_pCoopSession->joining()))
     {
-        m_pCoopSession->leave();
+        m_pCoopSession->leaveAtOnce();
     }
 
     std::string rulesetError;
@@ -19040,7 +19341,8 @@ bool GameApplication::startNewSessionFromCharacterCreation(
     const MapStartDestination startupDestination =
         continentStartDestination.value_or(resolveStartupDestination());
     m_gameSession.playthroughStatistics().beginNewPlaythrough(
-        worldIdOfMap(startupDestination.mapFileName), options.ruleset.id, statisticsDifficulty(options.ruleset));
+        worldIdOfMap(startupDestination.mapFileName), options.ruleset.id, statisticsDifficulty(options.ruleset),
+        statisticsChallengeMode(options.ruleset));
 
     if (options.preserveDebugLoadout)
     {
@@ -19095,6 +19397,10 @@ bool GameApplication::startNewSessionFromCharacterCreation(
     {
         makeSoloRunParty(sessionParty);
         giveSoloRunStartScrolls(sessionParty);
+    }
+    else if (options.loneHero && !options.ruleset.isStandard())
+    {
+        makeLoneHeroParty(sessionParty);
     }
 
     setDebugTownPortalUnlocks(sessionParty, false);
@@ -19550,6 +19856,7 @@ void GameApplication::renderFrame(int width, int height, float mouseWheelDelta, 
         pActiveScreenForInput == nullptr && hudScreenStateForInput == GameplayHudScreenState::Gameplay
         && !GameplayQuickItems::needsCursor(m_gameSession.gameplayScreenRuntime())
         && !GameplayMenuRing::isOpen(m_gameSession.gameplayScreenRuntime()));
+    m_gameInputSystem.setGamepadTargeting(m_gameSession.gameplayScreenState().pendingSpellTarget().active);
     m_gameInputSystem.updateFromEngineInput(
         width,
         height,
@@ -20772,6 +21079,13 @@ bool GameApplication::processPendingMapMove()
                 m_gameSession.gameplayScreenRuntime().setStatusBarEvent(exit.text, 4.0f);
                 return false;
         }
+    }
+
+    // The players agreed to a trip into a dungeon that is to be reset, and nothing refused it.
+    if (pendingMapMove->resetMapOnDeparture)
+    {
+        boundGameRules().monsters.resetMap(*pendingMapMove->resetMapOnDeparture);
+        pendingMapMove->resetMapOnDeparture.reset();
     }
 
     // An ordinary move from a map itself leads to maps themselves.

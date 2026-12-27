@@ -2,6 +2,7 @@
 #include "engine/Localization.h"
 #include "game/party/PlaythroughStatistics.h"
 
+#include "game/gameplay/ActorEffectTime.h"
 #include "game/gameplay/CorpseLootRuntime.h"
 #include "game/gameplay/GameMechanics.h"
 #include "game/gameplay/PartyHostileAlert.h"
@@ -53,6 +54,7 @@ constexpr float PermanentWispSeconds = 1.0e9f;
 
 constexpr std::string_view SpellFailedText = Engine::trNoop("Spell failed");
 constexpr std::string_view NoValidTargetText = Engine::trNoop("No valid target exists!");
+constexpr std::string_view TargetNotDeadText = Engine::trNoop("This character is not dead");
 constexpr std::string_view HostileCreaturesNearbyText = Engine::trNoop("There are hostile creatures nearby!");
 constexpr std::string_view SummonLimitText = Engine::trNoop("This character can't summon any more monsters!");
 constexpr std::string_view WandAlreadyChargedText = Engine::trNoop("Wand already charged!");
@@ -307,7 +309,7 @@ int16_t summonWispMonsterIdForMastery(SkillMastery skillMastery)
 float summonWispDurationSeconds(uint32_t skillLevel, SkillMastery skillMastery)
 {
     const uint32_t minutesPerPoint = skillMastery >= SkillMastery::Master ? 15 : 5;
-    return secondsFromMinutes(static_cast<float>(minutesPerPoint * skillLevel));
+    return actorEffectSecondsFromGameMinutes(static_cast<float>(minutesPerPoint * skillLevel));
 }
 
 bool isSpellOutdoorOnly(SpellId spellId)
@@ -1058,6 +1060,17 @@ int standardHealAmount(SkillMastery mastery, uint32_t skillLevel)
     return 5 + perPoint * static_cast<int>(skillLevel);
 }
 
+int standardPowerCureAmount(uint32_t skillLevel)
+{
+    return 10 + 5 * static_cast<int>(skillLevel);
+}
+
+// What Shared Life adds to the hit points it shares out.
+int standardSharedLifeAmount(SkillMastery skillMastery, uint32_t skillLevel)
+{
+    return (skillMastery == SkillMastery::Grandmaster ? 4 : 3) * static_cast<int>(skillLevel);
+}
+
 // A rolled damage spell's damage after the caster's own share: Hesper's item effects (item_effects spell_damage_pct),
 // its Berserker's Seed while a hostile is in melee reach (DECISIONS H-91), the world's Hum
 // (Party::spellDamagePercentFor, 100 without one) and the map's (IGameplayWorldRuntime::spellDamagePercent: a solo
@@ -1553,6 +1566,49 @@ std::optional<FingerOfDeathOdds> resolveFingerOfDeath(
     return odds;
 }
 
+// Why Raise Dead or Resurrection does nothing for the target: both bring back the dead and the eradicated (Raise Dead
+// as far as the rules let its mastery) and wake the unconscious. Anyone else keeps their hit points, stone and zombies
+// included, as in the original. A ruleset's Resurrection that heals (MAW's from the book) also takes the living.
+// onlyWorstConditionKnown: a guest's try on another player's character, of which it knows the hit points and the one
+// condition shown (GameMechanics::displayedCondition). Stone hides death there: the host decides on one with no hit
+// points left.
+std::optional<std::string> revivalRefusal(
+    const Party &casterParty,
+    SpellId spellId,
+    SkillMastery mastery,
+    bool healsTheLiving,
+    bool onlyWorstConditionKnown,
+    const Character &target)
+{
+    const auto has = [&target](CharacterCondition condition)
+    {
+        return target.conditions.test(size_t(condition));
+    };
+
+    if (spellId != SpellId::RaiseDead && spellId != SpellId::Resurrection)
+    {
+        return std::nullopt;
+    }
+
+    if (has(CharacterCondition::Eradicated))
+    {
+        return spellId == SpellId::RaiseDead && mastery < SkillMastery::Grandmaster
+                && !casterParty.rules().spells.raiseDeadLiftsEradication(mastery)
+            ? std::optional<std::string>(Engine::tr("Not skilled enough"))
+            : std::nullopt;
+    }
+
+    const bool unconscious = has(CharacterCondition::Unconscious) || target.health <= 0;
+
+    if (healsTheLiving || has(CharacterCondition::Dead)
+        || (unconscious && (!has(CharacterCondition::Petrified) || onlyWorstConditionKnown)))
+    {
+        return std::nullopt;
+    }
+
+    return Engine::tr(TargetNotDeadText);
+}
+
 PartySpellCastResult makeFailure(
     uint32_t spellId,
     PartySpellCastStatus status,
@@ -1767,7 +1823,8 @@ PartySpellCastResult PartySpellSystem::castSpell(
     };
 
     const bool deferInvisibility = isSpellId(request.spellId, SpellId::CreateFood) || isSpellId(request.spellId, SpellId::FingerOfDeath)
-        || isSpellId(request.spellId, SpellId::MoonRay);
+        || isSpellId(request.spellId, SpellId::MoonRay) || isSpellId(request.spellId, SpellId::RaiseDead)
+        || isSpellId(request.spellId, SpellId::Resurrection);
 
     if (!deferInvisibility && party.hasPartyBuff(PartyBuffId::Invisibility))
     {
@@ -1848,8 +1905,8 @@ PartySpellCastResult PartySpellSystem::castSpell(
     const int tableRecoveryTicks = ownNumbers.recoveryTicks;
     const int baseSpellRecoveryTicks = spellRules.recoveryTicks(spellCast, tableRecoveryTicks);
     // Arcane Missiles: the table's cost is a missile's. A party pays the volley at the cast; a solo hero channels it
-    // in real time, paying each missile as it leaves (PartyMissileVolley). One action fires every missile in
-    // turn-based combat.
+    // in real time, paying each missile as it leaves (PartyMissileVolley). In turn-based combat it is a volley for
+    // both, and the turn queue waits for its missiles.
     const bool arcaneMissiles = spellIdFromValue(request.spellId) == SpellId::ArcaneMissiles;
     const bool turnBasedWorld = worldRuntime.turnBasedActorMode() != ActorTurnBasedMode::RealTime;
     const bool missileChannel = arcaneMissiles && party.soloRun() && !turnBasedWorld;
@@ -2234,6 +2291,17 @@ PartySpellCastResult PartySpellSystem::castSpell(
                 rule->effectKind,
                 Engine::tr("Need character target"));
         }
+
+        // Refused at no cost: no spell points, no recovery, and a scroll goes back (targetRefused).
+        if (const std::optional<std::string> refusal = revivalRefusal(party, spellId, skillMastery,
+                rulesetHeal.has_value(), request.guestPreview && request.pTargetParty != nullptr,
+                *targetParty.combatant(*request.targetCharacterIndex)))
+        {
+            PartySpellCastResult refused = makeFailure(
+                request.spellId, PartySpellCastStatus::Failed, rule->targetKind, rule->effectKind, *refusal);
+            refused.targetRefused = true;
+            return refused;
+        }
     }
     else if (rule->targetKind == PartySpellCastTargetKind::CharacterOrWorldTarget)
     {
@@ -2475,7 +2543,9 @@ PartySpellCastResult PartySpellSystem::castSpell(
 
     if (rule->effectKind == PartySpellCastEffectKind::PartyBuff)
     {
-        if (spellId == SpellId::Invisibility && partyHasYellowAlert(worldRuntime))
+        // As in the original, a hostile that keeps the alert gem from green refuses it, whether or not it has seen the
+        // party (OY-473).
+        if (spellId == SpellId::Invisibility && !partyHasGreenAlert(worldRuntime))
         {
             return makeFailureWithRecovery(
                 PartySpellCastStatus::Failed,
@@ -2717,20 +2787,6 @@ PartySpellCastResult PartySpellSystem::castSpell(
                     Engine::tr("Need character target"));
             }
 
-            // Below Grandmaster, Raise Dead leaves the eradicated under rules that keep the engine's limit (MAW).
-            const Character *pRestored = targetParty.combatant(*request.targetCharacterIndex);
-
-            if (spellId == SpellId::RaiseDead && skillMastery < SkillMastery::Grandmaster && pRestored != nullptr
-                && pRestored->conditions.test(size_t(CharacterCondition::Eradicated))
-                && !party.rules().spells.raiseDeadLiftsEradication(skillMastery))
-            {
-                return makeFailureWithRecovery(
-                    PartySpellCastStatus::Failed,
-                    rule->targetKind,
-                    rule->effectKind,
-                    Engine::tr(SpellFailedText));
-            }
-
             castSucceeded = true;
 
             if (rulesetHeal)
@@ -2818,8 +2874,7 @@ PartySpellCastResult PartySpellSystem::castSpell(
                 totalHealth += std::max(0, member.health);
             }
 
-            totalHealth += rulesetHeal.value_or(static_cast<int>(
-                (skillMastery == SkillMastery::Grandmaster ? 4 : 3) * static_cast<int>(skillLevel)));
+            totalHealth += rulesetHeal.value_or(standardSharedLifeAmount(skillMastery, skillLevel));
             const int memberCount = std::max<int>(1, static_cast<int>(party.members().size()));
             const int share = std::max(0, totalHealth / memberCount);
 
@@ -2830,7 +2885,7 @@ PartySpellCastResult PartySpellSystem::castSpell(
         }
         else if (spellId == SpellId::PowerCure)
         {
-            const int healAmount = rulesetHeal.value_or(10 + static_cast<int>(5 * skillLevel));
+            const int healAmount = rulesetHeal.value_or(standardPowerCureAmount(skillLevel));
 
             for (size_t memberIndex = 0; memberIndex < party.combatantCount(); ++memberIndex)
             {
@@ -3386,17 +3441,7 @@ PartySpellCastResult PartySpellSystem::castSpell(
             weave(first, 0);
             castSucceeded = worldRuntime.castPartySpellProjectile(first);
 
-            // Turn-based: the one action sends every missile now.
-            for (size_t shotIndex = 1; castSucceeded && turnBasedWorld && shotIndex < shots.size(); ++shotIndex)
-            {
-                GameplayPartySpellProjectileRequest missile = worldRequest;
-                missile.damage = shots[shotIndex].damage;
-                missile.critical = shots[shotIndex].critical;
-                weave(missile, shotIndex);
-                worldRuntime.castPartySpellProjectile(missile);
-            }
-
-            if (castSucceeded && !turnBasedWorld && shots.size() > 1)
+            if (castSucceeded && shots.size() > 1)
             {
                 // The interval runs faster with whatever speeds the caster's recovery: the rules' (haste auras, a
                 // solo run's Onslaught), an implant's, and haste on the member.
@@ -4478,8 +4523,11 @@ std::optional<uint32_t> PartySpellSystem::manaCost(
         return 0u;
     }
 
-    return static_cast<uint32_t>(
-        party.rules().spells.manaCost(cast, spellNumbersAtMastery(*pOwnEntry, skillMastery).manaCost));
+    const SpellMasteryNumbers numbers = spellNumbersAtMastery(*pOwnEntry, skillMastery);
+    const uint32_t cost = static_cast<uint32_t>(party.rules().spells.manaCost(cast, numbers.manaCost));
+    // A party pays an Arcane Missiles volley whole at the cast; a solo hero's channel pays missile by missile.
+    const bool volley = isSpellId(spellId, SpellId::ArcaneMissiles) && !party.soloRun();
+    return volley ? cost * std::max<uint32_t>(1, numbers.projectileCount) : cost;
 }
 
 std::optional<PartySpellSystem::DamagePreview> PartySpellSystem::damagePreview(
@@ -4529,9 +4577,10 @@ std::optional<PartySpellSystem::DamagePreview> PartySpellSystem::damagePreview(
     preview.hit.minimum = casterSpellDamage(party, caster, hit->minimum, mapSpellDamagePercent, percent);
     preview.hit.average = casterSpellDamage(party, caster, hit->average, mapSpellDamagePercent, percent);
     preview.hit.maximum = casterSpellDamage(party, caster, hit->maximum, mapSpellDamagePercent, percent);
-    // Ice Blast's ball strikes as its shards.
+    // Ice Blast's ball strikes as its shards, Arcane Missiles as a volley.
     preview.hits = rule->effectKind == PartySpellCastEffectKind::MultiProjectile
             || isSpellId(castsAsSpellId(spellId), SpellId::IceBlast)
+            || isSpellId(castsAsSpellId(spellId), SpellId::ArcaneMissiles)
         ? spellNumbersAtMastery(*pSpellEntry, skillMastery).projectileCount
         : 1;
     return preview;
@@ -4571,6 +4620,55 @@ std::optional<int> PartySpellSystem::healAmount(
     return spellIdFromValue(castsAsSpellId(spellId)) == SpellId::Heal
         ? std::optional<int>(standardHealAmount(skillMastery, skillLevel))
                                                       : std::nullopt;
+}
+
+std::optional<PartySpellSystem::HealPreview> PartySpellSystem::healPreview(
+    const Party &party,
+    const Character &caster,
+    const SpellTable &spellTable,
+    uint32_t spellId)
+{
+    // A class spell in a heal's slot (MAW's Death Knight has Blood Leech in Heal's) is another spell.
+    if (party.rules().spells.classSpellMastery(caster, spellId))
+    {
+        return std::nullopt;
+    }
+
+    const SpellEntry *pOwnEntry = spellTable.findById(static_cast<int>(spellId));
+    uint32_t skillLevel = 0;
+    SkillMastery skillMastery = SkillMastery::None;
+
+    // A known spell above the caster's mastery (after a skill reset) cannot be cast.
+    if (pOwnEntry == nullptr || !resolveSpellSkill(caster, spellId, {}, skillLevel, skillMastery)
+        || skillMastery < pOwnEntry->requiredMastery)
+    {
+        return std::nullopt;
+    }
+
+    const SpellId spell = spellIdFromValue(castsAsSpellId(spellId));
+    std::optional<int> amount = healAmount(party, caster, spellTable, spellId);
+
+    // Standard's party heals are left out of healAmount: its callers choose a single target.
+    if (!amount && spell == SpellId::PowerCure)
+    {
+        amount = standardPowerCureAmount(skillLevel);
+    }
+    else if (!amount && spell == SpellId::SharedLife)
+    {
+        amount = standardSharedLifeAmount(skillMastery, skillLevel);
+    }
+
+    if (!amount || *amount <= 0)
+    {
+        return std::nullopt;
+    }
+
+    HealPreview preview;
+    preview.amount = *amount;
+    preview.reach = spell == SpellId::PowerCure ? HealReach::EveryMember
+        : spell == SpellId::SharedLife          ? HealReach::SharedPool
+                                                : HealReach::OneMember;
+    return preview;
 }
 
 // Meteor Shower and Starburst rain down on the point itself rather than flying towards it. The far point's height is

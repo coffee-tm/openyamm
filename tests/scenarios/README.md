@@ -81,7 +81,8 @@ A ruleset also takes `bow_disabled: true`
 bow_disabled}}` checks; `assert: {projectiles: {source: party, ...}}` counts the party's live missiles instead of
 the actors' (`maw_bow_disabled.yml`).
 `new_game_flow: {ruleset: "standard:solo"}` is a solo run under Standard rules (a party of one, as the New Game
-screen's Solo run row starts it); `"standard"` alone is the default. Scenarios play with the Gameplay setting Party
+screen's Solo run row starts it); `"standard"` alone is the default. `new_game_flow: {ruleset: {id: maw}, lone_hero:
+true}` starts MAW's Lone hero challenge (`rulesets/maw_one_hero.yml`). Scenarios play with the Gameplay setting Party
 pouches off whatever settings.ini says; `new_game_flow: {party_pouches: true}` turns it on for that game (Standard's
 alchemy and quest pouches: `rulesets/quest_pouch_lich_promotion.yml`).
 A `new_game_flow` party member may carry `quick_spell: <table name>`, the spell its quick-cast key (`cast_ready`)
@@ -235,8 +236,8 @@ three save scenarios in order, in one user-data folder.
 
 For swimming (scene `water_volumes`, docs/INDOOR_OPEN_SKY.md "Swimming"): `assert: {water: {state, eye_under,
 breath_min, breath_max, drowning_ticks_min, drowning_ticks_max, foot_z_min, foot_z_max}}` checks the party's water
-state (`dry`, `wading`, `falling`, `bed`, `submerged`, `surface`, `surface_jump`), its breath (1 full, 1 with the eye
-out), the drowning ticks taken on this map and its feet's height; the swim keys are `movement_segment`'s `jump`,
+state (`dry`, `wading`, `falling`, `bed`, `submerged`, `surface`, `surface_jump`, `water_walk`: Water Walk carries it on
+the surface, `mm9/water_walk_*.yml`), its breath (1 full, 1 with the eye out), the drowning ticks taken on this map and its feet's height; the swim keys are `movement_segment`'s `jump`,
 `fly_up`, `fly_down` with the pitch from `start` (Verhoffin Ruins' `scenario_swim.yml`).
 `assert: {actor_visible: {actor_index, over_water: bool}}` checks whether an outdoor walker's centre stands over deep
 water with no deck under it, as the water rule tests it (`xeen/x1_bridge_walkers.yml`).
@@ -244,6 +245,8 @@ water with no deck under it, as the water rule tests it (`xeen/x1_bridge_walkers
 by is the room its place lies in (`coop/net_replica_monsters_indoor.yml`).
 `assert: {actor_visible: {actor_index, got_hit: bool, dying: bool}}` checks whether a monster plays its hit reaction
 or its dying clip (`arcane/standard_time_stop_held_death.yml`).
+`assert: {actor_visible: {actor_index, z_min, z_max}}` checks the height a monster's feet are at, dead or alive
+(`turn_based/falling_bodies_land.yml`).
 
 For monster AI (AI arenas, [mm9/ai/README.md](mm9/ai/README.md)): `ai_arena: {path, log}` sets an arena up (the map's
 actors hidden, the arena's monsters spawned, the party placed, the decision trace on), `assert: {ai_trace:
@@ -541,6 +544,36 @@ needs two guests (one guest's changes not adding to the states another is sent) 
 - `tools/coop_bad_line/run.sh [delay_ms] [jitter_ms] [loss_permille]` runs every `net_*.yml` over such a line (a copy
   of each gets the step). The scenarios' waits are written for a good line, so much more than 100 ms each way fails
   them for being late.
+
+**Shared skills, shared pouch, gifts, Cover and horseshoes (2026-12-23).**
+
+- `coop/net_session_rules.yml` (all on in both games of a session, nothing alone; `coop rule`, for tests, is the host's),
+  `coop/net_shared_skills.yml` (a guest without Merchant pays the host's price, its own while the rule is off),
+  `net_shared_skills_guest_lends.yml` (the other way round, MAW with Solo Run, and after the guest left),
+  `net_shared_skills_map.yml` (after a change of the map) and `net_shared_skills_host_stops.yml` (the rule switched during
+  a travel vote, and the session ended, with a shop open). A scenario that checks what a guest pays beside a host with
+  Merchant (the fixtures' cleric knows every skill) turns the sharing off first, `coop rule skills off`, as
+  `net_guest_buys_ride.yml` and `net_guest_house_services*.yml` do.
+- `coop/net_shared_pouch.yml` (and `_maw_solo`, `_maw_party`): one sword from the guest through the pouch to the host
+  and back, counted in both games at every step; the chat's lines; the rule switched off while the pouch holds things.
+- `coop/net_shared_pouch_two_takers.yml`: a 400 ms line; two takers of one item, and requests sent twice.
+- `coop/net_shared_pouch_kept.yml`: the pouch after the guest left and came back, after a save and a load, and not in a
+  world copy.
+- `coop/net_shared_pouch_clicks.yml`: the same by clicks in a guest's game, on the inventory page and beside a chest.
+- `coop/net_shared_pouch_sale.yml`: sales by a guest and by the host at a shop's Sell screen, the gold in both games, one chat line for two sales, and no sale without that screen.
+- `coop/net_shared_pouch_sale_waiting.yml`: a 400 ms line; a sale of the guest's own sword while its shared sale waits.
+- `coop/net_shared_pouch_loot.yml`: a guest's Share loot, and one chat line for two takes.
+- `coop/net_shared_pouch_look.yml`: an unidentified thing in the pouch, looked at without the skill and then with it.
+- `coop/net_shared_pouch_leave_early.yml`, `_dead_line`, `_host_stops`, `_map_refused`: a request under way when the
+  guest leaves or steps out, the line dies, the host ends the game, or the next map does not load.
+- `coop/net_shared_pouch_trash_mixed.yml`: Sell trash with own and shared things in one go.
+- Console, for testing: `coop refuse_map` (the host's next map does not load in this guest's game).
+- Console: `coop pouch show|hold|put|loot|take|look|sell|find [item id]` (`find`: a thing as if picked up, in the new loot pouch), `coop check <player> shared_items`.
+- `combat_log` has a key `cover_max`. `coop/net_maw_cover_*.yml` and `net_maw_guest_retaliation.yml`: Cover between players and what it earns.
+- `read_letter(item_id)` in `play_lua` is a click on a letter in a pouch the game only shows: true when it opened, stayed
+  after the click was let go, and closed with the next one (`net_guest_reads_letter.yml`).
+- `escape()` in `play_lua` presses and releases Escape over play: it calls off a spell that waits for its target, or closes
+  the open window (`net_guest_scroll.yml`).
 
 **Running them all, and the line (2026-11-28).** `tests/scenarios/coop/run.sh [name pattern ...]` runs the folder (or
 the scenarios a pattern names: `'net_mm9_*'`) one after another, each through `tools/heavy.sh` with a user data

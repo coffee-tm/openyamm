@@ -5,6 +5,7 @@
 #include "game/mm9/Mm9Formation.h"
 #include "game/party/Party.h"
 #include "game/party/QuickItemSlot.h"
+#include "game/rules/ItemRules.h"
 #include "game/rules/MonsterRules.h"
 #include "game/ui/GameplayUiController.h"
 #include "game/ui/HudReading.h"
@@ -341,7 +342,9 @@ enum class GameplayDialoguePointerTargetType
     // Cancel of the popup that offers to reset a cleared dungeon (transitionResetPopupOpen).
     ResetPopupCancel,
     // A scroll button of the MM9 conversation bar: index 0 up, 1 down.
-    Mm9TalkScroll
+    Mm9TalkScroll,
+    // The "Next" row of a topic list longer than the panel: index is the action it selects, whose page then shows.
+    NextTopicPage
 };
 
 struct GameplayDialoguePointerTarget
@@ -391,6 +394,9 @@ struct GameplaySpellbookPointerTarget
 
     bool operator==(const GameplaySpellbookPointerTarget &other) const = default;
 };
+
+// Begins the id of a Dimension Door's destination (its door's key follows).
+inline const std::string DimensionDoorActionPrefix = "DimensionDoor:";
 
 struct GameplayTownPortalDestination
 {
@@ -614,6 +620,8 @@ enum class GameplayJournalPointerTargetType
     AuraPanel,
     // The Trainers notes' finder targets (GameplayJournalTrainers.h), packed into noteId.
     TrainerFinder,
+    // The Quests page's targets (GameplayJournalQuests.h), packed into noteId.
+    QuestPage,
     JournalContinent,
     PrevPageButton,
     NextPageButton,
@@ -948,6 +956,8 @@ struct GameplayOverlayInteractionState
     // Where the journal map marks the map's last living monsters (GameplayMapProgressBar::showsRemainingMonsters),
     // empty when it marks none: found by the same walk.
     HudReading<std::vector<GameplayWorldPoint>, const IGameplayWorldRuntime *> remainingMonsterMarks;
+    // The item popup's comparison (ItemRules::comparisonLines) of an item for a party member: it copies the party.
+    HudReading<std::vector<ItemInspectLine>, std::pair<InventoryItem, size_t>> itemComparison;
     // A solo run's action-bar swap slot (a weapon slot with id 1) was pressed: swap the melee weapon and the bow.
     bool soloWeaponSwapRequested = false;
     // A solo run's action bar asked for a talent (its index in the talent table), used by the world interaction frame.

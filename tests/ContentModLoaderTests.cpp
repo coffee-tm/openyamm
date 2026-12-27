@@ -20,11 +20,13 @@
 
 #include <doctest/doctest.h>
 
+#include <algorithm>
 #include <chrono>
 #include <filesystem>
 #include <optional>
 #include <random>
 #include <string>
+#include <unordered_map>
 #include <utility>
 #include <vector>
 
@@ -210,6 +212,91 @@ TEST_CASE("content mod relic never rolls, and a mod item is its mod's package")
     CHECK_FALSE(rolls(14001));
 }
 
+TEST_CASE("a save drops undefined items from its maps and still refuses one the party holds")
+{
+    using namespace OpenYAMM::Engine;
+    const std::filesystem::path sourceRoot = OPENYAMM_SOURCE_DIR;
+    AssetFileSystem assetFileSystem;
+    REQUIRE(assetFileSystem.initialize(sourceRoot, sourceRoot / "assets_dev", AssetScaleTier::X1, "mm7"));
+    GameDataLoader loader;
+    REQUIRE(loader.loadCommonForGameplay(assetFileSystem));
+    const ItemTable &items = loader.getItemTable();
+    REQUIRE(items.get(4004) == nullptr);
+    GameSaveData save;
+    std::string error;
+    const auto loads = [&]()
+    {
+        return validateRequiredContentPackages(
+            save, items, loader.getHouseTable(), loader.getLoadedContentPackageSchemas(), error);
+    };
+
+    // Indoors: a carrier, a corpse, an event's gifts and the floor, each beside an item that exists.
+    IndoorSceneRuntime::Snapshot &scene = save.indoorSceneStates["castle.blv"];
+    MapDeltaData &map = scene.mapDeltaData.emplace();
+    map.actors.resize(2);
+    map.actors[0].carriedItemId = 4004;
+    map.actors[1].carriedItemId = 1;
+    map.spriteObjects.resize(3);
+    writeSpriteObjectContainedItemPayload(map.spriteObjects[0].rawContainingItem, 4004);
+    writeSpriteObjectContainedItemPayload(map.spriteObjects[1].rawContainingItem, 1);
+    map.spriteObjects[2].heldItem.emplace().objectDescriptionId = 4004;
+    auto &corpse = scene.worldRuntime.mapActorCorpseViews.emplace_back().emplace();
+    corpse.items.resize(3);
+    corpse.items[0].item.objectDescriptionId = 4004;
+    corpse.items[1].item.objectDescriptionId = 1;
+    corpse.items[2].isGold = true;
+    EventRuntimeState &events = scene.eventRuntimeState.emplace();
+    events.actorItemOverrides = {{0, 4004}, {1, 1}};
+    events.actorExtraItemOverrides[0] = {4004, 1};
+
+    // Outdoors: a carrier and the ground.
+    OutdoorWorldRuntime::Snapshot &outside = save.outdoorWorldStates["out09.odm"];
+    outside.mapActors.emplace_back().specialItemId = 4004;
+    outside.worldItems.resize(2);
+    outside.worldItems[0].item.objectDescriptionId = 4004;
+    outside.worldItems[1].item.objectDescriptionId = 1;
+    save.party.campaign.npcItemOverrides[7] = 4004;
+
+    CHECK_FALSE(loads());
+    CHECK(error == "save references missing item definition 4004");
+    const std::vector<std::string> lines = dropUndefinedWorldItems(save, items);
+    CHECK(lines.size() == 8);
+    CHECK(std::find(lines.begin(), lines.end(), "castle.blv: monster 0 carries item 4004, which no items table "
+        "defines; it was removed") != lines.end());
+    CHECK_MESSAGE(loads(), error);
+
+    // The items that exist stay where they were.
+    CHECK(map.actors[0].carriedItemId == 0);
+    CHECK(map.actors[1].carriedItemId == 1);
+    CHECK((map.spriteObjects[0].attributes & SpriteAttrRemoved) != 0);
+    CHECK((map.spriteObjects[1].attributes & SpriteAttrRemoved) == 0);
+    CHECK((map.spriteObjects[2].attributes & SpriteAttrRemoved) != 0);
+    REQUIRE(corpse.items.size() == 2);
+    CHECK(corpse.items[0].item.objectDescriptionId == 1);
+    CHECK(corpse.items[1].isGold);
+    CHECK(events.actorItemOverrides == std::unordered_map<uint32_t, uint32_t>{{1, 1}});
+    CHECK(events.actorExtraItemOverrides[0] == std::vector<uint32_t>{1});
+    CHECK(outside.mapActors[0].specialItemId == 0);
+    REQUIRE(outside.worldItems.size() == 1);
+    CHECK(outside.worldItems[0].item.objectDescriptionId == 1);
+    CHECK(save.party.campaign.npcItemOverrides[7] == 0);
+    CHECK(dropUndefinedWorldItems(save, items).empty());
+
+    // What the party dropped or holds is its own: never taken, and the load is refused as before.
+    outside.worldItems[0].item.objectDescriptionId = 4004;
+    outside.worldItems[0].attributes = SpriteAttrDroppedByPlayer;
+    map.spriteObjects[1].attributes = SpriteAttrDroppedByPlayer;
+    writeSpriteObjectContainedItemPayload(map.spriteObjects[1].rawContainingItem, 4004);
+    CHECK(dropUndefinedWorldItems(save, items).empty());
+    CHECK_FALSE(loads());
+    outside.worldItems.clear();
+    map.spriteObjects.clear();
+    CHECK_MESSAGE(loads(), error);
+    save.party.waitingGivenItems.emplace_back().objectDescriptionId = 4004;
+    CHECK(dropUndefinedWorldItems(save, items).empty());
+    CHECK_FALSE(loads());
+}
+
 TEST_CASE("content mod item_effects give signed bonuses to a mod's own item and refuse a foreign item")
 {
     using namespace OpenYAMM::Engine;
@@ -323,8 +410,18 @@ TEST_CASE("content mod house type_index names an existing stock rule")
     CHECK_MESSAGE(problems.empty(), joined(problems));
 
     CHECK(textContains(refusal(assetFileSystem,
-        houseMod("- {number: 2001, type: Weapon Shop, type_index: 1, price_multiplier: 6, name: Blades, map: 1}\n")),
-        "price_multiplier must be below 6"));
+        houseMod("- {number: 2001, type: Weapon Shop, type_index: 1, price_multiplier: 5.5, name: Blades, map: 1}\n")),
+        "price_multiplier must be at most 5"));
+
+    // Up to 5 a fraction passes, and the game's prices use it.
+    GameDataLoader fractional;
+    fractional.setContentMods({houseMod("- {number: 2001, type: Weapon Shop, type_index: 1, name: Blades, map: 1, "
+        "price_multiplier: 4.5, skill_price_multiplier: 1.25}\n")});
+    REQUIRE(fractional.loadCommonForGameplay(assetFileSystem));
+    CHECK_MESSAGE(fractional.contentModProblems().empty(), joined(fractional.contentModProblems()));
+    REQUIRE(fractional.getHouseTable().get(2001) != nullptr);
+    CHECK(fractional.getHouseTable().get(2001)->priceMultiplier == doctest::Approx(4.5));
+    CHECK(fractional.getHouseTable().get(2001)->skillPriceMultiplier == doctest::Approx(1.25));
 
     // A row that no section of its type has.
     const std::string refused = refusal(assetFileSystem,
@@ -781,4 +878,40 @@ TEST_CASE("content mod set formula counts intact pieces and patches the party sp
     stale.tables.back().text =
         "- target: engine:spell/8\n  expect: {party_damage_percent: 100}\n  set: {party_damage_percent: 120}\n";
     CHECK(textContains(refusal(assets, stale), "engine:spell/8"));
+}
+
+TEST_CASE("content mod scripts load together, in their order, as play loads them")
+{
+    using namespace OpenYAMM::Engine;
+    const std::filesystem::path sourceRoot = OPENYAMM_SOURCE_DIR;
+    const uint64_t tickCount = static_cast<uint64_t>(std::chrono::steady_clock::now().time_since_epoch().count());
+    const std::filesystem::path modsRoot =
+        std::filesystem::temp_directory_path() / ("openyamm_content_scripts_" + std::to_string(tickCount));
+    writeContentModTestFile(modsRoot / "isle" / "scripts" / "a.lua", "Isle = {price = 5}\n");
+    writeContentModTestFile(modsRoot / "isle" / "scripts" / "b.lua", "");
+    InstalledContentOptions options;
+    options.modsRoot = modsRoot;
+    AssetFileSystem assetFileSystem;
+    REQUIRE(assetFileSystem.initialize(sourceRoot, sourceRoot / "assets_dev", AssetScaleTier::X1,
+        createUniformAssetScaleProfile(AssetScaleTier::X1), "mm7", options));
+    REQUIRE(assetFileSystem.setPrivateMods({{"isle", {"scripts/a.lua", "scripts/b.lua"}, {}}}));
+    const auto scriptMod = [&modsRoot](const std::string &scripts, const std::string &second)
+    {
+        writeContentModTestFile(modsRoot / "isle" / "scripts" / "b.lua", second);
+        return loaderMod("isle", "worlds: [mm7]\nscripts: [" + scripts + "]\n", {});
+    };
+    GameDataLoader loader;
+    loader.setContentMods({scriptMod("scripts/a.lua, scripts/b.lua", "Isle.price = Isle.price + 1\n")});
+    std::vector<std::string> problems;
+    CHECK(loader.preflightContentMods(assetFileSystem, standardRulesetDefinition(), AdventureScenario::Original,
+        problems));
+    CHECK_MESSAGE(problems.empty(), joined(problems));
+    // The other way round the name is not there yet, here as in play.
+    CHECK(textContains(refusal(assetFileSystem, scriptMod("scripts/b.lua, scripts/a.lua", "Isle.price = 1\n")),
+        "scripts/b.lua:1: attempt to index a nil value"));
+    // One broken script is named once.
+    const std::string broken = refusal(assetFileSystem, scriptMod("scripts/b.lua, scripts/a.lua", "error('no')\n"));
+    CHECK(broken.find("scripts/b.lua:1") != std::string::npos);
+    CHECK(broken.find("scripts/b.lua:1") == broken.rfind("scripts/b.lua:1"));
+    std::filesystem::remove_all(modsRoot);
 }

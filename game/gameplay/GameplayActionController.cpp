@@ -2201,6 +2201,8 @@ GameplayActionController::PartyAttackExecutionResult GameplayActionController::e
         if (const MonsterTable::MonsterStatsEntry *pStats = config.pMonsterTable->findStatsById(target->monsterId))
         {
             attackContext.targetKindFlags = pStats->kindFlags;
+            attackContext.targetLevel = target->rulesetFacts.level > 0 ? target->rulesetFacts.level : pStats->level;
+            attackContext.targetEarthResistance = pStats->earthResistance;
         }
     }
 
@@ -2211,6 +2213,11 @@ GameplayActionController::PartyAttackExecutionResult GameplayActionController::e
         attackContext.nowSeconds = double(config.pWorldRuntime->gameMinutes()) * 2.0;
 
         attackContext.targetHostile = target->hostileToParty;
+
+        GameplayActorInspectState targetState = {};
+        attackContext.targetParalyzed = attack.paralyzeTarget
+            && config.pWorldRuntime->actorInspectState(target->actorIndex, 0, targetState)
+            && targetState.paralyzeRemainingSeconds > 0.0f;
 
         // The crowd around a blow's target (MAW's Assassination thins its bonus by it, MCC:414-421).
         if (attack.mode == CharacterAttackMode::Melee)
@@ -2263,9 +2270,11 @@ GameplayActionController::PartyAttackExecutionResult GameplayActionController::e
     };
     finishAttack(attack);
 
+    // The solo bow talents take the class's own blaster for its bow (the Marksman's).
+    const bool shotAsBow = ClassWeapons::shootsAsBow(*pAttacker, attack.mode, config.pItemTable);
     // Multishot's fan: as many headings as its arrows, each shot as the bow shoots (a Master bow's two arrows).
     uint8_t arrowsPerHeading = 1;
-    if (config.talentFanArrows > 1 && attack.mode == CharacterAttackMode::Bow)
+    if (config.talentFanArrows > 1 && shotAsBow)
     {
         arrowsPerHeading = std::max<uint8_t>(1, attack.projectileCount);
         attack.projectileCount = config.talentFanArrows;
@@ -2521,8 +2530,8 @@ GameplayActionController::PartyAttackExecutionResult GameplayActionController::e
                         .partyBlast = dragonBreathBlastFacts(party, *pAttacker, config.pSpellTable, attack),
                     });
 
-                // A solo dragon's view kicks up as the breath leaves its mouth.
-                if (attacked && party.soloRun() && config.pRuntime != nullptr
+                // A first-person dragon's view kicks up as the breath leaves its mouth.
+                if (attacked && config.pRuntime != nullptr && config.pRuntime->firstPersonHero()
                     && config.pRuntime->settingsSnapshot().meleeCameraKick)
                 {
                     config.pWorldRuntime->actorHitFeedback().triggerCameraKick(0.0f, 1.0f, BreathCameraKickRadians);
@@ -2627,11 +2636,11 @@ GameplayActionController::PartyAttackExecutionResult GameplayActionController::e
                     attack.projectileSpreadArcRadians > 0.0f ? std::nullopt : result.targetActorIndex,
                 .homing = attack.homing,
                 .critical = attack.criticalDamage,
-                .chainCount = attack.mode == CharacterAttackMode::Bow ? config.chainCount : uint8_t(0),
+                .chainCount = shotAsBow ? config.chainCount : uint8_t(0),
                 .chainShare = config.chainShare,
                 .chainRadius = config.chainRadius,
                 // A solo run's ordinary bow attack: all its arrows share one cooldown_per_hit credit.
-                .hitCredit = attack.mode == CharacterAttackMode::Bow && !config.talentBlow && config.pRuntime != nullptr
+                .hitCredit = shotAsBow && !config.talentBlow && config.pRuntime != nullptr
                         && config.pRuntime->soloTalents()
                     ? std::make_shared<bool>(true)
                     : nullptr,

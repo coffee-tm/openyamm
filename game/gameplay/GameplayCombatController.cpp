@@ -9,6 +9,7 @@
 #include "game/party/SpellIds.h"
 #include "game/party/SpellSchool.h"
 #include "game/gameplay/GameplayScreenRuntime.h"
+#include "game/gameplay/Mm9ActorRules.h"
 #include "game/items/ItemEnchantRuntime.h"
 #include "game/items/ItemRuntime.h"
 #include "game/rules/ClassResources.h"
@@ -112,7 +113,7 @@ void IGameplayWorldRuntime::modifyDamage(ModGameplayEvent &event, int &amount)
 }
 
 void IGameplayWorldRuntime::modifyPartyHit(ModGameplayEvent &event, const PartyDamageSource &source,
-    size_t actor, int monster, bool critical, int hp, int &amount)
+    size_t actor, int monster, bool critical, int hp, int maxHp, int &amount)
 {
     if (source.pResolved == nullptr || party() == nullptr || source.member >= party()->members().size()
         || monster <= 0 || amount <= 0)
@@ -128,6 +129,7 @@ void IGameplayWorldRuntime::modifyPartyHit(ModGameplayEvent &event, const PartyD
     event.monster = uint32_t(monster);
     event.critical = critical;
     event.hpBefore = hp;
+    event.maxHp = maxHp;
     event.damageType = evtDamageTypeFromCombatDamageType(source.type);
     modifyDamage(event, amount);
     *source.pResolved = amount;
@@ -548,6 +550,28 @@ void showHitStatus(
     pRuntime->setStatusBarEvent(status);
 }
 
+// pCovered: whose blow it was; none when a party of one covers itself and halves it.
+std::string coverText(const Character &coverer, const Character *pCovered)
+{
+    return pCovered == nullptr
+        ? Engine::tr("{name} covers the blow", {{"name", coverer.displayName()}})
+        : Engine::tr("{name} covers {covered}",
+            {{"name", coverer.displayName()}, {"covered", pCovered->displayName()}});
+}
+
+// The log says so too, before the blow the coverer takes.
+void logCover(const Character &coverer, const Character *pCovered)
+{
+    if (CombatLog *pLog = recordingCombatLog())
+    {
+        CombatLogEntry entry;
+        entry.kind = CombatLogKind::Cover;
+        entry.attacker = coverer.displayName();
+        entry.target = pCovered != nullptr ? pCovered->displayName() : std::string();
+        pLog->add(std::move(entry), false);
+    }
+}
+
 uint32_t animationTicks(const GameplayScreenRuntime *pRuntime)
 {
     if (pRuntime != nullptr)
@@ -775,11 +799,34 @@ bool applyMemberHit(const GameplayCombatController::PendingCombatEventContext &c
     hit.damageType = evtDamageTypeFromCombatDamageType(event.damageType);
     hit.ranged = event.type != GameplayCombatController::CombatEventType::MonsterMeleeImpact;
     hit.hpBefore = member.health;
+    hit.maxHp = Party::effectiveMaximumHealth(member);
     const bool dead = member.conditions.test(size_t(CharacterCondition::Dead));
     pWorld->modifyDamage(hit, amount);
     const bool applied = context.party.applyDamageToMember(index, amount, "", allowUnconscious);
     pWorld->finishDamage(hit, member.health, !dead && member.conditions.test(size_t(CharacterCondition::Dead)));
     return applied;
+}
+
+// The damage of a monster's hit on this party: less for the attack missiles of a monster that spares low-level parties
+// (Mm9AiProfile::fullShotLevel).
+int shotDamageForPartyLevel(
+    const GameplayCombatController::PendingCombatEventContext &context,
+    const GameplayCombatController::CombatEvent &event,
+    const GameplayCombatActorInfo &sourceActor)
+{
+    if (event.type != GameplayCombatController::CombatEventType::PartyProjectileImpact || event.spellId != 0
+        || event.damage <= 0)
+    {
+        return event.damage;
+    }
+
+    const MonsterTable *pMonsterTable = context.pWorldRuntime->monsterTable();
+    const MonsterModifierSet *pModifiers =
+        pMonsterTable != nullptr ? pMonsterTable->findModifiers(sourceActor.monsterId) : nullptr;
+
+    return pModifiers != nullptr && pModifiers->mm9Ai
+        ? mm9ShotDamage(event.damage, int(context.party.averageLevel()), pModifiers->mm9Ai->fullShotLevel)
+        : event.damage;
 }
 
 // The member's personal shield takes the hit first (Physical and Energy; every school at Shield Tech Master); what
@@ -1324,14 +1371,14 @@ bool rollMonsterHitCondition(const MonsterHitCondition &condition, std::mt19937 
         || std::uniform_int_distribution<int>(0, 99)(rng) < condition.chancePercent;
 }
 
-// A solo run's held weapon (main hand, off hand, bow) that the rules' auto-repair would mend anyway (MAW's Repair skill)
-// does not break: it would only swap the arms to the other weapon until the next repair tick (user, 2026-11-16).
+// A first-person hero's held weapon (main hand, off hand, bow) that the rules' auto-repair would mend anyway (MAW's
+// Repair skill) does not break: it would only swap the arms to the other weapon until the next repair tick (user, 2026-11-16).
 bool soloKeepsAutoRepairedWeapon(const Party &party, const BreakItemCandidate &candidate)
 {
     const bool weapon = candidate.slot
         && (*candidate.slot == EquipmentSlot::MainHand || *candidate.slot == EquipmentSlot::OffHand
             || *candidate.slot == EquipmentSlot::Bow);
-    return weapon && candidate.pItemDefinition != nullptr && party.soloRun()
+    return weapon && candidate.pItemDefinition != nullptr && (party.soloRun() || party.loneHero())
         && party.rules().combat.autoRepairs(party, *candidate.pItemDefinition);
 }
 
@@ -2067,8 +2114,10 @@ void GameplayCombatController::handlePendingCombatEvents(
         }
     }
 
-    for (const CombatEvent &event : events)
+    for (const CombatEvent &recordedEvent : events)
     {
+        CombatEvent event = recordedEvent;
+
         if (event.type == CombatEventType::PartyProjectileActorImpact)
         {
             const Character *pSourceMember = context.party.combatant(event.sourcePartyMemberIndex);
@@ -2314,6 +2363,13 @@ void GameplayCombatController::handlePendingCombatEvents(
             continue;
         }
 
+        // Every blow, missile, blast and charge at a party lands here: none hurts one whose player watches a cinematic
+        // and cannot answer (OY-866). What the party's own missiles do to monsters is worked out above as ever.
+        if (context.party.watchingCinematic())
+        {
+            continue;
+        }
+
         uint32_t sourceAttackPreferences = 0;
 
         // A party's own missile has no monster behind it: no attack preferences, hit roll, evasion, cover, special
@@ -2326,12 +2382,13 @@ void GameplayCombatController::handlePendingCombatEvents(
         if (sourceActor)
         {
             sourceAttackPreferences = sourceActor->attackPreferences;
+            event.damage = shotDamageForPartyLevel(context, event, *sourceActor);
         }
 
-        std::optional<size_t> targetMemberIndex = std::nullopt;
+        std::optional<size_t> targetMemberIndex = context.coveringMember;
         bool coverHalved = false;
 
-        if (!event.affectsAllParty)
+        if (!event.affectsAllParty && !targetMemberIndex)
         {
             targetMemberIndex = sourceActor
                 ? context.party.rules().combat.monsterAttackTarget(context.party, sourceActor->rulesetFacts)
@@ -2374,6 +2431,22 @@ void GameplayCombatController::handlePendingCombatEvents(
                         context.party,
                         MonsterAttackCover {*targetMemberIndex, event.spellId != 0, event.damageType, &coverRng});
 
+                    if (!cover && context.coverByOthers)
+                    {
+                        const Character *pTarget = context.party.combatant(*targetMemberIndex);
+
+                        if (pTarget != nullptr && context.coverByOthers(recordedEvent, *pTarget))
+                        {
+                            if (context.pRuntime != nullptr)
+                            {
+                                context.pRuntime->triggerPortraitEventFxWithoutSpeech(
+                                    *targetMemberIndex, PortraitFxEventKind::Cover);
+                            }
+
+                            continue;
+                        }
+                    }
+
                     if (cover)
                     {
                         const Character *pCoverer = context.party.member(cover->memberIndex);
@@ -2381,20 +2454,15 @@ void GameplayCombatController::handlePendingCombatEvents(
 
                         if (pCoverer != nullptr && pCovered != nullptr)
                         {
-                            showHitStatus(context.pRuntime, cover->halved
-                                ? Engine::tr("{name} covers the blow", {{"name", pCoverer->displayName()}})
-                                : Engine::tr("{name} covers {covered}",
-                                    {{"name", pCoverer->displayName()}, {"covered", pCovered->displayName()}}));
+                            const std::string text = coverText(*pCoverer, cover->halved ? nullptr : pCovered);
+                            showHitStatus(context.pRuntime, text);
 
-                            // The log says so too, before the blow the coverer takes.
-                            if (CombatLog *pLog = recordingCombatLog())
+                            if (context.tellPlayer)
                             {
-                                CombatLogEntry entry;
-                                entry.kind = CombatLogKind::Cover;
-                                entry.attacker = pCoverer->displayName();
-                                entry.target = cover->halved ? std::string() : pCovered->displayName();
-                                pLog->add(std::move(entry), false);
+                                context.tellPlayer(text);
                             }
+
+                            logCover(*pCoverer, cover->halved ? nullptr : pCovered);
                         }
 
                         // As MAW shows it (zzMaw-Monsters.lua:3970-3971): the Shield spell's portrait flash on the
@@ -2746,7 +2814,8 @@ void GameplayCombatController::handlePendingCombatEvents(
                         sourceActor->rulesetFacts,
                         sourceActor->actorId,
                         damagedMember.damage,
-                        event.damageType);
+                        event.damageType,
+                        context.pStruckParty);
                 }
             }
 
@@ -2967,8 +3036,82 @@ void GameplayCombatController::handleAndClearPendingCombatEvents(PendingCombatEv
 void GameplayCombatController::handleAndClearPendingCombatEvents(
     const std::function<Party *(PlayerId)> &partyOf,
     IGameplayWorldRuntime *pWorldRuntime,
-    GameplayScreenRuntime *pLocalRuntime)
+    GameplayScreenRuntime *pLocalRuntime,
+    const CoverBetweenPlayers &cover)
 {
+    // `partyOf` also puts the party's own rule values in play, so it is asked anew at each change of party.
+    const auto coverByOthers = [&](PlayerId struck, const CombatEvent &event, const Character &target)
+    {
+        const std::vector<PlayerId> others = cover.coverersFor(struck);
+
+        if (others.empty())
+        {
+            return false;
+        }
+
+        const Party *pStruckParty = partyOf(struck);
+        // A stream of its own: the struck party's rolls stay as they are without other players.
+        std::mt19937 rng = buildMonsterAttackRng(event, 0x3c6ef35fu, animationTicks(pLocalRuntime));
+        std::optional<PlayerId> coverer;
+        size_t covererMember = 0;
+        int covererHealth = 0;
+
+        for (PlayerId player : others)
+        {
+            const Party *pParty = partyOf(player);
+            const std::optional<CoverOutcome> outcome = pParty != nullptr
+                ? pParty->rules().combat.rollCover(
+                    *pParty, MonsterAttackCover {std::nullopt, event.spellId != 0, event.damageType, &rng})
+                : std::nullopt;
+
+            if (outcome && (!coverer || pParty->members()[outcome->memberIndex].health > covererHealth))
+            {
+                coverer = player;
+                covererMember = outcome->memberIndex;
+                covererHealth = pParty->members()[outcome->memberIndex].health;
+            }
+        }
+
+        if (coverer)
+        {
+            Party &party = *partyOf(*coverer);
+            party.rules().combat.coverTaken(party, covererMember, rng);
+            const Character &member = party.members()[covererMember];
+            const std::string text = coverText(member, &target);
+
+            for (PlayerId player : {*coverer, struck})
+            {
+                if (player == LocalPlayer)
+                {
+                    showHitStatus(pLocalRuntime, text);
+                }
+                else if (cover.tell)
+                {
+                    cover.tell(player, text);
+                }
+            }
+
+            logCover(member, &target);
+
+            if (*coverer == LocalPlayer)
+            {
+                triggerPortraitFaceAnimation(pLocalRuntime, covererMember, FaceAnimationId::SkillIncreased);
+            }
+
+            // The whole blow, against the coverer's own defences, as within one party.
+            PendingCombatEventContext context{
+                .party = party,
+                .pWorldRuntime = pWorldRuntime,
+                .pRuntime = *coverer == LocalPlayer ? pLocalRuntime : nullptr,
+                .coveringMember = covererMember,
+                .pStruckParty = pStruckParty,
+            };
+            handlePendingCombatEvents(context, {event});
+        }
+
+        partyOf(struck);
+        return coverer.has_value();
+    };
     const std::vector<CombatEvent> events = std::move(m_pendingCombatEvents);
     m_pendingCombatEvents.clear();
     std::vector<PlayerId> players;
@@ -3006,6 +3149,23 @@ void GameplayCombatController::handleAndClearPendingCombatEvents(
             .pWorldRuntime = pWorldRuntime,
             .pRuntime = player == LocalPlayer ? pLocalRuntime : nullptr,
         };
+
+        if (cover.coverersFor)
+        {
+            context.coverByOthers = [&coverByOthers, player](const CombatEvent &event, const Character &target)
+            {
+                return coverByOthers(player, event, target);
+            };
+        }
+
+        if (player != LocalPlayer && cover.tell)
+        {
+            context.tellPlayer = [&cover, player](const std::string &text)
+            {
+                cover.tell(player, text);
+            };
+        }
+
         handlePendingCombatEvents(context, playerEvents);
     }
 

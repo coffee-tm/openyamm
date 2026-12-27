@@ -573,6 +573,39 @@ TEST_CASE("shared actor berserk keeps the monster hostile to everyone, charm cal
     }
 }
 
+TEST_CASE("shared actor blind keeps the monster hostile through and after it, and takes a ruleset duration")
+{
+    // MM8's Blind makes a monster wander and keeps it from shooting; it stays an enemy (issue #60).
+    const OpenYAMM::Tests::RegressionGameData &gameData = requireRegressionGameData();
+    OpenYAMM::Game::GameplayActorService service = {};
+    service.bindTables(&gameData.monsterTable, &gameData.spellTable);
+    using Service = OpenYAMM::Game::GameplayActorService;
+    const uint32_t blind = OpenYAMM::Game::spellIdValue(OpenYAMM::Game::SpellId::Blind);
+
+    OpenYAMM::Game::GameplayActorSpellEffectState state = {};
+    state.hostileToParty = true;
+    state.hasDetectedParty = true;
+    const Service::SharedSpellEffectResult result =
+        service.tryApplySharedSpellEffect(blind, 4, OpenYAMM::Game::SkillMastery::Master, false, true, 0, state);
+    REQUIRE(result.disposition == Service::SharedSpellDisposition::Applied);
+    CHECK(result.effectKind == Service::SharedSpellEffectKind::Blind);
+    CHECK(state.hostileToParty);
+    CHECK_FALSE(state.hasDetectedParty);
+    CHECK_EQ(state.blindRemainingSeconds, doctest::Approx(40.0f));
+    service.updateSpellEffectTimers(state, 41.0f, true);
+    CHECK_EQ(state.blindRemainingSeconds, 0.0f);
+    CHECK(state.hostileToParty);
+
+    OpenYAMM::Game::GameplayActorSpellEffectState ruled = {};
+    service.tryApplySharedSpellEffect(blind, 4, OpenYAMM::Game::SkillMastery::Master, false, true, 0, ruled, 12.0f);
+    CHECK_EQ(ruled.blindRemainingSeconds, doctest::Approx(12.0f));
+
+    OpenYAMM::Game::GameplayActorSpellEffectState expert = {};
+    CHECK(service.tryApplySharedSpellEffect(blind, 4, OpenYAMM::Game::SkillMastery::Expert, false, true, 0, expert)
+              .disposition
+        == Service::SharedSpellDisposition::Rejected);
+}
+
 TEST_CASE("shared actor fate buffs the monster regardless of its spirit resistance")
 {
     const OpenYAMM::Tests::RegressionGameData &gameData = requireRegressionGameData();
@@ -594,7 +627,69 @@ TEST_CASE("shared actor fate buffs the monster regardless of its spirit resistan
         result.disposition
         == OpenYAMM::Game::GameplayActorService::SharedSpellDisposition::Applied);
     CHECK_EQ(state.fatePower, 20);
-    CHECK_EQ(state.fateRemainingSeconds, doctest::Approx(300.0f));
+    CHECK_EQ(state.fateRemainingSeconds, doctest::Approx(10.0f));
+}
+
+TEST_CASE("shared actor spell effects last the game minutes of their descriptions, two real seconds each")
+{
+    using namespace OpenYAMM::Game;
+    const OpenYAMM::Tests::RegressionGameData &gameData = requireRegressionGameData();
+    GameplayActorService service = {};
+    service.bindTables(&gameData.monsterTable, &gameData.spellTable);
+
+    struct Case
+    {
+        SpellId spell;
+        SkillMastery mastery;
+        float GameplayActorSpellEffectState::*pSeconds;
+        float gameMinutes;
+        bool undead = false;
+    };
+
+    // Skill 10 throughout.
+    using State = GameplayActorSpellEffectState;
+    const std::vector<Case> cases = {
+        {SpellId::Paralyze, SkillMastery::Expert, &State::paralyzeRemainingSeconds, 30.0f},
+        {SpellId::Slow, SkillMastery::Normal, &State::slowRemainingSeconds, 10.0f},
+        {SpellId::Slow, SkillMastery::Expert, &State::slowRemainingSeconds, 50.0f},
+        {SpellId::Charm, SkillMastery::Expert, &State::controlRemainingSeconds, 50.0f},
+        {SpellId::Charm, SkillMastery::Master, &State::controlRemainingSeconds, 100.0f},
+        {SpellId::Berserk, SkillMastery::Master, &State::controlRemainingSeconds, 100.0f},
+        {SpellId::Berserk, SkillMastery::Grandmaster, &State::controlRemainingSeconds, 600.0f},
+        {SpellId::MassFear, SkillMastery::Master, &State::fearRemainingSeconds, 53.0f},
+        {SpellId::MassFear, SkillMastery::Grandmaster, &State::fearRemainingSeconds, 50.0f},
+        {SpellId::Fear, SkillMastery::Normal, &State::fearRemainingSeconds, 13.0f},
+        {SpellId::Fear, SkillMastery::Expert, &State::fearRemainingSeconds, 15.0f},
+        {SpellId::Fear, SkillMastery::Master, &State::fearRemainingSeconds, 15.0f},
+        {SpellId::TurnUndead, SkillMastery::Expert, &State::fearRemainingSeconds, 33.0f, true},
+        {SpellId::Enslave, SkillMastery::Grandmaster, &State::controlRemainingSeconds, 100.0f},
+        {SpellId::ControlUndead, SkillMastery::Expert, &State::controlRemainingSeconds, 30.0f, true},
+        {SpellId::ShrinkingRay, SkillMastery::Normal, &State::shrinkRemainingSeconds, 50.0f},
+        {SpellId::DarkGrasp, SkillMastery::Master, &State::darkGraspRemainingSeconds, 50.0f},
+    };
+
+    for (const Case &entry : cases)
+    {
+        CAPTURE(int(entry.spell));
+        CAPTURE(int(entry.mastery));
+        State state = {};
+        const GameplayActorService::SharedSpellEffectResult result = service.tryApplySharedSpellEffect(
+            spellIdValue(entry.spell), 10, entry.mastery, entry.undead, true, 0, state);
+        REQUIRE(result.disposition == GameplayActorService::SharedSpellDisposition::Applied);
+        CHECK_EQ(state.*entry.pSeconds, doctest::Approx(entry.gameMinutes * 2.0f));
+    }
+
+    // MMerge's Stun: a game minute plus skill x mastery ticks of 1/128 s.
+    State stunned = {};
+    service.tryApplySharedSpellEffect(
+        spellIdValue(SpellId::Stun), 10, SkillMastery::Expert, false, true, 0, stunned);
+    CHECK_EQ(stunned.paralyzeRemainingSeconds, doctest::Approx(2.0f + 20.0f / 128.0f));
+
+    // A Grandmaster's Charm holds until the party leaves the map.
+    State charmed = {};
+    service.tryApplySharedSpellEffect(
+        spellIdValue(SpellId::Charm), 1, SkillMastery::Grandmaster, false, true, 0, charmed);
+    CHECK_GE(charmed.controlRemainingSeconds, 86400.0f);
 }
 
 TEST_CASE("shared actor slow doubles recovery at every mastery")
@@ -847,6 +942,68 @@ TEST_CASE("invisibility uses OpenEnroth mastery duration")
             : 20.0f * 60.0f;
         CHECK(pBuff->remainingSeconds == doctest::Approx(expectedDurationSeconds));
     }
+}
+
+TEST_CASE("invisibility is refused near any living hostile, seen by it or not, as the alert gem shows (OY-473)")
+{
+    using namespace OpenYAMM::Game;
+    const OpenYAMM::Tests::RegressionGameData &gameData = requireRegressionGameData();
+    const auto casts = [&gameData](SkillMastery mastery, const std::optional<GameplayRuntimeActorState> &actor)
+    {
+        Party party = OpenYAMM::Tests::makeSpellRegressionParty(gameData);
+        OpenYAMM::Tests::PartySpellTestWorldRuntime worldRuntime = {};
+        worldRuntime.bindParty(&party);
+
+        if (actor)
+        {
+            worldRuntime.addActor(*actor);
+        }
+
+        Character *pCaster = party.member(0);
+        REQUIRE(pCaster != nullptr);
+        pCaster->skills["AirMagic"] = {"AirMagic", 10, mastery};
+        const int spellPoints = pCaster->spellPoints;
+        PartySpellCastRequest request = {};
+        request.casterMemberIndex = 0;
+        request.spellId = spellIdValue(SpellId::Invisibility);
+        const PartySpellCastResult result =
+            PartySpellSystem::castSpell(party, worldRuntime, gameData.spellTable, request);
+        CHECK_EQ(result.succeeded(), party.hasPartyBuff(PartyBuffId::Invisibility));
+        CHECK_EQ(result.succeeded(), partyHasGreenAlert(worldRuntime));
+
+        if (!result.succeeded())
+        {
+            CHECK_EQ(result.statusText, "There are hostile creatures nearby!");
+            CHECK_EQ(pCaster->spellPoints, spellPoints);
+        }
+
+        return result.succeeded();
+    };
+    GameplayRuntimeActorState unaware = {};
+    unaware.preciseX = 5000.0f;
+    unaware.radius = 48;
+    unaware.hostileToParty = true;
+    unaware.hasDetectedParty = false;
+
+    for (const SkillMastery mastery : {SkillMastery::Master, SkillMastery::Grandmaster})
+    {
+        CHECK(casts(mastery, std::nullopt));
+        CHECK_FALSE(casts(mastery, unaware));
+    }
+
+    GameplayRuntimeActorState actor = unaware;
+    actor.hasDetectedParty = true;
+    CHECK_FALSE(casts(SkillMastery::Master, actor));
+    // Out of the yellow range, dead or friendly: the gem is green.
+    actor = unaware;
+    actor.preciseX = 5300.0f;
+    CHECK(casts(SkillMastery::Master, actor));
+    actor = unaware;
+    actor.isDead = true;
+    CHECK(casts(SkillMastery::Master, actor));
+    actor = unaware;
+    actor.hostileToParty = false;
+    CHECK(casts(SkillMastery::Master, actor));
 }
 
 TEST_CASE("water walk lasts 10 minutes per point at Expert and an hour per point from Master")
@@ -1360,6 +1517,85 @@ TEST_CASE("regeneration spell heals on OE five-minute ticks")
 
     party.advanceTimedStates(1.0f);
     CHECK_EQ(pTarget->health, 51);
+}
+
+TEST_CASE("the spell popup's heal is what the cast gives, for one member and for Power Cure's all")
+{
+    using namespace OpenYAMM::Game;
+    const OpenYAMM::Tests::RegressionGameData &data = requireRegressionGameData();
+    Party party = OpenYAMM::Tests::makeSpellRegressionParty(data);
+    OpenYAMM::Tests::PartySpellTestWorldRuntime world;
+    world.bindParty(&party);
+    Character &caster = *party.member(0);
+    const auto preview = [&](SpellId spell)
+    {
+        return PartySpellSystem::healPreview(party, caster, data.spellTable, spellIdValue(spell));
+    };
+    caster.skills.erase("BodyMagic");
+    CHECK_FALSE(preview(SpellId::Heal));
+    CHECK_FALSE(preview(SpellId::PowerCure));
+    caster.skills["BodyMagic"] = {"BodyMagic", 12, SkillMastery::Grandmaster};
+    // A cure and a damage spell name no amount.
+    CHECK_FALSE(preview(SpellId::CurePoison));
+    CHECK_FALSE(preview(SpellId::FlyingFist));
+
+    // Shared Life names what it adds to the hit points it shares out.
+    for (const SkillMastery mastery : {SkillMastery::Master, SkillMastery::Grandmaster})
+    {
+        caster.skills["SpiritMagic"] = {"SpiritMagic", 20, mastery};
+        const int count = int(party.members().size());
+
+        for (int index = 0; index < count; ++index)
+        {
+            party.member(size_t(index))->maxHealth = 500;
+            party.member(size_t(index))->health = 1;
+        }
+
+        const std::optional<PartySpellSystem::HealPreview> pool = preview(SpellId::SharedLife);
+        REQUIRE(pool);
+        CHECK(pool->reach == PartySpellSystem::HealReach::SharedPool);
+        CHECK_EQ(pool->amount, mastery == SkillMastery::Grandmaster ? 80 : 60);
+        PartySpellCastRequest request;
+        request.spellId = spellIdValue(SpellId::SharedLife);
+        request.spendMana = false;
+        request.applyRecovery = false;
+        REQUIRE(PartySpellSystem::castSpell(party, world, data.spellTable, request).succeeded());
+        CHECK_EQ(party.member(1)->health, 1 + (count + pool->amount) / count);
+    }
+
+    // Power Cure below Grandmaster cannot be cast.
+    caster.skills["BodyMagic"].mastery = SkillMastery::Master;
+    CHECK_FALSE(preview(SpellId::PowerCure));
+    caster.skills["BodyMagic"].mastery = SkillMastery::Grandmaster;
+
+    for (const SpellId spell : {SpellId::Heal, SpellId::PowerCure})
+    {
+        for (size_t index = 0; index < party.members().size(); ++index)
+        {
+            party.member(index)->maxHealth = 500;
+            party.member(index)->health = 1;
+        }
+
+        const std::optional<PartySpellSystem::HealPreview> heal = preview(spell);
+        REQUIRE(heal);
+        const bool everyone = heal->reach == PartySpellSystem::HealReach::EveryMember;
+        CHECK_EQ(everyone, spell == SpellId::PowerCure);
+        PartySpellCastRequest request;
+        request.spellId = spellIdValue(spell);
+        request.spendMana = false;
+        request.applyRecovery = false;
+        request.targetCharacterIndex = everyone ? std::nullopt : std::optional<size_t>(1);
+        REQUIRE(PartySpellSystem::castSpell(party, world, data.spellTable, request).succeeded());
+
+        for (size_t index = 0; index < party.members().size(); ++index)
+        {
+            CHECK_EQ(party.member(index)->health, 1 + (everyone || index == 1 ? heal->amount : 0));
+        }
+    }
+
+    // Power Cure's number is the popup's alone: quick casts and co-op aid ask healAmount who to point a heal at.
+    CHECK_FALSE(
+        PartySpellSystem::healAmount(party, caster, data.spellTable, spellIdValue(SpellId::PowerCure)).has_value());
 }
 
 TEST_CASE("heal reports the selected character for portrait spell FX")
@@ -2248,7 +2484,7 @@ TEST_CASE("party spell backend summon wisp keeps each caster's own summons to th
         REQUIRE_EQ(worldRuntime.friendlySummonRequests().size(), castIndex + 1);
         CHECK_EQ(worldRuntime.friendlySummonRequests().back().monsterId, 99);
         CHECK_EQ(worldRuntime.friendlySummonRequests().back().count, 1u);
-        CHECK_EQ(worldRuntime.friendlySummonRequests().back().durationSeconds, 3.0f * 15.0f * 60.0f);
+        CHECK_EQ(worldRuntime.friendlySummonRequests().back().durationSeconds, 3.0f * 15.0f * 2.0f);
         CHECK_EQ(worldRuntime.friendlySummonRequests().back().summonerMemberIndex, 0);
     }
 
@@ -2274,7 +2510,7 @@ TEST_CASE("party spell backend summon wisp keeps each caster's own summons to th
     {
         REQUIRE(cast().succeeded());
         CHECK_EQ(worldRuntime.friendlySummonRequests().back().monsterId, 98);
-        CHECK_EQ(worldRuntime.friendlySummonRequests().back().durationSeconds, 3.0f * 15.0f * 60.0f);
+        CHECK_EQ(worldRuntime.friendlySummonRequests().back().durationSeconds, 3.0f * 15.0f * 2.0f);
     }
 
     CHECK_FALSE(cast().succeeded());
@@ -2284,7 +2520,7 @@ TEST_CASE("party spell backend summon wisp keeps each caster's own summons to th
     request.skillMasteryOverride = OpenYAMM::Game::SkillMastery::Expert;
     REQUIRE(cast().succeeded());
     CHECK_EQ(worldRuntime.friendlySummonRequests().back().monsterId, 97);
-    CHECK_EQ(worldRuntime.friendlySummonRequests().back().durationSeconds, 3.0f * 5.0f * 60.0f);
+    CHECK_EQ(worldRuntime.friendlySummonRequests().back().durationSeconds, 3.0f * 5.0f * 2.0f);
     CHECK_FALSE(cast().succeeded());
 
     // A dead wisp no longer counts.
@@ -3443,15 +3679,19 @@ TEST_CASE("MM9 Fleet Foot shows its own name and texts in Fly's slot")
     CHECK(gameData.spellTable.findByName("Fly") == pFly);
 }
 
-TEST_CASE("MM9 Fleet Foot runs a quarter better in the green state and ends outside MM9")
+TEST_CASE("MM9 Fleet Foot runs a quarter better in the green state, half as well in a fight, and ends outside MM9")
 {
     using namespace OpenYAMM::Game;
     CHECK(fleetFootSpeedPercent(SkillMastery::Expert) == 125);
-    CHECK(fleetFootSpeedMultiplier(125, false) == doctest::Approx(1.25f));
-    CHECK(fleetFootSpeedMultiplier(125, true) == doctest::Approx(1.3125f));
-    CHECK(fleetFootSpeedMultiplier(150, true) == doctest::Approx(1.625f));
-    CHECK(fleetFootSpeedMultiplier(175, false) == doctest::Approx(1.75f));
-    CHECK(fleetFootSpeedMultiplier(175, true) == doctest::Approx(1.9375f));
+    CHECK(fleetFootSpeedMultiplier(125, FleetFootThreat::HostileNear) == doctest::Approx(1.25f));
+    CHECK(fleetFootSpeedMultiplier(125, FleetFootThreat::None) == doctest::Approx(1.3125f));
+    CHECK(fleetFootSpeedMultiplier(150, FleetFootThreat::None) == doctest::Approx(1.625f));
+    CHECK(fleetFootSpeedMultiplier(175, FleetFootThreat::HostileNear) == doctest::Approx(1.75f));
+    CHECK(fleetFootSpeedMultiplier(175, FleetFootThreat::None) == doctest::Approx(1.9375f));
+    // OY-691: the full bonus let the party outrun every fight.
+    CHECK(fleetFootSpeedMultiplier(125, FleetFootThreat::Alerted) == doctest::Approx(1.125f));
+    CHECK(fleetFootSpeedMultiplier(150, FleetFootThreat::Alerted) == doctest::Approx(1.25f));
+    CHECK(fleetFootSpeedMultiplier(175, FleetFootThreat::Alerted) == doctest::Approx(1.375f));
 
     const OpenYAMM::Tests::RegressionGameData &gameData = requireRegressionGameData();
     Party party = OpenYAMM::Tests::makeSpellRegressionParty(gameData);
@@ -3467,8 +3707,15 @@ TEST_CASE("MM9 Fleet Foot runs a quarter better in the green state and ends outs
     worldRuntime.addActor(actor);
     CHECK(partyHasGreenAlert(worldRuntime));
     actor.preciseX = 3000.0f;
-    worldRuntime.addActor(actor);
+    const size_t nearActor = worldRuntime.addActor(actor);
     CHECK_FALSE(partyHasGreenAlert(worldRuntime));
+
+    // Only one that has noticed the party is a fight, and only from within the range the green state goes by.
+    CHECK_FALSE(partyHasAlertedHostileNear(worldRuntime));
+    worldRuntime.actor(nearActor).hasDetectedParty = true;
+    CHECK(partyHasAlertedHostileNear(worldRuntime));
+    worldRuntime.actor(nearActor).preciseX = 9000.0f;
+    CHECK_FALSE(partyHasAlertedHostileNear(worldRuntime));
 
     party.setSpellMovementMultiplier(1.5f);
     party.setRulesMovementMultiplier(0.5f);
@@ -3480,6 +3727,26 @@ TEST_CASE("MM9 Fleet Foot runs a quarter better in the green state and ends outs
     party.setFleetFootWorld(false);
     CHECK_FALSE(party.hasPartyBuff(PartyBuffId::FleetFoot));
     CHECK(party.movementMultiplier() == doctest::Approx(0.5f));
+}
+
+TEST_CASE("MM9 Fleet Foot slows at once and speeds up only when the threat has been over for a while")
+{
+    using namespace OpenYAMM::Game;
+    FleetFootPace pace;
+    CHECK(pace.update(FleetFootThreat::None, 0.1f) == FleetFootThreat::None);
+    CHECK(pace.update(FleetFootThreat::Alerted, 0.1f) == FleetFootThreat::Alerted);
+
+    // A hostile that steps over the edge of the range and back every second keeps the party slow.
+    for (int second = 0; second < 10; ++second)
+    {
+        CHECK(pace.update(FleetFootThreat::None, 1.0f) == FleetFootThreat::Alerted);
+        CHECK(pace.update(FleetFootThreat::Alerted, 1.0f) == FleetFootThreat::Alerted);
+    }
+
+    // Gone for good: the full speed is back after three seconds.
+    CHECK(pace.update(FleetFootThreat::HostileNear, 2.0f) == FleetFootThreat::Alerted);
+    CHECK(pace.update(FleetFootThreat::None, 0.9f) == FleetFootThreat::Alerted);
+    CHECK(pace.update(FleetFootThreat::None, 0.2f) == FleetFootThreat::None);
 }
 
 TEST_CASE("area spells reach no farther than the party's hit reach")

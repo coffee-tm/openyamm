@@ -4,6 +4,7 @@
 
 #include <SDL3/SDL_scancode.h>
 
+#include <cstddef>
 #include <optional>
 #include <string>
 
@@ -11,7 +12,11 @@ namespace OpenYAMM::Game
 {
 struct GameplayInputFrame;
 enum class ItemPouch : uint8_t;
+struct InventoryItem;
+struct GameplayTownPortalDestination;
+struct PartySpellCastRequest;
 class GameplayScreenRuntime;
+class Party;
 
 class GameplayPartyOverlayInputController
 {
@@ -19,6 +24,12 @@ public:
     static void handleUtilitySpellOverlayInput(
         GameplayScreenRuntime &context,
         const GameplayInputFrame &input);
+    // The cast that takes the party through a Dimension Door: free, to the door's landing for this party.
+    static void applyDimensionDoor(
+        PartySpellCastRequest &request,
+        const Party *pParty,
+        const GameplayTownPortalDestination &door);
+    static bool isDimensionDoorRequest(const PartySpellCastRequest &request);
     static void handleSpellbookOverlayInput(
         GameplayScreenRuntime &context,
         const GameplayInputFrame &input);
@@ -66,10 +77,20 @@ public:
     // (its endless tab), or the bags again when it shows already. False, with nothing changed, elsewhere or under rules
     // without pouches.
     static bool togglePouchTab(GameplayScreenRuntime &context, ItemPouch pouch);
+    // Escape over a shop's or chest's party inventory showing a pouch: back to the bags. False, with nothing changed,
+    // when none shows or an event's window covers the chest (the window takes the Escape).
+    static bool closeNestedPouchFromEscape(GameplayScreenRuntime &context);
+    // The Adventurers' Inn roster's first member after a wheel step: a notch is a row of two, down for a negative
+    // delta, starting at a row's first member except at an odd list's end.
+    static size_t adventurersInnScrollAfterWheel(size_t offset, size_t memberCount, float wheelDelta);
     // The Held Item to Pouch key (T by default) on the inventory page or a shop's or chest's party inventory, while the
     // party has the loot pouch (the Gameplay setting New loot pouch, or a ruleset with pouches): the held item goes to
     // the loot pouch, or to its own pouch when it has one (Party::pouchFor: potions, reagents, quest items). True
-    // when it acted, with a status line saying where the item went or that the pouch is full.
+    // when it acted, with a status line saying where the item went or that the pouch is full. On the shared pouch's tab
+    // it is for that pouch: the held item, or with an empty hand all new loot.
     static bool putHeldItemInPouch(GameplayScreenRuntime &context);
+    // A click on the players' shared pouch, over one of its items or none: the held item goes in, or the item comes
+    // out into the bags. The game that runs the world does it (PlayerCommands::sharedPouch).
+    static void clickSharedPouch(GameplayScreenRuntime &context, const InventoryItem *pItem);
 };
 } // namespace OpenYAMM::Game

@@ -21,6 +21,7 @@
 #include "game/party/SpellCooldowns.h"
 #include "game/party/SummonerPets.h"
 #include "game/party/SpeechIds.h"
+#include "game/rules/CoopRules.h"
 #include "game/tables/ClassSkillTable.h"
 #include "game/tables/MonsterShields.h"
 #include "game/tables/PortraitEnums.h"
@@ -367,6 +368,9 @@ void makeSoloRunParty(Party &party);
 // A new solo run's travel scrolls, one each of Water Walk, Jump, Town Portal, Fly and Lloyd's Beacon (user,
 // 2026-11-15). Every new game path that starts a solo run gives them once; turning an existing game solo does not.
 void giveSoloRunStartScrolls(Party &party);
+// Starts MAW's one-hero challenge (Lone hero) for a new party of one: its flag, the resources that go with it and a
+// filled action bar. Every new game path that chose it calls it once, after the ruleset's own start.
+void makeLoneHeroParty(Party &party);
 
 struct SpellEntry;
 
@@ -584,6 +588,14 @@ public:
     // formulas (armour from speed, saves and resistance rolls from luck) add nothing to its row's values.
     static constexpr uint32_t Mm9HirelingPrimaryStat = 13;
 
+    // What the player put on a quest in the journal: a bookmark and an own line. The party's, not the campaign's: in a
+    // game of several players each keeps their own.
+    struct QuestMark
+    {
+        bool bookmarked = false;
+        std::string note;
+    };
+
     struct Snapshot
     {
         // The game's own record (Party::campaign), saved with the party.
@@ -636,6 +648,8 @@ public:
         // none.
         std::vector<SummonedPet> summonedPets;
         PetMode petMode = PetMode::Defend;
+        // The player's bookmarks and notes in the quest journal, by quests.txt QBit (Party::questMark).
+        std::unordered_map<uint32_t, QuestMark> questMarks;
     };
 
     struct PendingAudioRequest
@@ -706,9 +720,13 @@ public:
         const SpecialItemEnchantTable *pSpecialItemEnchantTable);
     const ItemTable *itemTable() const;
     const JournalQuestTable *journalQuestTable() const;
+    // The player's mark on the quest of this quests.txt row; an empty one when it has none.
+    const QuestMark &questMark(uint32_t qbitId) const;
+    void setQuestMark(uint32_t qbitId, const QuestMark &mark);
     const StandardItemEnchantTable *standardItemEnchantTable() const;
     const SpecialItemEnchantTable *specialItemEnchantTable() const;
     size_t equippedItemSetPieceCount(size_t memberIndex, const std::string &setId) const;
+    size_t equippedItemSetPieceCount(const Character &character, const std::string &setId) const;
     int fineGold() const;
     void addFineGold(int amount);
     void clearFineGold();
@@ -771,6 +789,23 @@ public:
     // party is done here and sent to the host (game/coop/CoopSession.h).
     void setMirror(bool mirror);
     bool mirror() const;
+    // Its player's game shows a cinematic that takes the view (CinematicRuntime::takesOverView), so nobody steers the
+    // party (OY-866): no monster picks it, hits, water, burning floors, falls and the map's timed hazards take nothing
+    // from it, and its buffs, conditions and spell cooldowns keep their time. GameSession sets it every frame and
+    // clears it whenever a cinematic ends; it is no part of a snapshot, so no save has it.
+    void setWatchingCinematic(bool watching)
+    {
+        m_watchingCinematic = watching;
+    }
+    bool watchingCinematic() const
+    {
+        return m_watchingCinematic;
+    }
+    // Whether monsters may pick it as their target: a member can act and no cinematic has its view.
+    bool inTheFight() const
+    {
+        return !m_watchingCinematic && hasActableMember();
+    }
     // Whether this game only shows the quest pouch: in a co-op session a guest's game holds a copy of the world's
     // quest pouch, which is the host's world's. A copy that its player changed would differ from the host's until
     // the host's next state put it back, and what was lifted out of it meanwhile came back as a second item. So
@@ -792,7 +827,13 @@ public:
     void seed(const PartySeed &seed);
     const std::string &lastOutdoorMapFileName() const;
     void setLastOutdoorMapFileName(const std::string &mapFileName);
-    void applyMovementEffects(const OutdoorMovementEffects &effects);
+    // Which hazards took hit points from a member: water every member is protected from drowns nobody (OY-679).
+    struct MovementEffectsResult
+    {
+        bool drowning = false;
+        bool burning = false;
+    };
+    MovementEffectsResult applyMovementEffects(const OutdoorMovementEffects &effects);
     void applyEventRuntimeState(const EventRuntimeState &runtimeState, bool grantItemsToInventory = true);
     void setDebugDamageImmune(bool enabled);
     // The solo HUD's self combat text (GameplaySoloHud): what befell a member, pushed as it happens and taken where
@@ -1004,7 +1045,8 @@ public:
     // Whether the party has this pouch: all of them under a ruleset with pouches (MAW); the alchemy and quest pouches
     // under one without, while the Gameplay setting Party pouches is on (partyPouches); and the quest pouch alone in
     // a world shared with other players, where quest items are the world's under any ruleset
-    // (CampaignState::questPouchShared). A pouch that still holds something is there too, so nothing in it is out of
+    // (CampaignState::questPouchShared). The players' shared pouch while a session's rules open it
+    // (CampaignState::sharedPouchOpen). A pouch that still holds something is there too, so nothing in it is out of
     // reach.
     bool hasPouch(ItemPouch pouch) const;
     bool hasPouches() const;
@@ -1020,7 +1062,10 @@ public:
     // ruleset. Under a ruleset with pouches the loot pouch is there either way; under one without, while the setting is
     // on or it holds something (hasPouch). The setting moves nothing.
     void setLootPouch(bool enabled);
+    bool lootPouch() const { return m_lootPouch; }
     bool lootGoesToPouch(const InventoryItem &item) const;
+    // Whether tryGrantLootItem would find room for the item now.
+    bool canGrantLootItem(const InventoryItem &item) const;
     // An item picked up or looted: into the loot pouch when lootGoesToPouch, else as tryGrantInventoryItem. The pouch
     // it went to, if any, is in pPouch.
     bool tryGrantLootItem(const InventoryItem &item, size_t *pRecipientMemberIndex, std::optional<ItemPouch> *pPouch);
@@ -1029,9 +1074,15 @@ public:
     // hasPouch), then the items of the pouches it keeps come out of the bags (gatherPouchItems). Returns how many
     // moved. A ruleset with pouches is left alone.
     size_t sortPouchItems();
-    // Takes the quest items out of the members' bags for good: a character that comes into another world brings
-    // none of its own world's along (they stayed there). Returns how many went.
+    // Takes the quest items out of the members' bags, the new loot and what waits for room for good: a character that
+    // comes into another world brings none of its own world's along (they stayed there). Returns how many went.
     size_t dropQuestItemsFromBags();
+    // Moves the quest items that lie among the new loot or wait for room into the world's quest pouch, as far as there
+    // is room: gatherPouchItems leaves both alone. In a co-op session only. Returns how many.
+    size_t gatherLooseQuestItems();
+    // Moves what is a character's own in a co-op session (a horseshoe, pouchFor) out of the quest pouch, which every
+    // player shares from now on, into this party's bags, as far as there is room. Returns how many.
+    size_t takeOwnItemsFromQuestPouch();
     // A pouch's items, each at its cell of the pouch's grid (InventoryBags::PouchColumns). While a member has the
     // pouch open for an operation (InventoryBags::withBagOpen) they are that member's inventory.
     const std::vector<InventoryItem> &pouchItems(ItemPouch pouch) const;
@@ -1084,6 +1135,8 @@ public:
     int withdrawBankGold(int amount);
     int depositAllGoldToBank();
     int withdrawAllBankGold();
+    // Whether the party is a Lone hero: one adventurer in MAW's one-hero challenge (docs/GAME_MODES.md).
+    bool loneHero() const;
     // Both dedicated Solo and a one-hero challenge block recruitment.
     bool recruitmentLocked() const;
     bool isFull() const;
@@ -1166,6 +1219,16 @@ public:
         std::optional<EquipmentSlot> displacedSlot,
         bool autoStoreDisplacedItem,
         std::optional<InventoryItem> &heldReplacement);
+    // Why tryEquipItemOnMember would refuse the item for this slot, as its status says it; nothing when it would not or
+    // when only the member's level is too low (ItemRules::levelRequirement).
+    std::optional<std::string> equipRefusal(
+        size_t memberIndex,
+        EquipmentSlot targetSlot,
+        const InventoryItem &item,
+        std::optional<EquipmentSlot> displacedSlot) const;
+    // Why the item would not go on when dropped on either half of the member's paperdoll, as the status line says it;
+    // nothing when it would or when only the member's level is too low. The item popup shows the same sentence.
+    std::optional<std::string> wearRefusal(size_t memberIndex, const InventoryItem &item) const;
     std::optional<InventoryItem> equippedItem(size_t memberIndex, EquipmentSlot slot) const;
     // Implant sockets (Character::implants, the implants overlay): fits an implant item (equip stat Implant with an
     // implants row naming this socket) into the member's open socket, handing back the implant it replaces in
@@ -1219,6 +1282,18 @@ public:
         bool requireCanAct = true) const;
     const Character *bestPartyWideUtilitySkillMember(std::string_view skillName, bool requireCanAct = true) const;
     int bestPartyWideUtilitySkillValue(std::string_view skillName, bool requireCanAct = true) const;
+    // The skills other players' parties lend this one in a co-op session (CoopRules::sharedSkills, LentSkills.h).
+    // GameSession sets them on the host, the host's message in a guest's game; no snapshot or save has them.
+    void setLentSkills(const std::vector<LentSkill> &skills);
+    const std::vector<LentSkill> &lentSkills() const;
+    // The holder of the skill another party lends, null when none does.
+    const Character *lentSkillMember(SharedSkill skill) const;
+    // The best member at the skill who can act, or the lent holder where he is better. With nothing lent it is
+    // bestPartyWideUtilitySkillMember, which stays the party's own for all that is not shared (chests, crafting,
+    // scripts).
+    const Character *bestSharedSkillMember(SharedSkill skill) const;
+    // How good a character is at the skill by this party's rules; 0 without it.
+    int sharedSkillScore(SharedSkill skill, const Character &member) const;
     bool canIdentifyItem(const ItemDefinition &itemDefinition) const;
     bool canRepairItem(const ItemDefinition &itemDefinition) const;
     bool tryIdentifyMemberInventoryItem(
@@ -1277,6 +1352,9 @@ public:
     void arrangeDefaultFormationByHealth();
     // Recomputes a member's maximum HP and SP from their class (after the rules' class numbers changed).
     void refreshMemberResources(size_t memberIndex);
+    // The bonuses and the member's maximum HP and SP after something worn changed: the maximums count Bodybuilding and
+    // Meditation with the levels the gear adds. The current points are only held to the new maximum, never raised.
+    void refreshAfterGearChange(size_t memberIndex);
     bool applyLichTransformation(size_t memberIndex);
     const Character *member(size_t memberIndex) const;
     Character *member(size_t memberIndex);
@@ -1287,6 +1365,8 @@ public:
     std::optional<size_t> quickRecoveryReadyMember(float repeatSeconds) const;
     bool hasSelectableMemberInGameplay() const;
     bool hasActableMember() const;
+    // The mean of the members' levels, rounded down, at least 1.
+    uint32_t averageLevel() const;
     bool setActiveMemberIndex(size_t memberIndex);
     bool canSpendSpellPoints(size_t memberIndex, int amount) const;
     bool spendSpellPoints(size_t memberIndex, int amount);
@@ -1533,6 +1613,10 @@ private:
     std::array<std::vector<InventoryItem>, ItemPouchCount> m_pouches;
     PartyRulesetState m_rulesetState;
     bool m_mirror = false;
+    bool m_watchingCinematic = false;
+    // Each lent skill and, at the same place, its holder.
+    std::vector<LentSkill> m_lentSkills;
+    std::vector<Character> m_lentSkillHolders;
     // The snapshot's fields that are the party's own, as they are: what restoreSnapshot and applyMirror share.
     void assignSnapshotFields(const Snapshot &snapshot);
     // Where each pouch's items are kept, in ItemPouch order.
@@ -1540,6 +1624,7 @@ private:
     std::array<const std::vector<InventoryItem> *, ItemPouchCount> pouchStorages() const;
     std::unordered_set<uint64_t> m_chosenMm9RudeRows;
     std::unordered_set<uint32_t> m_teacherLedgers;
+    std::unordered_map<uint32_t, QuestMark> m_questMarks;
     std::unordered_set<uint64_t> m_explosiveMixes;
     std::vector<InventoryItem> m_waitingGivenItems;
     uint64_t m_dialogueEligibilityRevision = 1;

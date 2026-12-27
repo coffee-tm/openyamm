@@ -46,11 +46,12 @@ constexpr int SpellShield = 17;
 constexpr int SpellFate = 47;
 
 // monsterSpellMultiplierList (General/zzMaw-Monsters.lua). Ice Blast is listed twice there; the later 0.75 is the
-// value MAW plays with.
+// value MAW plays with. Meteor Shower's is ours: MAW gives every stone 0.3, and 13-14 of a Master's 16 stones reach a
+// party that stands still, about eight Fireballs a cast (user, 2026-12-22; DEVIATIONS.md 227).
 constexpr std::array<std::pair<uint32_t, double>, 22> MonsterSpellMultipliers = {{
     {2, 0.75},   // Fire Bolt
     {6, 0.5},    // Fireball
-    {9, 0.3},    // Meteor Shower
+    {9, 0.075},  // Meteor Shower, a stone
     {11, 1.35},  // Incinerate
     {15, 0.5},   // Sparks
     {18, 0.95},  // Lightning Bolt
@@ -184,7 +185,8 @@ MawCrit mawCrit(const MawCritInputs &inputs)
 
     crit.chance -= inputs.chancePenalty;
     crit.multiplier = (crit.multiplier - 1) * (1 - inputs.multiplierReduction) + 1;
-    crit.chance = inputs.overcrit ? crit.chance + 0.1 : std::min(crit.chance, 1.0);
+    // A map's penalty can take more than the chance there is: such a hero never crits.
+    crit.chance = std::max(inputs.overcrit ? crit.chance + 0.1 : std::min(crit.chance, 1.0), 0.0);
     return crit;
 }
 

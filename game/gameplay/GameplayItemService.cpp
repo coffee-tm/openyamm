@@ -657,6 +657,7 @@ bool GameplayItemService::tryUseHeldItemOnPartyMember(
             request.skillMasteryOverride = useResult.spellSkillMasteryOverride;
             request.bypassRequiredMastery = useResult.spellBypassRequiredMastery;
             request.fromScroll = true;
+            request.scrollItemId = m_session.coopReplica() ? heldItem.item.objectDescriptionId : 0;
             request.spendMana = false;
             request.applyRecovery = true;
 
@@ -668,10 +669,23 @@ bool GameplayItemService::tryUseHeldItemOnPartyMember(
             // The party's rules may hand the scroll back (MAW: a solo traveller's): it goes back to the caster's bag,
             // or stays in hand when the bag is full. The character screen closes below either way, so a click on the
             // spell's destination map cannot reach the inventory under it (Sort, Drop).
+            // In a co-op guest's game so does one whose spell still waits for its target: the host takes it with the
+            // cast, and a choice called off or a cast refused leaves it.
             Character *pCaster = pParty->member(memberIndex);
+            GameplayScreenState::PendingSpellTargetState &pendingTarget =
+                m_session.gameplayScreenState().pendingSpellTarget();
+            const bool paidAtTheCast = m_session.coopReplica()
+                && (pendingTarget.active || runtime.utilitySpellOverlayReadOnly().active);
+            const bool usedUp = !paidAtTheCast && !pParty->rules().spells.keepsScroll(*pParty, useResult.spellId);
 
-            if (!pParty->rules().spells.keepsScroll(*pParty, useResult.spellId)
-                || (pCaster != nullptr && pCaster->addInventoryItem(heldItem.item)))
+            // A used up scroll comes back when it can do nothing for the target chosen later.
+            if (usedUp && pendingTarget.active && pendingTarget.spellId == request.spellId)
+            {
+                pendingTarget.scroll = heldItem.item;
+            }
+
+            if (heldItem.active
+                && (usedUp || (pCaster != nullptr && pCaster->addInventoryItem(heldItem.item))))
             {
                 heldItem = {};
                 pParty->clearHeldItemForQueries();
@@ -1104,7 +1118,8 @@ void GameplayItemService::learnRecipeScroll(
     {
         const ItemDefinition *pPotion = tables.itemTable.get(*potionItemId);
         runtime.setStatusBarEvent(Engine::tr("Learned recipe: {potion}",
-            {{"potion", pPotion != nullptr ? pPotion->name : Engine::tr("potion")}}));
+            {{"potion", pPotion != nullptr
+                ? Engine::localizeRecord(pPotion->name, "item", pPotion->itemId, "name") : Engine::tr("potion")}}));
     }
 }
 
@@ -1499,7 +1514,8 @@ bool GameplayItemService::mixAlchemyBench(GameplayScreenRuntime &runtime, bool m
     }
 
     const ItemDefinition *pBrewed = tables.itemTable.get(brewedItem.objectDescriptionId);
-    const std::string brewedName = pBrewed != nullptr ? Engine::localize(pBrewed->name) : Engine::tr("potion");
+    const std::string brewedName = pBrewed != nullptr
+        ? Engine::localizeRecord(pBrewed->name, "item", pBrewed->itemId, "name") : Engine::tr("potion");
     const bool discovery = untried && lastResult.success && lastResult.unlockedAutonoteId != 0;
 
     if (bottleOverflow)
@@ -1613,7 +1629,8 @@ bool GameplayItemService::brewAlchemyChain(GameplayScreenRuntime &runtime, bool 
 
     InventoryItemMixResult result = outcome.lastMix.result;
     const ItemDefinition *pBrewed = tables.itemTable.get(outcome.lastBrewed.objectDescriptionId);
-    const std::string brewedName = pBrewed != nullptr ? Engine::localize(pBrewed->name) : Engine::tr("potion");
+    const std::string brewedName = pBrewed != nullptr
+        ? Engine::localizeRecord(pBrewed->name, "item", pBrewed->itemId, "name") : Engine::tr("potion");
     const std::string steps =
         Engine::trn("{count} step", "{count} steps", uint64_t(outcome.stepsDone),
             {{"count", int64_t(outcome.stepsDone)}});
@@ -1879,6 +1896,50 @@ bool GameplayItemService::showReadableScroll(
     overlay.title = useResult.readableTitle;
     overlay.body = useResult.readableBody;
     learnRecipeScroll(runtime, *pParty, memberIndex, item.objectDescriptionId);
+    return true;
+}
+
+bool GameplayItemService::readLetterInPlace(
+    GameplayScreenRuntime &runtime,
+    size_t memberIndex,
+    const InventoryItem &item)
+{
+    if (!showReadableScroll(runtime, memberIndex, item))
+    {
+        return false;
+    }
+
+    GameplayUiController::ReadableScrollOverlayState &overlay =
+        m_session.gameplayUiController().readableScrollOverlay();
+    overlay.staysUntilClick = true;
+    overlay.openingClickHeld = true;
+    runtime.triggerPortraitFaceAnimation(memberIndex, FaceAnimationId::ReadScroll);
+    return true;
+}
+
+bool GameplayItemService::keepScrollUntilClick(bool mouseButtonHeld)
+{
+    GameplayUiController::ReadableScrollOverlayState &overlay =
+        m_session.gameplayUiController().readableScrollOverlay();
+
+    if (!overlay.active || !overlay.staysUntilClick)
+    {
+        return false;
+    }
+
+    if (overlay.openingClickHeld)
+    {
+        overlay.openingClickHeld = mouseButtonHeld;
+    }
+    else if (mouseButtonHeld)
+    {
+        overlay.closeClickStarted = true;
+    }
+    else if (overlay.closeClickStarted)
+    {
+        closeReadableScrollOverlay();
+    }
+
     return true;
 }
 

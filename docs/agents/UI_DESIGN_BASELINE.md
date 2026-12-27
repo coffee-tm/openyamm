@@ -55,6 +55,12 @@ earlier studies. Read it before changing the look or layout of any UI screen.
   applies the same split arcs, selected rim/diamond and lower indicators to inventory, house dialogue and the other
   shared overlay screens. Keep their existing portrait dimensions, fixed 4:3 frame and clear status/input rail;
   overlay selection continues to identify the inspected member even while the party is recovering.
+- **Solo run and Lone hero emblems (2026-12-24; the user left the choice to a vote of five designers)**: the solo HUD's
+  name frame grows at its top right corner round the emblem of the way of playing, in the frame's own stone and gold: a
+  crimson shield with a silver wolf's head for a Lone hero, a round teal medal with a sword in a fist for a Solo run;
+  the pointer explains it. The frame's right side runs straight up past the emblem (user).
+  The painted emblems stand on party creation, the Load screen and the certificates. Designs,
+  vote and captures: [README](../../level_generation/ui/maw_one_hero_choice_20261224/README.md).
 - **Summoner pet HUD (user's pick 2026-12-10, G4 + proposal A, S1, T2)**: while the party has a pet the party basebar
   grows a carved compartment at its right end (divider pillar, recessed panel, the orders as a brass compass with
   Attack in the middle, or a 2 x 3 grid: Settings, Interface, Pet orders); the lit button is the mode, Recall shows
@@ -123,6 +129,10 @@ earlier studies. Read it before changing the look or layout of any UI screen.
   jewelry/magnifier, context illustrations and teleport Close buttons, and removes the legacy shop frame fallback.
   Spellbook art remains intentional. Preserve the separate menu implementation when revisiting gameplay UI.
 
+- **The journal's Quests page** is a book of two leaves (user, 2026-12-22): mockup D of
+  [the study](../../level_generation/ui/quest_journal_20261222/README.md), with the giver's speech folded, the people
+  as rows above a large map. It supersedes the Quests page of the journal revision above. Behaviour:
+  [Quests page](../QUEST_JOURNAL.md).
 - The user approved **Carved Obsidian menus revision 03** (2026-09-28), including main/pause, save/load,
   continent/party creation, Settings, keyboard and credits. Start with the
   [approved menu study](../../level_generation/ui/menu_study_20260928/README.md) and its

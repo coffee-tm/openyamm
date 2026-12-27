@@ -6,6 +6,7 @@
 
 #include <cstddef>
 #include <cstdint>
+#include <optional>
 #include <string>
 #include <vector>
 
@@ -120,6 +121,9 @@ OutdoorBModel transformOutdoorBModel(
     float fraction);
 float sampleOutdoorTerrainHeight(const OutdoorMapData &outdoorMapData, float x, float y);
 float sampleOutdoorRenderedTerrainHeight(const OutdoorMapData &outdoorMapData, float x, float y);
+// The same over another height map of the map's size (OutdoorMapData::oldHeightMap).
+float sampleOutdoorTerrainHeight(
+    const OutdoorMapData &outdoorMapData, const std::vector<uint8_t> &heightMap, float x, float y);
 // Terrain heights at fractional grid coordinates: the native triangles, and the materials-style smoothed surface
 // (bicubic through every native vertex, departing at most a few dozen units from the native triangles).
 float outdoorNativeTerrainHeight(const OutdoorMapData &map, float gridX, float gridY);
@@ -130,7 +134,7 @@ void capRenderedTerrainUnderBModels(const OutdoorMapData &map, std::vector<float
 // Decorations stand on the native triangles, so the drawn land yields to them (Xeen D-253, every world): under the
 // footprint of each decoration standing on the terrain the smoothing falls to nothing, so every rendered triangle
 // touching the footprint has native corners, and it comes back to full over one rendered mesh step. Built once when
-// the terrain mesh is; the mesh and the grass both read it (outdoorDrawnTerrainHeight).
+// the terrain mesh is (outdoorDrawnTerrainHeight); plants read the finished mesh (renderedHeight).
 struct OutdoorTerrainPropFootprint
 {
     float x = 0.0f;
@@ -185,12 +189,24 @@ float outdoorDrawnTerrainHeight(
 std::vector<float> outdoorTerrainVertexFaceUp(const std::vector<float> &heights, int side, float spacing);
 bx::Vec3 sampleOutdoorRenderedTerrainNormal(const OutdoorMapData &outdoorMapData, float x, float y);
 float sampleOutdoorTerrainNormalZ(const OutdoorMapData &outdoorMapData, float x, float y);
+// Whether the terrain triangle under the point is too steep to walk up (a height range over 512, as in the original).
 bool outdoorTerrainSlopeTooHigh(const OutdoorMapData &outdoorMapData, float x, float y);
+bool outdoorTerrainTriangleTooSteep(float heightA, float heightB, float heightC);
 uint8_t sampleOutdoorTerrainTileAttributes(const OutdoorMapData &outdoorMapData, float x, float y);
+// The tileset of the terrain tile at the point; empty when the map's tile table was not read.
+std::optional<uint8_t> sampleOutdoorTerrainTileset(const OutdoorMapData &outdoorMapData, float x, float y);
 bool isOutdoorTerrainWater(const OutdoorMapData &outdoorMapData, float x, float y);
 bool isOutdoorTerrainBurning(const OutdoorMapData &outdoorMapData, float x, float y);
 // Whether a terrain cell lies in the map's void (terrain.void); false on maps without one.
 bool isOutdoorVoidCell(const OutdoorMapData &outdoorMapData, int cellX, int cellY);
+// The terrain cells ((terrainSide - 1) squared, row by row) a walker can reach from the point's cell over land: 1 for
+// each cell joined to it by cells with no water, void or slope too steep to walk up. pLandMask (0: water), when given,
+// adds the map's own water cells. Models, so bridges and walls too, are not looked at. Empty without terrain.
+std::vector<uint8_t> outdoorWalkableCellsFrom(
+    const OutdoorMapData &outdoorMapData,
+    const std::vector<uint8_t> *pLandMask,
+    float x,
+    float y);
 bool buildOutdoorFaceGeometry(
     const OutdoorBModel &bModel,
     size_t bModelIndex,

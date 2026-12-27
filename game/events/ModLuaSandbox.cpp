@@ -236,6 +236,21 @@ function api.setMapActorPosition(actor, x, y, z)
     return evt.SetMapActorPosition(actor, x, y, z)
 end
 
+function api.mapActorHp(actor)
+    checkActor("evt.GetMapActorHp", actor)
+    return evt.GetMapActorHp(actor)
+end
+
+function api.setMapActorHp(actor, hp)
+    checkActor("evt.SetMapActorHp", actor)
+    return evt.SetMapActorHp(actor, hp)
+end
+
+function api.reviveMapActor(actor)
+    checkActor("evt.ReviveMapActor", actor)
+    return evt.ReviveMapActor(actor)
+end
+
 function api.setActorBehavior(owner, actor, behavior)
     checkActor("evt.SetActorBehavior", actor)
     if behavior:sub(1, #owner + 1) ~= owner .. "/" then
@@ -381,7 +396,8 @@ for tag = 0x01, 0x0B do variableTags[tag] = true end
 for tag = 0x0D, 0x0E do variableTags[tag] = true end
 for tag = 0x12, 0x7A do variableTags[tag] = true end
 for tag = 0xE0, 0xE6 do variableTags[tag] = true end
-for _, tag in ipairs({0xF0, 0xF3, 0xF4, 0x132, 0x13A, 0x140, 0x141, 0x142, 0x143, 0x144}) do
+-- 0x113 is ReputationInCurrentLocation (party 4).
+for _, tag in ipairs({0xF0, 0xF3, 0xF4, 0x113, 0x132, 0x13A, 0x140, 0x141, 0x142, 0x143, 0x144}) do
     variableTags[tag] = true
 end
 
@@ -394,6 +410,21 @@ for name, tag in pairs(support.varTag) do
     if variableTags[tag] and not refusedNames[name] then
         api.variables[name] = tag
     end
+end
+
+function api.mapFileName()
+    return evt.GetCurrentMapFile()
+end
+
+-- A filter's `map` as the payloads have it: the map's file name in lower case. Another name (the one the game shows)
+-- never matches: the log says so, and `oymap mod check` refuses it. The mod still loads, as it did before.
+local function mapFilter(kind, name)
+    local file = tostring(name):lower()
+    if not file:find("%.odm$") and not file:find("%.blv$") then
+        api.log(kind .. ": map is the map's file name, such as out09.odm, not " .. tostring(name)
+            .. ": this handler never runs")
+    end
+    return file
 end
 
 local observerKinds = {map_enter = true, map_leave = true, monster_killed = true, dialogue_topic = true,
@@ -428,7 +459,7 @@ local function gameplay(owner, kind, filter, handler)
         if not expected or (math.type(value) or type(value)) ~= expected then
             error(kind .. ": invalid filter " .. tostring(key), 0)
         end
-        wanted[key] = value
+        wanted[key] = key == "map" and mapFilter(kind, value) or value
     end
     local scope = api.scope()
     local meta = metaScope(scope)
@@ -473,7 +504,7 @@ function api.on(owner, kind, filter, handler)
     local wanted = {}
 
     for key, value in pairs(filter) do
-        wanted[key] = value
+        wanted[key] = key == "map" and mapFilter(kind, value) or value
     end
 
     local hour
@@ -505,30 +536,30 @@ function api.on(owner, kind, filter, handler)
     if kind == "monster_killed" then
         body = function()
             local context = evt.GetHookContext()
-            run({map = evt.GetCurrentMapName(), monster = context.monsterId, actor = context.actorIndex,
+            run({map = evt.GetCurrentMapFile(), monster = context.monsterId, actor = context.actorIndex,
                 group = context.group, byParty = context.byParty})
         end
         appendList(meta, "monsterKilledHooks", eventId)
     elseif kind == "dialogue_topic" then
         body = function()
             local context = evt.GetHookContext()
-            run({map = evt.GetCurrentMapName(), topic = context.topicId})
+            run({map = evt.GetCurrentMapFile(), topic = context.topicId})
         end
         appendList(meta, "dialogueTopicHooks", eventId)
     elseif kind == "time_of_day" then
         body = function()
-            run({map = evt.GetCurrentMapName(), hour = hour, minute = minute})
+            run({map = evt.GetCurrentMapFile(), hour = hour, minute = minute})
         end
         table.insert(meta.timers, {eventId = eventId, sourceEventId = eventId, origin = "legacy",
             triggerKind = "timer", scheduleKind = "daily", startHour = hour, startMinute = minute})
     elseif kind == "map_enter" then
         body = function()
-            run({map = evt.GetCurrentMapName(), cause = evt.GetMapEnterCause()})
+            run({map = evt.GetCurrentMapFile(), cause = evt.GetMapEnterCause()})
         end
         appendList(meta, "onLoad", eventId)
     else
         body = function()
-            run({map = evt.GetCurrentMapName()})
+            run({map = evt.GetCurrentMapFile()})
         end
         appendList(meta, "onLeave", eventId)
     end
@@ -1009,6 +1040,9 @@ bool ModLuaSandbox::install(std::string &errorMessage)
     lua_pushcclosure(pLuaState, currentMap, 1);
     lua_setfield(pLuaState, -2, "map");
     lua_pushlightuserdata(pLuaState, this);
+    lua_pushcclosure(pLuaState, logMessage, 1);
+    lua_setfield(pLuaState, -2, "log");
+    lua_pushlightuserdata(pLuaState, this);
     lua_pushcclosure(pLuaState, handlerIsOff, 1);
     lua_setfield(pLuaState, -2, "isOff");
     lua_getfield(pLuaState, -1, "features");
@@ -1376,6 +1410,19 @@ int ModLuaSandbox::currentMap(lua_State *pLuaState)
     return 1;
 }
 
+// __modapi.log(message): an error of the running chunk that stops nothing.
+int ModLuaSandbox::logMessage(lua_State *pLuaState)
+{
+    ModLuaSandbox &sandbox = *static_cast<ModLuaSandbox *>(lua_touserdata(pLuaState, lua_upvalueindex(1)));
+
+    if (!sandbox.m_frames.empty() && sandbox.m_frames.back().kind != FrameKind::Game)
+    {
+        sandbox.logError(sandbox.m_frames.back().record, luaL_checkstring(pLuaState, 1));
+    }
+
+    return 0;
+}
+
 int ModLuaSandbox::handlerIsOff(lua_State *pLuaState)
 {
     const ModLuaSandbox &sandbox = *static_cast<const ModLuaSandbox *>(lua_touserdata(pLuaState, lua_upvalueindex(1)));
@@ -1554,10 +1601,7 @@ std::string ModLuaSandbox::checkCall(lua_State *pLuaState, const ModLuaApiEntry 
         }
     }();
 
-    if (caller.gameplayObserver && (entry.kind == ModLuaApiKind::Draw
-        || (entry.kind == ModLuaApiKind::Action && entry.name != "mod.set" && entry.name != "mod.mapSet"
-            && entry.name != "evt.SetQuestBit" && entry.name != "evt.ClearQuestBit"
-            && entry.name != "evt.StatusText" && entry.name != "evt.PlaySound")))
+    if (caller.gameplayObserver && !modLuaGameplayObserverMayCall(entry))
     {
         return entry.name + " is unavailable in a gameplay observer";
     }
@@ -1717,9 +1761,7 @@ std::string ModLuaSandbox::checkCall(lua_State *pLuaState, const ModLuaApiEntry 
         record.damageModifier = entry.name == "mod.modify";
         if (entry.name == "mod.on")
         {
-            const std::string_view kind = lua_tostring(pLuaState, 1);
-            record.gameplayObserver = kind == "equipment_changed" || kind == "spell_cast"
-                || kind == "damage_applied" || kind == "event_completed";
+            record.gameplayObserver = modLuaGameplayObserver(lua_tostring(pLuaState, 1));
         }
         record.scope = caller.scope;
         record.ownMap = caller.ownMap;

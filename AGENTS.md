@@ -174,6 +174,7 @@ Engine and gameplay
 - Turn-based combat and its scenarios: [Turn-based combat audit](docs/TURN_BASED_COMBAT_AUDIT.md)
 - Battle orders and the upkeep list: [Battle orders](docs/BATTLE_ORDERS.md)
 - MM6–MM8 quest markers (`questHandIns` metadata, door and NPC `?`): [Quest markers](docs/QUEST_MARKERS.md)
+- The journal's Quests page (states, optional `quests.txt` columns for titles and turn-in places): [Quests page](docs/QUEST_JOURNAL.md)
 - Scripted monsters and bosses (per-actor Lua): [Actor scripting](docs/ACTOR_SCRIPTING_INVESTIGATION.md)
 - Monster `modifiers.yml`: [Monster modifiers](docs/MONSTER_MODIFIERS.md); `shields.yml`, `relations.yml`:
   [Energy shields and relations](docs/ENERGY_SHIELDS_AND_RELATIONS.md)
@@ -205,10 +206,14 @@ Engine and gameplay
 
 Rendering and world look
 
+- Optional original 2D sprites of the MM6–MM8 monsters (off by default; `tools/cook_original_sprites.py`):
+  [Original sprites](docs/ORIGINAL_SPRITES.md)
 - Outdoor sky and sky fog: [Enhanced outdoor sky](level_generation/lighting/SKY_RENDERING.md)
 - Ground mist and fog volumes (scene `mist`): [Mist](docs/MIST.md)
 - Rain, snow, wind, lightning, `weather.yml`: [Outdoor weather](level_generation/lighting/WEATHER_PLAN.md)
 - Terrain materials (`tools/terrain_materials.py`): [Terrain materials](level_generation/terrain/materials/README.md)
+- Smoothed MM6–MM8 terrain (`tools/terrain_smooth.py`, `.oldheights`, `layout_z`):
+  [Terrain smoothing](docs/TERRAIN_SMOOTHING.md)
 - Grass level of detail: [Grass LOD](level_generation/terrain/GRASS_LOD.md); grass art, plants, bushes, ground tint:
   [Meadow](level_generation/terrain/MEADOW.md)
 - MM6–MM8 BLV and outdoor BModel faces use the [4× surface texture playbook](level_generation/textures_x4/PLAYBOOK.md)

@@ -21,6 +21,7 @@ has the formulas; [GAME_MODES.md](../GAME_MODES.md) where rulesets sit.
 | Other items (quest items, gems, scrolls) | Plays its Standard row | Never |
 | Artifact or relic (`material: artifact` / `relic`) | A MAW artifact: a top-rung weapon of its kind (or its armour), a budget of 3 units split over its item_effects bonuses, scaling with the party's level; a relic's drawbacks scale too | It needs an on-hit effect, a spell bonus, an attack delay, or other shares |
 | New map | The band of the map it is reached from (boat, stable, entrance, a `MoveToMap` in your new map's own Lua or in a script of `scripts:`; the lowest if several); with no way in, the world's start map's band and a warning | The map is a harder or easier step than its way in, or needs natives, story bands, density |
+| `monster_drops` | MAW cancels four in five, whatever their chance, and of the reagents left four in five again; its own loot comes on top | An item must fall: give it by an event of the kill, not as a drop |
 | Monster | Levelled by the map's band like the game's (families A/B/C) | It is a boss (health multiplier) or must stay out of Beyond Madness's map level |
 
 How a `MoveToMap` in the mod's `scripts:` counts (the game and `oymap mod check` read it the same way): a script bound
@@ -74,14 +75,21 @@ Only `maps` (your new maps, each with its band), `bosses` and `madness_map_level
 ```yaml
 maps:
   bloodmoonisle.odm: {band: [24, 27, 30]}
-  bloodmoon.blv: {band: [28, 31, 34], madness_level: 3, natives: [Pit Wisp], density: 1.2}
+  bloodmoon.blv: {band: [28, 31, 34], madness_level: 3, natives: [Pit Wisp], density: 1.2,
+                  excluded_affixes: [Swapper]}
 bosses:
   20004: 3           # monster id: health multiplier (above 0, at most 20)
 madness_map_level_exclusions: [20004]
 ```
 
 Per-map keys: `band` (required), `madness_level`, `natives`, `story_bands`, `story_empty`, `completion_exclude`,
-`density`, `ranged_free`, `horizontal_starter`, `madness_start`. Bands of the game's maps are in
+`density`, `ranged_free`, `horizontal_starter`, `madness_start`, `madness_traps` (B rows of families meant to stay far
+above the map: Beyond Madness pulls them only halfway to its `madness_level`), `excluded_affixes` (affixes no boss of
+the map rolls, hides as a Cryptic boss or has as an Omnipotent one: a `Swapper` trades places with the party, which
+carries it past a locked door. Names as the game shows them: Summoner, Venomous, Plagueborn, Fixator, Exploding, Thorn,
+Reflecting, Adamantite, Swapper, Regenerating, Puller, Leecher, Swift, Shadow, Unstoppable, Berserker, Cryptic, Skilled.
+Bosses already in a save keep theirs; Standard's Doomfall mutators do not read it; it needs
+`api: "1.2"`), `reset_unasked`. Any other key is refused. Bands of the game's maps are in
 `assets_dev/engine/rulesets/maw/data/map_levels.yml`.
 
 ## Testing under MAW

@@ -290,6 +290,7 @@ struct ActorStatsFacts
     int spell1UseChance = 0;
     int spell2UseChance = 0;
     int attack2Chance = 0;
+    std::string attack1MissileTypeOverride;
     std::string attack2MissileTypeOverride;
     AttackDamageFacts attack1Damage = {};
     AttackDamageFacts attack2Damage = {};
@@ -793,11 +794,20 @@ struct ActorClipChoices
     uint8_t count = 0;
 };
 
+// The target an attack was started at.
+struct ActorAiAttackVictim
+{
+    ActorAiTargetKind kind = ActorAiTargetKind::None;
+    size_t actorIndex = static_cast<size_t>(-1);
+};
+
 struct ActorRuntimeFacts
 {
     ActorAiMotionState motionState = ActorAiMotionState::Standing;
     ActorAiAnimationState animationState = ActorAiAnimationState::Standing;
     GameplayActorAttackAbility queuedAttackAbility = GameplayActorAttackAbility::Attack1;
+    // Whom the attack under way was started at: its blow is meant for them alone (None: not known).
+    ActorAiAttackVictim attackVictim;
     float animationTimeTicks = 0.0f;
     // A party hit's hitstop (GameplayActorHitFeedback) holds the animation clock still; action timing still runs.
     bool hitstopActive = false;
@@ -1253,6 +1263,7 @@ struct ActorStateUpdate
     std::optional<float> skirmishSeconds;
     std::optional<int8_t> skirmishSide;
     std::optional<GameplayActorAttackAbility> queuedAttackAbility;
+    std::optional<ActorAiAttackVictim> attackVictim;
     std::optional<GameplayActorSpellEffectState> spellEffects;
     // An MM9 monster's loop state after this step, when it changed (ActorRuntimeFacts::mm9).
     std::optional<ActorMm9State> mm9;
@@ -1410,6 +1421,9 @@ struct ActorAiFrameFacts
     // False on a map whose ward bars monster magic (IGameplayWorldRuntime::allowsMonsterSpellcasting): every actor
     // chooses as if it had no castable spell, in real time and turn-based combat alike.
     bool monsterSpellcastingAllowed = true;
+    // A cinematic has the view of every party monsters could fight here (cinematicHoldsFight): no actor starts an
+    // attack or a cast at a party. Actors still fight each other, as the scripted fights some cinematics show.
+    bool cinematicHoldsFight = false;
     std::vector<ActorAiFacts> backgroundActors;
     std::vector<ActorAiFacts> activeActors;
 };

@@ -279,6 +279,16 @@ settings:
   name: Entrance markers
   type: toggle
   desc: Mark discovered buildings and dungeon entrances on the map and minimap.
+- id: unmet_quests
+  section: interface
+  group: Exploration
+  name: Unmet quests
+  type: select
+  options:
+  - [rows, Question marks]
+  - [hint, With a hint]
+  - [count, Only a number]
+  desc: How the journal's quest log lists quests nobody has asked you yet. A hint names the place to ask.
 - id: map_style
   section: interface
   group: Exploration
@@ -724,6 +734,16 @@ settings:
   name: Surface reflections
   type: toggle
   desc: Marble, glass, metal and puddles reflect the buildings around them. Needs surface materials.
+- id: original_monster_sprites
+  section: video
+  group: Creatures
+  name: Original monster sprites
+  type: select
+  options:
+  - ['off', 'Off']
+  - [x1, 1x]
+  - [x2, 2x]
+  desc: Might and Magic VI-VIII monsters as their original 2D sprites instead of 3D models; 2x has finer detail.
 - id: sound_volume
   section: audio
   group: Volume
@@ -1187,6 +1207,9 @@ bindings:
   group: Party & books
 - id: follower_4
   name: Speak with follower 4
+  group: Party & books
+- id: adventurers_inn
+  name: Adventurer's Inn
   group: Party & books
 - id: party_formation
   name: Party formation (MM9)

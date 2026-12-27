@@ -345,6 +345,7 @@ TEST_CASE("MAW's inspect panel: level, 95 % damage ranges after the viewer's def
     MawRules rules(RulesetOptions{}, MawMapLevels{});
     Party party = mawParty(rules, 1);
     rules.gameRules().experience.prepareNewParty(party);
+    makeLoneHeroParty(party);
     MonsterTable::MonsterStatsEntry stats;
     stats.attack1Type = "Phys";
     stats.attack2Type = "Fire";
@@ -534,6 +535,97 @@ TEST_CASE("MAW's power report and the item popup's Power and Vitality comparison
     REQUIRE_FALSE(amuletLines.empty());
     CHECK(amuletLines.front().text.starts_with("Power: +"));
 
+    // An empty slot compares with the bare slot (OY-572): the same as taking the plain amulet off and wearing it.
+    const std::vector<ItemInspectLine> bareLines = rules.gameRules().items.comparisonLines(
+        [&]()
+        {
+            Party bare = enchanted;
+            REQUIRE(bare.forceEquippedItem(0, EquipmentSlot::Amulet, InventoryItem{}));
+            return bare;
+        }(), 0, mightAmulet, amulet);
+    REQUIRE_FALSE(bareLines.empty());
+    CHECK_EQ(bareLines.front().text, amuletLines.front().text);
+
+    // A changed member changes the numbers of the same item at once.
+    Party trained = enchanted;
+    trained.member(0)->might = 400;
+    const std::vector<ItemInspectLine> trainedLines =
+        rules.gameRules().items.comparisonLines(trained, 0, mightAmulet, amulet);
+    CHECK((trainedLines.empty() || trainedLines.front().text != amuletLines.front().text));
+
+    // What the item pushes out of the other hand counts: a shield takes a two-handed sword off.
+    Party twoHanded = party;
+    twoHanded.member(0)->skills["Shield"] = {"Shield", 1, SkillMastery::Normal};
+    InventoryItem item;
+    item.objectDescriptionId = 6;
+    REQUIRE(twoHanded.forceEquippedItem(0, EquipmentSlot::MainHand, item));
+    item.objectDescriptionId = 99;
+    const std::vector<ItemInspectLine> shieldLines =
+        rules.gameRules().items.comparisonLines(twoHanded, 0, item, *items.get(99));
+    REQUIRE_FALSE(shieldLines.empty());
+    CHECK(shieldLines.front().text.starts_with("Power: -"));
+
+    // A ring goes on a free finger and costs nothing worn.
+    Party ringed = enchanted;
+    InventoryItem ring = mightAmulet;
+    ring.objectDescriptionId = 138;
+    ring.standardEnchantPower = 100;
+    REQUIRE(ringed.forceEquippedItem(0, EquipmentSlot::Ring1, ring));
+    ring.standardEnchantPower = 25;
+    const std::vector<ItemInspectLine> ringLines =
+        rules.gameRules().items.comparisonLines(ringed, 0, ring, *items.get(138));
+    REQUIRE_FALSE(ringLines.empty());
+    CHECK(ringLines.front().text.starts_with("Power: +"));
+
+    // An item the member cannot wear says why, in the words of the refusal, and no numbers (a knight without Mace).
+    item.objectDescriptionId = 66;
+    const std::optional<std::string> refusal = party.wearRefusal(0, item);
+    REQUIRE(refusal.has_value());
+    const std::vector<ItemInspectLine> refusedLines =
+        rules.gameRules().items.comparisonLines(party, 0, item, *items.get(66));
+    REQUIRE_EQ(refusedLines.size(), 1u);
+    CHECK_EQ(refusedLines.front().text, *refusal);
+    CHECK_EQ(refusedLines.front().color, 0xff0000u);
+
+    // A level too low is the popup's own red "Level required": neither numbers nor the reason a second time.
+    InventoryItem highLevel = stronger;
+    highLevel.rulesetFields.dropLevel = 400;
+    REQUIRE_GT(rules.gameRules().items.levelRequirement(sword, highLevel.rulesetFields), 20);
+    CHECK_FALSE(party.wearRefusal(0, highLevel).has_value());
+    CHECK(rules.gameRules().items.comparisonLines(party, 0, highLevel, sword).empty());
+    std::optional<InventoryItem> held;
+    CHECK_FALSE(party.tryEquipItemOnMember(
+        0, EquipmentSlot::MainHand, highLevel, EquipmentSlot::MainHand, false, held));
+    CHECK(party.lastStatus().starts_with("Level "));
+    // The skill missing as well: the popup says so beside its "Level required".
+    highLevel.objectDescriptionId = 66;
+    CHECK_EQ(rules.gameRules().items.comparisonLines(party, 0, highLevel, *items.get(66)).size(), 1u);
+
+    // Only the doll's right half takes a Lizardfolk's spear beside a sword below Spear Master: no refusal, and the
+    // numbers of the shield it replaces there.
+    bindGameRules(&rules.gameRules());
+    Party lizardParty = party;
+    Character &lizard = *lizardParty.member(0);
+    lizard.raceId = 11;
+    lizard.skills["Spear"] = {"Spear", 10, SkillMastery::Expert};
+    lizard.skills["Shield"] = {"Shield", 1, SkillMastery::Normal};
+    InventoryItem shield;
+    shield.objectDescriptionId = 99;
+    REQUIRE(lizardParty.forceEquippedItem(0, EquipmentSlot::OffHand, shield));
+    InventoryItem spear;
+    spear.objectDescriptionId = 41;
+    const std::optional<CharacterEquipPlan> spearPlan =
+        GameMechanics::resolveEitherHandEquipPlan(lizard, *items.get(41), &items, nullptr);
+    CHECK_FALSE(GameMechanics::resolveCharacterEquipPlan(
+        lizard, *items.get(41), &items, nullptr, std::nullopt, false).has_value());
+    CHECK((spearPlan && spearPlan->targetSlot == EquipmentSlot::OffHand));
+    CHECK_FALSE(lizardParty.wearRefusal(0, spear).has_value());
+    const std::vector<ItemInspectLine> spearLines =
+        rules.gameRules().items.comparisonLines(lizardParty, 0, spear, *items.get(41));
+    REQUIRE_FALSE(spearLines.empty());
+    CHECK_NE(spearLines.front().text, "Needs Spear at Master to hold something in the other hand");
+    bindGameRules(nullptr);
+
     // Standard compares nothing.
     CHECK(standardItemRules().comparisonLines(party, 0, stronger, sword).empty());
 
@@ -559,6 +651,99 @@ TEST_CASE("MAW's power report and the item popup's Power and Vitality comparison
     CHECK_FALSE(standardGameRules().skills.statRowText(party, *party.member(0), "SpellPower").has_value());
     CHECK_FALSE(rules.gameRules().skills.statRowText(party, *party.member(0), "Might").has_value());
     CHECK_FALSE(standardGameRules().skills.statRowText(party, *party.member(0), "Condition").has_value());
+}
+
+TEST_CASE("MAW's item comparison counts what the item gives through the party's auras (OY-572)")
+{
+    REQUIRE_MESSAGE(
+        OpenYAMM::Tests::regressionGameDataLoaded(),
+        OpenYAMM::Tests::regressionGameDataFailure().c_str());
+    const OpenYAMM::Tests::RegressionGameData &gameData = OpenYAMM::Tests::regressionGameData();
+    std::ifstream input(std::filesystem::path(OPENYAMM_SOURCE_DIR) / "assets_dev/engine/rulesets/maw/data/items.yml");
+    std::ostringstream text;
+    text << input.rdbuf();
+    MawItemData itemData;
+    std::string error;
+    REQUIRE_MESSAGE(itemData.loadFromYaml(text.str(), error), error);
+    MawRules rules(RulesetOptions{}, MawMapLevels{}, std::move(itemData));
+    bindGameRules(&rules.gameRules());
+
+    Character knight;
+    knight.name = "Knight";
+    knight.className = "Knight";
+    knight.level = 20;
+    knight.might = 40;
+    knight.accuracy = 40;
+    knight.speed = 30;
+    knight.maxHealth = 400;
+    knight.health = 400;
+    knight.skills["Sword"] = {"Sword", 10, SkillMastery::Expert};
+    knight.skills["Staff"] = {"Staff", 10, SkillMastery::Master};
+    knight.skills["Shield"] = {"Shield", 1, SkillMastery::Normal};
+    knight.equipment.mainHand = 1;
+    knight.equipmentRuntime.mainHand.rulesetFields.itemPower = 200;
+    PartySeed seed;
+    seed.members = {knight};
+    Party party;
+    party.seed(seed);
+    party.setItemTable(&gameData.itemTable);
+    party.setItemEnchantTables(&gameData.standardItemEnchantTable, &gameData.specialItemEnchantTable);
+    party.setRules(&rules.gameRules());
+    const SpellRules &spells = rules.gameRules().spells;
+    const auto report = [&](const Party &source)
+    {
+        return mawPowerReport(rules, *source.member(0), gameData.itemTable, &gameData.standardItemEnchantTable,
+            &gameData.specialItemEnchantTable, 1);
+    };
+    const auto changeText = [](const std::string &name, double before, double after)
+    {
+        const double change = mawRound((after / before - 1) * 10000) / 100;
+        std::ostringstream line;
+        line << name << ": " << (change > 0 ? "+" : "") << change << "%";
+        return change != 0 ? line.str() : std::string();
+    };
+
+    // A staff resists for the party, Herondale's Lost Shield holds Protection from Magic, the Lucky Hat Fate.
+    for (const std::pair<uint32_t, EquipmentSlot> &gear : {std::pair(uint32_t(81), EquipmentSlot::MainHand),
+             std::pair(uint32_t(534), EquipmentSlot::OffHand), std::pair(uint32_t(536), EquipmentSlot::Helm)})
+    {
+        const uint32_t itemId = gear.first;
+        CAPTURE(itemId);
+        InventoryItem item;
+        item.objectDescriptionId = itemId;
+        item.identified = true;
+        item.rulesetFields.itemPower = itemId == 81 ? 200 : 0;
+        spells.updateAuras(party, 0.0f);
+        const MawPowerReport before = report(party);
+        const std::vector<ItemInspectLine> lines =
+            rules.gameRules().items.comparisonLines(party, 0, item, *gameData.itemTable.get(itemId));
+
+        // The comparison leaves nothing behind in the rules.
+        CHECK_EQ(rules.partyStaffResistance(), 0);
+        CHECK(rules.partyRuntime().activeAuras.empty());
+        CHECK_EQ(report(party).vitality, before.vitality);
+
+        // Really worn: the staff's and the hat's numbers move once more with the aura update, and the popup had them.
+        Party worn = party;
+        REQUIRE(worn.forceEquippedItem(0, gear.second, item));
+        const MawPowerReport atOnce = report(worn);
+        spells.updateAuras(worn, 0.0f);
+        const MawPowerReport after = report(worn);
+        // MAW's Protection from Magic raises no resistance (Standard's does): the shield's aura moves neither number.
+        CHECK_EQ((atOnce.vitality != after.vitality || atOnce.melee != after.melee), itemId != 534);
+        std::vector<std::string> expected = {
+            changeText("Power", std::max(before.melee, before.ranged), std::max(after.melee, after.ranged)),
+            changeText("Vitality", before.vitality, after.vitality)};
+        std::erase(expected, std::string());
+        REQUIRE_EQ(lines.size(), expected.size());
+
+        for (size_t index = 0; index < lines.size(); ++index)
+        {
+            CHECK_EQ(lines[index].text, expected[index]);
+        }
+    }
+
+    bindGameRules(nullptr);
 }
 
 TEST_CASE("MAW potion descriptions carry their numbers at the potion's power (L7.5)")
@@ -723,8 +908,10 @@ TEST_CASE("MAW gem popups give the tier and the caps by item class (L7.5)")
     const std::optional<std::string> text = rules.gameRules().items.itemDescription(gem, nullptr);
     REQUIRE(text.has_value());
     CHECK_NE(text->find("Tier: \f65516" "20"), std::string::npos);
-    CHECK_NE(text->find("Max Power: \f65516" "125"), std::string::npos);
-    CHECK_NE(text->find("Two Handed Weapons: \f65516" "250"), std::string::npos);
+    // The caps by item class, beside them a skill's: ceil(125 / 10) = 13, times the class's multiplier (OY-249).
+    CHECK_NE(text->find("Other items: \f65516" "125\f00000, skills \f65516" "13"), std::string::npos);
+    CHECK_NE(text->find("Two-handed weapons: \f65516" "250\f00000, skills \f65516" "26"), std::string::npos);
+    CHECK_NE(text->find("Rings: \f65516" "94\f00000, skills \f65516" "10"), std::string::npos);
     CHECK_EQ(text->find('{'), std::string::npos);
 
     // A black potion names its step at this power and the best one drunk.
@@ -1254,6 +1441,113 @@ TEST_CASE("Standard's party pouches: potions and quest items go to the party's p
     CHECK_EQ(maw.pouchItems(ItemPouch::Alchemy).size(), 1u);
 }
 
+TEST_CASE("A horseshoe is the finder's in a co-op session, and a quest item is the world's")
+{
+    REQUIRE(OpenYAMM::Tests::regressionGameDataLoaded());
+    const ItemTable &itemTable = OpenYAMM::Tests::regressionGameData().itemTable;
+    constexpr uint32_t HorseshoeId = 1448;
+    constexpr uint32_t KeyId = 620;
+    InventoryItem horseshoe = {};
+    horseshoe.objectDescriptionId = HorseshoeId;
+    Character member = {};
+    member.name = "Member";
+    member.birthYear = CharacterAgeReferenceYear - 30;
+    PartySeed seed = {};
+    seed.members.assign(1, member);
+    MawRules rules(RulesetOptions{}, MawMapLevels{});
+
+    for (const bool maw : {false, true})
+    {
+        CAPTURE(maw);
+        Party party = maw ? mawParty(rules, 1) : Party{};
+
+        if (!maw)
+        {
+            party.seed(seed);
+        }
+
+        party.setItemTable(&itemTable);
+
+        // Alone, as ever: MAW's quest pouch, Standard's bags.
+        CHECK_EQ(party.pouchFor(horseshoe), maw ? std::optional<ItemPouch>(ItemPouch::Quest) : std::nullopt);
+        REQUIRE(party.tryGrantItem(HorseshoeId));
+        REQUIRE(party.tryGrantItem(KeyId));
+        CHECK_EQ(party.pouchItems(ItemPouch::Quest).size(), maw ? 2u : 0u);
+
+        // In a session the key is the world's, the horseshoe its owner's: into the bags, by the host's hand alone.
+        party.campaign().setQuestPouchShared(true);
+        party.gatherPouchItems();
+        party.sortPouchItems();
+        CHECK_EQ(party.pouchItems(ItemPouch::Quest).size(), maw ? 2u : 1u);
+        CHECK_EQ(party.takeOwnItemsFromQuestPouch(), maw ? 1u : 0u);
+        REQUIRE_EQ(party.pouchItems(ItemPouch::Quest).size(), 1u);
+        CHECK_EQ(party.pouchItems(ItemPouch::Quest)[0].objectDescriptionId, KeyId);
+        REQUIRE_EQ(party.member(0)->inventory.size(), 1u);
+        CHECK_EQ(party.member(0)->inventory[0].objectDescriptionId, HorseshoeId);
+        CHECK_FALSE(party.pouchFor(horseshoe).has_value());
+        CHECK_EQ(party.takeOwnItemsFromQuestPouch(), 0u);
+
+        // A find goes to the bags, or to the loot pouch where the player has it so; there is room for it there.
+        CHECK(party.canGrantLootItem(horseshoe));
+        party.setLootPouch(true);
+        CHECK(party.canGrantLootItem(horseshoe));
+        REQUIRE(party.tryGrantLootItem(horseshoe, nullptr, nullptr));
+        CHECK_EQ(party.pouchItems(ItemPouch::Loot).size(), 1u);
+        party.setLootPouch(false);
+        REQUIRE(party.tryGrantLootItem(horseshoe, nullptr, nullptr));
+        CHECK_EQ(party.member(0)->inventory.size(), 2u);
+
+        // The session over, MAW gathers them again; Standard has them in the bags as before.
+        party.campaign().setQuestPouchShared(false);
+        party.gatherPouchItems();
+        CHECK_EQ(party.member(0)->inventory.size(), maw ? 0u : 2u);
+        CHECK_EQ(party.inventoryItemCount(HorseshoeId), 3);
+    }
+
+    // Quest items among the new loot, or waiting for room, are a world's too: they stay with it when a session starts,
+    // and a character that brings some along all the same leaves them.
+    for (const bool stays : {true, false})
+    {
+        CAPTURE(stays);
+        Party party = {};
+        party.seed(seed);
+        party.setItemTable(&itemTable);
+        InventoryItem key = {};
+        key.objectDescriptionId = KeyId;
+        InventoryItem sword = {};
+        sword.objectDescriptionId = 1;
+        REQUIRE(party.addToPouch(ItemPouch::Loot, key));
+        REQUIRE(party.addToPouch(ItemPouch::Loot, sword));
+        party.waitingGivenItems() = {key, sword, horseshoe};
+        CHECK_EQ(party.gatherLooseQuestItems(), 0u);
+        party.campaign().setQuestPouchShared(true);
+        CHECK_EQ(stays ? party.gatherLooseQuestItems() : party.dropQuestItemsFromBags(), 2u);
+        CHECK_EQ(party.pouchItems(ItemPouch::Quest).size(), stays ? 2u : 0u);
+        REQUIRE_EQ(party.pouchItems(ItemPouch::Loot).size(), 1u);
+        CHECK_EQ(party.pouchItems(ItemPouch::Loot)[0].objectDescriptionId, 1u);
+        CHECK_EQ(party.waitingGivenItems().size(), 2u);
+    }
+
+    // With no room it stays in the pouch rather than get lost.
+    Party full = {};
+    full.seed(seed);
+    full.setItemTable(&itemTable);
+    full.campaign().setQuestPouchShared(true);
+    full.campaign().questPouch().push_back(horseshoe);
+
+    while (full.tryGrantItem(1))
+    {
+    }
+
+    while (full.tryGrantItem(HorseshoeId))
+    {
+    }
+
+    CHECK_FALSE(full.canGrantLootItem(horseshoe));
+    CHECK_EQ(full.takeOwnItemsFromQuestPouch(), 0u);
+    CHECK_EQ(full.campaign().questPouch().size(), 1u);
+}
+
 TEST_CASE("MAW's pouches survive a save (saves 192 and 193)")
 {
     GameSaveData save;
@@ -1277,6 +1571,34 @@ TEST_CASE("MAW's pouches survive a save (saves 192 and 193)")
     CHECK(restored->party.pouches[size_t(ItemPouch::Alchemy)][0] == potion);
     CHECK_EQ(restored->party.pouches[size_t(ItemPouch::Crafting)].size(), 2u);
     CHECK_EQ(restored->party.campaign.questPouch.size(), 3u);
+}
+
+TEST_CASE("Sell trash on the players' shared pouch's tab picks only what it would pick in the bags")
+{
+    REQUIRE(OpenYAMM::Tests::regressionGameDataLoaded());
+    const OpenYAMM::Tests::RegressionGameData &data = OpenYAMM::Tests::regressionGameData();
+    MawRules rules(RulesetOptions{}, MawMapLevels{});
+    Party party = mawParty(rules, 2);
+    party.setItemTable(&data.itemTable);
+    const HouseEntry *pShop = data.houseTable.get(1);
+    REQUIRE(pShop != nullptr);
+
+    // A plain sword is trash. An artifact, and a sword nobody has identified, wait there for another player.
+    InventoryItem unidentified = packItem(2, 1, 3);
+    unidentified.identified = false;
+    std::vector<InventoryItem> &shared = party.campaign().sharedPouch();
+    shared = {packItem(1, 1, 3), packItem(500, 1, 3), unidentified};
+    shared[1].gridX = 2;
+    shared[2].gridX = 4;
+    const std::vector<BagItemRef> pick =
+        HouseServiceRuntime::findLootPouchTrash(party, data.itemTable, *pShop, ItemPouch::Shared);
+    REQUIRE_EQ(pick.size(), 1u);
+    CHECK_EQ(pick.front().bag, InventoryBags::SharedPouchBag);
+    CHECK_EQ(pick.front().gridX, 0);
+
+    // The same three as one player's new loot all go.
+    party.pouchItemsMutable(ItemPouch::Loot) = shared;
+    CHECK_EQ(HouseServiceRuntime::findLootPouchTrash(party, data.itemTable, *pShop).size(), 3u);
 }
 
 TEST_CASE("the loot pouch takes the party's loot while its setting is on; Sell trash on its tab picks all of it")
@@ -1598,6 +1920,37 @@ TEST_CASE("MAW Doom: chests need Disarm Traps for the map's lock, unidentified i
     CHECK_EQ(items.shopServiceMultiplier(definition, true, 1.5f), doctest::Approx(49.0f));
     CHECK_EQ(items.shopServiceMultiplier(definition, false, 1.5f), doctest::Approx(5.0f));
     CHECK_EQ(plain.gameRules().items.shopServiceMultiplier(definition, true, 1.5f), doctest::Approx(1.5f));
+}
+
+TEST_CASE("MAW Doom: a shop's usual repair price takes the same multiplier as the price it charges")
+{
+    REQUIRE(OpenYAMM::Tests::regressionGameDataLoaded());
+    const OpenYAMM::Tests::RegressionGameData &data = OpenYAMM::Tests::regressionGameData();
+    HouseEntry shop;
+    shop.type = "Armor Shop";
+    shop.priceMultiplier = 3.0f;
+    InventoryItem chainmail = packItem(91, 1, 1); // Minotaur Chainmail, worth 900
+    chainmail.broken = true;
+
+    const auto repairText = [&](RulesetChallengeMode mode)
+    {
+        RulesetOptions options;
+        options.challengeMode = mode;
+        MawRules rules(options, MawMapLevels{});
+        Party party = mawParty(rules, 1);
+        party.member(0)->skills["Merchant"] = {"Merchant", 14, SkillMastery::Normal}; // 7 + 14: 21 % off
+        bindGameRules(&rules.gameRules());
+        const std::string text = HouseServiceRuntime::buildRepairHoverText(party, data.itemTable,
+            data.standardItemEnchantTable, data.specialItemEnchantTable, shop, chainmail, 0);
+        bindGameRules(nullptr);
+        return text;
+    };
+
+    // Doom repairs at the item's value in every shop; without it the shop's own multiplier gives a third.
+    CHECK(repairText(RulesetChallengeMode::Doom).ends_with(
+        "I usually want 900 gold, but for you I will charge a mere 711."));
+    CHECK(repairText(RulesetOptions{}.challengeMode).ends_with(
+        "I usually want 300 gold, but for you I will charge a mere 237."));
 }
 
 TEST_CASE("MAW Doom: equipping an unidentified item is refused (P9.D3)")

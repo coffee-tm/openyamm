@@ -1,6 +1,7 @@
 #include "doctest/doctest.h"
 #include "engine/TextTable.h"
 #include "game/items/AlchemyBenchRuntime.h"
+#include "game/items/InventoryItemMixingRuntime.h"
 #include "game/items/InventoryItemUseRuntime.h"
 #include "game/party/Party.h"
 #include "game/rules/GameRules.h"
@@ -16,6 +17,7 @@
 #include <fstream>
 #include <sstream>
 #include <string>
+#include <vector>
 
 using namespace OpenYAMM::Game;
 
@@ -253,6 +255,24 @@ TEST_CASE("a solo run's potions last a game day")
     drink(party, potions, 228, 120);
     REQUIRE_FALSE(party.members()[0].rulesetState.potionEffects.empty());
     CHECK_EQ(party.members()[0].rulesetState.potionEffects.front().remainingSeconds, 24 * 3600.0f);
+
+    // Its description says 6 hours: one line more gives the real time (OY-734), for timed potions only.
+    const PotionEffectTable effects = mawPotionEffects();
+    InventoryItem haste;
+    haste.objectDescriptionId = 228;
+    haste.standardEnchantPower = 120;
+    InventoryItem healing;
+    healing.objectDescriptionId = 222;
+    healing.standardEnchantPower = 120;
+    CHECK_EQ(InventoryItemUseRuntime::soloPotionDurationText(party, effects, haste),
+        "In a solo game its effect lasts 24 hours.");
+    CHECK(InventoryItemUseRuntime::soloPotionDurationText(party, effects, healing).empty());
+    // A Grandmaster alchemist adds 6 minutes a point.
+    party.member(0)->skills["Alchemy"] = {"Alchemy", 25, SkillMastery::Grandmaster};
+    CHECK_EQ(InventoryItemUseRuntime::soloPotionDurationText(party, effects, haste),
+        "In a solo game its effect lasts 26.5 hours.");
+    party.setSoloRun(false);
+    CHECK(InventoryItemUseRuntime::soloPotionDurationText(party, effects, haste).empty());
 }
 
 TEST_CASE("MAW healing potions heal by the expected pool of a character of the potion's level")
@@ -359,4 +379,130 @@ TEST_CASE("a seeded party needs its ruleset's rules back before MAW's challenge-
     CHECK_EQ(party.gold(), 5000);
     CHECK_EQ(party.members()[0].experience, 5000u);
     CHECK_EQ(party.members()[1].experience, 5000u);
+}
+
+TEST_CASE("a potion poured on a catalyst keeps the drinks an Endless Potion added (OY-695)")
+{
+    REQUIRE_MESSAGE(
+        OpenYAMM::Tests::regressionGameDataLoaded(),
+        OpenYAMM::Tests::regressionGameDataFailure().c_str());
+    const OpenYAMM::Tests::RegressionGameData &gameData = OpenYAMM::Tests::regressionGameData();
+    MergedPotionSettingTable potions = gameData.mergedPotionSettingTable;
+    potions.setEffects(mawPotionEffects());
+    constexpr uint32_t Haste = 228;
+    constexpr uint32_t CureWounds = 222;
+    const uint32_t catalyst = potions.catalystPotionItemId();
+    const auto bottle = [](uint32_t itemId, uint16_t drinks)
+    {
+        InventoryItem item;
+        item.objectDescriptionId = itemId;
+        item.standardEnchantPower = 40;
+        item.currentCharges = drinks;
+        item.height = 2;
+        return item;
+    };
+    // The drinks left in the mixed bottle, 0 meaning a full one.
+    const auto drinksAfter = [&](InventoryItem held, InventoryItem target, uint32_t resultItemId)
+    {
+        const InventoryItemMixResult mixed = InventoryItemMixingRuntime::mixItems(held, target,
+            SkillMastery::Grandmaster, 100, gameData.itemTable, gameData.potionMixingTable, potions,
+            gameData.mergedReagentSettingTable);
+        CHECK(mixed.success);
+        CHECK(mixed.heldItemConsumed);
+        CHECK_EQ(target.objectDescriptionId, resultItemId);
+        return int(target.currentCharges);
+    };
+
+    CHECK_EQ(drinksAfter(bottle(Haste, 100), bottle(catalyst, 0), Haste), 100);
+    CHECK_EQ(drinksAfter(bottle(catalyst, 0), bottle(Haste, 100), Haste), 100);
+    // A full or used bottle still comes out full, and a potion of one drink takes no drinks along.
+    CHECK_EQ(drinksAfter(bottle(Haste, 0), bottle(catalyst, 0), Haste), 0);
+    CHECK_EQ(drinksAfter(bottle(Haste, 1), bottle(catalyst, 0), Haste), 0);
+    CHECK_EQ(drinksAfter(bottle(Haste, 5), bottle(catalyst, 0), Haste), 0);
+    CHECK_EQ(drinksAfter(bottle(CureWounds, 90), bottle(catalyst, 0), CureWounds), 0);
+
+    // The Workbench tells the drinks before the mix and brews the same bottle, whichever slot holds the catalyst.
+    for (const AlchemyRecipe &recipe : {AlchemyRecipe{catalyst, Haste}, AlchemyRecipe{Haste, catalyst}})
+    {
+        CAPTURE(recipe.targetItemId);
+        MawRules rules(RulesetOptions{}, MawMapLevels{});
+        Party party = mawParty(rules);
+        party.setItemTable(&gameData.itemTable);
+        party.member(0)->skills["Alchemy"] = {"Alchemy", 100, SkillMastery::Grandmaster};
+        REQUIRE(party.tryAutoPlaceItemInMemberInventory(0, bottle(Haste, 100)));
+        REQUIRE(party.tryAutoPlaceItemInMemberInventory(0, bottle(catalyst, 0)));
+        const AlchemyBenchTables tables{gameData.itemTable, gameData.potionMixingTable, gameData.potionNoteTable,
+            potions, gameData.mergedReagentSettingTable};
+        const AlchemyPreview preview = AlchemyBenchRuntime::preview(party, recipe, tables,
+            [](uint32_t) { return false; });
+        CHECK_EQ(preview.resultItemId, Haste);
+        CHECK_EQ(preview.charges, 100);
+        CHECK(preview.tellsCharges);
+        const AlchemyMixOutcome outcome = AlchemyBenchRuntime::mix(party, recipe, tables);
+        REQUIRE(outcome.result.success);
+        CHECK_EQ(outcome.resultItem.currentCharges, 100u);
+    }
+
+    // Drinks lost are told too: a mix that leaves a single one says so when a mixed bottle, or a full bottle of the
+    // result, holds more; two potions of one drink that make a third say nothing.
+    MawRules rules(RulesetOptions{}, MawMapLevels{});
+    Party party = mawParty(rules);
+    party.setItemTable(&gameData.itemTable);
+    party.member(0)->skills["Alchemy"] = {"Alchemy", 100, SkillMastery::Grandmaster};
+    const AlchemyBenchTables tables{gameData.itemTable, gameData.potionMixingTable, gameData.potionNoteTable,
+        potions, gameData.mergedReagentSettingTable};
+    std::vector<uint32_t> brews;
+
+    for (uint32_t itemId = CureWounds; itemId <= 263; ++itemId)
+    {
+        const PotionDefinition *pPotion = potions.effects().find(itemId);
+
+        if (pPotion != nullptr && itemId != catalyst
+            && party.tryAutoPlaceItemInMemberInventory(0, bottle(itemId, itemId == Haste ? 1 : 0)))
+        {
+            brews.push_back(itemId);
+        }
+    }
+
+    REQUIRE(party.tryAutoPlaceItemInMemberInventory(0, bottle(catalyst, 0)));
+    int lost = 0;
+    int single = 0;
+
+    for (const uint32_t target : brews)
+    {
+        for (const uint32_t held : brews)
+        {
+            const AlchemyPreview preview = AlchemyBenchRuntime::preview(party, AlchemyRecipe{target, held}, tables,
+                [](uint32_t) { return false; });
+
+            const PotionDefinition *pResult = potions.effects().find(preview.resultItemId);
+
+            if (preview.outcome != AlchemyPreviewOutcome::Known || preview.charges != 1
+                || pResult == nullptr || pResult->charges != 1)
+            {
+                continue;
+            }
+
+            const auto drinks = [&potions](uint32_t itemId)
+            {
+                return itemId == Haste ? 1 : potions.effects().find(itemId)->charges;
+            };
+            CAPTURE(target);
+            CAPTURE(held);
+            const bool more = drinks(target) > 1 || drinks(held) > 1;
+            CHECK_EQ(preview.tellsCharges, more);
+            lost += more ? 1 : 0;
+            single += more ? 0 : 1;
+        }
+    }
+
+    CHECK(lost > 0);
+    CHECK(single > 0);
+    // The catalyst poured on the Haste with one drink left keeps that one, of the five a full bottle holds.
+    const AlchemyPreview used = AlchemyBenchRuntime::preview(party, AlchemyRecipe{Haste, catalyst}, tables,
+        [](uint32_t) { return false; });
+    REQUIRE(used.outcome == AlchemyPreviewOutcome::Known);
+    CHECK_EQ(used.resultItemId, Haste);
+    CHECK_EQ(used.charges > 1, false);
+    CHECK(used.tellsCharges);
 }

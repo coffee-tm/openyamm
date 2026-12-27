@@ -1,4 +1,9 @@
-# Lead guide: one character, one Claude session, one Astra worker
+# Lead guide: one character, one worker
+
+> **The worker is a Claude subagent, not Astra, unless the user says otherwise** (user, 2026-12-23). Where this guide says "Astra", read "your
+> Claude subagent"; its contract is [opus_wave/BRIEF.md](../opus_wave/BRIEF.md), its project folder `<model>_opus/`. How to start it: step 3.
+> A lead may run several characters when the user gave it several: one subagent each, at most three that start heavy jobs at once.
+> Codex still makes the pictures (HD masters, paint-over); that is image generation, not the worker.
 
 You are the **lead** of one character model. **Astra** (Codex `gpt-6.3-astra`, xhigh) models, rigs, textures and exports it
 in Blender from scripts. You write its briefs, look at every render at full size, decide what is good enough, run the gates,
@@ -77,7 +82,20 @@ gates, how to work. Write the character part from your own look at sprite and ma
 - One shared texture set with a region mask and ramps per tier from the native palettes; a separate 1K head set.
 - All the characters below stand next to each other in the game. Ask for a line-up with the finished ones in every stage.
 
-### 3. Run Astra, one session for the whole model
+### 3. Run the worker, one for the whole model
+
+**Default: a Claude subagent.** Agent tool, `subagent_type: general-purpose`, `model: opus`, `effort: high` (the user's choice for the December
+wave), in the background. Prompt, with the character filled in:
+
+> You rebuild <character> (`<model>`) alone and end to end. Read first, fully:
+> `/home/pjasicek/github/OpenYAMM/level_generation/creatures/opus_wave/BRIEF.md` (the contract), `ASTRA_TIPS.md` beside it (binding), then your
+> character's brief `<path of the brief>`. Work up to STOP A and end your turn there with a short report. Limits as in the brief: up to 60 Meshy
+> credits, no git add or commit, no other model, install only after the lead's word.
+
+For the next round send the same subagent a message (SendMessage) with one numbered list of faults, and keep it in `opus_wave/lead_messages/<model>.md`.
+STOP A = shape, rig and clips before the UVs are frozen; STOP B = textured candidate in the game before the install.
+
+**Only when the user asks for Astra:** one Codex session for the whole model, as follows.
 
 First round, then resume the same session for each later round. The first log prints the session id: write it into
 `P/README.md`. Run each as **one background Bash command**, so you are told when it ends:
@@ -117,13 +135,17 @@ What to look for, from the finished ones:
   A blade must show from the front. Skirts follow the legs. The corpse lies on the floor and looks like a body, with no view into
   empty clothes. Attacks look like the sprite's attack. Raised arms grow out of the shoulder: no gap, no floating
   shoulder plate (the MM6 fighter passed every number with both arms detached).
-  **Motion donors: look at MM9 first** (`assets_source/worlds/mm9/models/*.glb`), then `claude_shared/anim_library/`. Name the donor
+  **Motion donors, in this order:** MM9 or Legends of Might and Magic ([donor index](../claude_shared/anim_library/donors/DONORS.md), every
+  clip graded by eye), the local RPG set, Mixamo, hand-made ([rule](../ANIM_LIBRARY.md)). Name the donor
   clip for every action in the brief and forbid typed poses: the fighter's typed attack and death had no energy (hand 6.6 m/s,
   the MM9 clan soldier 14). Compare with `mm6_figc_astra/review/motion_fault/mm9swing.py` and donor strips.
   **Head turn:** the game turns neck and head up to 60 degrees towards the party. Run `claude_shared/look_check.py` on the GLB and look at the
   sheet yourself, at full size: the face, jaw, ears and hair must turn as one rigid piece (100 % head bone), the twist lies in the neck only.
   The male peasant passed Astra's collision gate while his mouth and jaw stayed behind; the user found it in the game.
   If a short neck or high collar still creases at 60 degrees, lower `max_yaw_degrees` and `max_pitch_degrees` in the binding (he has 45 and 20).
+- **Stage 3, UVs.** Only `claude_shared/uv_atlas.py` (PartUV charts, seam pass, sparrow packing), as in the
+  [texture quality pass, section 0](../claude_shared/TEXTURE_QUALITY_PASS.md). Put that link and the command in the brief. The report must show no
+  `UV_ATLAS FALLBACK` and an atlas use of at least 65 %. Frozen before the first Meshy job.
 - **Stage 3, textures.** No painted frown, no dirt on the skin, one skin colour across head, neck and hands, no seam at the set
   border, hair with strands, no shiny cloth, no thin black lines, tier colour on trims and hem insides too.
   Compare the result with the raw Meshy paint: the post-processing must correct it locally, not replace it by formula colours

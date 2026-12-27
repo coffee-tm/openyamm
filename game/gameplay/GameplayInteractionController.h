@@ -14,15 +14,19 @@ namespace OpenYAMM::Game
 {
 class GameplayScreenRuntime;
 class GameplaySpellService;
+struct FoundGold;
 struct GameplayInputFrame;
 struct GameplaySharedInputFrameResult;
 
 class GameplayInteractionController
 {
 public:
-    // A guest's game: the lying item its player asked the host for (IPlayerCommandRemote::takeWorldItem) arrived.
-    // It goes where a picked-up item goes: its gold counted, into the bags, into the hand.
-    static void receiveTakenWorldItem(GameplayScreenRuntime &runtime, const GameplayWorldItemInspectState &takenItem);
+    // A guest's game: the host gave its party the lying item or gold its player asked for
+    // (IPlayerCommandRemote::takeWorldItem), and its next state of the party has it. Told here as any find is; the
+    // item is nothing's to put anywhere.
+    static void announceTakenWorldItem(
+        GameplayScreenRuntime &runtime, const InventoryItem &item, size_t memberIndex, bool inHand);
+    static void announceTakenWorldGold(GameplayScreenRuntime &runtime, const FoundGold &foundGold);
 
     struct HoverStateInput
     {
@@ -199,6 +203,12 @@ public:
     // Whether the attack waits: from a steal click until the left button is released, so the next ready member
     // does not strike while the button is still held.
     static bool stealClickHoldsAttack(bool &stealClickLatch, const GameplayInputFrame &input, bool stealPressed);
+    // Whether an action bound to the left button is still the click that chose a spell's target (OY-663). A key bound
+    // to the same action is never held back.
+    static bool spellTargetClickTakesAction(
+        const GameplayScreenRuntime &runtime,
+        const GameplayScreenState &screenState,
+        KeyboardAction action);
     static WorldInteractionFrameResult updateWorldInteractionFrame(
         GameplayScreenState &screenState,
         GameplayOverlayInteractionState &overlayInteractionState,
@@ -209,6 +219,9 @@ public:
         bool worldInputBlocked);
     // Drops the held item in front of the party, for the touch Drop buttons.
     static bool dropHeldItemInFrontOfParty(GameplayScreenRuntime &runtime);
+    // The bow talents' shot (Multishot, Power Shot) is ready in a solo hero's arms: the drawn bow, or the blaster of a
+    // class that shoots one as its bow. Otherwise they answer "needs the bow drawn".
+    static bool soloBowTalentDrawn(GameplayScreenRuntime &runtime, const Character *pMember);
 
 private:
     static bool isSameActivationTarget(const GameplayWorldHit &lhs, const GameplayWorldHit &rhs);

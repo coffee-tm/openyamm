@@ -3459,7 +3459,8 @@ void OutdoorGameView::shutdown()
         m_lightGrid.destroy();
     }
     m_lightGridBinding.destroy(Engine::BgfxContext::isBgfxInitialized());
-    syncGameplayMouseLookMode(SDL_GetMouseFocus(), false);
+    // Which screen is open is not asked here: after a fatal error the world it depends on is gone already.
+    syncGameplayMouseLookMode(SDL_GetMouseFocus(), false, false);
     GameplayScreenRuntime &screenRuntime = m_gameSession.gameplayScreenRuntime();
     GameplayScreenState &gameplayScreenState = m_gameSession.gameplayScreenState();
     PendingSpellCastState &pendingSpellCast = gameplayScreenState.pendingSpellTarget();
@@ -4064,10 +4065,11 @@ float OutdoorGameView::viewAspectRatio() const
         : 4.0f / 3.0f;
 }
 
-void OutdoorGameView::syncGameplayMouseLookMode(SDL_Window *pWindow, bool enabled)
+void OutdoorGameView::syncGameplayMouseLookMode(SDL_Window *pWindow, bool enabled, bool screenOpen)
 {
     const bool windowFocused = windowHasInputFocus(pWindow);
     const bool effectiveEnabled = enabled && windowFocused;
+    GameplayMouseLookPointer &pointer = m_gameSession.gameplayScreenState().gameplayMouseLookState().pointer;
 
     if (pWindow != nullptr && SDL_GetWindowRelativeMouseMode(pWindow) != effectiveEnabled)
     {
@@ -4078,18 +4080,7 @@ void OutdoorGameView::syncGameplayMouseLookMode(SDL_Window *pWindow, bool enable
         }
         else if (windowFocused)
         {
-            int windowWidth = 0;
-            int windowHeight = 0;
-            SDL_GetWindowSizeInPixels(pWindow, &windowWidth, &windowHeight);
-
-            if (windowWidth > 0 && windowHeight > 0)
-            {
-                SDL_WarpMouseInWindow(
-                    pWindow,
-                    static_cast<float>(windowWidth) * 0.5f,
-                    static_cast<float>(windowHeight) * 0.5f);
-            }
-
+            placePointerAfterMouseLook(pointer, pWindow, screenOpen);
             m_lastGameplayMouseLookCursorSyncTicks = 0;
         }
 
@@ -4110,6 +4101,11 @@ void OutdoorGameView::syncGameplayMouseLookMode(SDL_Window *pWindow, bool enable
     }
     else
     {
+        if (screenOpen && windowFocused)
+        {
+            rememberPointerOverScreen(pointer, pWindow);
+        }
+
         m_lastGameplayMouseLookCursorSyncTicks = 0;
     }
 
@@ -4651,6 +4647,11 @@ const GameplayUiController::HouseShopOverlayState &OutdoorGameView::houseShopOve
 void OutdoorGameView::showStatusBarEvent(const std::string &text, float durationSeconds)
 {
     setStatusBarEvent(text, durationSeconds);
+}
+
+void OutdoorGameView::forgetAtlasTextures()
+{
+    OutdoorBillboardRenderer::forgetAtlasTextures(*this);
 }
 
 void OutdoorGameView::setRenderLayers(const RenderLayers &layers)
