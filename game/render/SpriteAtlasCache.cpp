@@ -557,7 +557,11 @@ void SpriteAtlasCache::publishPage(Package &package, int index, PreparedSpriteAt
     if (package.atlas.indexed())
     {
         const std::vector<uint8_t> &indices = prepared.levels.front().baseBlocks;
-        trim(indices.size());
+        if (!trim(indices.size(), &package))
+        {
+            ++m_statistics.refusedLoads;
+            throw SpriteAtlasBudgetExceeded{};
+        }
         page.base = bgfx::createTexture2D(uint16_t(page.size[0]), uint16_t(page.size[1]), false, 1, baseFormat,
             BGFX_SAMPLER_U_CLAMP | BGFX_SAMPLER_V_CLAMP | BGFX_SAMPLER_POINT,
             bgfx::copy(indices.data(), uint32_t(indices.size())));
