@@ -3500,6 +3500,26 @@ std::optional<ActorPreviewBillboardSet> buildActorPreviewBillboardSet(
     ActorPreviewBillboardSet billboardSet = {};
     billboardSet.actorModels = std::move(pActorModels);
 
+    // Loading probe: which part of an actor preview build costs the seconds (sprite tables, actor entries, bitmap
+    // decoding or the final texture resolution). Read-only instrumentation, stderr like [readprobe].
+    const auto actorPreviewProbeStart = std::chrono::steady_clock::now();
+    const auto logActorPreviewProbe = [&map, &actorPreviewProbeStart](const char *pStage, size_t count)
+    {
+        if (!Engine::diagnosticsEnabled())
+        {
+            return;
+        }
+        const auto ms = std::chrono::duration_cast<std::chrono::milliseconds>(
+            std::chrono::steady_clock::now() - actorPreviewProbeStart).count();
+        std::cerr << "[subprobe] map=" << map.fileName << " stage=\"actor previews: " << pStage
+                  << "\" ms=" << ms;
+        if (count != 0)
+        {
+            std::cerr << " n=" << count;
+        }
+        std::cerr << std::endl;
+    };
+
     std::unordered_set<std::string> neededMonsterFamilies;
     std::unordered_set<std::string> neededWorldPrefixedMonsterSpriteNames;
     collectMapDeltaMonsterSpriteFamilies(
@@ -3556,6 +3576,8 @@ std::optional<ActorPreviewBillboardSet> buildActorPreviewBillboardSet(
         return std::nullopt;
     }
 
+    logActorPreviewProbe("sprite frame tables", 0);
+
     billboardSet.spriteFrameTable = *spriteFrameTable;
 
     std::vector<BitmapTextureRequest> textureRequests;
@@ -3568,6 +3590,8 @@ std::optional<ActorPreviewBillboardSet> buildActorPreviewBillboardSet(
 
     appendSpawnActors(billboardSet, textureRequests, map, monsterTable, spawns, pOutdoorMapData);
     appendSummonableMonsters(textureRequests, billboardSet, map, monsterTable);
+
+    logActorPreviewProbe("actor entries", textureRequests.size());
 
     // A map without placed actors keeps the set while its encounter monsters (models now, no sprites) can be summoned:
     // their models build with the map and their tier scales read its sprite-frame table.
@@ -3602,6 +3626,8 @@ std::optional<ActorPreviewBillboardSet> buildActorPreviewBillboardSet(
             billboardSet.textures.push_back(std::move(texture));
         }
     }
+
+    logActorPreviewProbe("bitmap textures", textureRequests.size());
 
     for (const ActorPreviewBillboard &billboard : billboardSet.billboards)
     {
@@ -5118,6 +5144,7 @@ std::optional<MapAssetInfo> MapAssetLoader::load(
                         return std::nullopt;
                     }
                 }
+                timingLogger.stage("outdoor scene yml parsed");
 
                 // The heights before the map's ground was smoothed, for states saved and mod objects placed on them.
                 if (const std::optional<std::string> oldHeightsPath = findMapFile(
@@ -5171,6 +5198,7 @@ std::optional<MapAssetInfo> MapAssetLoader::load(
                               << ": " << sceneError << '\n';
                     return std::nullopt;
                 }
+                timingLogger.stage("outdoor scene state built");
 
                 // A content mod's map has its terrain materials in the mod's assets/terrain_materials/, named as a
                 // world's are, unless its scene names a file.
@@ -5187,6 +5215,7 @@ std::optional<MapAssetInfo> MapAssetLoader::load(
                               << ": " << sceneError << '\n';
                     return std::nullopt;
                 }
+                timingLogger.stage("outdoor item sources applied");
 
                 assetInfo.outdoorMapDeltaData = std::move(sceneMapDeltaData);
                 assetInfo.itemSourceData = sceneData->itemSources;

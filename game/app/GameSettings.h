@@ -314,6 +314,10 @@ struct GameSettings
     // wide Unicode atlases are unreadable when held to texture_max_size. 0 = keep the atlas size the font loader
     // produced. The Switch default is 2048.
     int fontMaxSize = 0;
+    // [video] ui_max_size: the same budget for UI art only (TextureFilterProfile::Ui / UiIllustration: HUD art,
+    // menus, the world map, the teleport backgrounds). Their 1024-1410 px images are unreadable when held to
+    // texture_max_size. 0 = upload UI art at its source size; the Switch default is 0.
+    int uiMaxSize = 0;
     bool lightmaps = true;
     // Linear multipliers of the separate baked sun/sky sources; identity preserves the authored bake.
     float bakedSunStrength = 1.0f;

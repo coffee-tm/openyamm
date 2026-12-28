@@ -53,13 +53,29 @@ bool profileNeedsTransparentEdgeBleed(TextureFilterProfile profile)
 // Runtime texture budget (Switch): the largest side an uploaded pixel texture may have. Mip chains drop whole top
 // levels (1024 -> 512 ...) and single-level images are box-filtered down. 0 leaves every upload as it is.
 // Font atlases (Text / SmoothText) get their own budget: their 2048-4096 px wide Unicode atlases cannot survive
-// the general limit without smearing the glyphs, so [video] font_max_size holds them instead.
+// the general limit without smearing the glyphs, so [video] font_max_size holds them instead. UI art (Ui /
+// UiIllustration) has a third one for the same reason: the teleport backgrounds, world map and menu illustrations
+// are 1024-1410 px wide and turn to mush at the general limit, so [video] ui_max_size holds them (0 = source size).
 uint16_t uploadSizeLimitForProfile(TextureFilterProfile profile)
 {
-    if (profile == TextureFilterProfile::Text || profile == TextureFilterProfile::SmoothText)
+    switch (profile)
     {
-        return Engine::fontTextureUploadSizeLimit();
+        case TextureFilterProfile::Text:
+        case TextureFilterProfile::SmoothText:
+            return Engine::fontTextureUploadSizeLimit();
+
+        case TextureFilterProfile::Ui:
+        case TextureFilterProfile::UiIllustration:
+            return Engine::uiTextureUploadSizeLimit();
+
+        case TextureFilterProfile::Terrain:
+        case TextureFilterProfile::BModel:
+        case TextureFilterProfile::Lightmap:
+        case TextureFilterProfile::Sky:
+        case TextureFilterProfile::Billboard:
+            return Engine::textureUploadSizeLimit();
     }
+
     return Engine::textureUploadSizeLimit();
 }
 
@@ -587,7 +603,7 @@ bgfx::TextureHandle createCookedTexture2D(
 {
     const bgfx::TextureFormat::Enum format = checkedCookedTextureFormat(texture);
     const Engine::CookedTextureUploadView view =
-        Engine::cookedTextureUploadView(texture, Engine::textureUploadSizeLimit());
+        Engine::cookedTextureUploadView(texture, uploadSizeLimitForProfile(profile));
     return bgfx::createTexture2D(view.width, view.height, view.levels > 1, 1, format,
         textureFilterSamplerFlags(profile) | extraFlags,
         bgfx::copy(view.pBlocks, view.blockBytes));
@@ -602,7 +618,7 @@ bgfx::TextureHandle createCookedTexture2DArray(
     }
     const Engine::CookedTexture &first = *layers.front();
     const bgfx::TextureFormat::Enum format = checkedCookedTextureFormat(first);
-    const uint16_t uploadLimit = Engine::textureUploadSizeLimit();
+    const uint16_t uploadLimit = uploadSizeLimitForProfile(profile);
     const Engine::CookedTextureUploadView firstView = Engine::cookedTextureUploadView(first, uploadLimit);
     // bgfx array memory: each layer's whole mip chain in turn.
     const bgfx::Memory *pMemory = bgfx::alloc(uint32_t(firstView.blockBytes * layers.size()));

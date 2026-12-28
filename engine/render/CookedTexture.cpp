@@ -126,6 +126,7 @@ namespace
 {
 uint16_t g_textureUploadSizeLimit = 0;
 uint16_t g_fontTextureUploadSizeLimit = 0;
+uint16_t g_uiTextureUploadSizeLimit = 0;
 }
 
 void setTextureUploadSizeLimit(uint16_t maxSize)
@@ -146,6 +147,16 @@ void setFontTextureUploadSizeLimit(uint16_t maxSize)
 uint16_t fontTextureUploadSizeLimit()
 {
     return g_fontTextureUploadSizeLimit;
+}
+
+void setUiTextureUploadSizeLimit(uint16_t maxSize)
+{
+    g_uiTextureUploadSizeLimit = maxSize;
+}
+
+uint16_t uiTextureUploadSizeLimit()
+{
+    return g_uiTextureUploadSizeLimit;
 }
 
 CookedTextureUploadView cookedTextureUploadView(const CookedTexture &texture, uint16_t maxSize)

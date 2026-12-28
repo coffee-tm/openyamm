@@ -97,8 +97,14 @@ bool mapLoadTimingEnabled()
     {
         return false;
     }
+#if defined(OPENYAMM_SWITCH_MEMORY_PROBE)
+    // The Switch probe always prints the [MapLoadTiming] outdoor_view_initialize stage deltas (see GameDataLoader);
+    // without this the tens of seconds inside OutdoorGameView::initialize stayed one "outdoor view initialized" number.
+    return true;
+#else
     const char *pValue = std::getenv("OPENYAMM_MAP_LOAD_TIMING");
     return pValue != nullptr && std::string_view(pValue) != "0" && std::string_view(pValue) != "false";
+#endif
 }
 
 bool windowHasInputFocus(SDL_Window *pWindow)
@@ -117,9 +123,9 @@ public:
     {
         if (m_enabled)
         {
-            std::cerr
+            std::cout
                 << "[MapLoadTiming] map=" << m_mapFileName
-                << " begin=outdoor_view_initialize\n";
+                << " begin=outdoor_view_initialize" << std::endl;
         }
     }
 
@@ -131,13 +137,13 @@ public:
         }
 
         const uint64_t totalNanoseconds = SDL_GetTicksNS() - m_startTickNanoseconds;
-        std::cerr
+        std::cout
             << "[MapLoadTiming] map=" << m_mapFileName
             << " scope=outdoor_view_initialize"
             << " stage=\"" << stageName << "\""
             << " event=begin"
             << " total_ms=" << millisecondsFromNanoseconds(totalNanoseconds)
-            << '\n';
+            << std::endl;
     }
 
     void stage(const std::string &stageName)
@@ -152,13 +158,13 @@ public:
         const uint64_t totalNanoseconds = nowNanoseconds - m_startTickNanoseconds;
         m_lastTickNanoseconds = nowNanoseconds;
 
-        std::cerr
+        std::cout
             << "[MapLoadTiming] map=" << m_mapFileName
             << " scope=outdoor_view_initialize"
             << " stage=\"" << stageName << "\""
             << " delta_ms=" << millisecondsFromNanoseconds(stageNanoseconds)
             << " total_ms=" << millisecondsFromNanoseconds(totalNanoseconds)
-            << '\n';
+            << std::endl;
     }
 
 private:

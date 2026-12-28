@@ -3,6 +3,7 @@
 #include "engine/ImageAssetLoader.h"
 #include "engine/render/CookedTexture.h"
 #include "engine/Utf8Text.h"
+#include "game/render/RuntimeShader.h"
 #include "game/render/TextureFiltering.h"
 #include "game/ui/UiLayoutManager.h"
 
@@ -162,6 +163,7 @@ bgfx::ShaderHandle loadShader(const char *pShaderName)
         return BGFX_INVALID_HANDLE;
     }
 
+    reportShaderSourceHash(pShaderName, shaderBytes.data(), shaderBytes.size());
     const bgfx::Memory *pMemory = bgfx::copy(shaderBytes.data(), static_cast<uint32_t>(shaderBytes.size()));
     return bgfx::createShader(pMemory);
 }

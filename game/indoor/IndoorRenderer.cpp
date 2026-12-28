@@ -7888,6 +7888,13 @@ bgfx::ProgramHandle IndoorRenderer::loadProgram(const char *pVertexShaderName, c
         return BGFX_INVALID_HANDLE;
     }
 
+#if defined(OPENYAMM_SWITCH_MEMORY_PROBE)
+    // The indoor renderer builds its own programs instead of going through the runtime program cache
+    // (RuntimeShader), so without this line its compiles are the only [glprog] rows in the log whose shader
+    // names cannot be recovered. One line per program creation, on stdout with the other stage lines.
+    std::cout << "[indoorprog] " << pVertexShaderName << '+' << pFragmentShaderName << std::endl;
+#endif
+
     return bgfx::createProgram(vertexShaderHandle, fragmentShaderHandle, true);
 }
 
@@ -7914,6 +7921,8 @@ bgfx::ShaderHandle IndoorRenderer::loadShader(const char *pShaderName)
             << '\n';
         return BGFX_INVALID_HANDLE;
     }
+
+    reportShaderSourceHash(pShaderName, shaderBytes.data(), shaderBytes.size());
 
     return bgfx::createShader(bgfx::copy(shaderBytes.data(), static_cast<uint32_t>(shaderBytes.size())));
 }

@@ -33,25 +33,6 @@ bool shaderExists(const std::filesystem::path &path)
     return std::filesystem::exists(path, error);
 }
 
-// The GL renderer logs each shader it compiles with the murmur2 hash bgfx computed from the same bytes (see the
-// bgfx-program-binary patch). Printing the name and hash once per shader joins the two logs without touching the
-// render thread. Only when diagnostics are on: logging disabled means no output and no hash work here.
-void reportShaderSourceHash(const char *pName, const void *pData, size_t size)
-{
-    if (!Engine::diagnosticsEnabled())
-    {
-        return;
-    }
-    static std::unordered_set<std::string> reported;
-    if (!reported.insert(pName).second)
-    {
-        return;
-    }
-    const uint32_t hash = bx::hash<bx::HashMurmur2A>(pData, static_cast<uint32_t>(size));
-    std::cout << "[shader-id] " << pName << " hash=0x" << std::hex << hash << std::dec
-              << " bytes=" << size << std::endl;
-}
-
 #if defined(OPENYAMM_SWITCH)
 // Where Mesa was told to keep compiled shaders (GameApplication points both cache variables here before the window
 // exists). Counting the files is the only way to tell a cache that works from one that silently does not: a driver
@@ -134,6 +115,22 @@ bgfx::ProgramHandle loadCachedProgram(
     }
     return program;
 }
+}
+
+void reportShaderSourceHash(const char *pName, const void *pData, size_t size)
+{
+    if (!Engine::diagnosticsEnabled())
+    {
+        return;
+    }
+    static std::unordered_set<std::string> reported;
+    if (!reported.insert(pName).second)
+    {
+        return;
+    }
+    const uint32_t hash = bx::hash<bx::HashMurmur2A>(pData, static_cast<uint32_t>(size));
+    std::cout << "[shader-id] " << pName << " hash=0x" << std::hex << hash << std::dec
+              << " bytes=" << size << std::endl;
 }
 
 std::filesystem::path getShaderPath(bgfx::RendererType::Enum rendererType, const char *pShaderName)

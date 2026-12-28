@@ -88,6 +88,14 @@ uint16_t textureUploadSizeLimit();
 void setFontTextureUploadSizeLimit(uint16_t maxSize);
 uint16_t fontTextureUploadSizeLimit();
 
+// UI art budget (Switch): the same clamp for the UI profiles only (TextureFilterProfile::Ui and UiIllustration:
+// HUD art, menus, the world map and the teleport backgrounds). The general texture budget keeps the world's
+// textures in the pool, but holding UI illustrations to it (256 on the console) box-filters them to a quarter of
+// their width or less and the text and maps on them become unreadable. 0 = upload UI art at its source size (the
+// Switch default); a non-zero value caps it like any other texture. Set from the game settings with the others.
+void setUiTextureUploadSizeLimit(uint16_t maxSize);
+uint16_t uiTextureUploadSizeLimit();
+
 // The part of a cooked texture that is uploaded: the whole block payload, or the payload from a lower mip level
 // when the upload size limit is smaller than the cooked size. pBlocks points into CookedTexture::blocks.
 struct CookedTextureUploadView
