@@ -62,7 +62,8 @@ constexpr float ActorHoverStatusDistance = 8192.0f;
 constexpr uint64_t PetPadHoldMilliseconds = 450;
 // A hovered item within reach reads "Get <name>", as the native status bar does (depth 0x200).
 constexpr float WorldItemGetStatusDistance = 512.0f;
-constexpr uint64_t HoverInspectRefreshNanoseconds = 33 * 1000 * 1000;
+// 100ms keeps the world hover pick off the 30 fps cadence: at 33ms every frame over 30ms re-ran the pick.
+constexpr uint64_t HoverInspectRefreshNanoseconds = 100 * 1000 * 1000;
 constexpr uint64_t ContextActionDirectionRefreshNanoseconds = 33 * 1000 * 1000;
 constexpr uint64_t ContextActionRefreshNanoseconds = 250 * 1000 * 1000;
 constexpr uint64_t ContextActionIdleRetryNanoseconds = 1000 * 1000 * 1000;

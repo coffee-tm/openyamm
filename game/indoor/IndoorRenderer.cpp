@@ -6673,7 +6673,7 @@ GameplayHoverStatusPayload IndoorRenderer::refreshGameplayWorldHover(const Gamep
         m_cachedInspectHitValid = true;
         m_cachedGameplayWorldPickRequest = pickRequest;
         m_lastInspectUpdateTick = request.updateTickNanoseconds / 1000000ULL;
-        payload.worldHit = pickGameplayWorldHit(pickRequest);
+        payload.worldHit = translateInspectHitToGameplayWorldHit(*inspectHit, pickRequest);
         payload.eventTargetStatusText = resolveEventTargetHoverStatusText(*inspectHit);
     }
     else
