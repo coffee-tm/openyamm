@@ -1584,6 +1584,7 @@ void MainMenuScreen::drawSettings(float deltaSeconds)
         {
             m_section = section.id;
             m_scroll = 0;
+            m_search.clear();
             m_searchEditing = false;
             setTextEditing(false);
             return;
@@ -1849,6 +1850,7 @@ void MainMenuScreen::drawSettings(float deltaSeconds)
         {
             m_section = "keyboard";
             m_scroll = 0;
+            m_search.clear();
         }
     }
     setDesignClip(std::nullopt);
@@ -1887,6 +1889,11 @@ void MainMenuScreen::drawKeyboard(const std::string &prefix, const Rect &viewpor
                         m_gamepadBindings = index >= 1;
                         m_gamepadLayout = index == 2;
                         m_scroll = 0;
+                        // A key search names the old device's key ("G" is no button of a pad): a kept search would
+                        // empty the list and read as the pad having no binding for the action.
+                        m_search.clear();
+                        m_searchEditing = false;
+                        setTextEditing(false);
                     }
                 }, true);
     }
