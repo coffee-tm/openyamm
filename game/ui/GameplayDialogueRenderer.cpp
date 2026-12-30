@@ -1,5 +1,6 @@
 #include "game/ui/GameplayUiSkin.h"
 #include "engine/Localization.h"
+#include "engine/MainThreadWatchdog.h"
 #include "game/ui/GameplayDialogueRenderer.h"
 #include "game/ui/GameplayBenchPainter.h"
 #include "game/ui/GameplayMm9TalkBar.h"
@@ -529,6 +530,7 @@ void GameplayDialogueRenderer::renderDialogueOverlay(
     int height,
     bool renderAboveHud)
 {
+    Engine::Watchdog::ScopedPhase phase("dialogue:render-overlay");
     if (view.currentHudScreenState() != GameplayHudScreenState::Dialogue
         || !view.activeEventDialog().isActive
         || !view.hasHudRenderResources()
@@ -2416,6 +2418,7 @@ void GameplayDialogueRenderer::renderDialogueVideoArea(
     float quadWidth,
     float quadHeight)
 {
+    Engine::Watchdog::ScopedPhase phase("dialogue:render-video");
     const bool videoFrame = view.renderHouseVideoFrame(x, y, quadWidth, quadHeight);
     // A house's still picture stands in while no video frame shows (a mod's house, which ships no video).
     const std::optional<GameplayScreenRuntime::HudTextureHandle> pictureTexture =

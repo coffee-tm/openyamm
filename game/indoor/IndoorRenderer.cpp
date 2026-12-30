@@ -1,4 +1,5 @@
 #include "game/render/RuntimeShader.h"
+#include "game/render/RenderResolution.h"
 #include "engine/PumpedTask.h"
 #include "engine/Localization.h"
 #include "game/rules/GameRules.h"
@@ -4170,11 +4171,17 @@ void IndoorRenderer::render(
         return;
     }
 
+    // The world target may be smaller than the window (video.render_scale), so the view rectangle and the pixel-space
+    // shader parameters follow the target while the screen coordinates below (mouse, picking, aspect) stay the
+    // window's.
+    const RenderResolution worldTarget = activeWorldRenderResolution(width, height);
+    const uint16_t renderWidth = static_cast<uint16_t>(worldTarget.width);
+    const uint16_t renderHeight = static_cast<uint16_t>(worldTarget.height);
     const uint16_t viewWidth = static_cast<uint16_t>(std::max(width, 1));
     const uint16_t viewHeight = static_cast<uint16_t>(std::max(height, 1));
     m_lastRenderWidth = viewWidth;
     m_lastRenderHeight = viewHeight;
-    bgfx::setViewRect(MainViewId, 0, 0, viewWidth, viewHeight);
+    bgfx::setViewRect(MainViewId, 0, 0, renderWidth, renderHeight);
     bgfx::setViewMode(MainViewId, bgfx::ViewMode::Sequential);
     bgfx::setViewClear(MainViewId, BGFX_CLEAR_COLOR | BGFX_CLEAR_DEPTH, m_holeViewApplied ? 0xff00ffffu : 0x000000ffu,
         1.0f, 0);
@@ -4415,7 +4422,7 @@ void IndoorRenderer::render(
     bgfx::touch(MainViewId);
     if (portalDebug || m_portalDebugPassViewsBound)
     {
-        preparePortalDebugPassViews(viewWidth, viewHeight, viewMatrix, projectionMatrix);
+        preparePortalDebugPassViews(renderWidth, renderHeight, viewMatrix, projectionMatrix);
     }
     // The views of the passes: the ordinary ones, or each pass's own while `portals gpu` times them.
     const uint16_t decorationView = portalDebugPassView(IndoorDebugPass::Decorations, transparentView);
@@ -4695,7 +4702,7 @@ void IndoorRenderer::render(
                 (enhancedWater && batch.waterColorAbgr != 0) || batch.translucent ? 0 : 1;
         }
         submittedTexturedBatchCount =
-            submitMainViewFaces(m_mainViewDrawnBatches, viewWidth, viewHeight, secretFacesDetected);
+            submitMainViewFaces(m_mainViewDrawnBatches, renderWidth, renderHeight, secretFacesDetected);
     }
 
     if (portalDebug)
@@ -4904,7 +4911,7 @@ void IndoorRenderer::render(
         return entry.sectorId;
     };
     const ViewFrustum modelFrustum(viewMatrix, projectionMatrix, bgfx::getCaps()->homogeneousDepth);
-    const float modelFocalPixels = settings.modelLods ? std::abs(projectionMatrix[5]) * viewHeight * 0.5f : 0.0f;
+    const float modelFocalPixels = settings.modelLods ? std::abs(projectionMatrix[5]) * renderHeight * 0.5f : 0.0f;
     portalDebugSplitTicks = portalDebugTicks();
     if (!m_decorationModels.empty())
     {
@@ -5060,7 +5067,7 @@ void IndoorRenderer::render(
     {
         const bool secretFacesDetected = m_map.has_value() && m_pSceneRuntime != nullptr
             && GameMechanics::partyDetectsSecretFaces(m_pSceneRuntime->partyRuntime().party(), m_map.value());
-        renderTranslucentFaces(translucentView, eye, renderVisibleSectorMask, viewWidth, viewHeight,
+        renderTranslucentFaces(translucentView, eye, renderVisibleSectorMask, renderWidth, renderHeight,
             secretFacesDetected);
     }
 
@@ -5119,7 +5126,7 @@ void IndoorRenderer::render(
     {
         // No splashes yet: the indoor floor query is not wired to the weather (WeatherGroundQuery left empty).
         m_openSkyWeather.render(translucentView, {eye.x, eye.y, eye.z}, m_cameraYawRadians, projectionMatrix,
-            viewHeight, m_skyRenderer.isReady() ? &m_skyRenderer.frame() : nullptr, settings.weatherQuality, {},
+            renderHeight, m_skyRenderer.isReady() ? &m_skyRenderer.frame() : nullptr, settings.weatherQuality, {},
             weatherEyeCovered, m_frameFog.enabled ? &m_frameFog.color : nullptr);
     }
     renderWaterTint(translucentView);
@@ -5127,7 +5134,7 @@ void IndoorRenderer::render(
     if (!cinematic.takesOverView())
     {
         EnemyHealthBarRenderer::render(gameSession.gameplayScreenRuntime(), m_pendingEnemyHealthBars, translucentView,
-            eye, viewMatrix, projectionMatrix, m_lastRenderHeight);
+            eye, viewMatrix, projectionMatrix, renderHeight);
     }
     m_pendingEnemyHealthBars.clear();
     if (m_pPostProcessing != nullptr && (m_modelRenderer.glowDrawn() || m_worldFxRenderResources.glowDrawn()))

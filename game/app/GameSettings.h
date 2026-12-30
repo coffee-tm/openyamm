@@ -377,6 +377,12 @@ struct GameSettings
     WindowMode windowMode = WindowMode::Windowed;
     int resolutionWidth = 1600;
     int resolutionHeight = 900;
+    // [video] render_scale: the 3D world's internal resolution relative to the window (0.25-1.0). 1.0 (the default
+    // on every platform, including Switch's 1280x720) renders the world at the window's own size. Below 1 the world,
+    // sky, first-person arms and post-processing targets shrink to round(window * scale) and the finished picture is
+    // scaled up to the window in the last pass; the HUD, menus and text stay at window resolution. A settings.ini can
+    // lower it to trade a softer picture for GPU time, and remove the line (or write 1) to get native resolution back.
+    float renderScale = 1.0f;
     bool verticalSync = true;
     bool ambientOcclusion = false;
     int ambientOcclusionStrength = 35;

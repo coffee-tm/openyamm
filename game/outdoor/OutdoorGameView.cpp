@@ -1,4 +1,5 @@
 #include "game/render/RuntimeShader.h"
+#include "game/render/RenderResolution.h"
 #include "engine/Localization.h"
 #include "game/outdoor/OutdoorGameView.h"
 #include "game/coop/CoopBodies.h"
@@ -2956,8 +2957,15 @@ void OutdoorGameView::render(int width, int height, const GameplayInputFrame &in
 
     const uint16_t viewWidth = static_cast<uint16_t>(std::max(width, 1));
     const uint16_t viewHeight = static_cast<uint16_t>(std::max(height, 1));
+    // The world target may be smaller than the window (video.render_scale): the view rectangles and the pixel-space
+    // pass parameters follow it, while the screen coordinates (mouse, picking, HUD projection) stay the window's.
+    const RenderResolution worldTarget = activeWorldRenderResolution(width, height);
+    const uint16_t renderWidth = static_cast<uint16_t>(worldTarget.width);
+    const uint16_t renderHeight = static_cast<uint16_t>(worldTarget.height);
     m_lastRenderWidth = width;
     m_lastRenderHeight = height;
+    m_worldRenderWidth = renderWidth;
+    m_worldRenderHeight = renderHeight;
     const OutdoorWorldRuntime::AtmosphereState *pAtmosphereState =
         m_pOutdoorWorldRuntime != nullptr ? &m_pOutdoorWorldRuntime->atmosphereState() : nullptr;
     const uint32_t clearColorAbgr = pAtmosphereState != nullptr ? pAtmosphereState->clearColorAbgr : 0x000000ffu;
@@ -2979,13 +2987,13 @@ void OutdoorGameView::render(int width, int height, const GameplayInputFrame &in
     // exposes a HUD-less frame after every travel autosave and quick save.
     m_renderGameplayUiThisFrame = !captureLloydsBeaconPreviewThisFrame;
 
-    bgfx::setViewRect(SkyViewId, 0, 0, viewWidth, viewHeight);
+    bgfx::setViewRect(SkyViewId, 0, 0, renderWidth, renderHeight);
     // bgfx clears with 0xRRGGBBAA; the atmosphere keeps 0xAABBGGRR. The clear is the visible background wherever no
     // sky is drawn (underwater: the flat fog colour).
     const uint32_t clearColorRgba = ((clearColorAbgr & 0xffu) << 24) | (((clearColorAbgr >> 8) & 0xffu) << 16)
         | (((clearColorAbgr >> 16) & 0xffu) << 8) | (clearColorAbgr >> 24);
     bgfx::setViewClear(SkyViewId, BGFX_CLEAR_COLOR | BGFX_CLEAR_DEPTH, clearColorRgba, 1.0f, 0);
-    bgfx::setViewRect(MainViewId, 0, 0, viewWidth, viewHeight);
+    bgfx::setViewRect(MainViewId, 0, 0, renderWidth, renderHeight);
     bgfx::setViewClear(MainViewId, BGFX_CLEAR_DEPTH, 0, 1.0f, 0);
     bgfx::setViewMode(MainViewId, bgfx::ViewMode::Sequential);
 
@@ -3233,8 +3241,8 @@ void OutdoorGameView::render(int width, int height, const GameplayInputFrame &in
 #endif
     OutdoorRenderer::renderWorldPasses(
         *this,
-        viewWidth,
-        viewHeight,
+        renderWidth,
+        renderHeight,
         wireframeAspectRatio,
         farClipDistance,
         pAtmosphereState,

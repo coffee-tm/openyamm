@@ -1,5 +1,6 @@
 #include "game/gameplay/GameplayScreenRuntime.h"
 #include "engine/Localization.h"
+#include "engine/MainThreadWatchdog.h"
 
 #include "game/party/PartySpellSystem.h"
 #include "game/ui/GameplayBuffHud.h"
@@ -4350,21 +4351,25 @@ void GameplayScreenRuntime::shutdownHouseVideoPlayer()
 
 void GameplayScreenRuntime::stopHouseVideoPlayback()
 {
+    Engine::Watchdog::ScopedPhase phase("dialogue:video-stop");
     uiRuntime().stopHouseVideoPlayback();
 }
 
 bool GameplayScreenRuntime::playHouseVideo(const std::string &videoStem)
 {
+    Engine::Watchdog::ScopedPhase phase("dialogue:video-play");
     return uiRuntime().playHouseVideo(videoStem);
 }
 
 bool GameplayScreenRuntime::playHouseVideo(const std::string &videoStem, const std::string &videoDirectory)
 {
+    Engine::Watchdog::ScopedPhase phase("dialogue:video-play");
     return uiRuntime().playHouseVideo(videoStem, videoDirectory);
 }
 
 void GameplayScreenRuntime::updateHouseVideoPlayback(float deltaSeconds)
 {
+    Engine::Watchdog::ScopedPhase phase("dialogue:video-update");
     if (m_pAudioSystem != nullptr)
     {
         uiRuntime().setHouseVideoAudioVolume(m_pAudioSystem->soundVolume());
@@ -4375,6 +4380,7 @@ void GameplayScreenRuntime::updateHouseVideoPlayback(float deltaSeconds)
 
 void GameplayScreenRuntime::updateHouseDialoguePresentation(float deltaSeconds)
 {
+    Engine::Watchdog::ScopedPhase phase("dialogue:house-update");
     const EventDialogContent &activeDialog = activeEventDialog();
 
     if (!activeDialog.isActive

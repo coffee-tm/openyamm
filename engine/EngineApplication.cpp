@@ -2,6 +2,7 @@
 #include "engine/Diagnostics.h"
 #include "engine/EngineApplication.h"
 #include "engine/ImageAssetLoader.h"
+#include "engine/MainThreadWatchdog.h"
 #include "engine/SaveTrace.h"
 #include "engine/StartupSplash.h"
 #include "engine/SwitchMemoryProbe.h"
@@ -732,8 +733,12 @@ int EngineApplication::run() const
         if (textInputRequested && !m_switchKeyboardOpen)
         {
             m_switchKeyboardOpen = true;
+            // The software keyboard runs on this thread until the player is done: a wait they control, not a hang.
+            Watchdog::setWaitPhase("engine:ime-keyboard");
+            const std::optional<std::string> typed = showSwitchSoftwareKeyboard(nullptr, SwitchKeyboardMaximumLength);
+            Watchdog::setPhase("engine:input");
 
-            if (const std::optional<std::string> typed = showSwitchSoftwareKeyboard(nullptr, SwitchKeyboardMaximumLength))
+            if (typed)
             {
 #if OPENYAMM_SWITCH_TRACE
                 std::cout << "[ime] closed length=" << typed->size() << std::endl;
@@ -827,8 +832,67 @@ int EngineApplication::run() const
         });
 #endif
 
+#if defined(OPENYAMM_SWITCH)
+    // A frame that never returns leaves the console on its last presented picture and the log on whatever the last
+    // stage printed. This thread reads the phase the main thread last named (engine/MainThreadWatchdog.h) and says
+    // which call it has not come back from. Near-silent while the game runs: a phase only reaches the threshold when
+    // the main thread has been inside one call for three seconds.
+    std::atomic<bool> watchdogStop{false};
+    std::thread mainThreadWatchdog(
+        [&watchdogStop]()
+        {
+            constexpr uint64_t StuckMilliseconds = 3000;
+            constexpr uint64_t ReportIntervalMilliseconds = 5000;
+            const char *pLastPhase = nullptr;
+            uint64_t lastReportMilliseconds = 0;
+
+            while (!watchdogStop.load(std::memory_order_relaxed))
+            {
+                std::this_thread::sleep_for(std::chrono::milliseconds(500));
+
+                const char *pPhase = Watchdog::phase().load(std::memory_order_acquire);
+                const uint64_t now = Watchdog::nowMilliseconds();
+
+                if (pPhase != pLastPhase)
+                {
+                    pLastPhase = pPhase;
+                    lastReportMilliseconds = 0;
+                }
+
+                if (pPhase == nullptr || Watchdog::waiting().load(std::memory_order_relaxed))
+                {
+                    continue;
+                }
+
+                const uint64_t started = Watchdog::phaseStartedMilliseconds().load(std::memory_order_relaxed);
+
+                if (started == 0 || now <= started || now - started < StuckMilliseconds)
+                {
+                    continue;
+                }
+
+                if (lastReportMilliseconds != 0 && now - lastReportMilliseconds < ReportIntervalMilliseconds)
+                {
+                    continue;
+                }
+
+                lastReportMilliseconds = now;
+                const char *pPrevious = Watchdog::previousPhase().load(std::memory_order_relaxed);
+                const uint64_t previousFor = Watchdog::previousDurationMilliseconds().load(std::memory_order_relaxed);
+                const uint64_t frame = Watchdog::frameCounter().load(std::memory_order_relaxed);
+                std::cout << "[watch] STUCK phase=" << pPhase
+                          << " for=" << (now - started) << "ms"
+                          << " frame=" << frame
+                          << " prev=" << (pPrevious != nullptr ? pPrevious : "none")
+                          << " prev_for=" << previousFor << "ms"
+                          << std::endl;
+            }
+        });
+#endif
+
     while (isRunning)
     {
+        Watchdog::setPhase("engine:frame");
         const uint64_t currentFrameTickCount = SDL_GetTicksNS();
         const uint64_t loopBeginTickCount = collectFrameTimings ? currentFrameTickCount : 0;
         uint64_t frameDeltaNanoseconds = 16666667ULL;
@@ -886,6 +950,7 @@ int EngineApplication::run() const
 
         float mouseWheelDelta = 0.0f;
         SDL_Event event;
+        Watchdog::setPhase("engine:events");
         const uint64_t eventBeginTickCount = collectFrameTimings ? SDL_GetTicksNS() : 0;
         uint64_t frameEventCount = 0;
 
@@ -1087,6 +1152,7 @@ int EngineApplication::run() const
         {
             // Retain the pending surface refresh until Android has a valid drawable.
             refreshRenderWindow = true;
+            Watchdog::setWaitPhase("engine:no-drawable");
 
             if (m_undrawnFrameCallback)
             {
@@ -1099,10 +1165,12 @@ int EngineApplication::run() const
 
         if (refreshRenderWindow)
         {
+            Watchdog::setPhase("engine:resize");
             bgfxContext.resize(pWindow.get(), drawableWidth, drawableHeight);
             refreshRenderWindow = false;
         }
 
+        Watchdog::setPhase("engine:render-callback");
         if (m_renderFrameCallback)
         {
             m_renderFrameCallback(drawableWidth, drawableHeight, mouseWheelDelta, deltaSeconds);
@@ -1113,6 +1181,7 @@ int EngineApplication::run() const
             bgfx::touch(0);
         }
 
+        Watchdog::setPhase("engine:text-input");
         syncManagedTextInput();
 
         uint64_t frameRenderCallbackNanoseconds = 0;
@@ -1149,6 +1218,7 @@ int EngineApplication::run() const
         }
 #endif
 
+        Watchdog::setPhase("engine:bgfx-frame");
         bgfx::frame();
 
 #if defined(OPENYAMM_SWITCH) && OPENYAMM_SWITCH_TRACE
@@ -1211,6 +1281,9 @@ int EngineApplication::run() const
                           << '\n';
             }
         }
+
+        Watchdog::setPhase("engine:frame-end");
+        Watchdog::advanceFrame();
 
         if (sampleFrames)
         {
@@ -1304,6 +1377,17 @@ int EngineApplication::run() const
     {
         saveWatchdog.join();
     }
+#endif
+
+#if defined(OPENYAMM_SWITCH)
+    watchdogStop = true;
+
+    if (mainThreadWatchdog.joinable())
+    {
+        mainThreadWatchdog.join();
+    }
+
+    Watchdog::clear();
 #endif
 
     invokeShutdownCallback(m_shutdownCallback);

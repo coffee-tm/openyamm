@@ -2063,6 +2063,16 @@ std::optional<GameSettings> parseGameSettingsDocument(const IniDocument &documen
         }
     }
 
+    if (const std::optional<std::string> value = getIniValue(document, "video", "render_scale"))
+    {
+        float parsed = settings.renderScale;
+
+        if (parseFloatValue(*value, parsed) && std::isfinite(parsed))
+        {
+            settings.renderScale = std::clamp(parsed, 0.25f, 1.0f);
+        }
+    }
+
     if (const std::optional<std::string> value = getIniValue(document, "video_quality", "prefer_restored_icons"))
     {
         parseBoolValue(*value, settings.assetScaleProfile.preferRestoredIcons);
@@ -3376,6 +3386,7 @@ std::vector<SettingsEntry> serializeGameSettings(const GameSettings &settings)
         'x',
         std::clamp(settings.resolutionHeight, 200, 16384));
     serializer.add("vsync", boolValue(settings.verticalSync));
+    serializer.add("render_scale", std::clamp(settings.renderScale, 0.25f, 1.0f));
     serializer.section("video_quality");
     serializer.add("sky", Engine::assetScaleTierToString(settings.assetScaleProfile.sky));
     serializer.add("decorations", Engine::assetScaleTierToString(settings.assetScaleProfile.decorations));

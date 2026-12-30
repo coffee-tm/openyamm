@@ -5,6 +5,7 @@
 #include "game/ui/GameplayHudGeometry.h"
 
 #include "engine/BgfxContext.h"
+#include "engine/MainThreadWatchdog.h"
 #include "engine/SwitchMemoryProbe.h"
 #include "engine/Localization.h"
 #include "game/StringUtils.h"
@@ -919,6 +920,7 @@ void GameplayUiRuntime::setWebOfWorldsLastPlanetKey(const std::string &key)
 
 bool GameplayUiRuntime::loadHudTexture(const std::string &textureName)
 {
+    Engine::Watchdog::ScopedPhase phase("hud:load-texture");
     if (!canUseBgfxResources())
     {
         return false;

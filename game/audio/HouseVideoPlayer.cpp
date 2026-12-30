@@ -1,6 +1,7 @@
 #include "game/audio/HouseVideoPlayer.h"
 
 #include "engine/BgfxContext.h"
+#include "engine/MainThreadWatchdog.h"
 #include "engine/ModVideo.h"
 #include "game/render/TextureFiltering.h"
 
@@ -1362,6 +1363,7 @@ void HouseVideoPlayer::shutdown()
 
 void HouseVideoPlayer::stop()
 {
+    Engine::Watchdog::ScopedPhase phase("video:stop");
     if (m_pStreamingSession == nullptr && m_activeClipKey.empty() && !m_hasActiveFrame)
     {
         return;
@@ -1416,6 +1418,7 @@ bool HouseVideoPlayer::play(
     const std::string &videoDirectory,
     bool loopPlayback)
 {
+    Engine::Watchdog::ScopedPhase phase("video:play");
     if (videoStem.empty())
     {
         stop();
@@ -1468,6 +1471,7 @@ void HouseVideoPlayer::setAudioVolume(float volume)
 
 void HouseVideoPlayer::update(float deltaSeconds)
 {
+    Engine::Watchdog::ScopedPhase phase("video:update");
     if (m_pStreamingSession == nullptr)
     {
         return;

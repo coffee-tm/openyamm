@@ -3252,8 +3252,10 @@ void OutdoorBillboardRenderer::renderActorPreviewBillboards(
 
             const float viewDepth = center.x * pViewMatrix[2] + center.y * pViewMatrix[6]
                 + center.z * pViewMatrix[10] + pViewMatrix[14];
+            const int outlineHeight =
+                view.m_worldRenderHeight > 0 ? view.m_worldRenderHeight : view.m_lastRenderHeight;
             const float outlinePadding = spriteOutlineWorldPadding(*pTexture, spriteScale, viewDepth,
-                pProjectionMatrix[5], view.m_lastRenderHeight);
+                pProjectionMatrix[5], outlineHeight);
             const float paddingU = outlinePadding / worldWidth;
             const float paddingV = outlinePadding / worldHeight;
             const float outlinedHalfWidth = worldWidth * 0.5f + outlinePadding;

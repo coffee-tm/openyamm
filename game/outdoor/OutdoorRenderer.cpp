@@ -6351,7 +6351,7 @@ void OutdoorRenderer::renderWorldPasses(OutdoorGameView &view, uint16_t viewWidt
     if (!view.m_gameSession.cinematicRuntime().takesOverView())
     {
         EnemyHealthBarRenderer::render(view.m_gameSession.gameplayScreenRuntime(), view.m_pendingEnemyHealthBars,
-            transparentView, cameraPosition, pViewMatrix, pProjectionMatrix, view.m_lastRenderHeight);
+            transparentView, cameraPosition, pViewMatrix, pProjectionMatrix, viewHeight);
     }
     view.m_pendingEnemyHealthBars.clear();
     if (view.m_pPostProcessing != nullptr

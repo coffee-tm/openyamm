@@ -342,8 +342,9 @@ void CinematicGrading::resetViews()
     m_alphaToCoverage = false;
 }
 
-bool CinematicGrading::begin(int width, int height, bool enabled, int strength, bool ambientOcclusion, int aoStrength,
-    int sharpening, int antialiasing, bool bloom, int bloomStrength, bool reflections)
+bool CinematicGrading::begin(int width, int height, int renderWidth, int renderHeight, bool enabled, int strength,
+    bool ambientOcclusion, int aoStrength, int sharpening, int antialiasing, bool bloom, int bloomStrength,
+    bool reflections)
 {
     const bool grading = enabled && strength > 0;
     // Time Stop's screen needs the world in a target it can read, whatever the settings.
@@ -354,6 +355,11 @@ bool CinematicGrading::begin(int width, int height, bool enabled, int strength, 
     bool reflect = reflections;
     bool glow = bloom && bloomStrength > 0;
     uint8_t samples = antialiasing >= 4 ? 4 : antialiasing >= 2 ? 2 : 0;
+    const uint16_t targetWidth = uint16_t(std::max(renderWidth > 0 ? renderWidth : width, 1));
+    const uint16_t targetHeight = uint16_t(std::max(renderHeight > 0 ? renderHeight : height, 1));
+    // video.render_scale below 1: the world target is smaller than the frame it is presented to, so the screen pass
+    // is needed just to scale it up even with every effect off.
+    const bool scaled = targetWidth != uint16_t(std::max(width, 1)) || targetHeight != uint16_t(std::max(height, 1));
 #if defined(__ANDROID__)
     // Android renders without multisampling or ambient occlusion, and its menu offers neither: a phone crashed at the
     // highest video settings, which enable both.
@@ -366,7 +372,7 @@ bool CinematicGrading::begin(int width, int height, bool enabled, int strength, 
     m_glowDrawn = false;
     m_reflectionActive = false;
     m_reflectionPrepared = false;
-    const bool nothing = !grading && !sharpen && !ao && !glow && !reflect && samples == 0 && !timeStop;
+    const bool nothing = !grading && !sharpen && !ao && !glow && !reflect && samples == 0 && !timeStop && !scaled;
     if (nothing || width <= 0 || height <= 0 || m_failed
         || bgfx::getRendererType() == bgfx::RendererType::Noop)
     {
@@ -426,19 +432,21 @@ bool CinematicGrading::begin(int width, int height, bool enabled, int strength, 
             m_msaaUnsupportedLogged = true;
         }
     }
-    if (!ao && !grading && !sharpen && !glow && !reflect && samples == 0 && !timeStop)
+    if (!ao && !grading && !sharpen && !glow && !reflect && samples == 0 && !timeStop && !scaled)
     {
         destroyTargets();
         return false;
     }
     if (!initialize() || ((ao || reflect) && !initializeAmbientOcclusion()) || (reflect && !initializeReflections())
-        || !resize(uint16_t(width), uint16_t(height), ao, reflect, samples))
+        || !resize(targetWidth, targetHeight, ao, reflect, samples))
     {
         shutdown();
         m_failed = true;
         std::cerr << "World post-processing could not allocate its shaders or render targets.\n";
         return false;
     }
+    m_outputWidth = uint16_t(std::max(width, 1));
+    m_outputHeight = uint16_t(std::max(height, 1));
     if (glow && (!initializeBloom() || (!bgfx::isValid(m_glowFrameBuffer) && !createBloomTargets())))
     {
         // Bloom needs a second colour target sharing the world depth; without it the rest of the frame stays.
@@ -482,6 +490,24 @@ bool CinematicGrading::begin(int width, int height, bool enabled, int strength, 
     m_bloomStrength = glow ? float(std::clamp(bloomStrength, 0, 100)) / 50.0f : 0.0f;
     m_active = true;
     m_alphaToCoverage = samples > 1 && (bgfx::getCaps()->supported & BGFX_CAPS_ALPHA_TO_COVERAGE) != 0;
+    if (scaled)
+    {
+        // One line per size change: the run's log says whether the picture was rendered at the requested scale.
+        static uint16_t sLoggedWidth = 0;
+        static uint16_t sLoggedHeight = 0;
+        static uint16_t sLoggedOutputWidth = 0;
+        static uint16_t sLoggedOutputHeight = 0;
+        if (targetWidth != sLoggedWidth || targetHeight != sLoggedHeight || m_outputWidth != sLoggedOutputWidth
+            || m_outputHeight != sLoggedOutputHeight)
+        {
+            sLoggedWidth = targetWidth;
+            sLoggedHeight = targetHeight;
+            sLoggedOutputWidth = m_outputWidth;
+            sLoggedOutputHeight = m_outputHeight;
+            std::cout << "[render] internal_resolution=" << targetWidth << 'x' << targetHeight
+                      << " output=" << m_outputWidth << 'x' << m_outputHeight << std::endl;
+        }
+    }
     if (samples != m_loggedSamples)
     {
         if (samples > 0)
@@ -705,10 +731,12 @@ void CinematicGrading::submit(bgfx::FrameBufferHandle target)
     }
     const bool filtered = m_strength > 0.0f || m_sharpening > 0.0f || bloom;
     const bool timeStop = m_timeStop.active && bgfx::isValid(m_timeStopProgram);
+    const bool upscaled = m_width != m_outputWidth || m_height != m_outputHeight;
     bgfx::setViewName(GradingView,
         timeStop ? "Time Stop screen" : filtered ? "Cinematic grading" : "World presentation");
     bgfx::setViewFrameBuffer(GradingView, target);
-    bgfx::setViewRect(GradingView, 0, 0, m_width, m_height);
+    bgfx::setViewRect(GradingView, 0, 0, m_outputWidth > 0 ? m_outputWidth : m_width,
+        m_outputHeight > 0 ? m_outputHeight : m_height);
     bgfx::setViewClear(GradingView, BGFX_CLEAR_NONE);
     // The shatter's shards and cracks draw over the screen pass, in order.
     bgfx::setViewMode(GradingView, bgfx::ViewMode::Sequential);
@@ -731,7 +759,17 @@ void CinematicGrading::submit(bgfx::FrameBufferHandle target)
     }
     const float params[4] = {m_strength, 0.0f, 0.0f, m_sharpening};
     bgfx::setUniform(m_params, params);
-    bgfx::setTexture(0, m_sceneSampler, bgfx::getTexture(m_frameBuffer));
+    if (upscaled)
+    {
+        // The world target is smaller than the frame: one bilinear fetch per output pixel scales it up. Clamp keeps
+        // the border texels from bleeding the clear colour.
+        bgfx::setTexture(0, m_sceneSampler, bgfx::getTexture(m_frameBuffer),
+            BGFX_SAMPLER_U_CLAMP | BGFX_SAMPLER_V_CLAMP | BGFX_SAMPLER_MIN_LINEAR | BGFX_SAMPLER_MAG_LINEAR);
+    }
+    else
+    {
+        bgfx::setTexture(0, m_sceneSampler, bgfx::getTexture(m_frameBuffer));
+    }
     const float bloomValues[4] = {bloom ? m_bloomStrength : 0.0f, 0.0f, 0.0f, 0.0f};
     bgfx::setUniform(m_gradeBloom, bloomValues);
     bgfx::setTexture(2, m_gradeBloomSampler, bloom ? bgfx::getTexture(m_bloomFrameBuffers[0]) : m_noBloom);
@@ -770,7 +808,15 @@ void CinematicGrading::submitTimeStopShatter()
         bgfx::TransientVertexBuffer buffer = {};
         bgfx::allocTransientVertexBuffer(&buffer, count, m_timeStopShatterLayout);
         std::memcpy(buffer.data, vertices.data(), size_t(count) * sizeof(TimeStopShatterVertex));
-        bgfx::setTexture(0, m_sceneSampler, bgfx::getTexture(m_frameBuffer));
+        if (m_width != m_outputWidth || m_height != m_outputHeight)
+        {
+            bgfx::setTexture(0, m_sceneSampler, bgfx::getTexture(m_frameBuffer),
+                BGFX_SAMPLER_U_CLAMP | BGFX_SAMPLER_V_CLAMP | BGFX_SAMPLER_MIN_LINEAR | BGFX_SAMPLER_MAG_LINEAR);
+        }
+        else
+        {
+            bgfx::setTexture(0, m_sceneSampler, bgfx::getTexture(m_frameBuffer));
+        }
         bgfx::setUniform(m_timeStopUniform, m_timeStopValues, 6);
         bgfx::setVertexBuffer(0, &buffer);
         bgfx::setState(BGFX_STATE_WRITE_RGB | blend);

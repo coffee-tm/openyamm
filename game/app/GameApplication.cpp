@@ -1,6 +1,7 @@
 #include "game/app/GameApplication.h"
 
 #include "engine/Diagnostics.h"
+#include "engine/MainThreadWatchdog.h"
 #include "engine/SwitchMemoryProbe.h"
 #include "engine/render/ModelRenderer.h"
 
@@ -48,6 +49,7 @@
 #include "game/mm9/Mm9HirelingTable.h"
 #include "game/mods/ModRegistryConsole.h"
 #include "game/party/SpellSchool.h"
+#include "game/render/RenderResolution.h"
 #include "game/render/SkyClock.h"
 #include "game/render/TextureFiltering.h"
 #include "game/render/WaterMath.h"
@@ -3542,8 +3544,11 @@ GameApplication::GameApplication(const Engine::ApplicationConfig &config)
           {
               renderFrame(width, height, mouseWheelDelta, deltaSeconds);
               // The frame's HUD is drawn here, once, in the order it was submitted (docs/HUD_RENDERING.md).
+              Engine::Watchdog::setPhase("game:hud-flush");
               m_gameSession.gameplayUiRuntime().flushHudDrawList();
+              Engine::Watchdog::setPhase("game:loading-overlay");
               drawLoadingOverlay();
+              Engine::Watchdog::setPhase("game:post-frame");
               updateScreenshotCaptureFrame();
           },
           std::bind(&GameApplication::shutdownApplication, this),
@@ -11485,6 +11490,7 @@ bool GameApplication::drawGamepadPointer()
 
 void GameApplication::renderDebugConsoleFrame(int width, int height)
 {
+    Engine::Watchdog::ScopedPhase phase("game:debug-console");
     if (!m_debugConsoleRendererInitialized || !m_debugConsoleFrameBegun)
     {
         return;
@@ -12835,6 +12841,7 @@ void GameApplication::loadOrCreateSettings()
     std::cout << "[settings] profile=" << m_settings.settingsProfileName
               << " version=" << m_settings.settingsProfileVersion
               << " resolution=" << m_settings.resolutionWidth << 'x' << m_settings.resolutionHeight
+              << " render_scale=" << m_settings.renderScale
               << " model_lods=" << (m_settings.modelLods ? "true" : "false")
               << " view_distance=" << m_settings.viewDistance
               << " terrain_subdivision=" << m_settings.terrainSubdivision
@@ -15117,6 +15124,7 @@ std::string GameApplication::mapEnterCause() const
 
 bool GameApplication::loadCurrentSessionMap(bool initializeView)
 {
+    Engine::Watchdog::ScopedPhase mapPhase("load:current-map");
     setGameplayProfilingEnabled(false);
     m_mapMoveAwaitingAutosave.reset();
 
@@ -15131,10 +15139,13 @@ bool GameApplication::loadCurrentSessionMap(bool initializeView)
     }
 
     MapLoadTimingLogger timingLogger(m_gameSession.currentMapFileName(), "current_session_map");
-    if (!ensureCommonGameDataLoaded())
     {
-        std::cerr << "GameApplication: loadCurrentSessionMap failed to load common gameplay data\n";
-        return false;
+        Engine::Watchdog::ScopedPhase commonDataPhase("load:common-data");
+        if (!ensureCommonGameDataLoaded())
+        {
+            std::cerr << "GameApplication: loadCurrentSessionMap failed to load common gameplay data\n";
+            return false;
+        }
     }
     timingLogger.stage("common game data ready");
 #if defined(OPENYAMM_SWITCH_MEMORY_PROBE)
@@ -15143,9 +15154,12 @@ bool GameApplication::loadCurrentSessionMap(bool initializeView)
 
 
     timingLogger.beginStage("world activation");
-    if (!activateWorldForMapFileName(m_gameSession.currentMapFileName()))
     {
-        return false;
+        Engine::Watchdog::ScopedPhase worldPhase("load:activate-world");
+        if (!activateWorldForMapFileName(m_gameSession.currentMapFileName()))
+        {
+            return false;
+        }
     }
 #if defined(OPENYAMM_SWITCH_MEMORY_PROBE)
     Engine::SwitchProbe::reportStage("map: world activated");
@@ -15175,7 +15189,10 @@ bool GameApplication::loadCurrentSessionMap(bool initializeView)
         forceReloadSelectedMapForRespawn || forceReloadSelectedMapForRenderer;
 
     timingLogger.beginStage("renderer shutdown");
-    shutdownRenderer();
+    {
+        Engine::Watchdog::ScopedPhase shutdownPhase("load:shutdown-renderer");
+        shutdownRenderer();
+    }
     timingLogger.stage("renderer shutdown");
     // Textures the previous map released were kept by ModelRenderer for the next map of this world; a world switch
     // disables that before its own shutdownRenderer, so only same-world loads inherit them.
@@ -15187,8 +15204,10 @@ bool GameApplication::loadCurrentSessionMap(bool initializeView)
         timingLogger.beginStage("game data loader map load");
     }
 
-    if ((!selectedMapMatchesSession || forceReloadSelectedMap)
-        && !m_gameDataLoader.loadMapByFileNameForGameplay(
+    if (!selectedMapMatchesSession || forceReloadSelectedMap)
+    {
+        Engine::Watchdog::ScopedPhase mapLoadPhase("load:map-assets");
+        if (!m_gameDataLoader.loadMapByFileNameForGameplay(
                 *m_pAssetFileSystem,
                 m_gameSession.currentMapFileName(),
                 [this]()
@@ -15196,12 +15215,13 @@ bool GameApplication::loadCurrentSessionMap(bool initializeView)
                     pumpLoadingOverlayAnimation();
                 },
                 density))
-    {
-        std::cerr
-            << "GameApplication: loadCurrentSessionMap failed to load map assets for "
-            << m_gameSession.currentMapFileName()
-            << '\n';
-        return false;
+        {
+            std::cerr
+                << "GameApplication: loadCurrentSessionMap failed to load map assets for "
+                << m_gameSession.currentMapFileName()
+                << '\n';
+            return false;
+        }
     }
 
     timingLogger.stage(
@@ -15215,13 +15235,16 @@ bool GameApplication::loadCurrentSessionMap(bool initializeView)
     Engine::SwitchProbe::reportStage("map: assets parsed");
 #endif
     timingLogger.beginStage(initializeView ? "runtime and view initialization" : "runtime initialization");
-    if (!initializeSelectedMapRuntime(initializeView))
     {
-        std::cerr
-            << "GameApplication: loadCurrentSessionMap failed to initialize runtime for "
-            << m_gameSession.currentMapFileName()
-            << '\n';
-        return false;
+        Engine::Watchdog::ScopedPhase runtimePhase("load:init-runtime");
+        if (!initializeSelectedMapRuntime(initializeView))
+        {
+            std::cerr
+                << "GameApplication: loadCurrentSessionMap failed to initialize runtime for "
+                << m_gameSession.currentMapFileName()
+                << '\n';
+            return false;
+        }
     }
 
     timingLogger.stage(initializeView ? "runtime and view initialized" : "runtime initialized");
@@ -15458,6 +15481,7 @@ void GameApplication::beginLoadingOverlay(
     const std::string &mapFileName)
 {
     setGameplayProfilingEnabled(false);
+    Engine::Watchdog::ScopedPhase overlayPhase("load:begin-overlay");
 
     if (m_pAssetFileSystem == nullptr)
     {
@@ -15555,6 +15579,7 @@ void GameApplication::reachLoadingProgress(float fraction)
 
 uint32_t GameApplication::renderLoadingOverlayFrame()
 {
+    Engine::Watchdog::ScopedPhase overlayPhase("load:overlay-frame");
     if (!m_loadingOverlayActive || m_pLoadingOverlayScreen == nullptr)
     {
         return 0;
@@ -15562,14 +15587,21 @@ uint32_t GameApplication::renderLoadingOverlayFrame()
 
     SDL_PumpEvents();
     m_gameSession.gameplayUiRuntime().flushHudDrawList();
-    drawLoadingOverlay();
+    {
+        Engine::Watchdog::ScopedPhase drawPhase("load:overlay-draw");
+        drawLoadingOverlay();
+    }
 #if defined(OPENYAMM_SWITCH_MEMORY_PROBE)
     // The loading bar is drawn once per reported step, and each draw ends in bgfx::frame(), which is the only place
     // in the load that can block on the driver rather than on our own code. Two breadcrumbs say which of the two the
     // minutes belong to: a gap between them is the driver and the GPU, a gap before the first is the load itself.
     Engine::SwitchProbe::reportStage("loading overlay submitted");
 #endif
-    const uint32_t frame = bgfx::frame();
+    uint32_t frame = 0;
+    {
+        Engine::Watchdog::ScopedPhase submitPhase("load:overlay-submit");
+        frame = bgfx::frame();
+    }
     const uint64_t now = SDL_GetTicksNS();
 
     if (mapLoadTimingEnabled() && m_loadingOverlayLastFrameNanoseconds != 0)
@@ -16110,13 +16142,16 @@ void GameApplication::prepareGameplayRendering()
 #endif
     // Run presentation only. Input, game time, events and indoor mechanisms remain stopped.
     // A second submission exercises resources discovered by the first real HUD/world render.
+    const RenderResolution warmRenderResolution = computeRenderResolution(width, height, m_settings.renderScale);
+    setActiveWorldRenderResolution(warmRenderResolution.width, warmRenderResolution.height);
     for (int pass = 0; pass < 2; ++pass)
     {
         m_loadingOverlayPumpHeld = true;
         m_cinematicGrading.resetViews();
         m_cinematicGrading.setTimeStopScreen({});
         const bool grading = m_cinematicGrading.begin(
-            width, height, m_settings.cinematicGrading, m_settings.cinematicStrength,
+            width, height, warmRenderResolution.width, warmRenderResolution.height,
+            m_settings.cinematicGrading, m_settings.cinematicStrength,
             m_settings.ambientOcclusion, m_settings.ambientOcclusionStrength, m_settings.sharpening,
             m_settings.antialiasing, m_settings.bloom, m_settings.bloomStrength,
             m_settings.surfaceMaterials && m_settings.surfaceReflections);
@@ -16486,10 +16521,14 @@ bool GameApplication::presentWorldFrame(
             music.battleTrack, partyHasYellowAlert(worldRuntime), music.battleFadeSeconds);
     }
 
+    Engine::Watchdog::ScopedPhase presentPhase("game:present-world");
     syncActorSounds(worldRuntime);
-    if (!syncActorModels(worldRuntime, worldDeltaSeconds, frameDeltaSeconds))
     {
-        return false;
+        Engine::Watchdog::ScopedPhase syncPhase("game:sync-actor-models");
+        if (!syncActorModels(worldRuntime, worldDeltaSeconds, frameDeltaSeconds))
+        {
+            return false;
+        }
     }
     syncCoopPlayerBodies(worldFx, frameDeltaSeconds);
     m_gameSession.gameplayFxService().consumePendingWorldFxRequests(
@@ -19516,6 +19555,7 @@ void GameApplication::requestScreenshotFile()
 
 void GameApplication::renderFrame(int width, int height, float mouseWheelDelta, float deltaSeconds)
 {
+    Engine::Watchdog::setPhase("game:frame");
     // Before anything draws: both caches use the frame number to tell a texture this frame needs from one it can give
     // back, and a load issued later in this frame must not free what was already selected for it.
     m_spriteAtlasCache.beginFrame();
@@ -19532,6 +19572,13 @@ void GameApplication::renderFrame(int width, int height, float mouseWheelDelta, 
     }
 #endif
     const float realDeltaSeconds = deltaSeconds;
+    // video.render_scale: the world's render target size. 1.0 is the window's own size (native 1280x720 on Switch);
+    // below 1 the world and its post-processing draw smaller and are scaled up in CinematicGrading's screen pass,
+    // while the HUD, menus and text keep the window's resolution.
+    const RenderResolution renderResolution = computeRenderResolution(width, height, m_settings.renderScale);
+    // The world renderers read this for their view rectangles and pixel-space parameters while pointer, HUD and
+    // picking coordinates stay in the window's pixels.
+    setActiveWorldRenderResolution(renderResolution.width, renderResolution.height);
     deltaSeconds *= m_settings.timeScale;
     if (m_loadingOverlayReadyToDismiss)
     {
@@ -19861,6 +19908,7 @@ void GameApplication::renderFrame(int width, int height, float mouseWheelDelta, 
         && !GameplayQuickItems::needsCursor(m_gameSession.gameplayScreenRuntime())
         && !GameplayMenuRing::isOpen(m_gameSession.gameplayScreenRuntime()));
     m_gameInputSystem.setGamepadTargeting(m_gameSession.gameplayScreenState().pendingSpellTarget().active);
+    Engine::Watchdog::setPhase("game:input");
     m_gameInputSystem.updateFromEngineInput(
         width,
         height,
@@ -19899,16 +19947,19 @@ void GameApplication::renderFrame(int width, int height, float mouseWheelDelta, 
 
     if (m_renderUndrawnFrames)
     {
+        Engine::Watchdog::setPhase("game:undrawn-frame");
         advanceUndrawnFrame(deltaSeconds);
         return;
     }
 
     if (IScreen *pActiveScreen = m_screenManager.activeScreen())
     {
+        Engine::Watchdog::setPhase("screen:deferred-loads");
         updateDeferredStartupLoads();
         // A co-op session's world goes on behind this game's own screens; a single-player world is held and drawn as
         // it stood.
         const bool coopWorldGoesOn = coopSession && !pActiveScreen->holdsCoopWorld();
+        Engine::Watchdog::setPhase("screen:world-behind");
         advanceWorldBehindScreens(
             width,
             height,
@@ -19941,18 +19992,24 @@ void GameApplication::renderFrame(int width, int height, float mouseWheelDelta, 
                     return;
                 }
                 m_cinematicGrading.setTimeStopScreen(m_gameSession.gameplayFxService().timeStopScreen(width, height));
-                m_cinematicGrading.begin(width, height, m_settings.cinematicGrading, m_settings.cinematicStrength,
+                Engine::Watchdog::setPhase("screen:world-begin");
+                m_cinematicGrading.begin(width, height, renderResolution.width, renderResolution.height,
+                    m_settings.cinematicGrading, m_settings.cinematicStrength,
                     m_settings.ambientOcclusion, m_settings.ambientOcclusionStrength, m_settings.sharpening,
                     m_settings.antialiasing, m_settings.bloom, m_settings.bloomStrength,
                     m_settings.surfaceMaterials && m_settings.surfaceReflections);
+                Engine::Watchdog::setPhase("screen:world-render");
                 pWorldRuntime->renderWorld(width, height, backgroundInput, worldFrameSeconds);
+                Engine::Watchdog::setPhase("screen:world-submit");
                 m_cinematicGrading.submit();
+                Engine::Watchdog::setPhase("screen:world-ui");
                 m_gameSession.renderGameplayUi(width, height);
                 m_gameSession.bindCurrentGameplayInputFrame(&m_gameInputSystem.frame());
             }
         }
         const bool renderedMainMenu = pActiveScreen->mode() == AppMode::MainMenu;
         m_screenManager.beginActiveScreenRender();
+        Engine::Watchdog::setPhase("screen:render");
         pActiveScreen->renderFrame(width, height, m_gameInputSystem.frame(), deltaSeconds);
         m_screenManager.endActiveScreenRender();
         if (renderedMainMenu && m_mainMenuRenderedFrameCount < std::numeric_limits<uint32_t>::max())
@@ -20127,6 +20184,7 @@ void GameApplication::renderFrame(int width, int height, float mouseWheelDelta, 
     if (!debugConsoleFreezesGameplay && !skipGameplayUpdateAfterInputPrompt && !screenshotTourActive)
     {
         const uint64_t gameplayUpdateBeginTickCount = collectFrameDiagnostics ? SDL_GetTicksNS() : 0;
+        Engine::Watchdog::setPhase("game:update");
         m_gameSession.updateGameplay(m_gameInputSystem.frame(), scaledGameplayDeltaSeconds, collectFrameDiagnostics);
         const float turnBasedGameMinutes =
             m_gameSession.turnBasedCombatRuntime().consumePendingGameTimeAdvanceMinutes();
@@ -20184,6 +20242,7 @@ void GameApplication::renderFrame(int width, int height, float mouseWheelDelta, 
         if (!gameplayWorldPaused)
         {
             const uint64_t worldUpdateBeginTickCount = collectFrameDiagnostics ? SDL_GetTicksNS() : 0;
+            Engine::Watchdog::setPhase("game:update-world");
             pWorldRuntime->updateWorld(scaledGameplayDeltaSeconds);
             recordFrameDiagnostics(
                 m_framePerformanceDiagnostics.worldUpdateNanoseconds,
@@ -20191,6 +20250,7 @@ void GameApplication::renderFrame(int width, int height, float mouseWheelDelta, 
         }
 
         const uint64_t postWorldBeginTickCount = collectFrameDiagnostics ? SDL_GetTicksNS() : 0;
+        Engine::Watchdog::setPhase("game:present-world");
         if (!presentWorldFrame(
                 *pWorldRuntime, gameplayWorldPaused ? 0.0f : scaledGameplayDeltaSeconds, scaledGameplayDeltaSeconds))
         {
@@ -20203,20 +20263,27 @@ void GameApplication::renderFrame(int width, int height, float mouseWheelDelta, 
         const float worldRenderDeltaSeconds = gameplayWorldPaused ? deltaSeconds : scaledGameplayDeltaSeconds;
         // Time Stop's creation, drained world and shatter, as GameplayFxService last advanced them.
         m_cinematicGrading.setTimeStopScreen(m_gameSession.gameplayFxService().timeStopScreen(width, height));
-        m_cinematicGrading.begin(width, height, m_settings.cinematicGrading, m_settings.cinematicStrength,
+        Engine::Watchdog::setPhase("game:render-begin");
+        m_cinematicGrading.begin(width, height, renderResolution.width, renderResolution.height,
+            m_settings.cinematicGrading, m_settings.cinematicStrength,
             m_settings.ambientOcclusion, m_settings.ambientOcclusionStrength, m_settings.sharpening,
             m_settings.antialiasing, m_settings.bloom, m_settings.bloomStrength,
             m_settings.surfaceMaterials && m_settings.surfaceReflections);
         // A screenshot tour holds gameplay; the indoor renderer's own simulation step must not run the clock,
         // timers or face triggers under it either (outdoors the world has no such step).
         m_indoorRenderer.setWorldTimeHeld(screenshotTourActive);
+        Engine::Watchdog::setPhase("game:render-world");
         pWorldRuntime->renderWorld(width, height, m_gameInputSystem.frame(), worldRenderDeltaSeconds);
-        renderFirstPersonViewModel(*pWorldRuntime, width, height, worldRenderDeltaSeconds);
+        Engine::Watchdog::setPhase("game:first-person");
+        renderFirstPersonViewModel(*pWorldRuntime, renderResolution.width, renderResolution.height,
+            worldRenderDeltaSeconds);
+        Engine::Watchdog::setPhase("game:grading-submit");
         m_cinematicGrading.submit();
         recordFrameDiagnostics(
             m_framePerformanceDiagnostics.renderWorldNanoseconds,
             renderWorldBeginTickCount, "render-world");
         const uint64_t renderGameplayUiBeginTickCount = collectFrameDiagnostics ? SDL_GetTicksNS() : 0;
+        Engine::Watchdog::setPhase("game:render-ui");
         if (m_renderHud)
         {
             m_gameSession.renderGameplayUi(width, height);
@@ -20277,6 +20344,7 @@ void GameApplication::renderFrame(int width, int height, float mouseWheelDelta, 
             m_framePerformanceDiagnostics.postWorldNanoseconds,
             postRenderBeginTickCount, "post-world");
         const uint64_t audioBeginTickCount = collectFrameDiagnostics ? SDL_GetTicksNS() : 0;
+        Engine::Watchdog::setPhase("game:audio");
 
         if (m_pMapSceneRuntime->kind() == SceneKind::Outdoor && m_pOutdoorPartyRuntime != nullptr)
         {
@@ -20344,6 +20412,7 @@ void GameApplication::renderFrame(int width, int height, float mouseWheelDelta, 
             return;
         }
 
+        Engine::Watchdog::setPhase("game:map-move");
         processPendingMapMove();
 
         if (processPendingQuickSaveInput())
@@ -20382,6 +20451,7 @@ void GameApplication::renderFrame(int width, int height, float mouseWheelDelta, 
 
 void GameApplication::updateScreenshotCaptureFrame()
 {
+    Engine::Watchdog::ScopedPhase phase("game:screenshot-capture");
     m_screenshotCaptureService.update();
     m_videoCapture.update();
 

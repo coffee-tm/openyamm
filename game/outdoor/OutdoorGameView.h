@@ -1079,6 +1079,9 @@ private:
     PendingSavePreviewCaptureState m_pendingSavePreviewCapture;
     int m_lastRenderWidth = 0;
     int m_lastRenderHeight = 0;
+    // The world target's size this frame (video.render_scale): the window's unless the world renders smaller.
+    int m_worldRenderWidth = 0;
+    int m_worldRenderHeight = 0;
     std::vector<EnemyHealthBarRenderer::Draw> m_pendingEnemyHealthBars;
     CombatFloatingText m_combatFloatingText;
 };

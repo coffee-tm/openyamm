@@ -12,11 +12,16 @@ namespace OpenYAMM::Game
 // Owns world post-processing targets; solid geometry precedes optional AO, transparencies, then grading and
 // sharpening in one screen pass. With multisample anti-aliasing the world target is multisampled and that pass reads
 // its resolved colour; with every effect off the world draws straight to the backbuffer.
+//
+// width/height are the frame the result is presented to (the window); renderWidth/renderHeight are the world target's
+// size. They differ when video.render_scale is below 1: the world renders into the smaller target and the presentation
+// pass scales it up to the window. Whatever the effects, a differing size keeps the target path on.
 class CinematicGrading
 {
 public:
-    bool begin(int width, int height, bool enabled, int strength, bool ambientOcclusion = false, int aoStrength = 35,
-        int sharpening = 0, int antialiasing = 0, bool bloom = false, int bloomStrength = 50, bool reflections = false);
+    bool begin(int width, int height, int renderWidth, int renderHeight, bool enabled, int strength,
+        bool ambientOcclusion = false, int aoStrength = 35, int sharpening = 0, int antialiasing = 0, bool bloom = false,
+        int bloomStrength = 50, bool reflections = false);
     // Screen-space reflections (video.surface_reflections): the previous frame's finished world at half resolution,
     // colour (display space) and positions relative to its camera (rgb; a = 0 for the sky), with the view-projection
     // and camera it was seen from. Null while reflections are off or before the first history exists.
@@ -147,8 +152,12 @@ private:
     float m_inverseProjection[16] = {};
     bgfx::VertexLayout m_vertexLayout;
     bgfx::TransientVertexBuffer m_vertices = {};
+    // The world target's size (the render resolution).
     uint16_t m_width = 0;
     uint16_t m_height = 0;
+    // The frame the screen pass is presented to (the window); the presentation pass covers all of it.
+    uint16_t m_outputWidth = 0;
+    uint16_t m_outputHeight = 0;
     float m_strength = 0.0f;
     float m_aoStrength = 0.0f;
     float m_sharpening = 0.0f;
