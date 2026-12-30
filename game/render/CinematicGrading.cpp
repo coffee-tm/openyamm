@@ -764,7 +764,7 @@ void CinematicGrading::submit(bgfx::FrameBufferHandle target)
         // The world target is smaller than the frame: one bilinear fetch per output pixel scales it up. Clamp keeps
         // the border texels from bleeding the clear colour.
         bgfx::setTexture(0, m_sceneSampler, bgfx::getTexture(m_frameBuffer),
-            BGFX_SAMPLER_U_CLAMP | BGFX_SAMPLER_V_CLAMP | BGFX_SAMPLER_MIN_LINEAR | BGFX_SAMPLER_MAG_LINEAR);
+            BGFX_SAMPLER_U_CLAMP | BGFX_SAMPLER_V_CLAMP);
     }
     else
     {
@@ -811,7 +811,7 @@ void CinematicGrading::submitTimeStopShatter()
         if (m_width != m_outputWidth || m_height != m_outputHeight)
         {
             bgfx::setTexture(0, m_sceneSampler, bgfx::getTexture(m_frameBuffer),
-                BGFX_SAMPLER_U_CLAMP | BGFX_SAMPLER_V_CLAMP | BGFX_SAMPLER_MIN_LINEAR | BGFX_SAMPLER_MAG_LINEAR);
+                BGFX_SAMPLER_U_CLAMP | BGFX_SAMPLER_V_CLAMP);
         }
         else
         {
