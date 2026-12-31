@@ -161,6 +161,8 @@ public:
     {
         uint64_t calls = 0;
         uint64_t bytes = 0;
+        // Summed time inside the archive read calls themselves (fseek + fread), across all threads.
+        uint64_t nanoseconds = 0;
     };
     static ArchiveReadCounters archiveReadCounters();
     void shutdown();

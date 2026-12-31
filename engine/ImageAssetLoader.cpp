@@ -10,13 +10,25 @@
 #include <bx/error.h>
 
 #include <algorithm>
+#include <atomic>
 #include <cctype>
+#include <chrono>
 #include <cstring>
 
 namespace OpenYAMM::Engine
 {
 namespace
 {
+std::atomic<uint64_t> imageDecodeCalls{0};
+std::atomic<uint64_t> imageDecodeBytes{0};
+std::atomic<uint64_t> imageDecodeNanoseconds{0};
+
+uint64_t decodeNowNanoseconds()
+{
+    return static_cast<uint64_t>(std::chrono::duration_cast<std::chrono::nanoseconds>(
+        std::chrono::steady_clock::now().time_since_epoch()).count());
+}
+
 #pragma pack(push, 1)
 struct PcxHeader
 {
@@ -454,12 +466,34 @@ bool bmpHeaderWithinLimits(std::span<const uint8_t> bytes)
     return width > 0 && width <= ImageMaxSide && height != 0 && height <= ImageMaxSide && -height <= ImageMaxSide;
 }
 
+ImageDecodeCounters imageDecodeCounters()
+{
+    return ImageDecodeCounters{
+        imageDecodeCalls.load(std::memory_order_relaxed),
+        imageDecodeBytes.load(std::memory_order_relaxed),
+        imageDecodeNanoseconds.load(std::memory_order_relaxed)};
+}
+
 std::optional<ImagePixelsBgra> decodeImagePixelsBgra(
     const std::vector<uint8_t> &imageBytes,
     std::string_view virtualPath,
     const ImageDecodeOptions &options
 )
 {
+    struct DecodeProbe
+    {
+        uint64_t bytes = 0;
+        uint64_t startNanoseconds = decodeNowNanoseconds();
+
+        ~DecodeProbe()
+        {
+            imageDecodeCalls.fetch_add(1, std::memory_order_relaxed);
+            imageDecodeBytes.fetch_add(bytes, std::memory_order_relaxed);
+            imageDecodeNanoseconds.fetch_add(decodeNowNanoseconds() - startNanoseconds, std::memory_order_relaxed);
+        }
+    } decodeProbe;
+    decodeProbe.bytes = imageBytes.size();
+
     if (imageBytes.empty())
     {
         return std::nullopt;

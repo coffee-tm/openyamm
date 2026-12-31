@@ -1,4 +1,5 @@
 #include "engine/AssetFileSystem.h"
+#include "engine/Diagnostics.h"
 #include "engine/ModFileRules.h"
 
 #include <physfs.h>
@@ -443,6 +444,13 @@ struct BufferedArchiveStream
 
 std::atomic<uint64_t> bufferedArchiveReadCalls{0};
 std::atomic<uint64_t> bufferedArchiveReadBytes{0};
+std::atomic<uint64_t> bufferedArchiveReadNanoseconds{0};
+
+uint64_t steadyNowNanoseconds()
+{
+    return static_cast<uint64_t>(std::chrono::duration_cast<std::chrono::nanoseconds>(
+        std::chrono::steady_clock::now().time_since_epoch()).count());
+}
 
 PHYSFS_Io *createBufferedArchiveIo(const std::string &path, std::string &error);
 
@@ -492,6 +500,7 @@ PHYSFS_sint64 bufferedArchiveRead(PHYSFS_Io *pIo, void *pBuffer, PHYSFS_uint64 l
         // A read at least as large as the window is its own block: read straight into the caller's buffer.
         if (remaining >= static_cast<PHYSFS_uint64>(BufferedArchiveWindowBytes))
         {
+            const uint64_t readBeginNanoseconds = steadyNowNanoseconds();
             if (bufferedArchiveSeekTo(*pStream, pStream->offset) == 0)
             {
                 return -1;
@@ -500,6 +509,8 @@ PHYSFS_sint64 bufferedArchiveRead(PHYSFS_Io *pIo, void *pBuffer, PHYSFS_uint64 l
             const std::size_t read = std::fread(pOut, 1, static_cast<std::size_t>(remaining), pStream->pFile);
             bufferedArchiveReadCalls.fetch_add(1, std::memory_order_relaxed);
             bufferedArchiveReadBytes.fetch_add(read, std::memory_order_relaxed);
+            bufferedArchiveReadNanoseconds.fetch_add(steadyNowNanoseconds() - readBeginNanoseconds,
+                std::memory_order_relaxed);
             pStream->offset += static_cast<PHYSFS_sint64>(read);
             remaining -= read;
 
@@ -516,6 +527,7 @@ PHYSFS_sint64 bufferedArchiveRead(PHYSFS_Io *pIo, void *pBuffer, PHYSFS_uint64 l
             pStream->pWindow = std::make_unique<char[]>(static_cast<std::size_t>(BufferedArchiveWindowBytes));
         }
 
+        const uint64_t readBeginNanoseconds = steadyNowNanoseconds();
         if (bufferedArchiveSeekTo(*pStream, pStream->offset) == 0)
         {
             return -1;
@@ -526,6 +538,8 @@ PHYSFS_sint64 bufferedArchiveRead(PHYSFS_Io *pIo, void *pBuffer, PHYSFS_uint64 l
 
         bufferedArchiveReadCalls.fetch_add(1, std::memory_order_relaxed);
         bufferedArchiveReadBytes.fetch_add(read, std::memory_order_relaxed);
+        bufferedArchiveReadNanoseconds.fetch_add(steadyNowNanoseconds() - readBeginNanoseconds,
+            std::memory_order_relaxed);
 
         if (read == 0)
         {
@@ -1049,7 +1063,8 @@ AssetFileSystem::ArchiveReadCounters AssetFileSystem::archiveReadCounters()
 {
     return ArchiveReadCounters{
         bufferedArchiveReadCalls.load(std::memory_order_relaxed),
-        bufferedArchiveReadBytes.load(std::memory_order_relaxed)};
+        bufferedArchiveReadBytes.load(std::memory_order_relaxed),
+        bufferedArchiveReadNanoseconds.load(std::memory_order_relaxed)};
 }
 
 AssetFileSystem::AssetFileSystem()
@@ -2624,6 +2639,7 @@ bool AssetFileSystem::mountSearchRootAt(
     bool buffered = false;
     const uint64_t readsBefore = bufferedArchiveReadCalls.load(std::memory_order_relaxed);
     const uint64_t bytesBefore = bufferedArchiveReadBytes.load(std::memory_order_relaxed);
+    const uint64_t nanosecondsBefore = bufferedArchiveReadNanoseconds.load(std::memory_order_relaxed);
 
     if (archiveIsZip)
     {
@@ -2662,8 +2678,10 @@ bool AssetFileSystem::mountSearchRootAt(
         // What the next start has to say: how many reads of the card the mount cost, and whether the stream was used.
         const uint64_t reads = bufferedArchiveReadCalls.load(std::memory_order_relaxed) - readsBefore;
         const uint64_t bytes = bufferedArchiveReadBytes.load(std::memory_order_relaxed) - bytesBefore;
+        const uint64_t readNanoseconds = bufferedArchiveReadNanoseconds.load(std::memory_order_relaxed) - nanosecondsBefore;
         std::cout << "[mountio] " << assetRoot.filename().string() << (buffered ? " mode=buffered" : " mode=plain")
-                  << " reads=" << reads << " kb=" << (bytes / 1024) << '\n';
+                  << " reads=" << reads << " kb=" << (bytes / 1024)
+                  << " read_ms=" << (readNanoseconds / 1000000) << '\n';
     }
 
     SearchMount searchMount;
@@ -3045,6 +3063,31 @@ std::unique_ptr<AssetReadStream> AssetFileSystem::openResolvedReadStream(const s
 
 std::optional<std::vector<uint8_t>> AssetFileSystem::readBinaryFile(const std::string &virtualPath) const
 {
+    // Loading probe: a single file read slower than 25 ms is named with its wall time and size, so the slow files
+    // behind a stage's read_ms are visible (the lock wait of the parallel load workers counts in the wall time).
+    struct SlowReadProbe
+    {
+        const std::string &path;
+        uint64_t startNanoseconds = steadyNowNanoseconds();
+        int64_t bytesRead = -1;
+
+        ~SlowReadProbe()
+        {
+            if (!diagnosticsEnabled() || bytesRead < 0)
+            {
+                return;
+            }
+
+            const uint64_t elapsedNanoseconds = steadyNowNanoseconds() - startNanoseconds;
+
+            if (elapsedNanoseconds >= 25000000ULL)
+            {
+                std::cout << "[readslow] path=\"" << path << "\" ms=" << (elapsedNanoseconds / 1000000)
+                          << " kb=" << ((bytesRead + 1023) / 1024) << '\n';
+            }
+        }
+    } slowReadProbe{virtualPath};
+
     // The stream lives to the end of this block, so the archive is not open by anyone else until the read is done.
     const std::lock_guard<std::mutex> readLockGuard(readLock());
 
@@ -3070,6 +3113,7 @@ std::optional<std::vector<uint8_t>> AssetFileSystem::readBinaryFile(const std::s
         return std::nullopt;
     }
 
+    slowReadProbe.bytesRead = bytesRead;
     return contents;
 }
 

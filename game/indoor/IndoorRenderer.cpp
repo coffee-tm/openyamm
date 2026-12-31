@@ -4277,6 +4277,10 @@ void IndoorRenderer::render(
     m_bakedStaticColoredLights = settings.coloredLights;
     const bool collectRenderDiagnostics = m_logIndoorPerformanceDiagnostics;
     const uint64_t renderBeginTickCount = collectRenderDiagnostics ? SDL_GetTicksNS() : 0;
+    // Snapshot for the single-frame slow log below; [IndoorPerf] reports the per-second averages, this names the
+    // passes of one slow frame (the same way the outdoor renderer's hitch detail does).
+    const IndoorPerformanceDiagnostics renderDiagnosticsStart =
+        collectRenderDiagnostics ? m_indoorPerformanceDiagnostics : IndoorPerformanceDiagnostics{};
     // The portal debug view's CPU split (IndoorRendererPortalDebug.cpp): one flag test per frame while it is off.
     const bool portalDebug = m_portalDebug.active();
     const auto portalDebugTicks = [portalDebug]() { return portalDebug ? SDL_GetTicksNS() : uint64_t(0); };
@@ -5152,8 +5156,50 @@ void IndoorRenderer::render(
 
     if (collectRenderDiagnostics)
     {
+        const uint64_t frameRenderNanoseconds = SDL_GetTicksNS() - renderBeginTickCount;
         m_indoorPerformanceDiagnostics.renderParticleNanoseconds += SDL_GetTicksNS() - particlesBeginTickCount;
-        m_indoorPerformanceDiagnostics.renderTotalNanoseconds += SDL_GetTicksNS() - renderBeginTickCount;
+        m_indoorPerformanceDiagnostics.renderTotalNanoseconds += frameRenderNanoseconds;
+
+        if (frameRenderNanoseconds >= 33000000ULL)
+        {
+            const IndoorPerformanceDiagnostics &frame = m_indoorPerformanceDiagnostics;
+            const auto deltaMicroseconds = [&renderDiagnosticsStart](uint64_t now, uint64_t before)
+            {
+                return (now - before) / 1000;
+            };
+            std::cout << "[IndoorRenderSlow] total_us=" << (frameRenderNanoseconds / 1000)
+                      << " world_fx_us=" << deltaMicroseconds(
+                             frame.renderWorldFxNanoseconds, renderDiagnosticsStart.renderWorldFxNanoseconds)
+                      << " view_setup_us=" << deltaMicroseconds(
+                             frame.renderViewSetupNanoseconds, renderDiagnosticsStart.renderViewSetupNanoseconds)
+                      << " visibility_phase_us=" << deltaMicroseconds(
+                             frame.renderVisibilityNanoseconds, renderDiagnosticsStart.renderVisibilityNanoseconds)
+                      << " lighting_us=" << deltaMicroseconds(
+                             frame.renderLightingNanoseconds, renderDiagnosticsStart.renderLightingNanoseconds)
+                      << " baked_refresh_us=" << deltaMicroseconds(frame.renderBakedLightingRefreshNanoseconds,
+                             renderDiagnosticsStart.renderBakedLightingRefreshNanoseconds)
+                      << " inspect_us=" << deltaMicroseconds(
+                             frame.renderInspectNanoseconds, renderDiagnosticsStart.renderInspectNanoseconds)
+                      << " textured_submit_us=" << deltaMicroseconds(
+                             frame.renderTexturedSubmitNanoseconds, renderDiagnosticsStart.renderTexturedSubmitNanoseconds)
+                      << " blood_splats_us=" << deltaMicroseconds(
+                             frame.renderBloodSplatsNanoseconds, renderDiagnosticsStart.renderBloodSplatsNanoseconds)
+                      << " decoration_us=" << deltaMicroseconds(
+                             frame.renderDecorationNanoseconds, renderDiagnosticsStart.renderDecorationNanoseconds)
+                      << " actor_us=" << deltaMicroseconds(
+                             frame.renderActorNanoseconds, renderDiagnosticsStart.renderActorNanoseconds)
+                      << " sprite_object_us=" << deltaMicroseconds(
+                             frame.renderSpriteObjectNanoseconds, renderDiagnosticsStart.renderSpriteObjectNanoseconds)
+                      << " particle_us=" << deltaMicroseconds(
+                             frame.renderParticleNanoseconds, renderDiagnosticsStart.renderParticleNanoseconds)
+                      << " mechanism_us=" << deltaMicroseconds(
+                             frame.mechanismTotalNanoseconds, renderDiagnosticsStart.mechanismTotalNanoseconds)
+                      << " simulation_us=" << deltaMicroseconds(
+                             frame.simulationNanoseconds, renderDiagnosticsStart.simulationNanoseconds)
+                      << " visibility_us=" << deltaMicroseconds(
+                             frame.visibilityTotalNanoseconds, renderDiagnosticsStart.visibilityTotalNanoseconds)
+                      << std::endl;
+        }
 
         if (m_logIndoorVisibilityDiagnostics || m_logIndoorPerformanceDiagnostics)
         {

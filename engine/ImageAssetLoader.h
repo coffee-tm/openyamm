@@ -84,6 +84,16 @@ std::optional<std::array<int, 2>> findSurfaceTextureLogicalSize(
     AssetPathLookupCache &assetPathByKey
 );
 
+// Image decode accounting for the load timing probes: calls, input bytes and time inside decodeImagePixelsBgra.
+struct ImageDecodeCounters
+{
+    uint64_t calls = 0;
+    uint64_t bytes = 0;
+    uint64_t nanoseconds = 0;
+};
+
+ImageDecodeCounters imageDecodeCounters();
+
 std::optional<ImagePixelsBgra> decodeImagePixelsBgra(
     const std::vector<uint8_t> &imageBytes,
     std::string_view virtualPath,

@@ -34,6 +34,7 @@
 #include "game/tables/TextureFrameTable.h"
 #include "engine/AssetScaleTier.h"
 #include "engine/Diagnostics.h"
+#include "engine/LoadIoStageProbe.h"
 #include "engine/SwitchMemoryProbe.h"
 #include "engine/ImageAssetLoader.h"
 #include "engine/ParallelFor.h"
@@ -171,8 +172,9 @@ public:
             << " scope=asset_load"
             << " stage=\"" << stageName << "\""
             << " delta_ms=" << millisecondsFromNanoseconds(stageNanoseconds)
-            << " total_ms=" << millisecondsFromNanoseconds(totalNanoseconds)
-            << std::endl;
+            << " total_ms=" << millisecondsFromNanoseconds(totalNanoseconds);
+        m_ioProbe.writeDelta(std::cout);
+        std::cout << std::endl;
     }
 
 private:
@@ -180,6 +182,7 @@ private:
     std::string m_mapFileName;
     uint64_t m_startTickNanoseconds = 0;
     uint64_t m_lastTickNanoseconds = 0;
+    Engine::LoadIoStageProbe m_ioProbe;
 };
 
 void pumpMapLoadProgress(const MapLoadProgressPump &progressPump)
@@ -4913,7 +4916,9 @@ std::optional<MapAssetInfo> MapAssetLoader::load(
         timingLogger.stage(stageName);
         const Engine::AssetFileSystem::ArchiveReadCounters stageArchiveReads = Engine::AssetFileSystem::archiveReadCounters();
         std::cerr << "[readprobe] stage=\"" << stageName << "\" reads=" << (stageArchiveReads.calls - lastStageArchiveReads.calls)
-                  << " kb=" << ((stageArchiveReads.bytes - lastStageArchiveReads.bytes) / 1024) << '\n';
+                  << " kb=" << ((stageArchiveReads.bytes - lastStageArchiveReads.bytes) / 1024)
+                  << " read_ms=" << ((stageArchiveReads.nanoseconds - lastStageArchiveReads.nanoseconds) / 1000000)
+                  << '\n';
         lastStageArchiveReads = stageArchiveReads;
         pumpMapLoadProgress(progressPump);
     };

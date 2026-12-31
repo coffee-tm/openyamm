@@ -10,6 +10,7 @@
 
 #include "game/arcomage/ArcomageLoader.h"
 #include "engine/Diagnostics.h"
+#include "engine/LoadIoStageProbe.h"
 #include "engine/SwitchMemoryProbe.h"
 #include "engine/ImageAssetLoader.h"
 #include "engine/TextTable.h"
@@ -126,8 +127,9 @@ public:
             << " scope=" << m_scope
             << " stage=\"" << stageName << "\""
             << " delta_ms=" << millisecondsFromNanoseconds(stageNanoseconds)
-            << " total_ms=" << millisecondsFromNanoseconds(totalNanoseconds)
-            << std::endl;
+            << " total_ms=" << millisecondsFromNanoseconds(totalNanoseconds);
+        m_ioProbe.writeDelta(std::cout);
+        std::cout << std::endl;
     }
 
 private:
@@ -136,6 +138,7 @@ private:
     std::string m_scope;
     std::chrono::steady_clock::time_point m_startTime;
     std::chrono::steady_clock::time_point m_lastTime;
+    Engine::LoadIoStageProbe m_ioProbe;
 };
 
 void updateBitmapAlphaInfo(OutdoorBitmapTexture &texture, const std::vector<uint8_t> &pixels)

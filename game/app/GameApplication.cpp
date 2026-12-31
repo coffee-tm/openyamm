@@ -1,6 +1,7 @@
 #include "game/app/GameApplication.h"
 
 #include "engine/Diagnostics.h"
+#include "engine/LoadIoStageProbe.h"
 #include "engine/MainThreadWatchdog.h"
 #include "engine/SwitchMemoryProbe.h"
 #include "engine/render/ModelRenderer.h"
@@ -1356,8 +1357,9 @@ public:
             << " scope=" << m_scope
             << " stage=\"" << stageName << "\""
             << " delta_ms=" << millisecondsFromNanoseconds(stageNanoseconds)
-            << " total_ms=" << millisecondsFromNanoseconds(totalNanoseconds)
-            << '\n' << std::flush;
+            << " total_ms=" << millisecondsFromNanoseconds(totalNanoseconds);
+        m_ioProbe.writeDelta(std::cout);
+        std::cout << '\n' << std::flush;
     }
 
 private:
@@ -1366,6 +1368,7 @@ private:
     std::string m_scope;
     uint64_t m_startTickNanoseconds = 0;
     uint64_t m_lastTickNanoseconds = 0;
+    Engine::LoadIoStageProbe m_ioProbe;
 };
 
 constexpr float Pi = 3.14159265358979323846f;

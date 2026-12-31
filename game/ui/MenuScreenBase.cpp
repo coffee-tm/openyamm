@@ -27,6 +27,59 @@ namespace OpenYAMM::Game
 {
 namespace
 {
+// [MenuPerf] once a second while a menu screen renders: frames, the time inside renderFrame() and inside its final
+// draw-list submit (flushDrawList), the submitted draw-list commands/vertices and dynamic texture uploads. The rest
+// of a menu frame's cost (bgfx::frame and the GL driver) shows in [FramePerf]/[GameFramePerf]; together they say
+// whether a slow menu is CPU drawing, submission or the driver.
+uint64_t menuTextureUploadCount = 0;
+
+struct MenuPerfCounters
+{
+    uint64_t windowStartNanoseconds = 0;
+    uint64_t frames = 0;
+    uint64_t totalFrameNanoseconds = 0;
+    uint64_t totalFlushNanoseconds = 0;
+    uint64_t maxFlushNanoseconds = 0;
+    uint64_t totalCommands = 0;
+    uint64_t totalVertices = 0;
+    uint64_t uploadsAtWindowStart = 0;
+
+    void record(uint64_t frameNanoseconds, uint64_t flushNanoseconds, uint64_t commands, uint64_t vertices)
+    {
+        const uint64_t nowNanoseconds = SDL_GetTicksNS();
+
+        if (windowStartNanoseconds == 0)
+        {
+            windowStartNanoseconds = nowNanoseconds;
+            uploadsAtWindowStart = menuTextureUploadCount;
+        }
+
+        ++frames;
+        totalFrameNanoseconds += frameNanoseconds;
+        totalFlushNanoseconds += flushNanoseconds;
+        maxFlushNanoseconds = std::max(maxFlushNanoseconds, flushNanoseconds);
+        totalCommands += commands;
+        totalVertices += vertices;
+
+        if (nowNanoseconds - windowStartNanoseconds < 1000ULL * 1000 * 1000)
+        {
+            return;
+        }
+
+        std::cout << "[MenuPerf] frames=" << frames
+                  << " avg_frame_us=" << totalFrameNanoseconds / frames / 1000
+                  << " avg_flush_us=" << totalFlushNanoseconds / frames / 1000
+                  << " max_flush_us=" << maxFlushNanoseconds / 1000
+                  << " avg_cmds=" << totalCommands / frames
+                  << " avg_vertices=" << totalVertices / frames
+                  << " texture_uploads=" << (menuTextureUploadCount - uploadsAtWindowStart)
+                  << std::endl;
+        *this = {};
+    }
+};
+
+MenuPerfCounters menuPerfCounters;
+
 std::string toLowerCopy(const std::string &value)
 {
     std::string normalized = value;
@@ -330,6 +383,7 @@ void MenuScreenBase::renderFrame(
     const GameplayInputFrame &inputFrame,
     float deltaSeconds)
 {
+    const uint64_t menuPerfFrameBeginNanoseconds = SDL_GetTicksNS();
     m_frameWidth = width;
     m_frameHeight = height;
     m_pInputFrame = &inputFrame;
@@ -392,7 +446,17 @@ void MenuScreenBase::renderFrame(
     }
 #endif
 
+    const uint64_t menuPerfCommands = m_drawList.commands().size();
+    const uint64_t menuPerfVertices = m_drawList.vertices().size();
+    const uint64_t menuPerfFlushBeginNanoseconds = SDL_GetTicksNS();
     flushDrawList();
+    const uint64_t menuPerfFlushNanoseconds = SDL_GetTicksNS() - menuPerfFlushBeginNanoseconds;
+
+    menuPerfCounters.record(
+        SDL_GetTicksNS() - menuPerfFrameBeginNanoseconds,
+        menuPerfFlushNanoseconds,
+        menuPerfCommands,
+        menuPerfVertices);
 
     m_leftMouseDownPrevious = m_leftMouseDown;
     m_rightMouseDownPrevious = m_rightMouseDown;
@@ -1355,6 +1419,7 @@ bgfx::TextureHandle MenuScreenBase::ensureDynamicTexture(
         // unconditional upload here cost the GL render thread ~0.3 ms a call, so only new pixels are sent.
         if (textureHandle.contentChecksum != checksum)
         {
+            ++menuTextureUploadCount;
             bgfx::updateTexture2D(
                 textureHandle.handle,
                 0,
@@ -1386,6 +1451,7 @@ bgfx::TextureHandle MenuScreenBase::ensureDynamicTexture(
         return BGFX_INVALID_HANDLE;
     }
 
+    ++menuTextureUploadCount;
     bgfx::updateTexture2D(
         textureHandle.handle,
         0,
