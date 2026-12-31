@@ -180,7 +180,7 @@ public:
     Rect sheetRect(float x, float y, float width, float height) const;
     // Text in a screen rect at the mockup's CSS size; align -1 left, 0 centre, 1 right.
     void sheetText(const Rect &rect, const std::string &text, const std::string &font, float cssPixels,
-                   uint32_t color, int align = -1);
+                   uint32_t color, int align = -1, TextLayer layer = TextLayer::All);
     float sheetTextWidth(const std::string &text, const std::string &font, float cssPixels);
     // The font size (css pixels) at which the voice lines' buttons fit in a row of the given width: 15, or less for a
     // language whose lines are longer.

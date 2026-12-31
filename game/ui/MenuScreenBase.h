@@ -3,6 +3,7 @@
 #include "engine/AssetFileSystem.h"
 #include "engine/FontAsset.h"
 #include "game/ui/GameplayHudCommon.h"
+#include "game/ui/HudDrawList.h"
 #include "game/ui/IScreen.h"
 
 #include <bgfx/bgfx.h>
@@ -66,6 +67,15 @@ public:
         bool clicked = false;
     };
 
+    // Which part of a text a call draws: the whole thing, or only its shadow (drawn before every label's glyphs, so
+    // all shadows of a screen share their atlas's draw) or only its glyphs.
+    enum class TextLayer
+    {
+        All,
+        Shadow,
+        Main,
+    };
+
     explicit MenuScreenBase(const Engine::AssetFileSystem &assetFileSystem);
     ~MenuScreenBase() override;
 
@@ -119,7 +129,8 @@ protected:
         float pixelY,
         uint32_t colorAbgr = 0xffffffffu,
         float scale = 1.0f,
-        bool drawShadow = true);
+        bool drawShadow = true,
+        TextLayer layer = TextLayer::All);
     float measureTextWidth(const std::string &fontName, const std::string &text, float scale = 1.0f);
     int fontHeight(const std::string &fontName);
     void setRenderViewId(uint16_t viewId);
@@ -136,6 +147,10 @@ protected:
     void drawEllipseOutline(const Rect &rect, float thickness, uint32_t colorAbgr);
 
   private:
+    // Every draw call of a screen records its quads here; flushDrawList submits them as the few bgfx draws their
+    // textures, samplers and clip rects allow (the same scheme as the HUD's draw list, with per-vertex colour). On
+    // the Switch each bgfx submit costs the GL driver work, so a screen that issued hundreds for a grid of portraits
+    // dropped to a couple of frames a second; batching gives the same pixels with a fraction of the draws.
     struct MenuVertex
     {
         float x;
@@ -148,6 +163,10 @@ protected:
 
         static bgfx::VertexLayout ms_layout;
     };
+
+    HudDrawState drawListState(bgfx::TextureHandle texture, TextureFilterProfile filterProfile, uint32_t extraFlags) const;
+    void addDrawQuad(const HudDrawState &state, const std::array<HudVertex, 4> &corners);
+    void flushDrawList();
 
     struct TextureHandle
     {
@@ -217,9 +236,11 @@ protected:
     std::optional<Rect> m_clipRect;
     void applyClipRect() const;
     bgfx::ProgramHandle m_texturedProgramHandle = BGFX_INVALID_HANDLE;
+    bgfx::ProgramHandle m_drawListProgramHandle = BGFX_INVALID_HANDLE;
     bgfx::UniformHandle m_textureUniformHandle = BGFX_INVALID_HANDLE;
     bgfx::UniformHandle m_tintUniformHandle = BGFX_INVALID_HANDLE;
     uint32_t m_drawTint = 0xffffffffu;
+    HudDrawList m_drawList;
     static std::vector<TextureHandle> s_textureHandles;
     static std::vector<DynamicTextureHandle> s_dynamicTextureHandles;
     static std::unordered_map<std::string, size_t> s_textureIndexByName;

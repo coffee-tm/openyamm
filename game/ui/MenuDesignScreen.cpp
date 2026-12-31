@@ -378,7 +378,7 @@ std::vector<std::string> MenuDesignScreen::wrapParagraph(const std::string &para
 }
 
 void MenuDesignScreen::textInRect(const Rect &rect, const std::string &text, const std::string &font, float logicalSize,
-                                  uint32_t color, bool centered)
+                                  uint32_t color, bool centered, TextLayer layer)
 {
     const int faceHeight = std::max(1, fontHeight(font));
     float scale = designScale() * logicalSize / faceHeight;
@@ -428,7 +428,7 @@ void MenuDesignScreen::textInRect(const Rect &rect, const std::string &text, con
             break;
         }
         const float x = centered ? rect.x + (rect.width - measureTextWidth(font, line, scale)) / 2 : rect.x;
-        drawText(font, line, x, y, color, scale);
+        drawText(font, line, x, y, color, scale, true, layer);
         y += lineHeight;
     }
 }

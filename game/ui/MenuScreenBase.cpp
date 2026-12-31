@@ -15,6 +15,7 @@
 #include <array>
 #include <cctype>
 #include <cstdint>
+#include <cstring>
 #include <filesystem>
 #include <fstream>
 #include <iostream>
@@ -42,6 +43,24 @@ bool isIndependentOutlineFont(const std::string &fontName)
 {
     const std::string name = toLowerCopy(fontName);
     return name.starts_with("menu_") || name == "fondamento" || name == "alegreya_semibold";
+}
+
+// The draw list's vertex: HudVertex as bgfx reads it (x, y and the alpha cut as the position), the same layout the
+// HUD's draw list uses for vs_hud / fs_hud.
+const bgfx::VertexLayout &menuDrawListVertexLayout()
+{
+    static const bgfx::VertexLayout layout = []()
+    {
+        bgfx::VertexLayout result;
+        result.begin()
+            .add(bgfx::Attrib::Position, 3, bgfx::AttribType::Float)
+            .add(bgfx::Attrib::TexCoord0, 2, bgfx::AttribType::Float)
+            .add(bgfx::Attrib::Color0, 4, bgfx::AttribType::Uint8, true)
+            .end();
+        return result;
+    }();
+
+    return layout;
 }
 
 std::filesystem::path getShaderPath(bgfx::RendererType::Enum rendererType, const char *pShaderName)
@@ -318,6 +337,7 @@ void MenuScreenBase::renderFrame(
     ensureRendererInitialized();
     releaseTexturesIfAssetsChanged();
     resizeFontCache(width, height);
+    m_drawList.clear();
 
     m_mouseX = inputFrame.pointerX;
     m_mouseY = inputFrame.pointerY;
@@ -371,6 +391,8 @@ void MenuScreenBase::renderFrame(
         drawSolidRect(cursorVertical, cursorColor);
     }
 #endif
+
+    flushDrawList();
 
     m_leftMouseDownPrevious = m_leftMouseDown;
     m_rightMouseDownPrevious = m_rightMouseDown;
@@ -492,102 +514,48 @@ void MenuScreenBase::drawPixelsBgra(
         return;
     }
 
-    bgfx::TransientVertexBuffer vertexBuffer;
-    bgfx::TransientIndexBuffer indexBuffer;
-
-    if (bgfx::getAvailTransientVertexBuffer(4, MenuVertex::ms_layout) < 4
-        || bgfx::getAvailTransientIndexBuffer(6) < 6)
-    {
-        return;
-    }
-
-    bgfx::allocTransientVertexBuffer(&vertexBuffer, 4, MenuVertex::ms_layout);
-    bgfx::allocTransientIndexBuffer(&indexBuffer, 6);
-
-    MenuVertex *pVertices = reinterpret_cast<MenuVertex *>(vertexBuffer.data);
+    const HudDrawState state =
+        drawListState(textureHandle, TextureFilterProfile::Ui, BGFX_SAMPLER_U_CLAMP | BGFX_SAMPLER_V_CLAMP);
     const float left = rect.x;
     const float right = rect.x + rect.width;
     const float top = rect.y;
     const float bottom = rect.y + rect.height;
-    pVertices[0] = MenuVertex{left, top, 0.0f, 0.0f, 0.0f};
-    pVertices[1] = MenuVertex{right, top, 0.0f, 1.0f, 0.0f};
-    pVertices[2] = MenuVertex{right, bottom, 0.0f, 1.0f, 1.0f};
-    pVertices[3] = MenuVertex{left, bottom, 0.0f, 0.0f, 1.0f};
-
-    uint16_t *pIndices = reinterpret_cast<uint16_t *>(indexBuffer.data);
-    pIndices[0] = 0;
-    pIndices[1] = 1;
-    pIndices[2] = 2;
-    pIndices[3] = 0;
-    pIndices[4] = 2;
-    pIndices[5] = 3;
-
-    bgfx::setVertexBuffer(0, &vertexBuffer);
-    bgfx::setIndexBuffer(&indexBuffer);
-    bindTexture(
-        0,
-        m_textureUniformHandle,
-        textureHandle,
-        TextureFilterProfile::Ui,
-        BGFX_SAMPLER_U_CLAMP | BGFX_SAMPLER_V_CLAMP);
-    bgfx::setState(BGFX_STATE_WRITE_RGB | BGFX_STATE_WRITE_A | BGFX_STATE_BLEND_ALPHA | BGFX_STATE_MSAA);
-    applyClipRect();
-    bgfx::submit(m_renderViewId, m_texturedProgramHandle);
+    addDrawQuad(
+        state,
+        {{
+            {left, top, HudAlphaCutNone, 0.0f, 0.0f, 0xffffffffu},
+            {right, top, HudAlphaCutNone, 1.0f, 0.0f, 0xffffffffu},
+            {right, bottom, HudAlphaCutNone, 1.0f, 1.0f, 0xffffffffu},
+            {left, bottom, HudAlphaCutNone, 0.0f, 1.0f, 0xffffffffu},
+        }});
 }
 
 void MenuScreenBase::drawTextureHandle(
     bgfx::TextureHandle textureHandle, const Rect &rect, bool flipVertically, bool blendAlpha)
 {
+    (void)blendAlpha;
     m_drawTint = 0xffffffffu;
     if (!bgfx::isValid(textureHandle))
     {
         return;
     }
 
-    bgfx::TransientVertexBuffer vertexBuffer;
-    bgfx::TransientIndexBuffer indexBuffer;
-
-    if (bgfx::getAvailTransientVertexBuffer(4, MenuVertex::ms_layout) < 4
-        || bgfx::getAvailTransientIndexBuffer(6) < 6)
-    {
-        return;
-    }
-
-    bgfx::allocTransientVertexBuffer(&vertexBuffer, 4, MenuVertex::ms_layout);
-    bgfx::allocTransientIndexBuffer(&indexBuffer, 6);
-
-    MenuVertex *pVertices = reinterpret_cast<MenuVertex *>(vertexBuffer.data);
+    const HudDrawState state =
+        drawListState(textureHandle, TextureFilterProfile::Ui, BGFX_SAMPLER_U_CLAMP | BGFX_SAMPLER_V_CLAMP);
     const float left = rect.x;
     const float right = rect.x + rect.width;
     const float top = rect.y;
     const float bottom = rect.y + rect.height;
     const float topV = flipVertically ? 1.0f : 0.0f;
     const float bottomV = flipVertically ? 0.0f : 1.0f;
-    pVertices[0] = MenuVertex{left, top, 0.0f, 0.0f, topV};
-    pVertices[1] = MenuVertex{right, top, 0.0f, 1.0f, topV};
-    pVertices[2] = MenuVertex{right, bottom, 0.0f, 1.0f, bottomV};
-    pVertices[3] = MenuVertex{left, bottom, 0.0f, 0.0f, bottomV};
-
-    uint16_t *pIndices = reinterpret_cast<uint16_t *>(indexBuffer.data);
-    pIndices[0] = 0;
-    pIndices[1] = 1;
-    pIndices[2] = 2;
-    pIndices[3] = 0;
-    pIndices[4] = 2;
-    pIndices[5] = 3;
-
-    bgfx::setVertexBuffer(0, &vertexBuffer);
-    bgfx::setIndexBuffer(&indexBuffer);
-    bindTexture(
-        0,
-        m_textureUniformHandle,
-        textureHandle,
-        TextureFilterProfile::Ui,
-        BGFX_SAMPLER_U_CLAMP | BGFX_SAMPLER_V_CLAMP);
-    bgfx::setState(BGFX_STATE_WRITE_RGB | BGFX_STATE_WRITE_A | BGFX_STATE_MSAA
-        | (blendAlpha ? BGFX_STATE_BLEND_ALPHA : 0));
-    applyClipRect();
-    bgfx::submit(m_renderViewId, m_texturedProgramHandle);
+    addDrawQuad(
+        state,
+        {{
+            {left, top, HudAlphaCutNone, 0.0f, topV, 0xffffffffu},
+            {right, top, HudAlphaCutNone, 1.0f, topV, 0xffffffffu},
+            {right, bottom, HudAlphaCutNone, 1.0f, bottomV, 0xffffffffu},
+            {left, bottom, HudAlphaCutNone, 0.0f, bottomV, 0xffffffffu},
+        }});
 }
 
 void MenuScreenBase::drawTextureRegionColor(
@@ -612,19 +580,8 @@ void MenuScreenBase::drawTextureRegionColor(
         return;
     }
 
-    bgfx::TransientVertexBuffer vertexBuffer;
-    bgfx::TransientIndexBuffer indexBuffer;
-
-    if (bgfx::getAvailTransientVertexBuffer(4, MenuVertex::ms_layout) < 4
-        || bgfx::getAvailTransientIndexBuffer(6) < 6)
-    {
-        return;
-    }
-
-    bgfx::allocTransientVertexBuffer(&vertexBuffer, 4, MenuVertex::ms_layout);
-    bgfx::allocTransientIndexBuffer(&indexBuffer, 6);
-
-    MenuVertex *pVertices = reinterpret_cast<MenuVertex *>(vertexBuffer.data);
+    const HudDrawState state =
+        drawListState(textureHandle, pTexture->filterProfile, BGFX_SAMPLER_U_CLAMP | BGFX_SAMPLER_V_CLAMP);
     const float left = rect.x;
     const float right = rect.x + rect.width;
     const float top = rect.y;
@@ -636,10 +593,12 @@ void MenuScreenBase::drawTextureRegionColor(
     const float v0 = useSourceRect ? sourceRect.y * vScale : 0.0f;
     const float u1 = useSourceRect ? (sourceRect.x + sourceRect.width) * uScale : pTexture->uScale;
     const float v1 = useSourceRect ? (sourceRect.y + sourceRect.height) * vScale : pTexture->vScale;
-    pVertices[0] = MenuVertex{left, top, 0.0f, u0, v0};
-    pVertices[1] = MenuVertex{right, top, 0.0f, u1, v0};
-    pVertices[2] = MenuVertex{right, bottom, 0.0f, u1, v1};
-    pVertices[3] = MenuVertex{left, bottom, 0.0f, u0, v1};
+    std::array<HudVertex, 4> corners = {{
+        {left, top, HudAlphaCutNone, u0, v0, colorAbgr},
+        {right, top, HudAlphaCutNone, u1, v0, colorAbgr},
+        {right, bottom, HudAlphaCutNone, u1, v1, colorAbgr},
+        {left, bottom, HudAlphaCutNone, u0, v1, colorAbgr},
+    }};
 
     if (rotationRadians != 0.0f)
     {
@@ -647,34 +606,85 @@ void MenuScreenBase::drawTextureRegionColor(
         const float centerY = rect.y + rect.height * 0.5f;
         const float sine = std::sin(rotationRadians);
         const float cosine = std::cos(rotationRadians);
-        for (int i = 0; i < 4; ++i)
+        for (HudVertex &corner : corners)
         {
-            const float x = pVertices[i].x - centerX;
-            const float y = pVertices[i].y - centerY;
-            pVertices[i].x = centerX + cosine * x - sine * y;
-            pVertices[i].y = centerY + sine * x + cosine * y;
+            const float x = corner.x - centerX;
+            const float y = corner.y - centerY;
+            corner.x = centerX + cosine * x - sine * y;
+            corner.y = centerY + sine * x + cosine * y;
         }
     }
 
-    uint16_t *pIndices = reinterpret_cast<uint16_t *>(indexBuffer.data);
-    pIndices[0] = 0;
-    pIndices[1] = 1;
-    pIndices[2] = 2;
-    pIndices[3] = 0;
-    pIndices[4] = 2;
-    pIndices[5] = 3;
+    addDrawQuad(state, corners);
+}
 
-    bgfx::setVertexBuffer(0, &vertexBuffer);
-    bgfx::setIndexBuffer(&indexBuffer);
-    bindTexture(
-        0,
-        m_textureUniformHandle,
-        textureHandle,
-        pTexture->filterProfile,
-        BGFX_SAMPLER_U_CLAMP | BGFX_SAMPLER_V_CLAMP);
-    bgfx::setState(BGFX_STATE_WRITE_RGB | BGFX_STATE_WRITE_A | BGFX_STATE_BLEND_ALPHA | BGFX_STATE_MSAA);
-    applyClipRect();
-    bgfx::submit(m_renderViewId, m_texturedProgramHandle);
+HudDrawState MenuScreenBase::drawListState(
+    bgfx::TextureHandle texture, TextureFilterProfile filterProfile, uint32_t extraFlags) const
+{
+    HudDrawState state = {};
+    state.textureIndex = texture.idx;
+    state.samplerFlags = textureBindingSamplerFlags(filterProfile, extraFlags);
+
+    if (m_clipRect)
+    {
+        const Rect &rect = *m_clipRect;
+        state.clipped = true;
+        state.scissorX = static_cast<uint16_t>(std::max(0.0f, rect.x));
+        state.scissorY = static_cast<uint16_t>(std::max(0.0f, rect.y));
+        state.scissorWidth = static_cast<uint16_t>(std::max(0.0f, rect.width));
+        state.scissorHeight = static_cast<uint16_t>(std::max(0.0f, rect.height));
+    }
+
+    return state;
+}
+
+void MenuScreenBase::addDrawQuad(const HudDrawState &state, const std::array<HudVertex, 4> &corners)
+{
+    m_drawList.addQuad(state, corners);
+}
+
+void MenuScreenBase::flushDrawList()
+{
+    if (m_drawList.empty())
+    {
+        return;
+    }
+
+    const uint32_t vertexCount = static_cast<uint32_t>(m_drawList.vertices().size());
+    const uint32_t indexCount = static_cast<uint32_t>(m_drawList.indices().size());
+    bgfx::TransientVertexBuffer vertices = {};
+    bgfx::TransientIndexBuffer indices = {};
+
+    // Without room in the transient buffers the frame's batch is dropped whole rather than drawn in part.
+    if (bgfx::isValid(m_drawListProgramHandle)
+        && bgfx::isValid(m_textureUniformHandle)
+        && bgfx::getAvailTransientVertexBuffer(vertexCount, menuDrawListVertexLayout()) >= vertexCount
+        && bgfx::getAvailTransientIndexBuffer(indexCount) >= indexCount)
+    {
+        bgfx::allocTransientVertexBuffer(&vertices, vertexCount, menuDrawListVertexLayout());
+        bgfx::allocTransientIndexBuffer(&indices, indexCount);
+        std::memcpy(vertices.data, m_drawList.vertices().data(), static_cast<size_t>(vertexCount) * sizeof(HudVertex));
+        std::memcpy(indices.data, m_drawList.indices().data(), static_cast<size_t>(indexCount) * sizeof(uint16_t));
+
+        for (const HudDrawCommand &command : m_drawList.commands())
+        {
+            bgfx::setVertexBuffer(0, &vertices, command.firstVertex, command.vertexCount);
+            bgfx::setIndexBuffer(&indices, command.firstIndex, command.indexCount);
+            bgfx::setTexture(0, m_textureUniformHandle, bgfx::TextureHandle{command.state.textureIndex},
+                command.state.samplerFlags);
+
+            if (command.state.clipped)
+            {
+                bgfx::setScissor(command.state.scissorX, command.state.scissorY, command.state.scissorWidth,
+                    command.state.scissorHeight);
+            }
+
+            bgfx::setState(BGFX_STATE_WRITE_RGB | BGFX_STATE_WRITE_A | BGFX_STATE_BLEND_ALPHA | BGFX_STATE_MSAA);
+            bgfx::submit(m_renderViewId, m_drawListProgramHandle);
+        }
+    }
+
+    m_drawList.clear();
 }
 
 std::optional<MenuScreenBase::TextureSize> MenuScreenBase::textureSize(const std::string &textureName)
@@ -720,7 +730,8 @@ bool MenuScreenBase::drawText(
     float pixelY,
     uint32_t colorAbgr,
     float scale,
-    bool drawShadow)
+    bool drawShadow,
+    TextLayer layer)
 {
     // Colour codes split the line into runs, each drawn in its own colour; the caller's alpha still applies.
     if (text.find('\f') != std::string::npos)
@@ -733,7 +744,7 @@ bool MenuScreenBase::drawText(
         {
             const uint32_t color =
                 runColor ? (*runColor & 0x00ffffffu) | (colorAbgr & 0xff000000u) : colorAbgr;
-            drawn = drawText(fontName, run, penX, pixelY, color, scale, drawShadow) && drawn;
+            drawn = drawText(fontName, run, penX, pixelY, color, scale, drawShadow, layer) && drawn;
             penX += measureTextWidth(fontName, run, scale);
             run.clear();
         };
@@ -839,23 +850,14 @@ bool MenuScreenBase::drawText(
         return true;
     }
 
-    const uint32_t vertexCount = static_cast<uint32_t>(quads.size()) * 6;
     const bool withShadow = drawShadow && bgfx::isValid(pFont->shadowTextureHandle);
-
-    if (bgfx::getAvailTransientVertexBuffer(vertexCount * (withShadow ? 2 : 1), MenuVertex::ms_layout)
-        < vertexCount * (withShadow ? 2 : 1))
-    {
-        return false;
-    }
-
     const TextureFilterProfile filter =
         pixelSized || pFont->atlasScale > 1 ? TextureFilterProfile::SmoothText : TextureFilterProfile::Text;
-    const auto submitQuads =
-        [&](bgfx::TextureHandle texture, float offset)
+    // A quad per glyph, in the draw list; its corners follow the shadow's and the text's own offset.
+    const auto addQuads =
+        [&](bgfx::TextureHandle texture, float offset, uint32_t colorAbgr)
         {
-            bgfx::TransientVertexBuffer buffer;
-            bgfx::allocTransientVertexBuffer(&buffer, vertexCount, MenuVertex::ms_layout);
-            MenuVertex *pVertex = reinterpret_cast<MenuVertex *>(buffer.data);
+            const HudDrawState state = drawListState(texture, filter, BGFX_SAMPLER_NONE);
 
             for (const GlyphQuad &quad : quads)
             {
@@ -864,30 +866,30 @@ bool MenuScreenBase::drawText(
                 const float right = left + quad.width;
                 const float top = quad.top + offset;
                 const float bottom = top + quad.height;
-                *pVertex++ = MenuVertex{left, top, 0.0f, quad.u0, quad.v0};
-                *pVertex++ = MenuVertex{right, top, 0.0f, quad.u1, quad.v0};
-                *pVertex++ = MenuVertex{right, bottom, 0.0f, quad.u1, quad.v1};
-                *pVertex++ = MenuVertex{left, top, 0.0f, quad.u0, quad.v0};
-                *pVertex++ = MenuVertex{right, bottom, 0.0f, quad.u1, quad.v1};
-                *pVertex++ = MenuVertex{left, bottom, 0.0f, quad.u0, quad.v1};
+                addDrawQuad(
+                    state,
+                    {{
+                        {left, top, HudAlphaCutNone, quad.u0, quad.v0, colorAbgr},
+                        {right, top, HudAlphaCutNone, quad.u1, quad.v0, colorAbgr},
+                        {right, bottom, HudAlphaCutNone, quad.u1, quad.v1, colorAbgr},
+                        {left, bottom, HudAlphaCutNone, quad.u0, quad.v1, colorAbgr},
+                    }});
             }
-
-            bgfx::setVertexBuffer(0, &buffer);
-            bindTexture(0, m_textureUniformHandle, texture, filter);
-            bgfx::setState(BGFX_STATE_WRITE_RGB | BGFX_STATE_WRITE_A | BGFX_STATE_BLEND_ALPHA | BGFX_STATE_MSAA);
-            applyClipRect();
-            bgfx::submit(m_renderViewId, m_texturedProgramHandle);
         };
 
-    if (withShadow)
+    if (withShadow && layer != TextLayer::Main)
     {
         // Black: a Unicode face's shadow is its white glyph atlas (the other faces' shadow atlases are black).
         m_drawTint = 0xff000000u;
-        submitQuads(pFont->shadowTextureHandle, std::max(1.0f, scale));
+        addQuads(pFont->shadowTextureHandle, std::max(1.0f, scale), 0xff000000u);
     }
 
-    m_drawTint = colorAbgr;
-    submitQuads(mainTextureHandle, 0.0f);
+    if (layer != TextLayer::Shadow)
+    {
+        m_drawTint = colorAbgr;
+        addQuads(mainTextureHandle, 0.0f, colorAbgr);
+    }
+
     return true;
 }
 
@@ -1079,7 +1081,10 @@ void MenuScreenBase::ensureRendererInitialized()
     m_textureUniformHandle = bgfx::createUniform("s_texColor", bgfx::UniformType::Sampler);
     m_tintUniformHandle = bgfx::createUniform("u_menuTint", bgfx::UniformType::Vec4);
     m_texturedProgramHandle = loadProgram("vs_shadowmaps_texture", "fs_menu_tint");
-    m_rendererInitialized = bgfx::isValid(m_textureUniformHandle) && bgfx::isValid(m_texturedProgramHandle);
+    // The batched draw list's program: the texture times the vertex colour (vs_hud / fs_hud, as on the HUD).
+    m_drawListProgramHandle = loadProgram("vs_hud", "fs_hud");
+    m_rendererInitialized = bgfx::isValid(m_textureUniformHandle) && bgfx::isValid(m_texturedProgramHandle)
+        && bgfx::isValid(m_drawListProgramHandle);
 
     if (!m_rendererInitialized)
     {
@@ -1106,6 +1111,13 @@ void MenuScreenBase::destroyRendererResources()
         bgfx::destroy(m_tintUniformHandle);
         m_tintUniformHandle = BGFX_INVALID_HANDLE;
     }
+
+    if (Engine::BgfxContext::isBgfxInitialized() && bgfx::isValid(m_drawListProgramHandle))
+    {
+        bgfx::destroy(m_drawListProgramHandle);
+        m_drawListProgramHandle = BGFX_INVALID_HANDLE;
+    }
+    m_drawList.clear();
     m_rendererInitialized = false;
 }
 
@@ -1393,24 +1405,53 @@ void MenuScreenBase::applyClipRect() const
 
 void MenuScreenBase::drawSolidRect(const Rect &rect, uint32_t colorAbgr)
 {
-    const std::vector<uint8_t> pixel = {uint8_t(colorAbgr >> 16), uint8_t(colorAbgr >> 8), uint8_t(colorAbgr),
-                                        uint8_t(colorAbgr >> 24)};
-    drawPixelsBgra("menu-solid-" + std::to_string(colorAbgr), 1, 1, pixel, rect);
+    // One white texel tinted by the vertex colour: every solid rect of a frame shares one draw.
+    const bgfx::TextureHandle white = ensureDynamicTexture("menu-white", 1, 1, {255, 255, 255, 255});
+
+    if (!bgfx::isValid(white))
+    {
+        return;
+    }
+
+    const HudDrawState state =
+        drawListState(white, TextureFilterProfile::Ui, BGFX_SAMPLER_U_CLAMP | BGFX_SAMPLER_V_CLAMP);
+    m_drawTint = colorAbgr;
+    const float left = rect.x;
+    const float right = rect.x + rect.width;
+    const float top = rect.y;
+    const float bottom = rect.y + rect.height;
+    addDrawQuad(
+        state,
+        {{
+            {left, top, HudAlphaCutNone, 0.0f, 0.0f, colorAbgr},
+            {right, top, HudAlphaCutNone, 1.0f, 0.0f, colorAbgr},
+            {right, bottom, HudAlphaCutNone, 1.0f, 1.0f, colorAbgr},
+            {left, bottom, HudAlphaCutNone, 0.0f, 1.0f, colorAbgr},
+        }});
 }
 
 void MenuScreenBase::drawEllipseOutline(const Rect &rect, float thickness, uint32_t colorAbgr)
 {
     constexpr int Segments = 128;
     constexpr float TwoPi = 6.283185307f;
-    if (rect.width <= 0 || rect.height <= 0 ||
-        bgfx::getAvailTransientVertexBuffer(Segments * 6, MenuVertex::ms_layout) < Segments * 6)
+    if (rect.width <= 0 || rect.height <= 0)
     {
         return;
     }
     const bgfx::TextureHandle white = ensureDynamicTexture("menu-white", 1, 1, {255, 255, 255, 255});
-    bgfx::TransientVertexBuffer vertices;
-    bgfx::allocTransientVertexBuffer(&vertices, Segments * 6, MenuVertex::ms_layout);
-    MenuVertex *pVertices = reinterpret_cast<MenuVertex *>(vertices.data);
+    if (!bgfx::isValid(white))
+    {
+        return;
+    }
+    const HudDrawState state =
+        drawListState(white, TextureFilterProfile::Ui, BGFX_SAMPLER_U_CLAMP | BGFX_SAMPLER_V_CLAMP);
+    const HudDrawList::Primitive primitive = m_drawList.add(state, Segments * 6, Segments * 6);
+    if (primitive.pVertices == nullptr)
+    {
+        return;
+    }
+    m_drawTint = colorAbgr;
+    HudVertex *pVertices = primitive.pVertices;
     const float rx = rect.width / 2;
     const float ry = rect.height / 2;
     const float innerX = std::max(0.0f, rx - thickness);
@@ -1419,22 +1460,22 @@ void MenuScreenBase::drawEllipseOutline(const Rect &rect, float thickness, uint3
     {
         const float a = i * TwoPi / Segments;
         const float b = (i + 1) * TwoPi / Segments;
-        const MenuVertex corners[] = {
-            {rect.x + rx + rx * std::cos(a), rect.y + ry + ry * std::sin(a), 0, 0.5f, 0.5f},
-            {rect.x + rx + rx * std::cos(b), rect.y + ry + ry * std::sin(b), 0, 0.5f, 0.5f},
-            {rect.x + rx + innerX * std::cos(b), rect.y + ry + innerY * std::sin(b), 0, 0.5f, 0.5f},
-            {rect.x + rx + innerX * std::cos(a), rect.y + ry + innerY * std::sin(a), 0, 0.5f, 0.5f}};
+        const HudVertex corners[] = {
+            {rect.x + rx + rx * std::cos(a), rect.y + ry + ry * std::sin(a), HudAlphaCutNone, 0.5f, 0.5f, colorAbgr},
+            {rect.x + rx + rx * std::cos(b), rect.y + ry + ry * std::sin(b), HudAlphaCutNone, 0.5f, 0.5f, colorAbgr},
+            {rect.x + rx + innerX * std::cos(b), rect.y + ry + innerY * std::sin(b), HudAlphaCutNone, 0.5f, 0.5f,
+                colorAbgr},
+            {rect.x + rx + innerX * std::cos(a), rect.y + ry + innerY * std::sin(a), HudAlphaCutNone, 0.5f, 0.5f,
+                colorAbgr}};
         for (int j = 0; j < 6; ++j)
         {
             pVertices[i * 6 + j] = corners[std::array{0, 1, 2, 0, 2, 3}[j]];
         }
     }
-    m_drawTint = colorAbgr;
-    bgfx::setVertexBuffer(0, &vertices);
-    bindTexture(0, m_textureUniformHandle, white, TextureFilterProfile::Ui);
-    bgfx::setState(BGFX_STATE_WRITE_RGB | BGFX_STATE_WRITE_A | BGFX_STATE_BLEND_ALPHA | BGFX_STATE_MSAA);
-    applyClipRect();
-    bgfx::submit(m_renderViewId, m_texturedProgramHandle);
+    for (int i = 0; i < Segments * 6; ++i)
+    {
+        primitive.pIndices[i] = static_cast<uint16_t>(primitive.firstVertex + i);
+    }
 }
 
 } // namespace OpenYAMM::Game

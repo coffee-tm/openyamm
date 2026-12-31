@@ -18,6 +18,7 @@
 #include <string>
 #include <string_view>
 #include <unordered_map>
+#include <utility>
 #include <vector>
 
 namespace OpenYAMM::Game
@@ -155,7 +156,7 @@ MenuScreenBase::Rect NewGameScreen::sheetRect(float x, float y, float width, flo
 }
 
 void NewGameScreen::sheetText(const Rect &rect, const std::string &text, const std::string &font, float cssPixels,
-                              uint32_t color, int align)
+                              uint32_t color, int align, TextLayer layer)
 {
     float logicalSize = cssPixels * BrowserToLogical * (font == "fondamento" ? 1.0f : FaithfulFontScale);
 
@@ -175,11 +176,12 @@ void NewGameScreen::sheetText(const Rect &rect, const std::string &text, const s
         const float width =
             measureTextWidth(font, text, designScale() * logicalSize / std::max(1, fontHeight(font)));
         const float shift = std::max(0.0f, rect.width - width);
-        textInRect({rect.x + shift, rect.y, rect.width - shift, rect.height}, text, font, logicalSize, color);
+        textInRect({rect.x + shift, rect.y, rect.width - shift, rect.height}, text, font, logicalSize, color, false,
+                   layer);
         return;
     }
 
-    textInRect(rect, text, font, logicalSize, color, align == 0);
+    textInRect(rect, text, font, logicalSize, color, align == 0, layer);
 }
 
 float NewGameScreen::voiceLineSize(float rowWidth)
@@ -1907,6 +1909,42 @@ void NewGameScreen::drawPortraitPicker()
     constexpr float TilePitchY = 148;
     const int perRow = std::max(1, int((W - 88 + 10) / TilePitchX));
     const uint32_t selectedId = selectedCandidate().characterDataId;
+    const float viewportTop = viewport.y;
+    const float viewportBottom = viewport.y + viewport.height;
+
+    // The picker draws a hundred and a half tiles, and every tile was a bg, a portrait, four outline bars, a band, a
+    // badge and several shadowed labels: over two thousand bgfx submits a frame, ~2 fps on the Switch (the GL driver
+    // costs a fraction of a millisecond per draw). Record the grid and draw it in layers -- all backgrounds, all
+    // portraits, all marks, then the shadows of every label and then every label -- so the batched menu draw list
+    // merges the solid marks into one draw and the labels into one per atlas. Tiles scrolled out of the viewport are
+    // still given their hotspots (focus and gamepad order stay as they were) but are not drawn.
+    struct PendingText
+    {
+        Rect rect;
+        std::string text;
+        std::string font;
+        float cssPixels = 12.0f;
+        uint32_t color = 0xffffffffu;
+        int align = -1;
+    };
+    struct PendingGlyph
+    {
+        std::string name;
+        Rect rect;
+        uint32_t color = 0xffffffffu;
+    };
+    struct PendingTile
+    {
+        Rect rect;
+        std::string portraitName;
+        bool current = false;
+        bool hovered = false;
+        bool sharedFace = false;
+        std::string badgeText;
+    };
+    std::vector<PendingText> texts;
+    std::vector<PendingGlyph> glyphs;
+    std::vector<PendingTile> tiles;
 
     for (const uint32_t raceId : raceOrder)
     {
@@ -1941,7 +1979,13 @@ void NewGameScreen::drawPortraitPicker()
         // The race header: its attribute trends and skill rules.
         const CreationCandidate &first = candidateAt(members.front());
         const std::string raceName = raceDisplayName(first.raceName);
-        sheetText({viewport.x, y, 200 * u, 34 * u}, raceName, "fondamento", 24, 0xffa8d1e6u);
+        const bool headerVisible = y + 38 * u > viewportTop && y < viewportBottom;
+
+        if (headerVisible)
+        {
+            texts.push_back({{viewport.x, y, 200 * u, 34 * u}, raceName, "fondamento", 24, 0xffa8d1e6u, -1});
+        }
+
         float x = viewport.x + sheetTextWidth(raceName, "fondamento", 24) + 14 * u;
         CreationState probe = {};
         probe.selectedCandidateIndex = members.front();
@@ -1958,9 +2002,14 @@ void NewGameScreen::drawPortraitPicker()
             }
 
             const uint32_t color = trend > 0 ? TrendUp : TrendDown;
-            glyph(trend > 0 ? "up" : "down", {x, y + 12 * u, 10 * u, 10 * u}, color);
             const std::string name = firstLetters(Engine::tr(creationStatNames()[stat]), 3);
-            sheetText({x + 12 * u, y, 60 * u, 34 * u}, name, "menu_lucida", 14, color);
+
+            if (headerVisible)
+            {
+                glyphs.push_back({trend > 0 ? "up" : "down", {x, y + 12 * u, 10 * u, 10 * u}, color});
+                texts.push_back({{x + 12 * u, y, 60 * u, 34 * u}, name, "menu_lucida", 14, color, -1});
+            }
+
             x += 12 * u + sheetTextWidth(name, "menu_lucida", 14) + 10 * u;
         }
 
@@ -1989,22 +2038,33 @@ void NewGameScreen::drawPortraitPicker()
                             y + (tile / size_t(perRow)) * TilePitchY * u, TileWidth * u, TileHeight * u};
             const Hotspot tileInput =
                 hotspot("portrait-" + std::to_string(candidateIndex), rect, pointerInside(viewport));
-            drawSolidRect(rect, 0xff10110au);
-            drawTexture(portraitTextureNameForEntry(*pEntry), rect);
             const bool current = candidate.characterDataId == selectedId;
 
-            if (faceUses[toLowerCopy(pEntry->facePicturesPrefix)] > 1)
+            if (tileInput.activated)
             {
-                const Rect band{rect.x, rect.y + rect.height - 20 * u, rect.width, 20 * u};
-                drawSolidRect(band, 0xc0101010u);
-                sheetText(band, Engine::tr(portraitBodyName(pEntry->dollTypeId)), "menu_lucida", 12, 0xffe6d8b0u, 0);
+                chooseCandidateForActiveSlot(candidateIndex);
+                playCreationVoiceLine(m_state.selectedVoiceId, SpeechId::SelectCharacter);
+                m_sheetPopup = SheetPopup::None;
             }
 
-            outline(rect, current ? Gold : tileInput.hovered ? HoverEdge : PortraitEdge);
-
-            if (current)
+            // The tile and the voice label under it; the rest of the row's labels never overlap another tile.
+            if (rect.y >= viewportBottom || rect.y + rect.height + 20 * u <= viewportTop)
             {
-                outline({rect.x - 2 * u, rect.y - 2 * u, rect.width + 4 * u, rect.height + 4 * u}, Gold);
+                continue;
+            }
+
+            PendingTile pendingTile;
+            pendingTile.rect = rect;
+            pendingTile.portraitName = portraitTextureNameForEntry(*pEntry);
+            pendingTile.current = current;
+            pendingTile.hovered = tileInput.hovered;
+            pendingTile.sharedFace = faceUses[toLowerCopy(pEntry->facePicturesPrefix)] > 1;
+
+            if (pendingTile.sharedFace)
+            {
+                const Rect band{rect.x, rect.y + rect.height - 20 * u, rect.width, 20 * u};
+                texts.push_back({band, Engine::tr(portraitBodyName(pEntry->dollTypeId)), "menu_lucida", 12,
+                                 0xffe6d8b0u, 0});
             }
 
             // Another adventurer already uses this portrait.
@@ -2015,25 +2075,69 @@ void NewGameScreen::drawPortraitPicker()
                 if (slotIndex != m_activePartySlot && candidateForState(state).characterDataId
                     == candidate.characterDataId)
                 {
-                    const Rect badge{rect.x + 3 * u, rect.y + 3 * u, 18 * u, 18 * u};
-                    drawSolidRect(badge, 0xff4cc9f2u);
-                    sheetText(badge, std::to_string(slotIndex + 1), "menu_lucida", 12, TagText, 0);
+                    pendingTile.badgeText = std::to_string(slotIndex + 1);
                 }
             }
 
-            sheetText({rect.x - 4 * u, rect.y + rect.height + 2 * u, rect.width + 8 * u, 20 * u},
-                      voiceLabel(int(pEntry->defaultVoiceId)),
-                      "menu_lucida", 13, 0xff9fb6bdu, 0);
-
-            if (tileInput.activated)
+            if (!pendingTile.badgeText.empty())
             {
-                chooseCandidateForActiveSlot(candidateIndex);
-                playCreationVoiceLine(m_state.selectedVoiceId, SpeechId::SelectCharacter);
-                m_sheetPopup = SheetPopup::None;
+                const Rect badge{rect.x + 3 * u, rect.y + 3 * u, 18 * u, 18 * u};
+                texts.push_back({badge, pendingTile.badgeText, "menu_lucida", 12, TagText, 0});
             }
+
+            texts.push_back({{rect.x - 4 * u, rect.y + rect.height + 2 * u, rect.width + 8 * u, 20 * u},
+                             voiceLabel(int(pEntry->defaultVoiceId)), "menu_lucida", 13, 0xff9fb6bdu, 0});
+            tiles.push_back(std::move(pendingTile));
         }
 
         y += ((members.size() + size_t(perRow) - 1) / size_t(perRow)) * TilePitchY * u + 6 * u;
+    }
+
+    for (const PendingTile &tile : tiles)
+    {
+        drawSolidRect(tile.rect, 0xff10110au);
+    }
+
+    for (const PendingTile &tile : tiles)
+    {
+        drawTexture(tile.portraitName, tile.rect);
+    }
+
+    for (const PendingTile &tile : tiles)
+    {
+        if (tile.sharedFace)
+        {
+            drawSolidRect({tile.rect.x, tile.rect.y + tile.rect.height - 20 * u, tile.rect.width, 20 * u}, 0xc0101010u);
+        }
+
+        outline(tile.rect, tile.current ? Gold : tile.hovered ? HoverEdge : PortraitEdge);
+
+        if (tile.current)
+        {
+            outline({tile.rect.x - 2 * u, tile.rect.y - 2 * u, tile.rect.width + 4 * u, tile.rect.height + 4 * u},
+                    Gold);
+        }
+
+        if (!tile.badgeText.empty())
+        {
+            drawSolidRect({tile.rect.x + 3 * u, tile.rect.y + 3 * u, 18 * u, 18 * u}, 0xff4cc9f2u);
+        }
+    }
+
+    for (const PendingGlyph &glyphEntry : glyphs)
+    {
+        glyph(glyphEntry.name, glyphEntry.rect, glyphEntry.color);
+    }
+
+    // Every label's shadow first, then every label: two passes over the font atlas instead of one per label.
+    for (const PendingText &text : texts)
+    {
+        sheetText(text.rect, text.text, text.font, text.cssPixels, text.color, text.align, TextLayer::Shadow);
+    }
+
+    for (const PendingText &text : texts)
+    {
+        sheetText(text.rect, text.text, text.font, text.cssPixels, text.color, text.align, TextLayer::Main);
     }
 
     m_popupContentHeight = (y - top) / designScale();

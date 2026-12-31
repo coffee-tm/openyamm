@@ -31,7 +31,8 @@ class MenuDesignScreen : public MenuScreenBase
     // The element's text in another rect (pixels), its type and padding scaled by scale (a placed copy of a template).
     void labelIn(const std::string &id, Rect rect, const std::string &text, uint32_t color = 0, float scale = 1);
     void textInRect(const Rect &rect, const std::string &text, const std::string &font = "menu_arrus",
-                    float logicalSize = 12, uint32_t color = 0xffc6dfeau, bool centered = false);
+                    float logicalSize = 12, uint32_t color = 0xffc6dfeau, bool centered = false,
+                    TextLayer layer = TextLayer::All);
     // The height in pixels of text word-wrapped to width (pixels), laid out as textInRect does.
     float textBlockHeight(const std::string &text, const std::string &font, float logicalSize, float width);
     bool action(const std::string &id, bool enabled = true, const std::string &text = {});
