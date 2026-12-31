@@ -190,6 +190,9 @@ protected:
         int width = 0;
         int height = 0;
         bgfx::TextureHandle handle = BGFX_INVALID_HANDLE;
+        // The pixels last uploaded, so a screen's every-frame solid rects (one shared white texel) cost one upload
+        // over the run instead of one per draw call.
+        uint32_t contentChecksum = 0;
     };
 
     using FontGlyphMetrics = Engine::FontGlyphMetrics;

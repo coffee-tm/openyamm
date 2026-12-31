@@ -1291,6 +1291,22 @@ const MenuScreenBase::FontHandle *MenuScreenBase::ensureFont(const std::string &
     return findFont(fontName, pixelHeight);
 }
 
+namespace
+{
+uint32_t dynamicTextureChecksum(const std::vector<uint8_t> &pixels)
+{
+    uint32_t hash = 2166136261u;
+
+    for (const uint8_t pixel : pixels)
+    {
+        hash ^= pixel;
+        hash *= 16777619u;
+    }
+
+    return hash;
+}
+}
+
 bgfx::TextureHandle MenuScreenBase::ensureDynamicTexture(
     const std::string &cacheKey,
     int width,
@@ -1301,6 +1317,8 @@ bgfx::TextureHandle MenuScreenBase::ensureDynamicTexture(
     {
         return BGFX_INVALID_HANDLE;
     }
+
+    const uint32_t checksum = dynamicTextureChecksum(pixelsBgra);
 
     for (DynamicTextureHandle &textureHandle : s_dynamicTextureHandles)
     {
@@ -1325,6 +1343,7 @@ bgfx::TextureHandle MenuScreenBase::ensureDynamicTexture(
                 uint16_t(height),
                 TextureFilterProfile::Ui,
                 BGFX_SAMPLER_U_CLAMP | BGFX_SAMPLER_V_CLAMP | BGFX_TEXTURE_BLIT_DST);
+            textureHandle.contentChecksum = 0;
         }
 
         if (!bgfx::isValid(textureHandle.handle))
@@ -1332,15 +1351,22 @@ bgfx::TextureHandle MenuScreenBase::ensureDynamicTexture(
             return BGFX_INVALID_HANDLE;
         }
 
-        bgfx::updateTexture2D(
-            textureHandle.handle,
-            0,
-            0,
-            0,
-            0,
-            static_cast<uint16_t>(width),
-            static_cast<uint16_t>(height),
-            copyBgraTextureUploadMemory(pixelsBgra.data(), static_cast<uint32_t>(pixelsBgra.size())));
+        // The menu's solid rects all sample one white texel, drawn through the draw list dozens of times a frame; an
+        // unconditional upload here cost the GL render thread ~0.3 ms a call, so only new pixels are sent.
+        if (textureHandle.contentChecksum != checksum)
+        {
+            bgfx::updateTexture2D(
+                textureHandle.handle,
+                0,
+                0,
+                0,
+                0,
+                static_cast<uint16_t>(width),
+                static_cast<uint16_t>(height),
+                copyBgraTextureUploadMemory(pixelsBgra.data(), static_cast<uint32_t>(pixelsBgra.size())));
+            textureHandle.contentChecksum = checksum;
+        }
+
         return textureHandle.handle;
     }
 
@@ -1348,6 +1374,7 @@ bgfx::TextureHandle MenuScreenBase::ensureDynamicTexture(
     textureHandle.cacheKey = cacheKey;
     textureHandle.width = width;
     textureHandle.height = height;
+    textureHandle.contentChecksum = checksum;
     textureHandle.handle = createEmptyBgraTexture2D(
         uint16_t(width),
         uint16_t(height),
