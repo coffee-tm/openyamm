@@ -50,6 +50,7 @@
 #include <numbers>
 #include <chrono>
 #include <functional>
+#include <iostream>
 #include <sstream>
 #include <utility>
 
@@ -78,6 +79,118 @@ constexpr uint32_t FireArrowProjectileObjectId = 550;
 constexpr uint32_t ThrowingDaggerProjectileObjectId = 307;
 constexpr uint32_t ThrowingAxeProjectileObjectId = 309;
 constexpr uint32_t BlasterProjectileObjectId = 555;
+
+// ---------------------------------------------------------------------------
+// Where the world-interaction frame's time goes (mm9 doorways: interaction_frame_us reached ~280 ms a frame while
+// the GPU sat idle at ~13 ms). These counters split it per pick: the hover refresh, the held Trigger pick, the
+// context popup's fallback pick, the context action build, the click/attack picks, and inside a keyboard pick its
+// mouse pass, its keyboard neighbourhood pass and the activation checks. One [InteractionPickPerf] line a second;
+// each slot prints as calls/avg_us/max_us.
+// ---------------------------------------------------------------------------
+enum class InteractionPickSlot : size_t
+{
+    HoverRefresh = 0,
+    KeyboardUsePick,
+    ContextFallbackPick,
+    ContextActionBuild,
+    ActivationPick,
+    PartyAttackPick,
+    SpellOrItemPick,
+    PickMouseInner,
+    PickKeyboardInner,
+    CanActivateInner,
+    Count,
+};
+
+struct InteractionPickSlotStats
+{
+    uint64_t calls = 0;
+    uint64_t totalNanoseconds = 0;
+    uint64_t maxNanoseconds = 0;
+};
+
+struct InteractionPickPerfCounters
+{
+    std::array<InteractionPickSlotStats, size_t(InteractionPickSlot::Count)> slots = {};
+    uint64_t frames = 0;
+    uint64_t frameTotalNanoseconds = 0;
+    uint64_t frameMaxNanoseconds = 0;
+    int64_t windowStartNanoseconds = 0;
+};
+
+InteractionPickPerfCounters g_interactionPickPerf;
+
+constexpr std::array<const char *, size_t(InteractionPickSlot::Count)> InteractionPickSlotNames = {
+    "hover_refresh", "keyboard_use_pick", "context_fallback_pick", "context_action_build", "activation_pick",
+    "party_attack_pick", "spell_or_item_pick", "pick_mouse_inner", "pick_keyboard_inner", "can_activate_inner"};
+
+int64_t interactionPickNowNanoseconds()
+{
+    return std::chrono::duration_cast<std::chrono::nanoseconds>(
+        std::chrono::steady_clock::now().time_since_epoch()).count();
+}
+
+void logInteractionPickPerfIfDue(int64_t nowNanoseconds)
+{
+    InteractionPickPerfCounters &counters = g_interactionPickPerf;
+
+    if (counters.windowStartNanoseconds == 0)
+    {
+        counters.windowStartNanoseconds = nowNanoseconds;
+        return;
+    }
+
+    if (nowNanoseconds - counters.windowStartNanoseconds < 1000 * 1000 * 1000)
+    {
+        return;
+    }
+
+    const uint64_t frames = std::max<uint64_t>(1, counters.frames);
+    std::cout << "[InteractionPickPerf] frames=" << counters.frames
+              << " avg_frame_us=" << counters.frameTotalNanoseconds / frames / 1000
+              << " max_frame_us=" << counters.frameMaxNanoseconds / 1000;
+
+    for (size_t slot = 0; slot < size_t(InteractionPickSlot::Count); ++slot)
+    {
+        const InteractionPickSlotStats &stats = counters.slots[slot];
+        std::cout << ' ' << InteractionPickSlotNames[slot] << '=' << stats.calls << '/'
+                  << (stats.calls > 0 ? stats.totalNanoseconds / stats.calls / 1000 : 0) << '/'
+                  << stats.maxNanoseconds / 1000;
+    }
+
+    std::cout << '\n';
+    counters = {};
+    counters.windowStartNanoseconds = nowNanoseconds;
+}
+
+struct InteractionPickPerfFrameScope
+{
+    int64_t beginNanoseconds = interactionPickNowNanoseconds();
+
+    ~InteractionPickPerfFrameScope()
+    {
+        const int64_t nowNanoseconds = interactionPickNowNanoseconds();
+        const uint64_t elapsed = static_cast<uint64_t>(nowNanoseconds - beginNanoseconds);
+        InteractionPickPerfCounters &counters = g_interactionPickPerf;
+        ++counters.frames;
+        counters.frameTotalNanoseconds += elapsed;
+        counters.frameMaxNanoseconds = std::max(counters.frameMaxNanoseconds, elapsed);
+        logInteractionPickPerfIfDue(nowNanoseconds);
+    }
+};
+
+template <typename Function>
+auto measureInteractionPick(InteractionPickSlot slot, Function &&function) -> decltype(function())
+{
+    const int64_t beginNanoseconds = interactionPickNowNanoseconds();
+    auto result = function();
+    const uint64_t elapsed = static_cast<uint64_t>(interactionPickNowNanoseconds() - beginNanoseconds);
+    InteractionPickSlotStats &stats = g_interactionPickPerf.slots[size_t(slot)];
+    ++stats.calls;
+    stats.totalNanoseconds += elapsed;
+    stats.maxNanoseconds = std::max(stats.maxNanoseconds, elapsed);
+    return result;
+}
 
 // A pet order heard as it is given (docs/plans/SUMMONER_IMPLEMENTATION.md phase 6): the interface's tick, Recall's
 // own call, and for Attack the first living pet's own attack cry (its monster's), where it stands. A refused order
@@ -975,7 +1088,8 @@ void refreshWorldHover(
 {
     if (pWorldRuntime != nullptr)
     {
-        pWorldRuntime->refreshWorldHover(input.hoverRequest);
+        measureInteractionPick(InteractionPickSlot::HoverRefresh,
+            [&]() { return pWorldRuntime->refreshWorldHover(input.hoverRequest); });
     }
 }
 
@@ -2156,7 +2270,8 @@ GameplayInteractionController::HoverStateResult GameplayInteractionController::u
 
     if (shouldRefreshHover)
     {
-        payload = pWorldRuntime->refreshWorldHover(input.hoverRequest);
+        payload = measureInteractionPick(InteractionPickSlot::HoverRefresh,
+            [&]() { return pWorldRuntime->refreshWorldHover(input.hoverRequest); });
         result.refreshed = true;
     }
     else
@@ -2471,16 +2586,20 @@ GameplayWorldHit GameplayInteractionController::pickKeyboardUseTarget(
     IGameplayWorldRuntime &worldRuntime,
     const GameplayWorldPickRequest &request)
 {
-    GameplayWorldHit hit = worldRuntime.pickMouseInteractionTarget(usePickRequest(request));
+    GameplayWorldHit hit = measureInteractionPick(InteractionPickSlot::PickMouseInner,
+        [&]() { return worldRuntime.pickMouseInteractionTarget(usePickRequest(request)); });
 
-    if (worldRuntime.canActivateWorldHit(hit, GameplayInteractionMethod::Keyboard))
+    if (measureInteractionPick(InteractionPickSlot::CanActivateInner,
+            [&]() { return worldRuntime.canActivateWorldHit(hit, GameplayInteractionMethod::Keyboard); }))
     {
         return hit;
     }
 
-    hit = worldRuntime.pickKeyboardInteractionTarget(request);
+    hit = measureInteractionPick(InteractionPickSlot::PickKeyboardInner,
+        [&]() { return worldRuntime.pickKeyboardInteractionTarget(request); });
 
-    if (worldRuntime.canActivateWorldHit(hit, GameplayInteractionMethod::Keyboard))
+    if (measureInteractionPick(InteractionPickSlot::CanActivateInner,
+            [&]() { return worldRuntime.canActivateWorldHit(hit, GameplayInteractionMethod::Keyboard); }))
     {
         return hit;
     }
@@ -2589,6 +2708,7 @@ GameplayInteractionController::updateWorldInteractionFrame(
     const GameplaySharedInputFrameResult &sharedInput,
     bool worldInputBlocked)
 {
+    [[maybe_unused]] const InteractionPickPerfFrameScope interactionPickPerfFrameScope;
     WorldInteractionFrameResult result = {};
     GameplayScreenState::PendingSpellTargetState &pendingSpellCast = screenState.pendingSpellTarget();
     GameplayScreenState::QuickSpellState &quickSpellState = screenState.quickSpellState();
@@ -2815,8 +2935,9 @@ GameplayInteractionController::updateWorldInteractionFrame(
             && worldReady
             && pWorldRuntime != nullptr)
         {
-            const GameplayPendingSpellWorldTargetFacts targetFacts =
-                pWorldRuntime->pickPendingSpellWorldTarget(pendingSpellPickRequest);
+            const GameplayPendingSpellWorldTargetFacts targetFacts = measureInteractionPick(
+                InteractionPickSlot::SpellOrItemPick,
+                [&]() { return pWorldRuntime->pickPendingSpellWorldTarget(pendingSpellPickRequest); });
             const std::optional<bx::Vec3> groundTargetPoint =
                 GameplaySpellActionController::resolveGroundTargetPointForWorldHit(
                     targetFacts.worldHit,
@@ -2860,8 +2981,9 @@ GameplayInteractionController::updateWorldInteractionFrame(
                 && worldReady
                 && pWorldRuntime != nullptr)
             {
-                const GameplayPendingSpellWorldTargetFacts targetFacts =
-                    pWorldRuntime->pickPendingSpellWorldTarget(pendingSpellPickRequest);
+                const GameplayPendingSpellWorldTargetFacts targetFacts = measureInteractionPick(
+                    InteractionPickSlot::SpellOrItemPick,
+                    [&]() { return pWorldRuntime->pickPendingSpellWorldTarget(pendingSpellPickRequest); });
                 pendingTargetInput.worldHit = targetFacts.worldHit;
                 pendingTargetInput.fallbackGroundTargetPoint = targetFacts.fallbackGroundTargetPoint;
             }
@@ -2929,7 +3051,8 @@ GameplayInteractionController::updateWorldInteractionFrame(
                     .screenHeight = input.screenHeight,
                     .includeRay = true,
                 });
-        keyboardUseHit = pickKeyboardUseTarget(*pWorldRuntime, keyboardUsePickRequest);
+        keyboardUseHit = measureInteractionPick(InteractionPickSlot::KeyboardUsePick,
+            [&]() { return pickKeyboardUseTarget(*pWorldRuntime, keyboardUsePickRequest); });
         hasKeyboardUseHit = true;
     }
 
@@ -3013,7 +3136,8 @@ GameplayInteractionController::updateWorldInteractionFrame(
                         .screenHeight = input.screenHeight,
                         .includeRay = true,
                     });
-            heldItemWorldHit = pWorldRuntime->pickHeldItemWorldTarget(heldItemWorldPickRequest);
+            heldItemWorldHit = measureInteractionPick(InteractionPickSlot::SpellOrItemPick,
+                [&]() { return pWorldRuntime->pickHeldItemWorldTarget(heldItemWorldPickRequest); });
             hasHeldItemWorldHit = true;
         }
 
@@ -3109,19 +3233,26 @@ GameplayInteractionController::updateWorldInteractionFrame(
         if (contextActionRefreshDue)
         {
             std::optional<GameplayContextAction> contextAction =
-                buildContextAction(*pWorldRuntime, result.hover.worldHit, result.hover.eventTargetStatusText);
+                measureInteractionPick(InteractionPickSlot::ContextActionBuild, [&]()
+                {
+                    return buildContextAction(*pWorldRuntime, result.hover.worldHit,
+                        result.hover.eventTargetStatusText);
+                });
 
             if (!contextAction)
             {
-                contextActionHit =
-                    pickKeyboardUseTarget(*pWorldRuntime, currentInteractionPickRequest);
+                contextActionHit = measureInteractionPick(InteractionPickSlot::ContextFallbackPick,
+                    [&]() { return pickKeyboardUseTarget(*pWorldRuntime, currentInteractionPickRequest); });
 
                 if (isSameActivationTarget(contextActionHit, result.hover.worldHit))
                 {
                     contextActionEventStatusText = result.hover.eventTargetStatusText;
                 }
 
-                contextAction = buildContextAction(*pWorldRuntime, contextActionHit, contextActionEventStatusText);
+                contextAction = measureInteractionPick(InteractionPickSlot::ContextActionBuild, [&]()
+                {
+                    return buildContextAction(*pWorldRuntime, contextActionHit, contextActionEventStatusText);
+                });
             }
 
             setSingleContextAction(
@@ -3158,7 +3289,8 @@ GameplayInteractionController::updateWorldInteractionFrame(
         {
             if (!currentHitRefreshed && worldReady && pWorldRuntime != nullptr)
             {
-                currentHit = pWorldRuntime->pickMouseInteractionTarget(currentInteractionPickRequest);
+                currentHit = measureInteractionPick(InteractionPickSlot::ActivationPick,
+                    [&]() { return pWorldRuntime->pickMouseInteractionTarget(currentInteractionPickRequest); });
                 currentHitRefreshed = true;
             }
 
@@ -3197,7 +3329,10 @@ GameplayInteractionController::updateWorldInteractionFrame(
             // The choice looks through decorations without an event, as the Use it may become does.
             const GameplayWorldHit hit = stealPressed || pWorldRuntime == nullptr
                 ? GameplayWorldHit{}
-                : pWorldRuntime->pickMouseInteractionTarget(usePickRequest(currentInteractionPickRequest));
+                : measureInteractionPick(InteractionPickSlot::ActivationPick, [&]()
+                  {
+                      return pWorldRuntime->pickMouseInteractionTarget(usePickRequest(currentInteractionPickRequest));
+                  });
             const bool usable = hit.hasHit
                 && pWorldRuntime != nullptr
                 && pWorldRuntime->canActivateWorldHit(hit, GameplayInteractionMethod::Keyboard);
@@ -3281,8 +3416,10 @@ GameplayInteractionController::updateWorldInteractionFrame(
                     .screenHeight = input.screenHeight,
                     .includeRay = true,
                 });
-        keyboardActivationHit =
-            pWorldRuntime->pickMouseInteractionTarget(usePickRequest(keyboardActivationPickRequest));
+        keyboardActivationHit = measureInteractionPick(InteractionPickSlot::ActivationPick, [&]()
+        {
+            return pWorldRuntime->pickMouseInteractionTarget(usePickRequest(keyboardActivationPickRequest));
+        });
     }
 
     const KeyboardActivationInteractionResult keyboardActivationResult =
@@ -3339,11 +3476,13 @@ GameplayInteractionController::updateWorldInteractionFrame(
     {
         pickCurrentHit();
         const GameplayWorldHit attackHit = pWorldRuntime != nullptr
-            ? pWorldRuntime->pickPartyAttackTarget(currentInteractionPickRequest)
+            ? measureInteractionPick(InteractionPickSlot::PartyAttackPick,
+                  [&]() { return pWorldRuntime->pickPartyAttackTarget(currentInteractionPickRequest); })
             : currentHit;
         const GameplayPartyAttackFrameInput partyAttackInput =
             pWorldRuntime != nullptr
-            ? pWorldRuntime->buildPartyAttackFrameInput(currentInteractionPickRequest)
+            ? measureInteractionPick(InteractionPickSlot::PartyAttackPick,
+                  [&]() { return pWorldRuntime->buildPartyAttackFrameInput(currentInteractionPickRequest); })
             : GameplayPartyAttackFrameInput{};
         result.attackAttempted = true;
         // A talent battle order lands at once: the Attack's swing or shot already played (its time is spent).
@@ -3395,8 +3534,9 @@ GameplayInteractionController::updateWorldInteractionFrame(
         }
         pickCurrentHit();
         return soloPressOrderSpell(runtime, spellService, *pWorldRuntime,
-            pWorldRuntime->pickPartyAttackTarget(currentInteractionPickRequest), currentInteractionPickRequest,
-            orderTarget);
+            measureInteractionPick(InteractionPickSlot::PartyAttackPick,
+                [&]() { return pWorldRuntime->pickPartyAttackTarget(currentInteractionPickRequest); }),
+            currentInteractionPickRequest, orderTarget);
     };
 
     // A solo dragon whose target is out of claw reach breathes at once, as a party dragon does: no swing and no
@@ -3416,7 +3556,9 @@ GameplayInteractionController::updateWorldInteractionFrame(
             characterAttackTuningFromSettings(runtime.settingsSnapshot()));
         pickCurrentHit();
         return soloDragonBreathes(*pWorldRuntime, *pParty, *pMember, profile,
-            pWorldRuntime->pickPartyAttackTarget(currentInteractionPickRequest), currentInteractionPickRequest);
+            measureInteractionPick(InteractionPickSlot::PartyAttackPick,
+                [&]() { return pWorldRuntime->pickPartyAttackTarget(currentInteractionPickRequest); }),
+            currentInteractionPickRequest);
     };
 
     // Turn-based combat waits only for a solo bow or crossbow. Attack still ends movement and casts orders at once.
