@@ -145,7 +145,7 @@ public:
 private:
     struct Shared
     {
-        std::mutex mutex;
+        mutable std::mutex mutex;
         bool done = false;
         std::optional<Engine::NetAddress> address;
 
