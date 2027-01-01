@@ -75,7 +75,7 @@ target_link_libraries(openyamm_engine
         openyamm_monocypher
 )
 
-# ENet is a desktop/mobile transport; the Switch build compiles the stub in EnetTransport.cpp instead.
+# ENet is the UDP transport of co-op sessions on every platform, the Switch included (libnx's bsd:u socket shim).
 if (TARGET openyamm_enet)
     target_link_libraries(openyamm_engine PRIVATE openyamm_enet)
 endif()

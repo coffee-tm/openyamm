@@ -189,12 +189,6 @@ endfunction()
 # ENet 1.3.18 (MIT): the UDP transport of co-op sessions (engine/net/EnetTransport.cpp), chosen by the spike in
 # tools/net_spike. Built from its sources with the checks its own build file makes.
 function(openyamm_configure_enet)
-    if (OPENYAMM_SWITCH)
-        # Network co-op is disabled in the Switch build and engine/net/EnetTransport.cpp compiles a stub instead, so
-        # ENet (and its POSIX socket layer) is not built or linked at all.
-        return()
-    endif()
-
     if (TARGET openyamm_enet)
         return()
     endif()
@@ -218,7 +212,27 @@ function(openyamm_configure_enet)
     )
     target_include_directories(openyamm_enet PUBLIC ${enetSourceDir}/include)
 
-    if (WIN32)
+    if (OPENYAMM_SWITCH)
+        # Network co-op runs on the console too: libnx ships the POSIX socket shim (sys/socket.h, netdb.h, poll.h,
+        # netinet/in.h, arpa/inet.h) over its bsd:u service and the DNS resolver in libnx.a. ENet's unix.c only needs
+        # those headers and the feature macros below; the cross-compiled check_function_exists probes cannot link,
+        # so they would report wrong answers here and the libnx capabilities are named directly instead.
+        set(enetSwitchDevkitPro "${DEVKITPRO}")
+        if (NOT enetSwitchDevkitPro)
+            set(enetSwitchDevkitPro "$ENV{DEVKITPRO}")
+        endif()
+        target_include_directories(openyamm_enet PRIVATE
+            "${enetSwitchDevkitPro}/libnx/include"
+            "${enetSwitchDevkitPro}/portlibs/switch/include")
+        target_compile_definitions(openyamm_enet PRIVATE
+            HAS_FCNTL=1
+            HAS_POLL=1
+            HAS_GETADDRINFO=1
+            HAS_GETNAMEINFO=1
+            HAS_INET_PTON=1
+            HAS_INET_NTOP=1
+            HAS_SOCKLEN_T=1)
+    elseif (WIN32)
         target_link_libraries(openyamm_enet PUBLIC ws2_32 winmm)
     else()
         include(CheckFunctionExists)
