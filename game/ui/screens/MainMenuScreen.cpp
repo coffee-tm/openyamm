@@ -234,40 +234,87 @@ void MainMenuScreen::loadCatalog()
 #if defined(OPENYAMM_SWITCH)
     // The settings catalog ships in the content packs, which update on their own schedule (the console's build is
     // published separately, from this branch). A row this build adds must not have to wait for a content release to
-    // appear: render_scale (the 3D world's render target size, video.render_scale in settings.ini) is added here while
-    // the installed catalog has none, and a later pack that carries it is used as is.
-    bool catalogHasRenderScale = false;
-    if (catalog["settings"] && catalog["settings"].IsSequence())
+    // appear: render_scale (the 3D world's render target size, video.render_scale in settings.ini) and the three
+    // upload budgets (video.texture_max_size / font_max_size / ui_max_size) are added here while the installed
+    // catalog has none, and a later pack that carries them is used as is.
+    const auto appendMissingSetting = [&catalog](const char *pId, const char *pRow)
     {
+        if (!catalog["settings"].IsSequence())
+        {
+            return;
+        }
         for (const YAML::Node &item : catalog["settings"])
         {
-            if (item["id"].as<std::string>("") == "render_scale")
+            if (item["id"].as<std::string>("") == pId)
             {
-                catalogHasRenderScale = true;
-                break;
+                return;
             }
         }
-    }
-    if (!catalogHasRenderScale && catalog["settings"] && catalog["settings"].IsSequence())
-    {
-        const YAML::Node row = YAML::Load(
-            "- id: render_scale\n"
-            "  section: video\n"
-            "  group: Display\n"
-            "  name: Render resolution\n"
-            "  type: select\n"
-            "  options:\n"
-            "  - ['1', '100%']\n"
-            "  - ['0.75', '75%']\n"
-            "  - ['0.5', '50%']\n"
-            "  - ['0.33', '33%']\n"
-            "  - ['0.25', '25%']\n"
-            "  desc: Internal resolution of the 3D world; menus and text keep the screen's own. Lower it to gain frames per second.\n");
+        const YAML::Node row = YAML::Load(pRow);
         if (row && row.IsSequence() && row.size() == 1)
         {
             catalog["settings"].push_back(row[0]);
         }
-    }
+    };
+    appendMissingSetting("render_scale",
+        "- id: render_scale\n"
+        "  section: video\n"
+        "  group: Display\n"
+        "  name: Render resolution\n"
+        "  type: select\n"
+        "  options:\n"
+        "  - ['1', '100%']\n"
+        "  - ['0.75', '75%']\n"
+        "  - ['0.5', '50%']\n"
+        "  - ['0.33', '33%']\n"
+        "  - ['0.25', '25%']\n"
+        "  desc: Internal resolution of the 3D world; menus and text keep the screen's own. Lower it to gain frames per second.\n");
+    appendMissingSetting("texture_max_size",
+        "- id: texture_max_size\n"
+        "  section: video\n"
+        "  group: Textures\n"
+        "  name: Texture size limit\n"
+        "  type: select\n"
+        "  options:\n"
+        "  - ['128', '128 px']\n"
+        "  - ['256', '256 px']\n"
+        "  - ['512', '512 px']\n"
+        "  - ['1024', '1024 px']\n"
+        "  - ['2048', '2048 px']\n"
+        "  - ['0', Full size]\n"
+        "  desc: Largest side of world textures in pixels. Applies to textures loaded after the change (reload the map or restart).\n");
+    appendMissingSetting("font_max_size",
+        "- id: font_max_size\n"
+        "  section: video\n"
+        "  group: Textures\n"
+        "  name: Font atlas size limit\n"
+        "  type: select\n"
+        "  options:\n"
+        "  - ['512', '512 px']\n"
+        "  - ['1024', '1024 px']\n"
+        "  - ['2048', '2048 px']\n"
+        "  - ['4096', '4096 px']\n"
+        "  - ['0', Full size]\n"
+        "  desc: Largest side of text atlas textures in pixels; too small makes text blurry.\n");
+    appendMissingSetting("ui_max_size",
+        "- id: ui_max_size\n"
+        "  section: video\n"
+        "  group: Textures\n"
+        "  name: UI art size limit\n"
+        "  type: select\n"
+        "  options:\n"
+        "  - ['0', Full size]\n"
+        "  - ['512', '512 px']\n"
+        "  - ['1024', '1024 px']\n"
+        "  - ['2048', '2048 px']\n"
+        "  desc: Largest side of menu, map and illustration art in pixels.\n");
+    appendMissingSetting("logging_enabled",
+        "- id: logging_enabled\n"
+        "  section: interface\n"
+        "  group: Diagnostics\n"
+        "  name: Log file\n"
+        "  type: toggle\n"
+        "  desc: Write the game log and run the port's timing probes. Off saves their cost. Takes effect on the next launch.\n");
 #endif
     const bool hasRulesTab = m_currentGame.has_value();
     for (const YAML::Node &item : catalog["sections"])

@@ -404,6 +404,12 @@ settings:
   max: 100
   unit: '%'
   desc: Adjust the size of your arms and weapons on screen. This keeps your reach and field of view unchanged.
+- id: logging_enabled
+  section: interface
+  group: Diagnostics
+  name: Log file
+  type: toggle
+  desc: Write the game log and run the port's timing probes. Off saves their cost. Takes effect on the next launch.
 - id: update_now
   section: updates
   group: Version
@@ -528,6 +534,44 @@ settings:
   - [16x, 16×]
   desc: Keep distant ground textures sharp (anisotropic filtering).
   depends: texture_filtering
+# The upload budgets (video.texture_max_size / font_max_size / ui_max_size): larger images are scaled down before they
+# reach the GPU; the resource files on the card stay as they are. 0 uploads at the source size.
+- id: texture_max_size
+  section: video
+  group: Textures
+  name: Texture size limit
+  type: select
+  options:
+  - ['128', '128 px']
+  - ['256', '256 px']
+  - ['512', '512 px']
+  - ['1024', '1024 px']
+  - ['2048', '2048 px']
+  - ['0', Full size]
+  desc: Largest side of world textures in pixels. Applies to textures loaded after the change (reload the map or restart).
+- id: font_max_size
+  section: video
+  group: Textures
+  name: Font atlas size limit
+  type: select
+  options:
+  - ['512', '512 px']
+  - ['1024', '1024 px']
+  - ['2048', '2048 px']
+  - ['4096', '4096 px']
+  - ['0', Full size]
+  desc: Largest side of text atlas textures in pixels; too small makes text blurry.
+- id: ui_max_size
+  section: video
+  group: Textures
+  name: UI art size limit
+  type: select
+  options:
+  - ['0', Full size]
+  - ['512', '512 px']
+  - ['1024', '1024 px']
+  - ['2048', '2048 px']
+  desc: Largest side of menu, map and illustration art in pixels.
 - id: model_shadow_quality
   section: video
   group: Lighting & shadows

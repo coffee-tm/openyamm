@@ -565,6 +565,22 @@ std::string menuSettingValue(const GameSettings &settings, std::string_view id)
         formatted << settings.renderScale;
         return formatted.str();
     }
+    if (id == "texture_max_size")
+    {
+        return std::to_string(settings.textureMaxSize);
+    }
+    if (id == "font_max_size")
+    {
+        return std::to_string(settings.fontMaxSize);
+    }
+    if (id == "ui_max_size")
+    {
+        return std::to_string(settings.uiMaxSize);
+    }
+    if (id == "logging_enabled")
+    {
+        return settings.loggingEnabled ? "true" : "false";
+    }
     // A setting the catalog knows and this build does not is a content/build skew, not a bug in the caller: the
     // content channel ships independently of the binaries, and a page added after a release names ids only a newer
     // build has. Returning an empty value leaves the page's row blank; throwing ended the process instead - it took
@@ -1497,6 +1513,42 @@ bool setMenuSettingValue(GameSettings &settings, std::string_view id, const std:
             return false;
         }
         settings.renderScale = parsed;
+        return true;
+    }
+    if (id == "texture_max_size" || id == "font_max_size" || id == "ui_max_size")
+    {
+        // 0 keeps the source size; every other value is the Settings clamp (64..8192). The catalog offers steps, but a
+        // hand-edited value inside the clamp survives until a step is picked.
+        int number = 0;
+        const auto result = std::from_chars(value.data(), value.data() + value.size(), number);
+        if (result.ec != std::errc{} || result.ptr != value.data() + value.size()
+            || (number != 0 && (number < 64 || number > 8192)))
+        {
+            return false;
+        }
+        if (id == "texture_max_size")
+        {
+            settings.textureMaxSize = number;
+        }
+        else if (id == "font_max_size")
+        {
+            settings.fontMaxSize = number;
+        }
+        else
+        {
+            settings.uiMaxSize = number;
+        }
+        return true;
+    }
+    if (id == "logging_enabled")
+    {
+        // The entry point reads [logging] enabled before the log file is opened (game/app/main.cpp), so a change
+        // here is saved to settings.ini and takes effect on the next launch.
+        if (value != "true" && value != "false")
+        {
+            return false;
+        }
+        settings.loggingEnabled = value == "true";
         return true;
     }
     return false;
