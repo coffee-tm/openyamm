@@ -109,7 +109,22 @@ std::string CoopMenuScreen::lobbyInUse() const
 void CoopMenuScreen::refreshGames()
 {
     std::string error;
-    m_browser.refresh(Coop::DefaultPort, lobbyInUse(), error);
+
+    // Asking the network may fail in ways the browser does not report as text (a socket call that throws, a thread
+    // that cannot start): the menu says so and stays up instead of the exception ending the run.
+    try
+    {
+        m_browser.refresh(Coop::DefaultPort, lobbyInUse(), error);
+    }
+    catch (const std::exception &exception)
+    {
+        error = exception.what() != nullptr ? exception.what() : "unknown error";
+    }
+    catch (...)
+    {
+        error = "unknown error";
+    }
+
     m_browserAsked = true;
     m_sinceRefreshSeconds = 0.0f;
     m_askedLobby = lobbyInUse();
@@ -639,7 +654,24 @@ void CoopMenuScreen::drawJoin(const State &state)
         std::cout << "[coop] join refreshed" << std::endl;
     }
 
-    m_browser.update();
+    try
+    {
+        m_browser.update();
+    }
+    catch (const std::exception &exception)
+    {
+        if (m_message.empty())
+        {
+            m_message = exception.what() != nullptr ? exception.what() : "unknown error";
+        }
+    }
+    catch (...)
+    {
+        if (m_message.empty())
+        {
+            m_message = "unknown error";
+        }
+    }
 
     if (m_probeFrame)
     {
