@@ -232,6 +232,8 @@ function(openyamm_configure_enet)
             HAS_INET_PTON=1
             HAS_INET_NTOP=1
             HAS_SOCKLEN_T=1)
+        # ENet's unix.h uses fd_set without including <sys/select.h>, which libnx's sys/socket.h leaves out.
+        target_compile_options(openyamm_enet PRIVATE -include sys/select.h)
     elseif (WIN32)
         target_link_libraries(openyamm_enet PUBLIC ws2_32 winmm)
     else()

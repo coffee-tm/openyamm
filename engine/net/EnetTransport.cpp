@@ -1,5 +1,9 @@
 #include "engine/net/EnetTransport.h"
 
+#if defined(OPENYAMM_SWITCH)
+// libnx's sys/socket.h does not pull in <sys/select.h>, and ENet's unix.h declares ENetSocketSet as fd_set.
+#include <sys/select.h>
+#endif
 #include <enet/enet.h>
 
 #include <atomic>
