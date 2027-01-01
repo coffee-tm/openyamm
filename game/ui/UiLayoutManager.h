@@ -162,6 +162,14 @@ public:
 
     const std::unordered_map<std::string, LayoutElement> &elements() const;
 
+    // Appends an element that a layout file does not carry (the Switch settings page lays out rows its catalog adds
+    // ahead of the content packs' layout; MainMenuScreen::ensureSettingRowLayouts builds them from a template row).
+    // An existing id is replaced. Lookup ids and per-screen order are refreshed like a loaded element.
+    void addElement(LayoutElement element);
+    // Moves every direct child of a parent down (or up) by deltaY when it sits at or below fromGapY; used to open a
+    // row's worth of space in a settings page whose rows are laid out at absolute offsets inside its scroll viewport.
+    void shiftElementsInParent(const std::string &parentId, float fromGapY, float deltaY);
+
 private:
     uint64_t m_revision = 0;
     std::vector<std::string> m_layoutOrder;

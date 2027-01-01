@@ -132,6 +132,9 @@ class MainMenuScreen : public MenuDesignScreen
     void drawLootFilter();
     void drawLootFilterRules();
     void loadCatalog();
+    // Switch: lays out settings rows this build's catalog carries but the installed content packs' page layout does
+    // not (see the definition); rows that already have layout elements are left untouched.
+    void ensureSettingRowLayouts(const std::string &prefix);
     void editSetting(const Setting &setting, const std::string &value);
     void chooseSetting(const Setting &setting);
     size_t dirtyCount() const;

@@ -737,4 +737,39 @@ const std::unordered_map<std::string, UiLayoutManager::LayoutElement> &UiLayoutM
 {
     return m_layoutElements;
 }
+
+void UiLayoutManager::addElement(LayoutElement element)
+{
+    element.normalizedId = toLowerCopy(element.id);
+    element.normalizedScreen = toLowerCopy(element.screen);
+    const auto existing = m_layoutElements.find(element.normalizedId);
+    if (existing == m_layoutElements.end())
+    {
+        m_layoutOrder.push_back(element.id);
+    }
+    else
+    {
+        m_layoutElementByLookupId.erase(existing->second.id);
+        m_layoutElementByLookupId.erase(existing->second.normalizedId);
+    }
+    auto [inserted, added] = m_layoutElements.insert_or_assign(element.normalizedId, std::move(element));
+    (void)added;
+    m_layoutElementByLookupId[inserted->second.id] = &inserted->second;
+    m_layoutElementByLookupId[inserted->second.normalizedId] = &inserted->second;
+    ++m_revision;
+    m_sortedLayoutIdsByScreen.clear();
+}
+
+void UiLayoutManager::shiftElementsInParent(const std::string &parentId, float fromGapY, float deltaY)
+{
+    for (auto &[normalizedId, element] : m_layoutElements)
+    {
+        (void)normalizedId;
+        if (element.parentId == parentId && element.gapY >= fromGapY)
+        {
+            element.gapY += deltaY;
+        }
+    }
+    ++m_revision;
+}
 }

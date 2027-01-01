@@ -409,7 +409,7 @@ settings:
   group: Diagnostics
   name: Log file
   type: toggle
-  desc: Write the game log and run the port's timing probes. Off saves their cost. Takes effect on the next launch.
+  desc: Write the log file; applies on the next launch.
 - id: update_now
   section: updates
   group: Version
@@ -467,7 +467,7 @@ settings:
   - ['0.5', '50%']
   - ['0.33', '33%']
   - ['0.25', '25%']
-  desc: Internal resolution of the 3D world; menus and text keep the screen's own. Lower it to gain frames per second.
+  desc: 3D world resolution; menus stay at full size.
 - id: graphics_quality
   section: video
   group: Quality
@@ -548,7 +548,7 @@ settings:
   - ['1024', '1024 px']
   - ['2048', '2048 px']
   - ['0', Full size]
-  desc: Largest side of world textures in pixels. Applies to textures loaded after the change (reload the map or restart).
+  desc: Largest world texture side; reload map to apply.
 - id: font_max_size
   section: video
   group: Textures
@@ -560,7 +560,7 @@ settings:
   - ['2048', '2048 px']
   - ['4096', '4096 px']
   - ['0', Full size]
-  desc: Largest side of text atlas textures in pixels; too small makes text blurry.
+  desc: Largest text atlas side; too small blurs text.
 - id: ui_max_size
   section: video
   group: Textures
@@ -571,7 +571,7 @@ settings:
   - ['512', '512 px']
   - ['1024', '1024 px']
   - ['2048', '2048 px']
-  desc: Largest side of menu, map and illustration art in pixels.
+  desc: Largest side of menu and map art; 0 = full size.
 - id: model_shadow_quality
   section: video
   group: Lighting & shadows

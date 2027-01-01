@@ -18,6 +18,7 @@
 #include <cstdlib>
 #include <set>
 #include <stdexcept>
+#include <unordered_map>
 #include <unordered_set>
 
 namespace OpenYAMM::Game
@@ -268,7 +269,7 @@ void MainMenuScreen::loadCatalog()
         "  - ['0.5', '50%']\n"
         "  - ['0.33', '33%']\n"
         "  - ['0.25', '25%']\n"
-        "  desc: Internal resolution of the 3D world; menus and text keep the screen's own. Lower it to gain frames per second.\n");
+        "  desc: 3D world resolution; menus stay at full size.\n");
     appendMissingSetting("texture_max_size",
         "- id: texture_max_size\n"
         "  section: video\n"
@@ -282,7 +283,7 @@ void MainMenuScreen::loadCatalog()
         "  - ['1024', '1024 px']\n"
         "  - ['2048', '2048 px']\n"
         "  - ['0', Full size]\n"
-        "  desc: Largest side of world textures in pixels. Applies to textures loaded after the change (reload the map or restart).\n");
+        "  desc: Largest world texture side; reload map to apply.\n");
     appendMissingSetting("font_max_size",
         "- id: font_max_size\n"
         "  section: video\n"
@@ -295,7 +296,7 @@ void MainMenuScreen::loadCatalog()
         "  - ['2048', '2048 px']\n"
         "  - ['4096', '4096 px']\n"
         "  - ['0', Full size]\n"
-        "  desc: Largest side of text atlas textures in pixels; too small makes text blurry.\n");
+        "  desc: Largest text atlas side; too small blurs text.\n");
     appendMissingSetting("ui_max_size",
         "- id: ui_max_size\n"
         "  section: video\n"
@@ -307,14 +308,14 @@ void MainMenuScreen::loadCatalog()
         "  - ['512', '512 px']\n"
         "  - ['1024', '1024 px']\n"
         "  - ['2048', '2048 px']\n"
-        "  desc: Largest side of menu, map and illustration art in pixels.\n");
+        "  desc: Largest side of menu and map art; 0 = full size.\n");
     appendMissingSetting("logging_enabled",
         "- id: logging_enabled\n"
         "  section: interface\n"
         "  group: Diagnostics\n"
         "  name: Log file\n"
         "  type: toggle\n"
-        "  desc: Write the game log and run the port's timing probes. Off saves their cost. Takes effect on the next launch.\n");
+        "  desc: Write the log file; applies on the next launch.\n");
 #endif
     const bool hasRulesTab = m_currentGame.has_value();
     for (const YAML::Node &item : catalog["sections"])
@@ -477,6 +478,150 @@ void MainMenuScreen::loadCatalog()
         {
             throw std::runtime_error("Unknown menu binding: " + id);
         }
+    }
+}
+
+// A settings row this build's catalog adds (or a newer content pack adds before the page layout catches up) has no
+// label / description / control elements in the installed ui/gameplay/settings_<section>.yml. drawSettings asks the
+// layout for the control rect with designRect(), which throws "Missing menu element" for such a row, and an
+// uncaught exception ends the console process the moment that tab is opened. Build the missing elements from the
+// page's own rows, in their group: after the group's last row (pushing the rows and headings below it down one row)
+// or under a new group heading at the bottom.
+void MainMenuScreen::ensureSettingRowLayouts(const std::string &prefix)
+{
+    const UiLayoutManager::LayoutElement *pViewport = m_designLayouts.findElement(prefix + "ScrollViewport");
+    if (pViewport == nullptr)
+    {
+        return;
+    }
+    std::vector<const Setting *> rows;
+    bool hasMissing = false;
+    for (const Setting &setting : m_settings)
+    {
+        if (setting.section != m_section)
+        {
+            continue;
+        }
+        rows.push_back(&setting);
+        if (m_designLayouts.findElement(prefix + capitalized(setting.id) + "Control") == nullptr)
+        {
+            hasMissing = true;
+        }
+    }
+    if (!hasMissing)
+    {
+        return;
+    }
+
+    // The page's own rows are the templates, so the added rows keep the layout's spacing, fonts and widget size of
+    // their kind (a select's box is narrower than a toggle's switch, and sits at a different x).
+    struct RowTemplate
+    {
+        const UiLayoutManager::LayoutElement *pLabel = nullptr;
+        const UiLayoutManager::LayoutElement *pDescription = nullptr;
+        const UiLayoutManager::LayoutElement *pControl = nullptr;
+    };
+    std::unordered_map<std::string, RowTemplate> byType;
+    RowTemplate anyRow;
+    for (const Setting *pSetting : rows)
+    {
+        const std::string base = prefix + capitalized(pSetting->id);
+        const UiLayoutManager::LayoutElement *pLabel = m_designLayouts.findElement(base + "Label");
+        const UiLayoutManager::LayoutElement *pDescription = m_designLayouts.findElement(base + "Description");
+        const UiLayoutManager::LayoutElement *pControl = m_designLayouts.findElement(base + "Control");
+        if (pLabel == nullptr || pDescription == nullptr || pControl == nullptr)
+        {
+            continue;
+        }
+        const RowTemplate row{pLabel, pDescription, pControl};
+        if (anyRow.pLabel == nullptr)
+        {
+            anyRow = row;
+        }
+        byType.try_emplace(pSetting->type, row);
+    }
+    const UiLayoutManager::LayoutElement *pGroupTemplate = m_designLayouts.findElement(prefix + "Group0");
+    if (anyRow.pLabel == nullptr)
+    {
+        return;
+    }
+    // The settings page's rhythm in design units: one ordinary row (label, description, control), the gap a group
+    // heading leaves under the previous group, and the gap between a heading and its first row.
+    constexpr float RowPitch = 38.9253f;
+    constexpr float GroupGap = 4.2667f;
+    constexpr float GroupToRow = 25.6f;
+
+    const std::string viewportId = pViewport->id;
+    const std::string screen = pViewport->screen;
+    std::unordered_map<std::string, float> groupLastLabelY;
+    int nextGroup = 0;
+    while (m_designLayouts.findElement(prefix + "Group" + std::to_string(nextGroup)) != nullptr)
+    {
+        ++nextGroup;
+    }
+    for (const Setting *pSetting : rows)
+    {
+        const std::string base = prefix + capitalized(pSetting->id);
+        const UiLayoutManager::LayoutElement *pLabel = m_designLayouts.findElement(base + "Label");
+        if (m_designLayouts.findElement(base + "Control") != nullptr)
+        {
+            if (pLabel != nullptr)
+            {
+                groupLastLabelY[pSetting->group] = pLabel->gapY;
+            }
+            continue;
+        }
+        const RowTemplate &row = byType.contains(pSetting->type) ? byType.at(pSetting->type) : anyRow;
+        float labelY = 0;
+        if (const auto group = groupLastLabelY.find(pSetting->group); group != groupLastLabelY.end())
+        {
+            labelY = group->second + RowPitch;
+            m_designLayouts.shiftElementsInParent(viewportId, labelY - 0.01f, RowPitch);
+        }
+        else
+        {
+            float bottom = 0;
+            for (const auto &[elementId, element] : m_designLayouts.elements())
+            {
+                (void)elementId;
+                if (element.parentId == viewportId)
+                {
+                    bottom = std::max(bottom, element.gapY + element.height);
+                }
+            }
+            const float headingY = bottom + GroupGap;
+            if (pGroupTemplate != nullptr)
+            {
+                UiLayoutManager::LayoutElement heading = *pGroupTemplate;
+                heading.id = prefix + "Group" + std::to_string(nextGroup++);
+                heading.screen = screen;
+                heading.parentId = viewportId;
+                heading.gapX = pGroupTemplate->gapX;
+                heading.gapY = headingY;
+                heading.labelText = pSetting->group;
+                m_designLayouts.addElement(std::move(heading));
+            }
+            labelY = headingY + GroupToRow;
+        }
+        groupLastLabelY[pSetting->group] = labelY;
+        const auto addCloned = [&](const UiLayoutManager::LayoutElement &source, const std::string &suffix, float offsetY)
+        {
+            if (m_designLayouts.findElement(base + suffix) != nullptr)
+            {
+                return;
+            }
+            UiLayoutManager::LayoutElement element = source;
+            element.id = base + suffix;
+            element.screen = screen;
+            element.parentId = viewportId;
+            element.gapX = source.gapX;
+            element.gapY = labelY + offsetY;
+            element.labelText.clear();
+            m_designLayouts.addElement(std::move(element));
+        };
+        addCloned(*row.pLabel, "Label", 0.0f);
+        addCloned(*row.pDescription, "Description", row.pDescription->gapY - row.pLabel->gapY);
+        addCloned(*row.pControl, "Control", row.pControl->gapY - row.pLabel->gapY);
     }
 }
 
@@ -1636,6 +1781,9 @@ void MainMenuScreen::drawSettings(float deltaSeconds)
     loadCatalog();
     const std::string prefix = "Settings" + capitalized(m_section);
     loadDesign("gameplay/settings_" + m_section);
+#if defined(OPENYAMM_SWITCH)
+    ensureSettingRowLayouts(prefix);
+#endif
     beginDesign(prefix);
     if (m_section == "keyboard" && m_gamepadBindings)
     {
@@ -1821,6 +1969,14 @@ void MainMenuScreen::drawSettings(float deltaSeconds)
         const float offset = (setting.id == "ruleset_friendly_fire" ? friendlyFireOffset : 0) - m_scroll;
         label(id + "Label", setting.name, 0, offset);
         label(id + "Description", setting.description, 0, offset);
+#if defined(OPENYAMM_SWITCH)
+        // A row whose layout could not be built (an unknown widget does not exist today) is left out rather than
+        // letting designRect throw, which on the console ends the process.
+        if (m_designLayouts.findElement(id + "Control") == nullptr)
+        {
+            continue;
+        }
+#endif
         Rect rect = designRect(id + "Control");
         rect.y += offset * designScale();
         const bool enabled = settingEnabled(setting);
