@@ -92,6 +92,7 @@ jobs:
           apt-get update
           apt-get install -y --no-install-recommends \
             cmake ninja-build make pkg-config zip git curl ca-certificates python3 \
+            bash bison flex python3-mako python3-packaging python3-yaml \
             libgl1-mesa-dev libx11-dev libxext-dev libxrandr-dev libxcursor-dev \
             libxi-dev libxfixes-dev libxinerama-dev libxss-dev libxkbcommon-dev \
             libwayland-dev
@@ -139,6 +140,90 @@ jobs:
           swapon /swapfile 2>/dev/null && echo "swap enabled" \
             || echo "swap unavailable (container not privileged); using job cap only"
           free -m || true
+
+      - name: Build Mesa 26 (mesa-switch) with the shader disk cache
+        run: |
+          . /opt/devkitpro/devkita64.sh
+          # devkitPro's switch-mesa 20.1 is built without Mesa's shader disk cache: libEGL.a has the
+          # st_*_disk_cache hooks but no disk_cache_create, so Mesa reports no program binary formats
+          # ([gl] program_binary support=0 formats=0), bgfx's program cache never runs and every launch
+          # recompiles every GL program from GLSL (~68 s of glLinkProgram/glCompileShader in build 231).
+          # danfromtico/mesa-switch is a Mesa 26 port whose Horizon build keeps -Dshader-cache=true; it
+          # stores compiled programs under sdmc:/.mesa (MESA_SHADER_CACHE_DIR, else $HOME/.mesa, else
+          # sdmc:/.mesa). GL/GLES only: no Vulkan, no Rust.
+          MESA_COMMIT=d952058cfe717439c685856a4931bfa1f3e1e3f7
+          MESON_TAG=1.7.2
+
+          echo "=== meson ${MESON_TAG} (the distro's meson is older than Mesa 26 requires) ==="
+          MESON_DIR="$RUNNER_TEMP/meson"
+          rm -rf "$MESON_DIR"
+          mkdir -p "$MESON_DIR"
+          curl -fsSL --retry 3 "https://github.com/mesonbuild/meson/archive/refs/tags/${MESON_TAG}.tar.gz" \
+            | tar -xz -C "$MESON_DIR" --strip-components=1
+          # A wrapper rather than a symlink: python puts the wrapper's directory on sys.path, and mesonbuild/
+          # lives beside meson.py in MESON_DIR.
+          cat > /usr/local/bin/meson <<WRAP
+          #!/bin/sh
+          exec python3 "$MESON_DIR/meson.py" "\$@"
+          WRAP
+          chmod +x /usr/local/bin/meson
+          meson --version
+
+          echo "=== mesa-switch @ ${MESA_COMMIT} ==="
+          MESA_SRC="$RUNNER_TEMP/mesa-switch"
+          rm -rf "$MESA_SRC"
+          mkdir -p "$MESA_SRC"
+          git -C "$MESA_SRC" init -q
+          if git -C "$MESA_SRC" fetch -q --depth 1 https://github.com/danfromtico/mesa-switch.git "${MESA_COMMIT}"; then
+            echo "fetched the pinned commit"
+          else
+            echo "warning: fetch by commit failed; falling back to main HEAD"
+            git -C "$MESA_SRC" fetch -q --depth 1 https://github.com/danfromtico/mesa-switch.git main
+          fi
+          git -C "$MESA_SRC" checkout -q FETCH_HEAD
+
+          # Mesa's zlib dependency is required for the shader cache compression. devkitPro ships libz.a
+          # (switch-zlib); write the pkg-config file if that package did not install one.
+          PCPATH="$DEVKITPRO/portlibs/switch/bin/aarch64-none-elf-pkg-config"
+          [ -x "$PCPATH" ] || PCPATH="$(command -v aarch64-none-elf-pkg-config)"
+          if ! "$PCPATH" --exists zlib; then
+            echo "zlib.pc missing from portlibs; writing one for the existing libz.a"
+            mkdir -p "$DEVKITPRO/portlibs/switch/lib/pkgconfig"
+            cat > "$DEVKITPRO/portlibs/switch/lib/pkgconfig/zlib.pc" <<'ZPCPC'
+          prefix=/opt/devkitpro/portlibs/switch
+          exec_prefix=${prefix}
+          libdir=${exec_prefix}/lib
+          includedir=${prefix}/include
+
+          Name: zlib
+          Description: zlib compression library
+          Version: 1.3.1
+          Libs: -L${libdir} -lz
+          Cflags: -I${includedir}
+          ZPCPC
+          fi
+
+          # The cross file names the Rust toolchain (NVK only); a GL/GLES build needs none of it.
+          sed -i '/^rust = /d;/^bindgen = /d' "$MESA_SRC/switch_cross_file.txt"
+
+          MESA_BUILD="$RUNNER_TEMP/mesa-build"
+          MESA_STAGE="$RUNNER_TEMP/mesa-install"
+          rm -rf "$MESA_BUILD" "$MESA_STAGE"
+          echo "=== building Mesa 26 GL/GLES (takes a while) ==="
+          PATH="$MESON_DIR:$PATH" \
+          BUILD_DIR="$MESA_BUILD" \
+          DESTDIR="$MESA_STAGE" \
+          MESA_BUILD_TYPE=release MESA_OPTIMIZATION=2 \
+          MESA_SHADER_CACHE=enabled MESA_XMLCONFIG=disabled MESA_EXPAT=disabled \
+            bash "$MESA_SRC/build-opengl.sh"
+
+          STAGED="$MESA_STAGE/opt/devkitpro/portlibs/switch"
+          test -f "$STAGED/lib/libEGL.a"
+          test -f "$STAGED/lib/libGLESv2.a"
+          echo "=== installing Mesa 26 over devkitPro's switch-mesa 20.1 ==="
+          cp -a "$STAGED"/. "$DEVKITPRO/portlibs/switch/"
+          ls -l "$DEVKITPRO/portlibs/switch/lib/libEGL.a" "$DEVKITPRO/portlibs/switch/lib/libGLESv2.a"
+          "$PCPATH" --modversion egl glesv2
 
       - name: Ensure SDL3 Switch portlib
         run: |

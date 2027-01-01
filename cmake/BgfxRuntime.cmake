@@ -378,11 +378,13 @@ function(openyamm_configure_bgfx_runtime)
             if (OPENYAMM_SWITCH_HAVE_EGL AND OPENYAMM_SWITCH_HAVE_GLES)
                 openyamm_switch_pkg_target(openyamm_switch_egl egl)
                 openyamm_switch_pkg_target(openyamm_switch_gles glesv2)
-                target_link_libraries(openyamm_bgfx PUBLIC openyamm_switch_egl openyamm_switch_gles nx)
+                # zlib: Mesa 26's disk shader cache compresses its entries; the pkg-config files keep it in
+                # Libs.private, which a non-static pkg_check_modules does not put on the link line.
+                target_link_libraries(openyamm_bgfx PUBLIC openyamm_switch_egl openyamm_switch_gles nx z m)
             else()
                 message(WARNING
                     "switch-mesa pkg-config files (egl, glesv2) were not found; linking EGL and GLESv2 by name.")
-                target_link_libraries(openyamm_bgfx PUBLIC EGL GLESv2 nx)
+                target_link_libraries(openyamm_bgfx PUBLIC EGL GLESv2 nx z m)
             endif()
         elseif (ANDROID)
             target_link_libraries(openyamm_bgfx PUBLIC EGL GLESv3 android log)

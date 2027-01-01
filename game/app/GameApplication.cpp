@@ -12802,8 +12802,9 @@ void GameApplication::loadOrCreateSettings()
         ::unsetenv("MESA_DEBUG");
     }
 
-    // Shader compiles are cached on the card. Mesa's GLSL frontend is what turns a program into NIR on the console,
-    // and doing it once per process is why the first map of a session costs seconds more than the next one.
+    // Shader compiles are cached on the card by Mesa 26 (mesa-switch; devkitPro's Mesa 20.1 had no disk cache).
+    // On the Switch newlib has no setenv (the compat shim stubs it out), so these calls do not reach Mesa and the
+    // driver uses its own Switch default, sdmc:/.mesa. Kept because a platform whose setenv works would honour them.
     const std::filesystem::path mesaCacheDirectory = "sdmc:/switch/openyamm/cache/mesa";
     std::error_code mesaCacheError;
     std::filesystem::create_directories(mesaCacheDirectory, mesaCacheError);

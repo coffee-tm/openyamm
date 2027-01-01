@@ -34,31 +34,40 @@ bool shaderExists(const std::filesystem::path &path)
 }
 
 #if defined(OPENYAMM_SWITCH)
-// Where Mesa was told to keep compiled shaders (GameApplication points both cache variables here before the window
-// exists). Counting the files is the only way to tell a cache that works from one that silently does not: a driver
-// built without the disk cache reports no error, it simply compiles again, and the card stays empty. A directory that
-// never grows while [shader-cost] reports seconds says the seconds will be paid on every map of every session.
+// Where Mesa keeps compiled shaders. GameApplication asks for sdmc:/switch/openyamm/cache/mesa through
+// MESA_SHADER_CACHE_DIR, but devkitPro's newlib has no setenv (the Switch compat shim stubs it out), so Mesa 26
+// (mesa-switch) falls back to its own Switch default, sdmc:/.mesa. Counting the files is the only way to tell a
+// cache that works from one that silently does not: a driver built without the disk cache reports no error, it
+// simply compiles again, and the card stays empty. A directory that never grows while [glprog] reports seconds
+// says the seconds will be paid on every map of every session.
+void countShaderCacheFiles(const char *pDirectory, uint64_t &files, uint64_t &bytes)
+{
+    std::error_code error;
+    if (!std::filesystem::exists(pDirectory, error))
+    {
+        return;
+    }
+    for (const std::filesystem::directory_entry &entry :
+        std::filesystem::recursive_directory_iterator(pDirectory, error))
+    {
+        if (!entry.is_regular_file(error))
+        {
+            continue;
+        }
+        ++files;
+        bytes += static_cast<uint64_t>(entry.file_size(error));
+    }
+}
+
 void reportShaderCacheIfChanged(const char *pWhen)
 {
     static uint64_t lastFiles = ~uint64_t(0);
     static uint64_t lastBytes = ~uint64_t(0);
 
-    const std::filesystem::path directory = "sdmc:/switch/openyamm/cache/mesa";
-    std::error_code error;
     uint64_t files = 0;
     uint64_t bytes = 0;
-    if (std::filesystem::exists(directory, error))
-    {
-        for (const std::filesystem::directory_entry &entry : std::filesystem::recursive_directory_iterator(directory, error))
-        {
-            if (!entry.is_regular_file(error))
-            {
-                continue;
-            }
-            ++files;
-            bytes += static_cast<uint64_t>(entry.file_size(error));
-        }
-    }
+    countShaderCacheFiles("sdmc:/.mesa", files, bytes);
+    countShaderCacheFiles("sdmc:/switch/openyamm/cache/mesa", files, bytes);
 
     if (files == lastFiles && bytes == lastBytes)
     {
