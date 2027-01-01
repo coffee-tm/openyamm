@@ -16,11 +16,6 @@ $input v_texcoord0, v_worldNormal, v_worldPosition, v_color0, v_texcoord1, v_flo
 #ifndef ALPHA_TO_COVERAGE
 #define ALPHA_TO_COVERAGE 0
 #endif
-// MODEL_EMISSIVE_MAP (fs_model_emissive): the emission is the material's emissive factor times its emissive texture
-// (s_modelEmissive, sRGB), only for materials that have one (ModelRenderer picks this program for them).
-#ifndef MODEL_EMISSIVE_MAP
-#define MODEL_EMISSIVE_MAP 0
-#endif
 #ifndef MODEL_SURFACE_DETAIL
 #define MODEL_SURFACE_DETAIL 0
 #endif
@@ -33,12 +28,10 @@ SAMPLER2D(s_modelEnvironmentBrdf, 4);
 SAMPLER2D(s_modelRegionMask, 8);
 SAMPLER2D(s_modelRegionRamp, 9);
 SAMPLER2D(s_modelBurn, 10);
-#if MODEL_EMISSIVE_MAP || MODEL_SURFACE_DETAIL
+// The emissive map (sRGB) is always sampled: a material without one binds a 1x1 white texture
+// (ModelRenderer::bindEmissiveTexture), so the emission is then the emissive factor alone.
 SAMPLER2D(s_modelEmissive, 7);
-#define MODEL_EMISSION u_modelSurface.xyz * v_flowInfo.a * texture2D(s_modelEmissive, v_texcoord0).rgb
-#else
-#define MODEL_EMISSION u_modelSurface.xyz * v_flowInfo.a
-#endif
+#define MODEL_EMISSION (u_modelSurface.xyz * v_flowInfo.a * texture2D(s_modelEmissive, v_texcoord0).rgb)
 uniform vec4 u_modelEnvironment;
 uniform vec4 u_modelSurface;
 uniform vec4 u_modelPbr;

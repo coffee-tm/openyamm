@@ -407,17 +407,13 @@ The dedicated static colour shader blends three projections using the fourth pow
   `openyamm_pulse`/`openyamm_flicker` from `vs_model_instanced`, 1 for creatures). The contour shell emits nothing.
   This was already so for factor-only emission on creatures (the MM6 robot's eye, `mm6_rob1`: the only emitting
   creature material of MM6-MM8) and static models (196 materials: satchel gems, braziers, crystals).
-- *Emissive texture* (`emissiveImageIndex`, new). Desktop and Android share the shader source: `fs_model.sc` compiled
-  with `MODEL_EMISSIVE_MAP=1` is `fs_model_emissive.bin` (every shader profile: glsl, essl, spirv), which multiplies the
-  emission by `s_modelEmissive` (stage 7). `ModelRenderer` draws a material with that program (single draws,
-  instanced creatures, static placements, the glow pass) only when the material has an emissive texture, and binds
-  stage 7 only then. The three programs load the first time a model with an emissive texture is prepared
-  (`setEmissiveProgramLoader`, set by the indoor and outdoor renderers); a renderer without a loader (terrain
-  bushes) gives such a texture no emission rather than lighting the whole material. Every other draw keeps its
-  program, bindings and uniforms: `fs_model.bin`, `fs_model_prepassed.bin` and `fs_model_coverage.bin` compile to
-  the same bytes as before (checked for glsl and essl: the default variant preprocesses to the same source). An
-  emissive alpha-tested static material shades with the emissive program after its depth prepass (alpha test
-  repeated at equal depth, normal map and sky reflection kept).
+- *Emissive texture* (`emissiveImageIndex`). `fs_model.sc` always samples `s_modelEmissive` (stage 7, sRGB) and
+  multiplies the emission by it; there is no separate emissive program variant. `ModelRenderer::bindEmissiveTexture`
+  binds the material's emissive texture for every model draw, or a 1x1 white texture when the material has none,
+  so the emission stays the material's factor alone. Every model program (`fs_model`, `fs_model_prepassed`,
+  `fs_model_coverage`, `fs_model_detail`) samples stage 7. Merging the variant into `fs_model` removed
+  `fs_model_emissive.bin` and its three linked programs (about 18 s of first-launch shader compile/link on the
+  Switch); the cost is one extra texture fetch per fragment for every model draw.
 - *Bloom* (`video.bloom`; `CinematicGrading::glowView`). Static emitters glow whenever they emit, as before. A
   creature (skinned) material draws into the glow view only with `ModelMaterial::bloom`: true with an emissive
   texture, otherwise only with the extra `openyamm_bloom: true` (false opts a textured one out), so `mm6_rob1`'s eye

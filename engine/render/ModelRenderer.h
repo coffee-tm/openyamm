@@ -63,15 +63,6 @@ struct ModelRenderLighting
     float fixedPointScale = 1.0f;
 };
 
-// The colour programs of materials with an emissive texture (fs_model_emissive), one per vertex program: single draws
-// (vs_model), instanced creatures (vs_model_skinned_instanced) and static placements (vs_model_instanced).
-struct ModelEmissivePrograms
-{
-    bgfx::ProgramHandle single = BGFX_INVALID_HANDLE;
-    bgfx::ProgramHandle skinnedInstanced = BGFX_INVALID_HANDLE;
-    bgfx::ProgramHandle staticInstanced = BGFX_INVALID_HANDLE;
-};
-
 // Key light direction (unit, towards the light) from above, in front of and left of the camera, like the painted light
 // on the original sprites; viewForward is the camera's unit look direction. Used with ModelRenderLighting::keyFraction.
 std::array<float, 3> spriteKeyLightDirection(const std::array<float, 3> &viewForward);
@@ -163,12 +154,6 @@ public:
     {
         m_glowView = view;
         m_glowDrawn = false;
-    }
-    // Loads the emissive-texture programs the first time a model with an emissive texture is prepared, so models
-    // without one cost nothing. Without a loader, or when loading fails, emissive textures emit nothing.
-    void setEmissiveProgramLoader(std::function<ModelEmissivePrograms()> loader)
-    {
-        m_emissiveProgramLoader = std::move(loader);
     }
     void setStaticDetailProgramLoader(std::function<bgfx::ProgramHandle()> loader)
     {
@@ -307,7 +292,7 @@ private:
             // One row per colour region, 16 sRGB stops each; invalid when the material has no colour regions.
             bgfx::TextureHandle regionRamps = BGFX_INVALID_HANDLE;
             bgfx::TextureHandle burnMap = BGFX_INVALID_HANDLE;
-            // Only while the emissive programs are loaded (ensureEmissivePrograms).
+            // sRGB; every model program samples it (stage 7), a 1x1 white texture stands in when absent.
             bgfx::TextureHandle emissive = BGFX_INVALID_HANDLE;
             bgfx::TextureHandle detail = BGFX_INVALID_HANDLE;
         };
@@ -375,16 +360,12 @@ private:
     // depthPass: the depth prepass of the prepassed runs; otherwise every run's shaded draw.
     void submitInstancedSkinned(const std::vector<SkinnedRun> &runs, const ModelRenderLighting &shared,
         uint16_t viewId, bool depthPass);
-    // Loads the emissive programs once (setEmissiveProgramLoader); true when they are available.
-    bool ensureEmissivePrograms();
     void ensureStaticDetailProgram();
-    // u_modelSurface: the emission (scaled, e.g. by a creature's pulse; none for an emissive texture without its
-    // program) and the normal map scale (-1 without one).
+    // u_modelSurface: the emission (scaled, e.g. by a creature's pulse; none for an emissive texture that failed
+    // to load) and the normal map scale (-1 without one).
     std::array<float, 4> surfaceUniform(const ModelMaterial &material, const AssetResources::MaterialTextures &textures,
         float emissionScale) const;
-    // The emissive variant of a colour program for a material that samples an emissive texture, else the program.
-    bgfx::ProgramHandle colorProgram(const AssetResources::MaterialTextures &textures, bgfx::ProgramHandle program,
-        bgfx::ProgramHandle emissiveProgram) const;
+    // Binds stage 7 for every model draw: the material's emissive texture, or the neutral white texture.
     void bindEmissiveTexture(const ModelMaterial &material, const AssetResources::MaterialTextures &textures) const;
     // A creature (skinned) material that draws its emission into the bloom glow view in this pass ("bloom").
     bool creatureGlows(const ModelMaterial &material, const AssetResources::MaterialTextures &textures) const;
@@ -524,8 +505,7 @@ private:
     // Counts palette reallocations (each resets every slot's upload).
     uint32_t m_jointPaletteGeneration = 0;
     bgfx::ProgramHandle m_skinnedInstancedProgramHandle = BGFX_INVALID_HANDLE;
-    // Emissive-texture programs and their sampler, created on first use (ensureEmissivePrograms).
-    std::function<ModelEmissivePrograms()> m_emissiveProgramLoader;
+    // The emissive map sampler (s_modelEmissive, stage 7), created with the other uniforms.
     std::function<bgfx::ProgramHandle()> m_staticDetailProgramLoader;
     bgfx::ProgramHandle m_staticDetailProgram = BGFX_INVALID_HANDLE;
     bgfx::UniformHandle m_detailSamplerHandle = BGFX_INVALID_HANDLE;
@@ -534,8 +514,6 @@ private:
     bool m_shieldShellProgramAttempted = false;
     bgfx::ProgramHandle m_shieldShellProgram = BGFX_INVALID_HANDLE;
     bgfx::UniformHandle m_shieldShellUniformHandle = BGFX_INVALID_HANDLE;
-    bool m_emissiveProgramsAttempted = false;
-    ModelEmissivePrograms m_emissivePrograms;
     bgfx::UniformHandle m_emissiveSamplerHandle = BGFX_INVALID_HANDLE;
     // Attachments drawn as static groups (one per model and variant), with each placement's carrier alongside; a
     // carrier keeps its LOD hysteresis and crossfade across frames. Colour LOD level per carrier from the last colour

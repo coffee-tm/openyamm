@@ -820,9 +820,7 @@ function(openyamm_configure_runtime_shaders)
         "${CMAKE_SOURCE_DIR}/game/shaders/vs_model_instanced.sc" "vertex" "vs_model_instanced.bin")
     openyamm_compile_bgfx_shader(
         "${CMAKE_SOURCE_DIR}/game/shaders/fs_model.sc" "fragment" "fs_model_prepassed.bin" "MODEL_PREPASSED=1")
-    # Materials with an emissive texture (loaded the first time such a model is prepared).
-    openyamm_compile_bgfx_shader(
-        "${CMAKE_SOURCE_DIR}/game/shaders/fs_model.sc" "fragment" "fs_model_emissive.bin" "MODEL_EMISSIVE_MAP=1")
+    # Materials with an emissive texture sample it in every model program (see fs_model.sc); no extra variant.
     openyamm_compile_bgfx_shader(
         "${CMAKE_SOURCE_DIR}/game/shaders/fs_model.sc" "fragment" "fs_model_detail.bin" "MODEL_SURFACE_DETAIL=1")
     # Alpha to coverage under multisample anti-aliasing: the foliage depth prepass and the grass. Loaded only while
@@ -987,7 +985,7 @@ function(openyamm_configure_runtime_shaders)
         fs_mirror.bin fs_indoor_mirror.bin fs_indoor_mirror_fog.bin
         fs_indoor_textured_terrain.bin fs_indoor_textured_terrain_fog.bin
         fs_indoor_textured_terrain_single.bin fs_indoor_textured_terrain_single_fog.bin fs_indoor_textured_depth.bin
-        fs_model_coverage.bin fs_model_emissive.bin fs_model_detail.bin
+        fs_model_coverage.bin fs_model_detail.bin
         fs_terrain_decoration_coverage.bin fs_terrain_decoration_baked_coverage.bin
         fs_terrain_decoration_shadow_coverage.bin fs_terrain_decoration_baked_shadow_coverage.bin)
 

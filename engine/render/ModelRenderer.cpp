@@ -1080,7 +1080,7 @@ void ModelRenderer::submit(const Draw &draw, uint16_t viewId, const ModelRenderL
         bgfx::setUniform(m_outlineUniformHandle, noOutline);
     }
     bgfx::setState(state | colorCullState(material, *draw.pCullMatrix));
-    const bgfx::ProgramHandle program = colorProgram(textures, m_programHandle, m_emissivePrograms.single);
+    const bgfx::ProgramHandle program = m_programHandle;
     const bool glow = creatureGlows(material, textures);
     // A burning body has no contour: the shell would outline the parts already burnt away.
     if (drawsContour(material) && draw.pBurn == nullptr)
@@ -1100,42 +1100,6 @@ void ModelRenderer::submit(const Draw &draw, uint16_t viewId, const ModelRenderL
     }
 }
 
-// A renderer without a loader (terrain bushes) draws emissive textures without emission.
-bool ModelRenderer::ensureEmissivePrograms()
-{
-    if (!m_emissiveProgramsAttempted && m_emissiveProgramLoader)
-    {
-        m_emissiveProgramsAttempted = true;
-        ModelEmissivePrograms programs = m_emissiveProgramLoader();
-        // Each colour program this renderer draws with needs its variant.
-        const bool complete = bgfx::isValid(programs.single)
-            && (!bgfx::isValid(m_skinnedInstancedProgramHandle) || bgfx::isValid(programs.skinnedInstanced))
-            && (!bgfx::isValid(m_staticProgramHandle) || bgfx::isValid(programs.staticInstanced));
-        if (complete && !bgfx::isValid(m_emissiveSamplerHandle))
-        {
-            m_emissiveSamplerHandle = bgfx::createUniform("s_modelEmissive", bgfx::UniformType::Sampler);
-        }
-        if (!complete || !bgfx::isValid(m_emissiveSamplerHandle))
-        {
-            for (const bgfx::ProgramHandle handle : {programs.single, programs.skinnedInstanced,
-                     programs.staticInstanced})
-            {
-                if (bgfx::isValid(handle))
-                {
-                    BgfxContext::releaseProgramHandle(handle);
-                }
-            }
-            programs = {};
-        }
-        m_emissivePrograms = programs;
-    }
-    if (m_emissiveProgramLoader && !bgfx::isValid(m_emissivePrograms.single))
-    {
-        throw std::runtime_error("Cannot load the emissive model programs (fs_model_emissive)");
-    }
-    return bgfx::isValid(m_emissivePrograms.single);
-}
-
 void ModelRenderer::ensureStaticDetailProgram()
 {
     if (!m_staticDetailProgramLoader)
@@ -1150,12 +1114,7 @@ void ModelRenderer::ensureStaticDetailProgram()
     {
         m_detailUniformHandle = bgfx::createUniform("u_modelDetail", bgfx::UniformType::Vec4);
     }
-    if (!bgfx::isValid(m_emissiveSamplerHandle))
-    {
-        m_emissiveSamplerHandle = bgfx::createUniform("s_modelEmissive", bgfx::UniformType::Sampler);
-    }
-    if (!bgfx::isValid(m_detailSamplerHandle) || !bgfx::isValid(m_detailUniformHandle)
-        || !bgfx::isValid(m_emissiveSamplerHandle))
+    if (!bgfx::isValid(m_detailSamplerHandle) || !bgfx::isValid(m_detailUniformHandle))
     {
         throw std::runtime_error("Cannot allocate static model surface detail uniforms");
     }
@@ -1169,26 +1128,25 @@ void ModelRenderer::ensureStaticDetailProgram()
 std::array<float, 4> ModelRenderer::surfaceUniform(const ModelMaterial &material,
     const AssetResources::MaterialTextures &textures, float emissionScale) const
 {
-    // An emissive texture without its program would light the whole material with the factor: no emission instead.
+    // A material whose emissive texture failed to load emits nothing rather than the factor everywhere.
     const float emission = material.emissiveImageIndex >= 0 && !bgfx::isValid(textures.emissive) ? 0.0f
         : emissionScale;
     return {material.emissive[0] * emission, material.emissive[1] * emission, material.emissive[2] * emission,
         bgfx::isValid(textures.normal) ? material.normalScale : -1.0f};
 }
 
-bgfx::ProgramHandle ModelRenderer::colorProgram(const AssetResources::MaterialTextures &textures,
-    bgfx::ProgramHandle program, bgfx::ProgramHandle emissiveProgram) const
-{
-    return bgfx::isValid(textures.emissive) && bgfx::isValid(emissiveProgram) ? emissiveProgram : program;
-}
-
 void ModelRenderer::bindEmissiveTexture(const ModelMaterial &material,
     const AssetResources::MaterialTextures &textures) const
 {
-    // Only the emissive programs sample stage 7: other draws bind nothing there.
+    // Every model program samples stage 7 (emission is factor x texel): without an emissive texture the neutral
+    // white texture leaves the emission at the factor alone.
     if (bgfx::isValid(textures.emissive))
     {
         bgfx::setTexture(7, m_emissiveSamplerHandle, textures.emissive, samplerFlags(material.emissiveSampler));
+    }
+    else
+    {
+        bgfx::setTexture(7, m_emissiveSamplerHandle, m_whiteTextureHandle);
     }
 }
 
@@ -1428,8 +1386,7 @@ void ModelRenderer::submitInstancedSkinned(const std::vector<SkinnedRun> &runs, 
         {
             textures = draw.pResources->materialTextures[draw.materialIndex];
         }
-        const bgfx::ProgramHandle program = colorProgram(textures, m_skinnedInstancedProgramHandle,
-            m_emissivePrograms.skinnedInstanced);
+        const bgfx::ProgramHandle program = m_skinnedInstancedProgramHandle;
         const bool glow = creatureGlows(*draw.pMaterial, textures);
         if (drawsContour(*draw.pMaterial))
         {
@@ -2183,14 +2140,7 @@ void ModelRenderer::submitStatic(const std::vector<ModelStaticGroup> &groups, ui
                 // Alpha-tested materials shade with the discard-free program: the prepass depth already holds the
                 // cutout.
                 const uint16_t submitView = blendedPass && transparentView != UINT16_MAX ? transparentView : viewId;
-                // A material with an emissive texture shades with its emissive program, also after a prepass (the
-                // alpha test then repeats at equal depth).
-                const bgfx::ProgramHandle noProgram = BGFX_INVALID_HANDLE;
-                const bgfx::ProgramHandle emissiveProgram = materialIndex < 0 ? noProgram
-                    : colorProgram(batch.pResources->materialTextures[materialIndex], noProgram,
-                        m_emissivePrograms.staticInstanced);
-                bgfx::ProgramHandle program = bgfx::isValid(emissiveProgram) ? emissiveProgram
-                    : prepassed ? m_staticPrepassedProgramHandle : m_staticProgramHandle;
+                bgfx::ProgramHandle program = prepassed ? m_staticPrepassedProgramHandle : m_staticProgramHandle;
                 if (materialIndex >= 0 && bgfx::isValid(batch.pResources->materialTextures[materialIndex].detail))
                 {
                     if (!bgfx::isValid(m_staticDetailProgram))
@@ -2202,11 +2152,6 @@ void ModelRenderer::submitStatic(const std::vector<ModelStaticGroup> &groups, ui
                     bgfx::setUniform(m_detailUniformHandle, detail);
                     bgfx::setTexture(12, m_detailSamplerHandle, batch.pResources->materialTextures[materialIndex].detail,
                         samplerFlags(material.detailSampler));
-                    if (!bgfx::isValid(emissiveProgram))
-                    {
-                        // The detail program also supports ordinary emissive factors, using a neutral texture.
-                        bgfx::setTexture(7, m_emissiveSamplerHandle, m_whiteTextureHandle);
-                    }
                 }
                 // Emitters also draw their glow into the bloom view, with the same bindings.
                 const bool emissive = material.emissive[0] > 0.0f || material.emissive[1] > 0.0f
@@ -2223,8 +2168,7 @@ void ModelRenderer::submitStatic(const std::vector<ModelStaticGroup> &groups, ui
                     // With the alpha test (not the prepassed program): the glow pass tests depth against the world.
                     bgfx::setState((card ? GlowCardState : GlowEmissionState)
                         | colorCullState(material, batch.pGroup->placements[batch.placements.front()].matrix));
-                    bgfx::submit(m_glowView,
-                        bgfx::isValid(emissiveProgram) ? emissiveProgram : m_staticProgramHandle);
+                    bgfx::submit(m_glowView, m_staticProgramHandle);
                     m_glowDrawn = true;
                     const float noGlow[4] = {};
                     bgfx::setUniform(m_glowUniformHandle, noGlow);
@@ -2360,6 +2304,7 @@ bool ModelRenderer::initialize(bgfx::ProgramHandle programHandle, bgfx::ProgramH
     m_regionUniformHandle = bgfx::createUniform("u_modelRegion", bgfx::UniformType::Vec4, 3);
     m_regionMaskSamplerHandle = bgfx::createUniform("s_modelRegionMask", bgfx::UniformType::Sampler);
     m_regionRampSamplerHandle = bgfx::createUniform("s_modelRegionRamp", bgfx::UniformType::Sampler);
+    m_emissiveSamplerHandle = bgfx::createUniform("s_modelEmissive", bgfx::UniformType::Sampler);
     m_burnUniformHandle = bgfx::createUniform("u_modelBurn", bgfx::UniformType::Vec4, 3);
     m_burnSamplerHandle = bgfx::createUniform("s_modelBurn", bgfx::UniformType::Sampler);
     m_lightingUniformHandle = bgfx::createUniform("u_modelLighting", bgfx::UniformType::Vec4, 4);
@@ -2392,6 +2337,7 @@ bool ModelRenderer::initialize(bgfx::ProgramHandle programHandle, bgfx::ProgramH
         bgfx::isValid(m_regionUniformHandle) && bgfx::isValid(m_regionMaskSamplerHandle)
         && bgfx::isValid(m_regionRampSamplerHandle) && bgfx::isValid(m_burnUniformHandle)
         && bgfx::isValid(m_burnSamplerHandle) &&
+        bgfx::isValid(m_emissiveSamplerHandle) &&
         bgfx::isValid(m_lightingUniformHandle) && bgfx::isValid(m_normalMatrixUniformHandle) &&
         bgfx::isValid(m_whiteTextureHandle);
     if (!initialized)
@@ -2594,8 +2540,7 @@ void ModelRenderer::shutdown(bool destroyGpu)
         }
         for (const bgfx::ProgramHandle handle :
             {m_staticProgramHandle, m_staticShadowProgramHandle, m_staticPrepassedProgramHandle,
-                m_staticCoverageProgramHandle, m_skinnedInstancedProgramHandle, m_emissivePrograms.single,
-                m_emissivePrograms.skinnedInstanced, m_emissivePrograms.staticInstanced, m_staticDetailProgram,
+                m_staticCoverageProgramHandle, m_skinnedInstancedProgramHandle, m_staticDetailProgram,
                 m_shieldShellProgram})
         {
             if (bgfx::isValid(handle))
@@ -2630,8 +2575,6 @@ void ModelRenderer::shutdown(bool destroyGpu)
     m_staticCoverageProgramHandle = BGFX_INVALID_HANDLE;
     m_staticCoverageProgramAttempted = false;
     m_skinnedInstancedProgramHandle = BGFX_INVALID_HANDLE;
-    m_emissivePrograms = {};
-    m_emissiveProgramsAttempted = false;
     m_staticDetailProgram = BGFX_INVALID_HANDLE;
     m_detailSamplerHandle = BGFX_INVALID_HANDLE;
     m_detailUniformHandle = BGFX_INVALID_HANDLE;
@@ -3774,9 +3717,7 @@ const ModelRenderer::AssetResources *ModelRenderer::prepare(std::shared_ptr<cons
                 textureFor(uses[3]),
                 createRampTexture(material),
                 textureFor(uses[4]),
-                // Its programs load with the first emissive texture; models without one never ask for them.
-                uses[5].imageIndex >= 0 && ensureEmissivePrograms() ? textureFor(uses[5])
-                    : bgfx::TextureHandle{bgfx::kInvalidHandle},
+                textureFor(uses[5]),
                 textureFor(uses[6]),
             });
             if (bgfx::isValid(resources.materialTextures.back().regionRamps))
