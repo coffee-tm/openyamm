@@ -2698,6 +2698,26 @@ std::optional<DecorationBillboardSet> buildIndoorDecorationBillboardSet(
     MapAssetLoadSharedCache *pSharedCache
 )
 {
+    // Loading probe: build 233 spent 10.69 s here on bootcamp.blv (5.23 s in build 231), with only 13 reads
+    // (832 KiB, 34 ms) inside, so the seconds are CPU work. Split the three phases so the next log names it.
+    const auto decorationBillboardProbeStart = std::chrono::steady_clock::now();
+    const auto logDecorationBillboardProbe = [&mapFile, &decorationBillboardProbeStart](const char *pStage, size_t count)
+    {
+        if (!Engine::diagnosticsEnabled())
+        {
+            return;
+        }
+        const auto ms = std::chrono::duration_cast<std::chrono::milliseconds>(
+            std::chrono::steady_clock::now() - decorationBillboardProbeStart).count();
+        std::cerr << "[subprobe] map=" << mapFile << " stage=\"decoration billboards: " << pStage
+                  << "\" ms=" << ms;
+        if (count != 0)
+        {
+            std::cerr << " n=" << count;
+        }
+        std::cerr << std::endl;
+    };
+
     std::optional<DecorationBillboardSet> billboardSet =
         buildDecorationBillboardSet(
             assetFileSystem,
@@ -2713,6 +2733,7 @@ std::optional<DecorationBillboardSet> buildIndoorDecorationBillboardSet(
     {
         return std::nullopt;
     }
+    logDecorationBillboardProbe("tables", billboardSet->billboards.size());
 
     std::vector<int16_t> entitySectorIds(indoorMapData.entities.size(), -1);
     size_t listedDecorationCount = 0;
@@ -2797,8 +2818,10 @@ std::optional<DecorationBillboardSet> buildIndoorDecorationBillboardSet(
             billboard.sectorId = listedSectorId;
         }
     }
+    logDecorationBillboardProbe("sector pass", billboardSet->billboards.size());
 
     resolveDuplicateTorchLights(indoorMapData, *billboardSet);
+    logDecorationBillboardProbe("torch lights", 0);
     return billboardSet;
 }
 

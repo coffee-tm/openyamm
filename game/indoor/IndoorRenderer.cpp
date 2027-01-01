@@ -6221,22 +6221,449 @@ GameplayWorldHit IndoorRenderer::pickKeyboardGameplayWorldHit(const GameplayWorl
 
     // The usable target nearest the crosshair, weighed by how far it is: the crosshair hit itself is tried first by
     // GameplayInteractionController::pickKeyboardUseTarget.
-    float bestScore = std::numeric_limits<float>::max();
-    GameplayWorldHit bestHit = {};
     const std::vector<uint8_t> visibleSectorMask = buildVisibleSectorMask(rayRequest.eye);
 
-    const auto levelBlocksWorldPoint =
-        [&](const bx::Vec3 &worldPoint) -> bool
-        {
-            const bx::Vec3 toPoint = vecSubtract(worldPoint, rayRequest.eye);
-            const float pointDistance = vecLength(toPoint);
+    // Candidates are gathered with their score only (nearest the crosshair first); resolving a candidate's event
+    // text and metadata, and the line-of-sight walk, run only for the few in front of the winner.
+    enum class KeyboardCandidateKind : uint8_t
+    {
+        Actor,
+        WorldItem,
+        Face,
+        Decoration,
+        Door,
+    };
 
-            if (pointDistance <= InspectRayEpsilon)
+    struct KeyboardCandidate
+    {
+        KeyboardCandidateKind kind = KeyboardCandidateKind::Face;
+        size_t sourceIndex = 0;
+        uint32_t order = 0;
+        bx::Vec3 point = {0.0f, 0.0f, 0.0f};
+        float score = 0.0f;
+    };
+
+    std::vector<KeyboardCandidate> candidates;
+    std::vector<RuntimeActorBillboard> runtimeActors;
+    std::vector<RuntimeSpriteObjectBillboard> runtimeObjects;
+    const std::optional<MapDeltaData> &mapDeltaData = runtimeMapDeltaData();
+
+    const auto appendProjectedCandidate =
+        [&](KeyboardCandidateKind kind, size_t sourceIndex, const bx::Vec3 &worldPoint, float screenRadius)
+        {
+            ProjectedPoint projected = {};
+
+            if (!projectWorldPointToScreen(
+                    worldPoint,
+                    rayRequest.viewWidth,
+                    rayRequest.viewHeight,
+                    viewProjectionMatrix,
+                    projected))
             {
-                return false;
+                return;
             }
 
-            const bx::Vec3 rayDirection = vecNormalize(toPoint);
+            if (projected.x < 0.0f
+                || projected.x > static_cast<float>(rayRequest.viewWidth)
+                || projected.y < 0.0f
+                || projected.y > static_cast<float>(rayRequest.viewHeight))
+            {
+                return;
+            }
+
+            const float deltaX = projected.x - rayRequest.screenX;
+            const float deltaY = projected.y - rayRequest.screenY;
+            const float screenDistance = std::sqrt(deltaX * deltaX + deltaY * deltaY);
+
+            if (screenRadius >= 0.0f && screenDistance > screenRadius)
+            {
+                return;
+            }
+
+            const float worldDistance = vecLength(vecSubtract(worldPoint, rayRequest.eye));
+            KeyboardCandidate candidate = {};
+            candidate.kind = kind;
+            candidate.sourceIndex = sourceIndex;
+            candidate.order = static_cast<uint32_t>(candidates.size());
+            candidate.point = worldPoint;
+            candidate.score = screenDistance * 4.0f + worldDistance;
+            candidates.push_back(candidate);
+        };
+
+    if (mapDeltaData
+        && m_monsterTable
+        && m_indoorActorPreviewBillboardSet
+        && !rayRequest.ignoreActors)
+    {
+        runtimeActors = buildRuntimeActorBillboards(
+            *m_monsterTable,
+            m_indoorActorPreviewBillboardSet->spriteFrameTable,
+            *mapDeltaData,
+            m_pSceneRuntime != nullptr ? &m_pSceneRuntime->worldRuntime() : nullptr);
+
+        for (size_t actorIndex = 0; actorIndex < runtimeActors.size(); ++actorIndex)
+        {
+            const RuntimeActorBillboard &actor = runtimeActors[actorIndex];
+
+            if (!isSectorVisible(actor.sectorId, visibleSectorMask))
+            {
+                continue;
+            }
+
+            const bx::Vec3 hitPoint = {
+                static_cast<float>(actor.x),
+                static_cast<float>(actor.y),
+                static_cast<float>(actor.z) + static_cast<float>(std::max<uint16_t>(actor.height, 96)) * 0.5f
+            };
+            appendProjectedCandidate(KeyboardCandidateKind::Actor, actorIndex, hitPoint, -1.0f);
+        }
+    }
+
+    if (mapDeltaData && m_objectTable)
+    {
+        runtimeObjects = buildRuntimeSpriteObjectBillboards(*m_objectTable, m_pItemTable, *mapDeltaData);
+
+        for (size_t objectIndex = 0; objectIndex < runtimeObjects.size(); ++objectIndex)
+        {
+            const RuntimeSpriteObjectBillboard &object = runtimeObjects[objectIndex];
+
+            if (!object.hasContainingItem)
+            {
+                continue;
+            }
+
+            if (!isSectorVisible(object.sectorId, visibleSectorMask))
+            {
+                continue;
+            }
+
+            const bx::Vec3 hitPoint = {
+                static_cast<float>(object.x),
+                static_cast<float>(object.y),
+                static_cast<float>(object.z) + static_cast<float>(std::max<int16_t>(object.height, 64)) * 0.5f
+            };
+            appendProjectedCandidate(KeyboardCandidateKind::WorldItem, objectIndex, hitPoint, -1.0f);
+        }
+    }
+
+    for (size_t faceIndex = 0; faceIndex < m_pIndoorMapData->faces.size(); ++faceIndex)
+    {
+        const IndoorFace &face = m_pIndoorMapData->faces[faceIndex];
+
+        if (face.vertexIndices.empty()
+            || (face.cogTriggered == 0 && face.cogNumber == 0)
+            || !isFaceVisible(faceIndex, face, runtimeMapDeltaData(), runtimeEventRuntimeStateStorage())
+            || (!visibleSectorMask.empty()
+                && !isSectorVisible(static_cast<int16_t>(face.roomNumber), visibleSectorMask)
+                && !isSectorVisible(static_cast<int16_t>(face.roomBehindNumber), visibleSectorMask)))
+        {
+            continue;
+        }
+
+        bx::Vec3 center = {0.0f, 0.0f, 0.0f};
+        uint32_t validVertexCount = 0;
+
+        for (uint16_t vertexIndex : face.vertexIndices)
+        {
+            if (vertexIndex >= m_renderVertices.size())
+            {
+                continue;
+            }
+
+            const IndoorVertex &vertex = m_renderVertices[vertexIndex];
+            center.x += static_cast<float>(vertex.x);
+            center.y += static_cast<float>(vertex.y);
+            center.z += static_cast<float>(vertex.z);
+            ++validVertexCount;
+        }
+
+        if (validVertexCount == 0)
+        {
+            continue;
+        }
+
+        center.x /= static_cast<float>(validVertexCount);
+        center.y /= static_cast<float>(validVertexCount);
+        center.z /= static_cast<float>(validVertexCount);
+
+        appendProjectedCandidate(KeyboardCandidateKind::Face, faceIndex, center, KeyboardEventFaceScreenRadius);
+    }
+
+    // Decorations with an event (sacks, barrels, chests, torches that toggle) anywhere on screen, as the original
+    // scans every visible billboard. Their middle is the point tested for line of sight.
+    if (m_indoorDecorationBillboardSet)
+    {
+        const std::optional<EventRuntimeState> &eventRuntimeState = runtimeEventRuntimeStateStorage();
+
+        const std::vector<DecorationBillboard> &billboards = m_indoorDecorationBillboardSet->billboards;
+        for (size_t billboardIndex = 0; billboardIndex < billboards.size(); ++billboardIndex)
+        {
+            const DecorationBillboard &billboard = billboards[billboardIndex];
+            if (billboard.entityIndex >= m_pIndoorMapData->entities.size()
+                || !isRenderSectorVisible(billboard.sectorId, visibleSectorMask))
+            {
+                continue;
+            }
+
+            bool hidden = false;
+
+            if (resolveDecorationBillboardSpriteId(billboard, hidden) == 0 || hidden)
+            {
+                continue;
+            }
+
+            bx::Vec3 center = {
+                static_cast<float>(billboard.x),
+                static_cast<float>(billboard.y),
+                static_cast<float>(billboard.z) + static_cast<float>(std::max<uint16_t>(billboard.height, 32)) * 0.5f
+            };
+
+            // A decoration an event moved (evt.MoveDecoration: the fair's geese and boats) is where it is drawn.
+            if (eventRuntimeState && !eventRuntimeState->decorationAims.empty())
+            {
+                const auto aim = eventRuntimeState->decorationAims.find(billboard.spriteOverrideKey());
+
+                if (aim != eventRuntimeState->decorationAims.end())
+                {
+                    center = bx::add(center, bx::Vec3(aim->second.offset[0], aim->second.offset[1],
+                        aim->second.offset[2]));
+                }
+            }
+            const bx::Vec3 toCenter = vecSubtract(center, rayRequest.eye);
+            const float centerDistance = vecLength(toCenter);
+
+            if (centerDistance <= InspectRayEpsilon)
+            {
+                continue;
+            }
+
+            appendProjectedCandidate(KeyboardCandidateKind::Decoration, billboardIndex, center, -1.0f);
+        }
+    }
+
+    if (mapDeltaData)
+    {
+        for (size_t doorIndex = 0; doorIndex < mapDeltaData->doors.size(); ++doorIndex)
+        {
+            const MapDeltaDoor &door = mapDeltaData->doors[doorIndex];
+
+            if (door.vertexIds.empty()
+                || doorIndex >= m_mechanismBindings.size()
+                || m_mechanismBindings[doorIndex].linkedEventId == 0)
+            {
+                continue;
+            }
+
+            bx::Vec3 center = {0.0f, 0.0f, 0.0f};
+            uint32_t validVertexCount = 0;
+
+            for (uint16_t vertexId : door.vertexIds)
+            {
+                if (vertexId >= m_renderVertices.size())
+                {
+                    continue;
+                }
+
+                const IndoorVertex &vertex = m_renderVertices[vertexId];
+                center.x += static_cast<float>(vertex.x);
+                center.y += static_cast<float>(vertex.y);
+                center.z += static_cast<float>(vertex.z);
+                ++validVertexCount;
+            }
+
+            if (validVertexCount == 0)
+            {
+                continue;
+            }
+
+            center.x /= static_cast<float>(validVertexCount);
+            center.y /= static_cast<float>(validVertexCount);
+            center.z /= static_cast<float>(validVertexCount);
+
+            appendProjectedCandidate(KeyboardCandidateKind::Door, doorIndex, center, KeyboardEventFaceScreenRadius);
+        }
+    }
+
+    if (candidates.empty())
+    {
+        return {};
+    }
+
+    // The winner is the selectable candidate nearest the crosshair (ties keep the scan order) whose line of sight is
+    // clear: sorting by score lets the walk stop at the first one that passes instead of testing every record.
+    std::sort(
+        candidates.begin(),
+        candidates.end(),
+        [](const KeyboardCandidate &left, const KeyboardCandidate &right)
+        {
+            if (left.score != right.score)
+            {
+                return left.score < right.score;
+            }
+
+            return left.order < right.order;
+        });
+
+    const auto materializeCandidate =
+        [&](const KeyboardCandidate &candidate) -> GameplayWorldHit
+        {
+            GameplayWorldHit worldHit = {};
+
+            if (candidate.kind == KeyboardCandidateKind::Actor)
+            {
+                const RuntimeActorBillboard &actor = runtimeActors[candidate.sourceIndex];
+                GameplayActorTargetHit actorHit = {};
+                actorHit.actorIndex = actor.actorIndex;
+                actorHit.displayName = actor.actorName;
+                actorHit.isFriendly = actor.isFriendly;
+                actorHit.hitPoint = candidate.point;
+                actorHit.distance = vecLength(vecSubtract(candidate.point, rayRequest.eye));
+
+                worldHit.hasHit = true;
+                worldHit.kind = GameplayWorldHitKind::Actor;
+                worldHit.actor = actorHit;
+                return worldHit;
+            }
+
+            if (candidate.kind == KeyboardCandidateKind::WorldItem)
+            {
+                const RuntimeSpriteObjectBillboard &object = runtimeObjects[candidate.sourceIndex];
+                GameplayWorldItemTargetHit worldItemHit = {};
+                worldItemHit.worldItemIndex = object.objectIndex;
+                worldItemHit.displayName = object.objectName;
+                worldItemHit.objectDescriptionId = object.objectDescriptionId;
+                worldItemHit.objectSpriteId = object.objectSpriteId;
+                worldItemHit.hitPoint = candidate.point;
+                worldItemHit.distance = vecLength(vecSubtract(candidate.point, rayRequest.eye));
+                if (object.containedItemId != 0 && m_pItemTable != nullptr
+                    && !m_pItemTable->hasGroundModel(object.containedItemId))
+                {
+                    worldItemHit.missingGroundModelItemId = object.containedItemId;
+                }
+
+                worldHit.hasHit = true;
+                worldHit.kind = GameplayWorldHitKind::WorldItem;
+                worldHit.worldItem = worldItemHit;
+                return worldHit;
+            }
+
+            if (candidate.kind == KeyboardCandidateKind::Face)
+            {
+                const size_t faceIndex = candidate.sourceIndex;
+                const IndoorFace &face = m_pIndoorMapData->faces[faceIndex];
+                const std::optional<std::string> faceHint =
+                    resolveIndoorLocalEventHintText(m_pSceneRuntime, face.cogTriggered);
+                const std::optional<GameplayEventTargetContextActionMetadata> metadata =
+                    resolveIndoorContextActionMetadata(m_pSceneRuntime, face.cogTriggered, false);
+                const std::vector<uint32_t> openedChestIds =
+                    resolveIndoorOpenedChestIds(m_pSceneRuntime, face.cogTriggered, false);
+
+                GameplayEventTargetHit eventTargetHit = {};
+                eventTargetHit.targetKind = GameplayWorldEventTargetKind::Surface;
+                eventTargetHit.targetIndex = faceIndex;
+                eventTargetHit.secondaryIndex = faceIndex;
+                eventTargetHit.triggeredEventId = face.cogTriggered;
+                eventTargetHit.trigger = face.cogTriggerType;
+                eventTargetHit.attributes =
+                    mapDeltaData && faceIndex < mapDeltaData->faceAttributes.size()
+                        ? mapDeltaData->faceAttributes[faceIndex]
+                        : face.attributes;
+                eventTargetHit.name = faceHint.value_or("");
+                eventTargetHit.openedChestIds = openedChestIds;
+                eventTargetHit.contextActionMetadata = metadata;
+                eventTargetHit.hintOnlyEvent = indoorEventIsHintOnly(m_pSceneRuntime, face.cogTriggered, false);
+                eventTargetHit.hitPoint = candidate.point;
+                eventTargetHit.distance = vecLength(vecSubtract(candidate.point, rayRequest.eye));
+
+                worldHit.hasHit = true;
+                worldHit.kind = GameplayWorldHitKind::EventTarget;
+                worldHit.eventTarget = eventTargetHit;
+                return worldHit;
+            }
+
+            if (candidate.kind == KeyboardCandidateKind::Decoration)
+            {
+                const DecorationBillboard &billboard =
+                    m_indoorDecorationBillboardSet->billboards[candidate.sourceIndex];
+                const IndoorEntity &entity = m_pIndoorMapData->entities[billboard.entityIndex];
+                const bx::Vec3 center = candidate.point;
+                const bx::Vec3 toCenter = vecSubtract(center, rayRequest.eye);
+
+                InspectHit inspectHit = {};
+                inspectHit.hasHit = true;
+                inspectHit.kind = "entity";
+                inspectHit.index = billboard.entityIndex;
+                inspectHit.name = entity.name;
+                inspectHit.distance = vecLength(toCenter);
+                inspectHit.decorationListId = entity.decorationListId;
+                inspectHit.eventIdPrimary = entity.eventIdPrimary;
+                inspectHit.eventIdSecondary = entity.eventIdSecondary;
+                inspectHit.variablePrimary = entity.variablePrimary;
+                inspectHit.variableSecondary = entity.variableSecondary;
+                inspectHit.specialTrigger = entity.specialTrigger;
+
+                GameplayWorldPickRequest centerRequest = rayRequest;
+                centerRequest.rayOrigin = rayRequest.eye;
+                centerRequest.rayDirection = vecNormalize(toCenter);
+                return translateInspectHitToGameplayWorldHit(inspectHit, centerRequest);
+            }
+
+            const size_t doorIndex = candidate.sourceIndex;
+            const MapDeltaDoor &door = mapDeltaData->doors[doorIndex];
+            size_t mechanismFaceIndex = GameplayInvalidWorldIndex;
+
+            for (uint16_t faceId : door.faceIds)
+            {
+                if (faceId >= m_pIndoorMapData->faces.size())
+                {
+                    continue;
+                }
+
+                const IndoorFace &face = m_pIndoorMapData->faces[faceId];
+
+                if (indoorFaceHasActualEvent(m_pSceneRuntime, face)
+                    && isFaceVisible(faceId, face, runtimeMapDeltaData(), runtimeEventRuntimeStateStorage()))
+                {
+                    mechanismFaceIndex = faceId;
+                    break;
+                }
+            }
+
+            const MechanismBinding &binding = m_mechanismBindings[doorIndex];
+            GameplayEventTargetHit eventTargetHit = {};
+            eventTargetHit.targetKind = GameplayWorldEventTargetKind::Mechanism;
+            eventTargetHit.targetIndex = doorIndex;
+            eventTargetHit.secondaryIndex = mechanismFaceIndex;
+            eventTargetHit.triggeredEventId = binding.linkedEventId;
+            // The event's hint, as a face shows; the binding's summaries are for the debug inspector.
+            eventTargetHit.name =
+                resolveIndoorLocalEventHintText(m_pSceneRuntime, binding.linkedEventId).value_or("");
+            eventTargetHit.hitPoint = candidate.point;
+            eventTargetHit.distance = vecLength(vecSubtract(candidate.point, rayRequest.eye));
+            eventTargetHit.contextActionMetadata =
+                resolveIndoorContextActionMetadata(m_pSceneRuntime, binding.linkedEventId, false);
+            eventTargetHit.hintOnlyEvent = indoorEventIsHintOnly(m_pSceneRuntime, binding.linkedEventId, false);
+
+            worldHit.hasHit = true;
+            worldHit.kind = GameplayWorldHitKind::EventTarget;
+            worldHit.eventTarget = eventTargetHit;
+            return worldHit;
+        };
+
+    struct BlockingTriangle
+    {
+        bx::Vec3 vertices[3];
+    };
+    std::vector<BlockingTriangle> blockingTriangles;
+    bool blockingTrianglesBuilt = false;
+
+    // The faces that can hide a target, flattened once per pick: the line-of-sight walk tests every one of their
+    // triangles, and it used to re-run the face filters for each candidate in front of the crosshair.
+    const auto buildBlockingTriangles =
+        [&]()
+        {
+            blockingTrianglesBuilt = true;
+            blockingTriangles.reserve(m_pIndoorMapData->faces.size() * 2);
 
             for (size_t faceIndex = 0; faceIndex < m_pIndoorMapData->faces.size(); ++faceIndex)
             {
@@ -6288,381 +6715,64 @@ GameplayWorldHit IndoorRenderer::pickKeyboardGameplayWorldHit(const GameplayWorl
                         continue;
                     }
 
-                    float distance = 0.0f;
+                    blockingTriangles.push_back(BlockingTriangle{
+                        {triangleVertices[0], triangleVertices[1], triangleVertices[2]}});
+                }
+            }
+        };
 
-                    if (intersectRayTriangle(
-                            rayRequest.eye,
-                            rayDirection,
-                            triangleVertices[0],
-                            triangleVertices[1],
-                            triangleVertices[2],
-                            distance)
-                        && distance > InspectRayEpsilon
-                        && distance + 1.0f < pointDistance)
-                    {
-                        return true;
-                    }
+    const auto levelBlocksWorldPoint =
+        [&](const bx::Vec3 &worldPoint) -> bool
+        {
+            const bx::Vec3 toPoint = vecSubtract(worldPoint, rayRequest.eye);
+            const float pointDistance = vecLength(toPoint);
+
+            if (pointDistance <= InspectRayEpsilon)
+            {
+                return false;
+            }
+
+            if (!blockingTrianglesBuilt)
+            {
+                buildBlockingTriangles();
+            }
+
+            const bx::Vec3 rayDirection = vecNormalize(toPoint);
+
+            for (const BlockingTriangle &triangle : blockingTriangles)
+            {
+                float distance = 0.0f;
+
+                if (intersectRayTriangle(
+                        rayRequest.eye,
+                        rayDirection,
+                        triangle.vertices[0],
+                        triangle.vertices[1],
+                        triangle.vertices[2],
+                        distance)
+                    && distance > InspectRayEpsilon
+                    && distance + 1.0f < pointDistance)
+                {
+                    return true;
                 }
             }
 
             return false;
         };
 
-    const auto appendProjectedWorldHitCandidate =
-        [&](const bx::Vec3 &worldPoint, GameplayWorldHit worldHit, float screenRadius)
-        {
-            if (!isSelectableHit(worldHit))
-            {
-                return;
-            }
-
-            ProjectedPoint projected = {};
-
-            if (!projectWorldPointToScreen(
-                    worldPoint,
-                    rayRequest.viewWidth,
-                    rayRequest.viewHeight,
-                    viewProjectionMatrix,
-                    projected))
-            {
-                return;
-            }
-
-            if (projected.x < 0.0f
-                || projected.x > static_cast<float>(rayRequest.viewWidth)
-                || projected.y < 0.0f
-                || projected.y > static_cast<float>(rayRequest.viewHeight))
-            {
-                return;
-            }
-
-            const float deltaX = projected.x - rayRequest.screenX;
-            const float deltaY = projected.y - rayRequest.screenY;
-            const float screenDistance = std::sqrt(deltaX * deltaX + deltaY * deltaY);
-
-            if (screenRadius >= 0.0f && screenDistance > screenRadius)
-            {
-                return;
-            }
-
-            const float worldDistance = vecLength(vecSubtract(worldPoint, rayRequest.eye));
-            const float score = screenDistance * 4.0f + worldDistance;
-
-            // The line-of-sight test walks every face, so it runs only for a candidate that would win.
-            if (score >= bestScore || levelBlocksWorldPoint(worldPoint))
-            {
-                return;
-            }
-
-            bestScore = score;
-            bestHit = std::move(worldHit);
-        };
-
-    const std::optional<MapDeltaData> &mapDeltaData = runtimeMapDeltaData();
-
-    if (mapDeltaData
-        && m_monsterTable
-        && m_indoorActorPreviewBillboardSet
-        && !rayRequest.ignoreActors)
+    for (const KeyboardCandidate &candidate : candidates)
     {
-        const std::vector<RuntimeActorBillboard> runtimeActors =
-            buildRuntimeActorBillboards(
-                *m_monsterTable,
-                m_indoorActorPreviewBillboardSet->spriteFrameTable,
-                *mapDeltaData,
-                m_pSceneRuntime != nullptr ? &m_pSceneRuntime->worldRuntime() : nullptr);
+        GameplayWorldHit worldHit = materializeCandidate(candidate);
 
-        for (const RuntimeActorBillboard &actor : runtimeActors)
-        {
-            if (!isSectorVisible(actor.sectorId, visibleSectorMask))
-            {
-                continue;
-            }
-
-            const bx::Vec3 hitPoint = {
-                static_cast<float>(actor.x),
-                static_cast<float>(actor.y),
-                static_cast<float>(actor.z) + static_cast<float>(std::max<uint16_t>(actor.height, 96)) * 0.5f
-            };
-            GameplayActorTargetHit actorHit = {};
-            actorHit.actorIndex = actor.actorIndex;
-            actorHit.displayName = actor.actorName;
-            actorHit.isFriendly = actor.isFriendly;
-            actorHit.hitPoint = hitPoint;
-            actorHit.distance = vecLength(vecSubtract(hitPoint, rayRequest.eye));
-
-            GameplayWorldHit worldHit = {};
-            worldHit.hasHit = true;
-            worldHit.kind = GameplayWorldHitKind::Actor;
-            worldHit.actor = actorHit;
-            appendProjectedWorldHitCandidate(hitPoint, worldHit, -1.0f);
-        }
-    }
-
-    if (mapDeltaData && m_objectTable)
-    {
-        const std::vector<RuntimeSpriteObjectBillboard> runtimeObjects =
-            buildRuntimeSpriteObjectBillboards(*m_objectTable, m_pItemTable, *mapDeltaData);
-
-        for (const RuntimeSpriteObjectBillboard &object : runtimeObjects)
-        {
-            if (!object.hasContainingItem)
-            {
-                continue;
-            }
-
-            if (!isSectorVisible(object.sectorId, visibleSectorMask))
-            {
-                continue;
-            }
-
-            const bx::Vec3 hitPoint = {
-                static_cast<float>(object.x),
-                static_cast<float>(object.y),
-                static_cast<float>(object.z) + static_cast<float>(std::max<int16_t>(object.height, 64)) * 0.5f
-            };
-            GameplayWorldItemTargetHit worldItemHit = {};
-            worldItemHit.worldItemIndex = object.objectIndex;
-            worldItemHit.displayName = object.objectName;
-            worldItemHit.objectDescriptionId = object.objectDescriptionId;
-            worldItemHit.objectSpriteId = object.objectSpriteId;
-            worldItemHit.hitPoint = hitPoint;
-            worldItemHit.distance = vecLength(vecSubtract(hitPoint, rayRequest.eye));
-            if (object.containedItemId != 0 && m_pItemTable != nullptr
-                && !m_pItemTable->hasGroundModel(object.containedItemId))
-            {
-                worldItemHit.missingGroundModelItemId = object.containedItemId;
-            }
-
-            GameplayWorldHit worldHit = {};
-            worldHit.hasHit = true;
-            worldHit.kind = GameplayWorldHitKind::WorldItem;
-            worldHit.worldItem = worldItemHit;
-            appendProjectedWorldHitCandidate(hitPoint, worldHit, -1.0f);
-        }
-    }
-
-    for (size_t faceIndex = 0; faceIndex < m_pIndoorMapData->faces.size(); ++faceIndex)
-    {
-        const IndoorFace &face = m_pIndoorMapData->faces[faceIndex];
-
-        if (face.vertexIndices.empty()
-            || (face.cogTriggered == 0 && face.cogNumber == 0)
-            || !isFaceVisible(faceIndex, face, runtimeMapDeltaData(), runtimeEventRuntimeStateStorage())
-            || (!visibleSectorMask.empty()
-                && !isSectorVisible(static_cast<int16_t>(face.roomNumber), visibleSectorMask)
-                && !isSectorVisible(static_cast<int16_t>(face.roomBehindNumber), visibleSectorMask)))
+        if (!isSelectableHit(worldHit) || levelBlocksWorldPoint(candidate.point))
         {
             continue;
         }
 
-        bx::Vec3 center = {0.0f, 0.0f, 0.0f};
-        uint32_t validVertexCount = 0;
-
-        for (uint16_t vertexIndex : face.vertexIndices)
-        {
-            if (vertexIndex >= m_renderVertices.size())
-            {
-                continue;
-            }
-
-            const IndoorVertex &vertex = m_renderVertices[vertexIndex];
-            center.x += static_cast<float>(vertex.x);
-            center.y += static_cast<float>(vertex.y);
-            center.z += static_cast<float>(vertex.z);
-            ++validVertexCount;
-        }
-
-        if (validVertexCount == 0)
-        {
-            continue;
-        }
-
-        center.x /= static_cast<float>(validVertexCount);
-        center.y /= static_cast<float>(validVertexCount);
-        center.z /= static_cast<float>(validVertexCount);
-
-        const std::optional<std::string> faceHint =
-            resolveIndoorLocalEventHintText(m_pSceneRuntime, face.cogTriggered);
-        const std::optional<GameplayEventTargetContextActionMetadata> metadata =
-            resolveIndoorContextActionMetadata(m_pSceneRuntime, face.cogTriggered, false);
-        const std::vector<uint32_t> openedChestIds =
-            resolveIndoorOpenedChestIds(m_pSceneRuntime, face.cogTriggered, false);
-
-        GameplayEventTargetHit eventTargetHit = {};
-        eventTargetHit.targetKind = GameplayWorldEventTargetKind::Surface;
-        eventTargetHit.targetIndex = faceIndex;
-        eventTargetHit.secondaryIndex = faceIndex;
-        eventTargetHit.triggeredEventId = face.cogTriggered;
-        eventTargetHit.trigger = face.cogTriggerType;
-        eventTargetHit.attributes =
-            mapDeltaData && faceIndex < mapDeltaData->faceAttributes.size()
-                ? mapDeltaData->faceAttributes[faceIndex]
-                : face.attributes;
-        eventTargetHit.name = faceHint.value_or("");
-        eventTargetHit.openedChestIds = openedChestIds;
-        eventTargetHit.contextActionMetadata = metadata;
-        eventTargetHit.hintOnlyEvent = indoorEventIsHintOnly(m_pSceneRuntime, face.cogTriggered, false);
-        eventTargetHit.hitPoint = center;
-        eventTargetHit.distance = vecLength(vecSubtract(center, rayRequest.eye));
-
-        GameplayWorldHit worldHit = {};
-        worldHit.hasHit = true;
-        worldHit.kind = GameplayWorldHitKind::EventTarget;
-        worldHit.eventTarget = eventTargetHit;
-        appendProjectedWorldHitCandidate(center, worldHit, KeyboardEventFaceScreenRadius);
+        return worldHit;
     }
 
-    // Decorations with an event (sacks, barrels, chests, torches that toggle) anywhere on screen, as the original
-    // scans every visible billboard. Their middle is the point tested for line of sight.
-    if (m_indoorDecorationBillboardSet)
-    {
-        const std::optional<EventRuntimeState> &eventRuntimeState = runtimeEventRuntimeStateStorage();
-
-        for (const DecorationBillboard &billboard : m_indoorDecorationBillboardSet->billboards)
-        {
-            if (billboard.entityIndex >= m_pIndoorMapData->entities.size()
-                || !isRenderSectorVisible(billboard.sectorId, visibleSectorMask))
-            {
-                continue;
-            }
-
-            bool hidden = false;
-
-            if (resolveDecorationBillboardSpriteId(billboard, hidden) == 0 || hidden)
-            {
-                continue;
-            }
-
-            const IndoorEntity &entity = m_pIndoorMapData->entities[billboard.entityIndex];
-            bx::Vec3 center = {
-                static_cast<float>(billboard.x),
-                static_cast<float>(billboard.y),
-                static_cast<float>(billboard.z) + static_cast<float>(std::max<uint16_t>(billboard.height, 32)) * 0.5f
-            };
-
-            // A decoration an event moved (evt.MoveDecoration: the fair's geese and boats) is where it is drawn.
-            if (eventRuntimeState && !eventRuntimeState->decorationAims.empty())
-            {
-                const auto aim = eventRuntimeState->decorationAims.find(billboard.spriteOverrideKey());
-
-                if (aim != eventRuntimeState->decorationAims.end())
-                {
-                    center = bx::add(center, bx::Vec3(aim->second.offset[0], aim->second.offset[1],
-                        aim->second.offset[2]));
-                }
-            }
-            const bx::Vec3 toCenter = vecSubtract(center, rayRequest.eye);
-            const float centerDistance = vecLength(toCenter);
-
-            if (centerDistance <= InspectRayEpsilon)
-            {
-                continue;
-            }
-
-            InspectHit inspectHit = {};
-            inspectHit.hasHit = true;
-            inspectHit.kind = "entity";
-            inspectHit.index = billboard.entityIndex;
-            inspectHit.name = entity.name;
-            inspectHit.distance = centerDistance;
-            inspectHit.decorationListId = entity.decorationListId;
-            inspectHit.eventIdPrimary = entity.eventIdPrimary;
-            inspectHit.eventIdSecondary = entity.eventIdSecondary;
-            inspectHit.variablePrimary = entity.variablePrimary;
-            inspectHit.variableSecondary = entity.variableSecondary;
-            inspectHit.specialTrigger = entity.specialTrigger;
-
-            GameplayWorldPickRequest centerRequest = rayRequest;
-            centerRequest.rayOrigin = rayRequest.eye;
-            centerRequest.rayDirection = vecNormalize(toCenter);
-            appendProjectedWorldHitCandidate(
-                center, translateInspectHitToGameplayWorldHit(inspectHit, centerRequest), -1.0f);
-        }
-    }
-
-    if (mapDeltaData)
-    {
-        for (size_t doorIndex = 0; doorIndex < mapDeltaData->doors.size(); ++doorIndex)
-        {
-            const MapDeltaDoor &door = mapDeltaData->doors[doorIndex];
-
-            if (door.vertexIds.empty()
-                || doorIndex >= m_mechanismBindings.size()
-                || m_mechanismBindings[doorIndex].linkedEventId == 0)
-            {
-                continue;
-            }
-
-            bx::Vec3 center = {0.0f, 0.0f, 0.0f};
-            uint32_t validVertexCount = 0;
-
-            for (uint16_t vertexId : door.vertexIds)
-            {
-                if (vertexId >= m_renderVertices.size())
-                {
-                    continue;
-                }
-
-                const IndoorVertex &vertex = m_renderVertices[vertexId];
-                center.x += static_cast<float>(vertex.x);
-                center.y += static_cast<float>(vertex.y);
-                center.z += static_cast<float>(vertex.z);
-                ++validVertexCount;
-            }
-
-            if (validVertexCount == 0)
-            {
-                continue;
-            }
-
-            center.x /= static_cast<float>(validVertexCount);
-            center.y /= static_cast<float>(validVertexCount);
-            center.z /= static_cast<float>(validVertexCount);
-
-            size_t mechanismFaceIndex = GameplayInvalidWorldIndex;
-
-            for (uint16_t faceId : door.faceIds)
-            {
-                if (faceId >= m_pIndoorMapData->faces.size())
-                {
-                    continue;
-                }
-
-                const IndoorFace &face = m_pIndoorMapData->faces[faceId];
-
-                if (indoorFaceHasActualEvent(m_pSceneRuntime, face)
-                    && isFaceVisible(faceId, face, runtimeMapDeltaData(), runtimeEventRuntimeStateStorage()))
-                {
-                    mechanismFaceIndex = faceId;
-                    break;
-                }
-            }
-
-            const MechanismBinding &binding = m_mechanismBindings[doorIndex];
-            GameplayEventTargetHit eventTargetHit = {};
-            eventTargetHit.targetKind = GameplayWorldEventTargetKind::Mechanism;
-            eventTargetHit.targetIndex = doorIndex;
-            eventTargetHit.secondaryIndex = mechanismFaceIndex;
-            eventTargetHit.triggeredEventId = binding.linkedEventId;
-            // The event's hint, as a face shows; the binding's summaries are for the debug inspector.
-            eventTargetHit.name =
-                resolveIndoorLocalEventHintText(m_pSceneRuntime, binding.linkedEventId).value_or("");
-            eventTargetHit.hitPoint = center;
-            eventTargetHit.distance = vecLength(vecSubtract(center, rayRequest.eye));
-            eventTargetHit.contextActionMetadata =
-                resolveIndoorContextActionMetadata(m_pSceneRuntime, binding.linkedEventId, false);
-            eventTargetHit.hintOnlyEvent = indoorEventIsHintOnly(m_pSceneRuntime, binding.linkedEventId, false);
-
-            GameplayWorldHit worldHit = {};
-            worldHit.hasHit = true;
-            worldHit.kind = GameplayWorldHitKind::EventTarget;
-            worldHit.eventTarget = eventTargetHit;
-            appendProjectedWorldHitCandidate(center, worldHit, KeyboardEventFaceScreenRadius);
-        }
-    }
-
-    return bestHit;
+    return {};
 }
 
 GameplayWorldHoverCacheState IndoorRenderer::gameplayWorldHoverCacheState() const

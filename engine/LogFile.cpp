@@ -241,12 +241,12 @@ bool LogFile::open(const std::filesystem::path &path)
     // fd 1 and fd 2 are copies of this description, so its offset is theirs: nothing else has to seek.
     m_sink.descriptor = logDescriptor;
 
-    if (::isatty(2) != 0)
-    {
-        // Nothing to keep in order when the console is a terminal, but on the card stderr is a file and
-        // an unflushed stdio buffer would put Mesa's line after the frame that provoked it.
-        std::setvbuf(stderr, nullptr, _IONBF, 0);
-    }
+    // stderr is a file on the card, where newlib buffers it by default: a line the render thread prints during a
+    // frame only reached the card when the buffer filled, seconds to minutes later, out of order with the main
+    // thread's [stage]/[MapLoadTiming] lines, and the two threads' partial lines got spliced together. Make every
+    // stdio write to stderr land where it was printed. (The old guard was `isatty(2) != 0`, which is the one case
+    // that does not need it.)
+    std::setvbuf(stderr, nullptr, _IONBF, 0);
 
     const std::time_t now = std::time(nullptr);
     char startTime[32] = {};

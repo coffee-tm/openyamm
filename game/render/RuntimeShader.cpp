@@ -36,26 +36,40 @@ bool shaderExists(const std::filesystem::path &path)
 #if defined(OPENYAMM_SWITCH)
 // Where Mesa keeps compiled shaders. GameApplication asks for sdmc:/switch/openyamm/cache/mesa through
 // MESA_SHADER_CACHE_DIR, but devkitPro's newlib has no setenv (the Switch compat shim stubs it out), so Mesa 26
-// (mesa-switch) falls back to its own Switch default, sdmc:/.mesa. Counting the files is the only way to tell a
-// cache that works from one that silently does not: a driver built without the disk cache reports no error, it
-// simply compiles again, and the card stays empty. A directory that never grows while [glprog] reports seconds
-// says the seconds will be paid on every map of every session.
+// (mesa-switch) falls back to its own Switch default, sdmc:/.mesa. bgfx's own program-binary cache (log lines
+// [prog-binary], keyed by shader pair) keeps its blobs in sdmc:/switch/openyamm/cache/programs instead. Counting the
+// files is how to tell a cache that works from one that silently does not: a driver built without the disk cache
+// reports no error, it simply compiles again, and the card stays empty. A directory that never grows while [glprog]
+// reports seconds says the seconds will be paid on every map of every session.
 void countShaderCacheFiles(const char *pDirectory, uint64_t &files, uint64_t &bytes)
 {
     std::error_code error;
-    if (!std::filesystem::exists(pDirectory, error))
+    if (!std::filesystem::exists(pDirectory, error) || error)
     {
         return;
     }
-    for (const std::filesystem::directory_entry &entry :
-        std::filesystem::recursive_directory_iterator(pDirectory, error))
+    std::filesystem::recursive_directory_iterator iterator(pDirectory, error);
+    if (error)
     {
-        if (!entry.is_regular_file(error))
+        return;
+    }
+    const std::filesystem::recursive_directory_iterator end;
+    while (!error && iterator != end)
+    {
+        const std::filesystem::directory_entry &entry = *iterator;
+        std::error_code entryError;
+        // file_size() on a failing entry returns uintmax_t(-1): adding that unchecked turned the byte total into
+        // 18446744073709551614 in build 233. Count only an entry whose type and size both came back clean.
+        if (entry.is_regular_file(entryError) && !entryError)
         {
-            continue;
+            const std::uintmax_t size = entry.file_size(entryError);
+            if (!entryError)
+            {
+                ++files;
+                bytes += static_cast<uint64_t>(size);
+            }
         }
-        ++files;
-        bytes += static_cast<uint64_t>(entry.file_size(error));
+        iterator.increment(error);
     }
 }
 
@@ -68,6 +82,7 @@ void reportShaderCacheIfChanged(const char *pWhen)
     uint64_t bytes = 0;
     countShaderCacheFiles("sdmc:/.mesa", files, bytes);
     countShaderCacheFiles("sdmc:/switch/openyamm/cache/mesa", files, bytes);
+    countShaderCacheFiles("sdmc:/switch/openyamm/cache/programs", files, bytes);
 
     if (files == lastFiles && bytes == lastBytes)
     {

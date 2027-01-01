@@ -13,11 +13,14 @@
 #include <chrono>
 #include <cstdlib>
 #include <cmath>
+#include <deque>
 #include <iomanip>
 #include <iostream>
+#include <memory>
 #include <mutex>
 #include <set>
 #include <unordered_set>
+#include <utility>
 
 namespace OpenYAMM::Engine
 {
@@ -490,6 +493,50 @@ std::optional<FontAtlasImage> buildUnicodeAtlas(
               << " pack_ms=" << packMilliseconds << '\n';
     return image;
 }
+
+// A CJK pack draws every face from one large TTF (lxgwwenkai.ttf is 25 MB, ~780 ms from the Switch's SD card) and
+// each raster height opens it again; the bytes stay in memory while the cache holds them, so only the first face
+// reads the file. Bounded, with an entry in use by another face kept until that face is done.
+std::shared_ptr<const std::vector<uint8_t>> readFontBytes(
+    const AssetFileSystem &assetFileSystem, const std::string &virtualPath)
+{
+    static std::mutex cacheMutex;
+    static std::deque<std::pair<std::string, std::shared_ptr<const std::vector<uint8_t>>>> cache;
+    constexpr size_t MaxCachedBytes = 64 * 1024 * 1024;
+
+    const std::lock_guard lock(cacheMutex);
+    for (const auto &entry : cache)
+    {
+        if (entry.first == virtualPath)
+        {
+            return entry.second;
+        }
+    }
+
+    std::optional<std::vector<uint8_t>> bytes = assetFileSystem.readBinaryFile(virtualPath);
+    if (!bytes || bytes->empty() || bytes->size() > 32 * 1024 * 1024)
+    {
+        return nullptr;
+    }
+
+    std::shared_ptr<const std::vector<uint8_t>> shared =
+        std::make_shared<const std::vector<uint8_t>>(std::move(*bytes));
+    size_t cachedBytes = shared->size();
+    for (const auto &entry : cache)
+    {
+        cachedBytes += entry.second->size();
+    }
+    while (!cache.empty() && cachedBytes > MaxCachedBytes && cache.front().second.use_count() <= 1)
+    {
+        cachedBytes -= cache.front().second->size();
+        cache.pop_front();
+    }
+    if (cachedBytes <= MaxCachedBytes)
+    {
+        cache.emplace_back(virtualPath, shared);
+    }
+    return shared;
+}
 }
 
 int unicodeRasterHeight(int pixelHeight, int logicalHeight, int maxRasterHeight)
@@ -582,7 +629,8 @@ std::optional<FontAtlasImage> loadTrueTypeFontAtlas(const AssetFileSystem &asset
     // 48) and a display-pixel request (48) rasterize the same glyphs at the same size, and the atlas they share must
     // lay them out identically. For the bitmap faces the two are the same number.
     atlas.atlasPadding = int(std::ceil(8.0f * rasterHeight / logicalHeight)) + 1;
-    const std::optional<std::vector<uint8_t>> bytes = assetFileSystem.readBinaryFile("fonts/truetype/" + file);
+    const std::shared_ptr<const std::vector<uint8_t>> bytes =
+        readFontBytes(assetFileSystem, "fonts/truetype/" + file);
     FreeTypeFace font;
     atlas.atlasScale = 1;
     atlas.firstChar = 32;
@@ -853,7 +901,7 @@ std::optional<FontAtlasImage> loadFontAtlas(
     }
 
     const std::string fontPath = "fonts/truetype/" + fileName;
-    const std::optional<std::vector<uint8_t>> bytes = assetFileSystem.readBinaryFile(fontPath);
+    const std::shared_ptr<const std::vector<uint8_t>> bytes = readFontBytes(assetFileSystem, fontPath);
     if (!bytes || bytes->empty() || bytes->size() > 32 * 1024 * 1024)
     {
         error = "missing, empty or oversized TTF: " + fontPath;
