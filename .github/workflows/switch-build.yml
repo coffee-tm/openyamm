@@ -929,6 +929,36 @@ jobs:
           if-no-files-found: ignore
           retention-days: 7
 
+      # Chinese changelog is maintained in switch/RELEASE_NOTES_zh.md (topmost "## rN" section). The same text
+      # goes into the zip's README.txt and the GitHub release body, so both always describe the same revision.
+      - name: Extract Chinese release notes
+        id: notes_zh
+        run: |
+          revision=$(sed -n 's/^[[:space:]]*revision[[:space:]]*=[[:space:]]*//p' switch-version.txt | tr -d '[:space:]')
+          python3 - "$revision" <<'PY' > notes_zh.txt
+          import re, sys
+          revision = sys.argv[1].strip()
+          with open('switch/RELEASE_NOTES_zh.md', encoding='utf-8') as f:
+              text = f.read()
+          sections = re.findall(r'^## r(\d+)[^\n]*\n(.*?)(?=^## r\d+|\Z)', text, re.M | re.S)
+          if not sections:
+              print('::warning::switch/RELEASE_NOTES_zh.md has no revision section', file=sys.stderr)
+              sys.exit(0)
+          found_rev, body = sections[0]
+          if found_rev != revision:
+              print(f'::warning::Chinese release notes top section is r{found_rev}, switch-version.txt says r{revision}', file=sys.stderr)
+          print('## 本版修正内容（中文）')
+          print(body.strip())
+          PY
+          if [ ! -s notes_zh.txt ]; then
+            echo "::warning::No Chinese release notes extracted for r${revision}"
+          fi
+          {
+            echo "text<<OPENYAMM_NOTES_EOF_9f3a"
+            cat notes_zh.txt
+            echo "OPENYAMM_NOTES_EOF_9f3a"
+          } >> "$GITHUB_OUTPUT"
+
       - name: Package artifact
         run: |
           mkdir -p dist/runtime
@@ -962,6 +992,10 @@ jobs:
             SD:/switch/openyamm/bootstrap.log     (content download)
             SD:/switch/openyamm/openyamm.log      (game)
           EOR
+          if [ -s notes_zh.txt ]; then
+            printf '\n' >> dist/README.txt
+            cat notes_zh.txt >> dist/README.txt
+          fi
           cd dist && zip -r ../openyamm-switch.zip .
 
 
@@ -996,6 +1030,10 @@ jobs:
           tag_name: switch-latest
           name: OpenYAMM ${{ steps.portversion.outputs.upstream }} r${{ steps.portversion.outputs.revision }} (build ${{ github.run_number }})
           body: |
+            ${{ steps.notes_zh.outputs.text }}
+
+            ---
+
             OpenYAMM ${{ steps.portversion.outputs.upstream }} · Switch port revision ${{ steps.portversion.outputs.revision }} · build ${{ github.run_number }} from switch/next at ${{ steps.source.outputs.short }}.
 
             Consoles compare the version and revision above, so a rebuild of the same pair (a different build number)

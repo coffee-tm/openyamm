@@ -422,6 +422,8 @@ settings:
   - ['off', Never]
   - [ask, Ask me]
   desc: Look for a new version on jasicek.net when OpenYAMM starts. Nothing downloads without asking.
+# Hidden on the Switch console: its NWindow has one fixed 1280x720 output and the window mode / size calls behind
+# these options cannot change it there (engine/EngineApplication.cpp:applyDisplaySettings).
 - id: window_mode
   section: video
   group: Display
@@ -432,18 +434,34 @@ settings:
   - [windowed_fullscreen, Borderless]
   - [fullscreen, Fullscreen]
   desc: Changes must be confirmed within 15 seconds.
+  switch_hidden: true
 - id: resolution
   section: video
   group: Display
   name: Resolution
   type: select
   desc: Borderless uses your desktop resolution.
+  switch_hidden: true
 - id: vsync
   section: video
   group: Display
   name: Vertical sync
   type: toggle
   desc: Prevent screen tearing by matching frames to the display.
+  switch_hidden: true
+# The world's own render target size (video.render_scale); the interface stays at the screen's resolution.
+- id: render_scale
+  section: video
+  group: Display
+  name: Render resolution
+  type: select
+  options:
+  - ['1', '100%']
+  - ['0.75', '75%']
+  - ['0.5', '50%']
+  - ['0.33', '33%']
+  - ['0.25', '25%']
+  desc: Internal resolution of the 3D world; menus and text keep the screen's own. Lower it to gain frames per second.
 - id: graphics_quality
   section: video
   group: Quality

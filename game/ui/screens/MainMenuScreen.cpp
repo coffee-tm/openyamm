@@ -230,7 +230,45 @@ void MainMenuScreen::loadCatalog()
     {
         throw std::runtime_error("Missing menu settings catalog");
     }
-    const YAML::Node catalog = YAML::Load(*text);
+    YAML::Node catalog = YAML::Load(*text);
+#if defined(OPENYAMM_SWITCH)
+    // The settings catalog ships in the content packs, which update on their own schedule (the console's build is
+    // published separately, from this branch). A row this build adds must not have to wait for a content release to
+    // appear: render_scale (the 3D world's render target size, video.render_scale in settings.ini) is added here while
+    // the installed catalog has none, and a later pack that carries it is used as is.
+    bool catalogHasRenderScale = false;
+    if (catalog["settings"] && catalog["settings"].IsSequence())
+    {
+        for (const YAML::Node &item : catalog["settings"])
+        {
+            if (item["id"].as<std::string>("") == "render_scale")
+            {
+                catalogHasRenderScale = true;
+                break;
+            }
+        }
+    }
+    if (!catalogHasRenderScale && catalog["settings"] && catalog["settings"].IsSequence())
+    {
+        const YAML::Node row = YAML::Load(
+            "- id: render_scale\n"
+            "  section: video\n"
+            "  group: Display\n"
+            "  name: Render resolution\n"
+            "  type: select\n"
+            "  options:\n"
+            "  - ['1', '100%']\n"
+            "  - ['0.75', '75%']\n"
+            "  - ['0.5', '50%']\n"
+            "  - ['0.33', '33%']\n"
+            "  - ['0.25', '25%']\n"
+            "  desc: Internal resolution of the 3D world; menus and text keep the screen's own. Lower it to gain frames per second.\n");
+        if (row && row.IsSequence() && row.size() == 1)
+        {
+            catalog["settings"].push_back(row[0]);
+        }
+    }
+#endif
     const bool hasRulesTab = m_currentGame.has_value();
     for (const YAML::Node &item : catalog["sections"])
     {
@@ -353,6 +391,15 @@ void MainMenuScreen::loadCatalog()
         }
 #if defined(__ANDROID__)
         if (item["desktop_only"].as<bool>(false))
+        {
+            continue;
+        }
+#endif
+#if defined(OPENYAMM_SWITCH)
+        // The Switch console draws through one fixed 1280x720 NWindow, so window mode, resolution and vertical
+        // sync have nothing to change; Android-only and Switch-only hides stay separate so one platform's list
+        // never hides an option the other one can still use.
+        if (item["switch_hidden"].as<bool>(false))
         {
             continue;
         }

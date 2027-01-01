@@ -11,9 +11,13 @@
 #include <algorithm>
 #include <cctype>
 #include <chrono>
+#include <cstdio>
 #include <cstdlib>
 #include <cmath>
+#include <cstring>
 #include <deque>
+#include <filesystem>
+#include <fstream>
 #include <iomanip>
 #include <iostream>
 #include <memory>
@@ -537,6 +541,421 @@ std::shared_ptr<const std::vector<uint8_t>> readFontBytes(
     }
     return shared;
 }
+
+#if defined(OPENYAMM_SWITCH)
+// The rasterized atlas of an outline face is a pure function of the face, its character list and the raster height,
+// and building one renders every glyph with FreeType and packs thousands of them: 0.6-1.0 s per size in the 234 log,
+// about 6 s for the sizes a start opens. The console keeps the result on the card so the next start reads it back
+// instead of rasterizing again. Only the alpha channel is stored: every outline atlas is white ink in the alpha
+// channel (allocateAtlas), so a stored pixel is one byte (a 4096x2687 face is 11 MB on the card, not 44 MB), and a
+// face whose pixels are not white ink is not stored.
+constexpr uint32_t FontAtlasCacheMagic = 0x4F594641u; // "OYFA"
+constexpr uint32_t FontAtlasCacheVersion = 1;
+constexpr uint32_t FontAtlasCacheMaxBytes = 64u * 1024u * 1024u;
+
+uint32_t fontAtlasChecksum(const uint8_t *pData, size_t size)
+{
+    uint32_t hash = 2166136261u;
+    for (size_t index = 0; index < size; ++index)
+    {
+        hash ^= pData[index];
+        hash *= 16777619u;
+    }
+    return hash;
+}
+
+uint32_t fontAtlasContentHash(const std::string &descriptorText, const std::string &characterList)
+{
+    uint32_t hash = 2166136261u;
+    const auto add = [&hash](const std::string &text)
+    {
+        for (const char character : text)
+        {
+            hash ^= static_cast<uint8_t>(character);
+            hash *= 16777619u;
+        }
+    };
+    add(descriptorText);
+    add(characterList);
+    return hash;
+}
+
+std::filesystem::path fontAtlasCachePath(const std::string &name, int pixelHeight, uint32_t contentHash)
+{
+    char fileName[96];
+    std::snprintf(fileName, sizeof(fileName), "%s_%d_%08x.bin", name.c_str(), pixelHeight,
+        static_cast<unsigned>(contentHash));
+    return std::filesystem::path("sdmc:/switch/openyamm/cache/fonts") / fileName;
+}
+
+template <typename Value>
+void appendFontAtlasValue(std::vector<uint8_t> &out, const Value &value)
+{
+    const uint8_t *pBytes = reinterpret_cast<const uint8_t *>(&value);
+    out.insert(out.end(), pBytes, pBytes + sizeof(Value));
+}
+
+struct FontAtlasCacheReader
+{
+    const uint8_t *pData = nullptr;
+    size_t size = 0;
+    size_t offset = 0;
+
+    template <typename Value>
+    bool read(Value &value)
+    {
+        if (size - offset < sizeof(Value))
+        {
+            return false;
+        }
+        std::memcpy(&value, pData + offset, sizeof(Value));
+        offset += sizeof(Value);
+        return true;
+    }
+
+    // Stored as one alpha byte per pixel; the runtime form is four bytes with white ink (allocateAtlas).
+    bool readAlphaPixels(size_t pixelCount, std::vector<uint8_t> &destination)
+    {
+        if (pixelCount > (size - offset))
+        {
+            return false;
+        }
+        const uint8_t *pAlpha = pData + offset;
+        offset += pixelCount;
+        destination.resize(pixelCount * 4);
+        for (size_t index = 0; index < pixelCount; ++index)
+        {
+            uint8_t *pPixel = destination.data() + index * 4;
+            pPixel[0] = 255;
+            pPixel[1] = 255;
+            pPixel[2] = 255;
+            pPixel[3] = pAlpha[index];
+        }
+        return true;
+    }
+};
+
+bool fontAtlasIsWhiteInk(const std::vector<uint8_t> &pixels)
+{
+    for (size_t index = 0; index + 3 < pixels.size(); index += 4)
+    {
+        if (pixels[index + 3] != 0
+            && (pixels[index] != 255 || pixels[index + 1] != 255 || pixels[index + 2] != 255))
+        {
+            return false;
+        }
+    }
+    return true;
+}
+
+void appendFontAtlasMetrics(std::vector<uint8_t> &out, const FontGlyphMetrics &metrics)
+{
+    appendFontAtlasValue(out, static_cast<int32_t>(metrics.leftSpacing));
+    appendFontAtlasValue(out, static_cast<int32_t>(metrics.width));
+    appendFontAtlasValue(out, static_cast<int32_t>(metrics.rightSpacing));
+    appendFontAtlasValue(out, metrics.outlineAdvance);
+}
+
+bool serializeFontAtlasImage(const FontAtlasImage &image, std::vector<uint8_t> &out)
+{
+    const FontAtlas &atlas = image.atlas;
+    const size_t pixelCount = size_t(atlas.atlasWidth) * size_t(atlas.atlasHeight);
+    if (atlas.atlasWidth <= 0 || atlas.atlasHeight <= 0 || atlas.mainAtlasPixels.size() != pixelCount * 4
+        || (!image.shadowPixels.empty() && image.shadowPixels.size() != pixelCount * 4)
+        || !fontAtlasIsWhiteInk(atlas.mainAtlasPixels) || !fontAtlasIsWhiteInk(image.shadowPixels))
+    {
+        return false;
+    }
+    appendFontAtlasValue(out, static_cast<int32_t>(atlas.firstChar));
+    appendFontAtlasValue(out, static_cast<int32_t>(atlas.lastChar));
+    appendFontAtlasValue(out, static_cast<int32_t>(atlas.fontHeight));
+    appendFontAtlasValue(out, static_cast<int32_t>(atlas.atlasCellWidth));
+    appendFontAtlasValue(out, static_cast<int32_t>(atlas.atlasWidth));
+    appendFontAtlasValue(out, static_cast<int32_t>(atlas.atlasHeight));
+    appendFontAtlasValue(out, static_cast<int32_t>(atlas.atlasScale));
+    appendFontAtlasValue(out, static_cast<int32_t>(atlas.atlasPadding));
+    appendFontAtlasValue(out, static_cast<uint8_t>(atlas.unicode ? 1 : 0));
+    appendFontAtlasValue(out, static_cast<int32_t>(atlas.rasterHeight));
+    appendFontAtlasValue(out, atlas.layoutScale);
+    for (const FontGlyphMetrics &metrics : atlas.glyphMetrics)
+    {
+        appendFontAtlasMetrics(out, metrics);
+    }
+    std::vector<std::pair<uint16_t, float>> kerning(atlas.kerningPairs.begin(), atlas.kerningPairs.end());
+    std::sort(kerning.begin(), kerning.end());
+    appendFontAtlasValue(out, static_cast<uint32_t>(kerning.size()));
+    for (const auto &[left, value] : kerning)
+    {
+        appendFontAtlasValue(out, left);
+        appendFontAtlasValue(out, value);
+    }
+    std::vector<std::pair<uint32_t, int32_t>> glyphIndices;
+    glyphIndices.reserve(atlas.unicodeGlyphIndices.size());
+    for (const auto &[point, index] : atlas.unicodeGlyphIndices)
+    {
+        glyphIndices.emplace_back(point, index);
+    }
+    std::sort(glyphIndices.begin(), glyphIndices.end());
+    appendFontAtlasValue(out, static_cast<uint32_t>(glyphIndices.size()));
+    for (const auto &[point, index] : glyphIndices)
+    {
+        appendFontAtlasValue(out, point);
+        appendFontAtlasValue(out, index);
+    }
+    appendFontAtlasValue(out, static_cast<uint32_t>(atlas.unicodeGlyphMetrics.size()));
+    for (const FontGlyphMetrics &metrics : atlas.unicodeGlyphMetrics)
+    {
+        appendFontAtlasMetrics(out, metrics);
+    }
+    appendFontAtlasValue(out, static_cast<uint32_t>(atlas.unicodeGlyphPlacements.size()));
+    for (const FontGlyphPlacement &placement : atlas.unicodeGlyphPlacements)
+    {
+        appendFontAtlasValue(out, static_cast<int32_t>(placement.x));
+        appendFontAtlasValue(out, static_cast<int32_t>(placement.y));
+        appendFontAtlasValue(out, static_cast<int32_t>(placement.width));
+        appendFontAtlasValue(out, static_cast<int32_t>(placement.height));
+        appendFontAtlasValue(out, static_cast<int32_t>(placement.top));
+    }
+    appendFontAtlasValue(out, static_cast<uint8_t>(image.shadowPixels.empty() ? 0 : 1));
+    out.reserve(out.size() + pixelCount * (image.shadowPixels.empty() ? 1 : 2));
+    for (size_t index = 0; index < pixelCount; ++index)
+    {
+        out.push_back(atlas.mainAtlasPixels[index * 4 + 3]);
+    }
+    if (!image.shadowPixels.empty())
+    {
+        for (size_t index = 0; index < pixelCount; ++index)
+        {
+            out.push_back(image.shadowPixels[index * 4 + 3]);
+        }
+    }
+    return true;
+}
+
+bool deserializeFontAtlasImage(const uint8_t *pData, size_t size, FontAtlasImage &image)
+{
+    FontAtlasCacheReader reader{pData, size, 0};
+    FontAtlas &atlas = image.atlas;
+    int32_t firstChar = 0, lastChar = 0, fontHeight = 0, atlasCellWidth = 0, atlasWidth = 0, atlasHeight = 0;
+    int32_t atlasScale = 0, atlasPadding = 0, rasterHeight = 0;
+    uint8_t unicode = 0;
+    float layoutScale = 1.0f;
+    if (!reader.read(firstChar) || !reader.read(lastChar) || !reader.read(fontHeight)
+        || !reader.read(atlasCellWidth) || !reader.read(atlasWidth) || !reader.read(atlasHeight)
+        || !reader.read(atlasScale) || !reader.read(atlasPadding) || !reader.read(unicode)
+        || !reader.read(rasterHeight) || !reader.read(layoutScale))
+    {
+        return false;
+    }
+    if (atlasWidth <= 0 || atlasHeight <= 0 || atlasWidth > 8192 || atlasHeight > 8192 || atlasScale < 1
+        || atlasScale > 4 || atlasPadding < 0 || fontHeight < 8 || fontHeight > 512 || firstChar < 0
+        || lastChar > 255 || firstChar > lastChar || unicode > 1 || rasterHeight < 0 || rasterHeight > 512)
+    {
+        return false;
+    }
+    atlas.firstChar = firstChar;
+    atlas.lastChar = lastChar;
+    atlas.fontHeight = fontHeight;
+    atlas.atlasCellWidth = atlasCellWidth;
+    atlas.atlasWidth = atlasWidth;
+    atlas.atlasHeight = atlasHeight;
+    atlas.atlasScale = atlasScale;
+    atlas.atlasPadding = atlasPadding;
+    atlas.unicode = unicode != 0;
+    atlas.rasterHeight = rasterHeight;
+    atlas.layoutScale = layoutScale;
+    for (FontGlyphMetrics &metrics : atlas.glyphMetrics)
+    {
+        int32_t leftSpacing = 0, width = 0, rightSpacing = 0;
+        float outlineAdvance = 0.0f;
+        if (!reader.read(leftSpacing) || !reader.read(width) || !reader.read(rightSpacing)
+            || !reader.read(outlineAdvance))
+        {
+            return false;
+        }
+        metrics = {leftSpacing, width, rightSpacing, outlineAdvance};
+    }
+    uint32_t kerningCount = 0;
+    if (!reader.read(kerningCount) || kerningCount > 65536)
+    {
+        return false;
+    }
+    atlas.kerningPairs.clear();
+    atlas.kerningPairs.reserve(kerningCount);
+    for (uint32_t index = 0; index < kerningCount; ++index)
+    {
+        uint16_t key = 0;
+        float value = 0.0f;
+        if (!reader.read(key) || !reader.read(value))
+        {
+            return false;
+        }
+        atlas.kerningPairs[key] = value;
+    }
+    uint32_t glyphIndexCount = 0;
+    if (!reader.read(glyphIndexCount) || glyphIndexCount > 65536)
+    {
+        return false;
+    }
+    atlas.unicodeGlyphIndices.clear();
+    atlas.unicodeGlyphIndices.reserve(glyphIndexCount);
+    for (uint32_t index = 0; index < glyphIndexCount; ++index)
+    {
+        uint32_t point = 0;
+        int32_t glyph = 0;
+        if (!reader.read(point) || !reader.read(glyph))
+        {
+            return false;
+        }
+        atlas.unicodeGlyphIndices[point] = glyph;
+    }
+    uint32_t glyphMetricsCount = 0;
+    if (!reader.read(glyphMetricsCount) || glyphMetricsCount > 65536)
+    {
+        return false;
+    }
+    atlas.unicodeGlyphMetrics.resize(glyphMetricsCount);
+    for (FontGlyphMetrics &metrics : atlas.unicodeGlyphMetrics)
+    {
+        int32_t leftSpacing = 0, width = 0, rightSpacing = 0;
+        float outlineAdvance = 0.0f;
+        if (!reader.read(leftSpacing) || !reader.read(width) || !reader.read(rightSpacing)
+            || !reader.read(outlineAdvance))
+        {
+            return false;
+        }
+        metrics = {leftSpacing, width, rightSpacing, outlineAdvance};
+    }
+    uint32_t glyphPlacementsCount = 0;
+    if (!reader.read(glyphPlacementsCount) || glyphPlacementsCount > 65536)
+    {
+        return false;
+    }
+    atlas.unicodeGlyphPlacements.resize(glyphPlacementsCount);
+    for (FontGlyphPlacement &placement : atlas.unicodeGlyphPlacements)
+    {
+        int32_t x = 0, y = 0, width = 0, height = 0, top = 0;
+        if (!reader.read(x) || !reader.read(y) || !reader.read(width) || !reader.read(height) || !reader.read(top))
+        {
+            return false;
+        }
+        placement = {x, y, width, height, top};
+    }
+    if (atlas.unicodeGlyphMetrics.size() != atlas.unicodeGlyphIndices.size()
+        || atlas.unicodeGlyphPlacements.size() != atlas.unicodeGlyphIndices.size())
+    {
+        return false;
+    }
+    uint8_t hasShadow = 0;
+    if (!reader.read(hasShadow) || hasShadow > 1)
+    {
+        return false;
+    }
+    const size_t pixelCount = size_t(atlasWidth) * size_t(atlasHeight);
+    if (!reader.readAlphaPixels(pixelCount, atlas.mainAtlasPixels)
+        || (hasShadow != 0 && !reader.readAlphaPixels(pixelCount, image.shadowPixels)))
+    {
+        return false;
+    }
+    // Anything after the pixels is not ours: a partial or foreign file is not trusted.
+    return reader.offset == size;
+}
+
+// Reads the stored atlas for this face and size; false means no usable entry (missing, other format, another
+// character list, damaged write) and the caller rasterizes.
+bool readFontAtlasCache(const std::filesystem::path &path, FontAtlasImage &image)
+{
+    static std::mutex cacheMutex;
+    const std::lock_guard lock(cacheMutex);
+    std::error_code error;
+    if (!std::filesystem::exists(path, error))
+    {
+        return false;
+    }
+    std::ifstream stream(path, std::ios::binary);
+    if (!stream)
+    {
+        return false;
+    }
+    struct Header
+    {
+        uint32_t magic;
+        uint32_t version;
+        uint32_t payloadSize;
+        uint32_t checksum;
+    };
+    Header header = {};
+    stream.read(reinterpret_cast<char *>(&header), sizeof(header));
+    if (!stream || header.magic != FontAtlasCacheMagic || header.version != FontAtlasCacheVersion
+        || header.payloadSize == 0 || header.payloadSize > FontAtlasCacheMaxBytes)
+    {
+        return false;
+    }
+    std::vector<uint8_t> payload(header.payloadSize);
+    stream.read(reinterpret_cast<char *>(payload.data()), static_cast<std::streamsize>(payload.size()));
+    if (!stream || static_cast<size_t>(stream.gcount()) != payload.size()
+        || fontAtlasChecksum(payload.data(), payload.size()) != header.checksum)
+    {
+        return false;
+    }
+    return deserializeFontAtlasImage(payload.data(), payload.size(), image);
+}
+
+// Stores the rasterized atlas for the next start. Failure is silent: the atlas is already built, the next start
+// will build it again.
+void writeFontAtlasCache(const std::filesystem::path &path, const FontAtlasImage &image)
+{
+    std::vector<uint8_t> payload;
+    if (!serializeFontAtlasImage(image, payload) || payload.size() > FontAtlasCacheMaxBytes)
+    {
+        return;
+    }
+    static std::mutex cacheMutex;
+    const std::lock_guard lock(cacheMutex);
+    struct Header
+    {
+        uint32_t magic;
+        uint32_t version;
+        uint32_t payloadSize;
+        uint32_t checksum;
+    };
+    const Header header{FontAtlasCacheMagic, FontAtlasCacheVersion, static_cast<uint32_t>(payload.size()),
+        fontAtlasChecksum(payload.data(), payload.size())};
+    std::error_code error;
+    std::filesystem::create_directories(path.parent_path(), error);
+    std::filesystem::path tempPath = path;
+    tempPath += ".tmp";
+    {
+        std::ofstream stream(tempPath, std::ios::binary | std::ios::trunc);
+        if (!stream)
+        {
+            return;
+        }
+        stream.write(reinterpret_cast<const char *>(&header), sizeof(header));
+        stream.write(reinterpret_cast<const char *>(payload.data()), static_cast<std::streamsize>(payload.size()));
+        stream.flush();
+        if (!stream)
+        {
+            stream.close();
+            std::filesystem::remove(tempPath, error);
+            return;
+        }
+    }
+    std::filesystem::rename(tempPath, path, error);
+    if (error)
+    {
+        // FAT rename over an existing file can fail; replace it instead.
+        std::error_code removeError;
+        std::filesystem::remove(path, removeError);
+        error.clear();
+        std::filesystem::rename(tempPath, path, error);
+        if (error)
+        {
+            std::filesystem::remove(tempPath, error);
+        }
+    }
+}
+#endif
 }
 
 int unicodeRasterHeight(int pixelHeight, int logicalHeight, int maxRasterHeight)
@@ -682,7 +1101,37 @@ std::optional<FontAtlasImage> loadTrueTypeFontAtlas(const AssetFileSystem &asset
             error = "Missing character list of Unicode font: " + characterListFile;
             return std::nullopt;
         }
+#if defined(OPENYAMM_SWITCH)
+        const std::filesystem::path cachePath = fontAtlasCachePath(
+            name, pixelHeight, fontAtlasContentHash(descriptorText.value_or(""), *characterList));
+        FontAtlasImage cached;
+        const auto cacheReadBegin = std::chrono::steady_clock::now();
+        if (readFontAtlasCache(cachePath, cached))
+        {
+            const auto readMs = std::chrono::duration_cast<std::chrono::milliseconds>(
+                std::chrono::steady_clock::now() - cacheReadBegin).count();
+            std::cout << "[font-cache] " << name << " raster=" << cached.atlas.rasterHeight << " pixel_height="
+                      << pixelHeight << " hit atlas=" << cached.atlas.atlasWidth << 'x' << cached.atlas.atlasHeight
+                      << " read_ms=" << readMs << '\n';
+            return cached;
+        }
+        std::optional<FontAtlasImage> built =
+            buildUnicodeAtlas(font.face, *characterList, name, atlas.fontHeight, rasterHeight, baseline, error);
+        if (!built)
+        {
+            return std::nullopt;
+        }
+        const auto cacheStoreBegin = std::chrono::steady_clock::now();
+        writeFontAtlasCache(cachePath, *built);
+        const auto storeMs = std::chrono::duration_cast<std::chrono::milliseconds>(
+            std::chrono::steady_clock::now() - cacheStoreBegin).count();
+        std::cout << "[font-cache] " << name << " raster=" << built->atlas.rasterHeight << " pixel_height="
+                  << pixelHeight << " miss atlas=" << built->atlas.atlasWidth << 'x' << built->atlas.atlasHeight
+                  << " store_ms=" << storeMs << '\n';
+        return built;
+#else
         return buildUnicodeAtlas(font.face, *characterList, name, atlas.fontHeight, rasterHeight, baseline, error);
+#endif
     }
     // The thickening in raster pixels, at most one: a glyph grows by one pixel each way when it is on.
     const float emboldenPixels = std::min(1.0f, embolden * float(rasterHeight * atlas.atlasScale));
@@ -815,6 +1264,30 @@ std::optional<FontAtlasImage> loadTrueTypeFontAtlas(const AssetFileSystem &asset
             }
         }
     }
+#if defined(OPENYAMM_SWITCH)
+    {
+        const std::filesystem::path cachePath =
+            fontAtlasCachePath(name, pixelHeight, fontAtlasContentHash(descriptorText.value_or(""), ""));
+        FontAtlasImage cached;
+        const auto cacheReadBegin = std::chrono::steady_clock::now();
+        if (readFontAtlasCache(cachePath, cached))
+        {
+            const auto readMs = std::chrono::duration_cast<std::chrono::milliseconds>(
+                std::chrono::steady_clock::now() - cacheReadBegin).count();
+            std::cout << "[font-cache] " << name << " raster=" << cached.atlas.rasterHeight << " pixel_height="
+                      << pixelHeight << " hit atlas=" << cached.atlas.atlasWidth << 'x' << cached.atlas.atlasHeight
+                      << " read_ms=" << readMs << '\n';
+            return cached;
+        }
+        const auto cacheStoreBegin = std::chrono::steady_clock::now();
+        writeFontAtlasCache(cachePath, image);
+        const auto storeMs = std::chrono::duration_cast<std::chrono::milliseconds>(
+            std::chrono::steady_clock::now() - cacheStoreBegin).count();
+        std::cout << "[font-cache] " << name << " raster=" << atlas.rasterHeight << " pixel_height=" << pixelHeight
+                  << " miss atlas=" << atlas.atlasWidth << 'x' << atlas.atlasHeight
+                  << " store_ms=" << storeMs << '\n';
+    }
+#endif
     return image;
 }
 

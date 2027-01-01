@@ -4,8 +4,12 @@
 #include <algorithm>
 #include <array>
 #include <charconv>
+#include <cmath>
+#include <cstdlib>
 #include <iostream>
+#include <locale>
 #include <mutex>
+#include <sstream>
 #include <stdexcept>
 #include <unordered_set>
 
@@ -550,6 +554,16 @@ std::string menuSettingValue(const GameSettings &settings, std::string_view id)
     if (id == "resolution")
     {
         return std::to_string(settings.resolutionWidth) + "x" + std::to_string(settings.resolutionHeight);
+    }
+    if (id == "render_scale")
+    {
+        // An ostringstream in the classic locale: default float formatting prints 1.0f as "1" and 0.5f as "0.5",
+        // matching the catalog's option strings, and shows a hand-edited value the way it was written. Floating
+        // std::to_chars is not available everywhere (Android's libc++), same reason the setter uses strtof.
+        std::ostringstream formatted;
+        formatted.imbue(std::locale::classic());
+        formatted << settings.renderScale;
+        return formatted.str();
     }
     // A setting the catalog knows and this build does not is a content/build skew, not a bug in the caller: the
     // content channel ships independently of the binaries, and a page added after a release names ids only a newer
@@ -1470,6 +1484,19 @@ bool setMenuSettingValue(GameSettings &settings, std::string_view id, const std:
         }
         settings.resolutionWidth = width;
         settings.resolutionHeight = height;
+        return true;
+    }
+    if (id == "render_scale")
+    {
+        // strtof, not std::from_chars: Android's libc++ has no floating-point from_chars. The catalog offers
+        // steps, but a hand-edited value inside the settings' own 0.25..1.0 clamp survives until a step is picked.
+        char *pEnd = nullptr;
+        const float parsed = std::strtof(value.c_str(), &pEnd);
+        if (pEnd == nullptr || *pEnd != '\0' || !std::isfinite(parsed) || parsed < 0.25f || parsed > 1.0f)
+        {
+            return false;
+        }
+        settings.renderScale = parsed;
         return true;
     }
     return false;
