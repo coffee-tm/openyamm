@@ -7,6 +7,11 @@ name: Map Studio
 
 on:
   push:
+    # The Switch port's branches carry their own workflow (Switch NRO); every change there touches game/ or engine/
+    # and would run the studio's tests on every console build for no reason. Upstream branches keep the paths below.
+    branches-ignore:
+      - switch/next
+      - test/upstream-3.30
     paths:
       - "openyamm-studio/**"
       - ".github/workflows/studio.yml"
@@ -15,6 +20,9 @@ on:
       - "core/**"
       - "third_party/cgltf/**"
   pull_request:
+    branches-ignore:
+      - switch/next
+      - test/upstream-3.30
     paths:
       - "openyamm-studio/**"
       - ".github/workflows/studio.yml"

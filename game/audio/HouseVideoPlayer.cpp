@@ -1441,10 +1441,15 @@ bool HouseVideoPlayer::play(
     }
 
     stop();
-    std::unique_ptr<Engine::AssetReadStream> pStream = openVideoClipStream(
-        assetFileSystem,
-        videoStem,
-        videoDirectory);
+
+    std::unique_ptr<Engine::AssetReadStream> pStream;
+    {
+        Engine::Watchdog::ScopedPhase openPhase("video:play-open");
+        pStream = openVideoClipStream(
+            assetFileSystem,
+            videoStem,
+            videoDirectory);
+    }
 
     if (pStream == nullptr)
     {
@@ -1456,6 +1461,8 @@ bool HouseVideoPlayer::play(
     m_loopPlayback = loopPlayback;
     m_pStreamingSession = std::make_unique<StreamingSession>(std::move(pStream), loopPlayback);
     m_pStreamingSession->start();
+    std::cout << "[video] playing " << videoDirectory << '/' << videoStem
+              << " loop=" << (loopPlayback ? 1 : 0) << '\n';
     return true;
 }
 
@@ -1478,6 +1485,7 @@ void HouseVideoPlayer::update(float deltaSeconds)
     }
 
     {
+        Engine::Watchdog::ScopedPhase lockPhase("video:lock");
         std::lock_guard<std::mutex> lock(m_pStreamingSession->queueMutex);
 
         if (m_pStreamingSession->failed)
@@ -1498,13 +1506,20 @@ void HouseVideoPlayer::update(float deltaSeconds)
         m_playbackStarted = true;
         m_playbackSeconds = 0.0f;
         updateAudioQueue();
-        m_pStreamingSession->setPlaybackPosition(m_playbackSeconds);
+        {
+            Engine::Watchdog::ScopedPhase positionPhase("video:position");
+            m_pStreamingSession->setPlaybackPosition(m_playbackSeconds);
+        }
         updateFinishedPlaybackState(0.0f);
         return;
     }
 
     updateAudioQueue();
-    const std::optional<float> audioPlaybackSeconds = playbackSecondsFromAudioQueue();
+    std::optional<float> audioPlaybackSeconds;
+    {
+        Engine::Watchdog::ScopedPhase queuedPhase("video:audio-position");
+        audioPlaybackSeconds = playbackSecondsFromAudioQueue();
+    }
 
     if (audioPlaybackSeconds)
     {
@@ -1515,7 +1530,10 @@ void HouseVideoPlayer::update(float deltaSeconds)
         m_playbackSeconds += std::max(0.0f, deltaSeconds);
     }
 
-    m_pStreamingSession->setPlaybackPosition(m_playbackSeconds);
+    {
+        Engine::Watchdog::ScopedPhase positionPhase("video:position");
+        m_pStreamingSession->setPlaybackPosition(m_playbackSeconds);
+    }
     uploadReadyVideoFrame(false);
     updateFinishedPlaybackState(deltaSeconds);
 }
@@ -1630,6 +1648,7 @@ bool HouseVideoPlayer::uploadReadyVideoFrame(bool firstFrame)
     std::optional<DecodedVideoFrame> selectedFrame;
 
     {
+        Engine::Watchdog::ScopedPhase lockPhase("video:queue-lock");
         std::lock_guard<std::mutex> lock(m_pStreamingSession->queueMutex);
 
         if (firstFrame && !m_pStreamingSession->videoFrames.empty())
@@ -1657,23 +1676,26 @@ bool HouseVideoPlayer::uploadReadyVideoFrame(bool firstFrame)
     m_presentedFrameSeconds = selectedFrame->presentationSeconds;
     ++m_presentedFrameSerial;
     m_pStreamingSession->queueChanged.notify_all();
-    ensureVideoTexture(selectedFrame->width, selectedFrame->height);
-
-    if (bgfx::isValid(m_videoTextureHandle))
     {
-        const bgfx::Memory *pMemory = copyBgraTextureUploadMemory(
-            selectedFrame->pixels.data(),
-            static_cast<uint32_t>(selectedFrame->pixels.size()));
-        bgfx::updateTexture2D(
-            m_videoTextureHandle,
-            0,
-            0,
-            0,
-            0,
-            static_cast<uint16_t>(selectedFrame->width),
-            static_cast<uint16_t>(selectedFrame->height),
-            pMemory);
-        m_hasActiveFrame = true;
+        Engine::Watchdog::ScopedPhase texturePhase("video:texture");
+        ensureVideoTexture(selectedFrame->width, selectedFrame->height);
+
+        if (bgfx::isValid(m_videoTextureHandle))
+        {
+            const bgfx::Memory *pMemory = copyBgraTextureUploadMemory(
+                selectedFrame->pixels.data(),
+                static_cast<uint32_t>(selectedFrame->pixels.size()));
+            bgfx::updateTexture2D(
+                m_videoTextureHandle,
+                0,
+                0,
+                0,
+                0,
+                static_cast<uint16_t>(selectedFrame->width),
+                static_cast<uint16_t>(selectedFrame->height),
+                pMemory);
+            m_hasActiveFrame = true;
+        }
     }
 
     return true;
@@ -1698,18 +1720,22 @@ void HouseVideoPlayer::updateAudioQueue()
         return;
     }
 
-    if (!ensureAudioStream())
     {
-        std::lock_guard<std::mutex> lock(m_pStreamingSession->queueMutex);
-        m_pStreamingSession->audioChunks.clear();
-        m_pStreamingSession->bufferedAudioFrames = 0;
-        m_pStreamingSession->queueChanged.notify_all();
-        return;
+        Engine::Watchdog::ScopedPhase openPhase("video:audio-open");
+        if (!ensureAudioStream())
+        {
+            std::lock_guard<std::mutex> lock(m_pStreamingSession->queueMutex);
+            m_pStreamingSession->audioChunks.clear();
+            m_pStreamingSession->bufferedAudioFrames = 0;
+            m_pStreamingSession->queueChanged.notify_all();
+            return;
+        }
     }
 
     constexpr int BytesPerAudioFrame = HouseVideoAudioChannels * static_cast<int>(sizeof(float));
     constexpr int TargetQueuedBytes =
         (HouseVideoAudioFrequency * BytesPerAudioFrame * HouseVideoAudioQueueTargetMilliseconds) / 1000;
+    Engine::Watchdog::ScopedPhase queuePhase("video:audio-queue");
     int queuedBytes = SDL_GetAudioStreamQueued(m_pAudioStream);
 
     while (queuedBytes >= 0 && queuedBytes < TargetQueuedBytes)
@@ -1736,7 +1762,13 @@ void HouseVideoPlayer::updateAudioQueue()
         m_pStreamingSession->queueChanged.notify_all();
         const size_t chunkBytes = chunk.samples.size() * sizeof(float);
 
-        if (!SDL_PutAudioStreamData(m_pAudioStream, chunk.samples.data(), static_cast<int>(chunkBytes)))
+        bool putOk = false;
+        {
+            Engine::Watchdog::ScopedPhase putPhase("video:audio-put");
+            putOk = SDL_PutAudioStreamData(m_pAudioStream, chunk.samples.data(), static_cast<int>(chunkBytes));
+        }
+
+        if (!putOk)
         {
             std::cerr << "HouseVideoPlayer: SDL_PutAudioStreamData failed: " << SDL_GetError() << '\n';
             break;
@@ -1754,6 +1786,7 @@ std::optional<float> HouseVideoPlayer::playbackSecondsFromAudioQueue() const
         return std::nullopt;
     }
 
+    Engine::Watchdog::ScopedPhase queuedPhase("video:audio-queued");
     const int queuedBytes = SDL_GetAudioStreamQueued(m_pAudioStream);
 
     if (queuedBytes <= 0)
@@ -1771,6 +1804,7 @@ std::optional<float> HouseVideoPlayer::playbackSecondsFromAudioQueue() const
 
 void HouseVideoPlayer::updateFinishedPlaybackState(float deltaSeconds)
 {
+    Engine::Watchdog::ScopedPhase finishPhase("video:finish");
     if (m_pStreamingSession == nullptr || m_loopPlayback)
     {
         return;

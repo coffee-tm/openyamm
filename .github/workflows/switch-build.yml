@@ -324,7 +324,72 @@ jobs:
           print("OPENYAMM_PATCHED_SDL_SWITCH_TOUCH")
           PY_PATCH_SDL_SWITCH_TOUCH
 
-          cmake -S "$SDL_SRC" -B "$SDL_BLD" -G Ninja \
+          python3 - "$SDL_SRC" <<'PY_PATCH_SDL_SWITCH_AUDIO'
+          import pathlib, sys
+          
+          p = pathlib.Path(sys.argv[1]) / "src/audio/switch/SDL_switchaudio.c"
+          s = p.read_text(encoding="utf-8")
+          
+          start = s.index("static bool SWITCHAUDIO_PlayDevice(")
+          wait_start = s.index("static bool SWITCHAUDIO_WaitDevice(")
+          wait_end = s.index("}\n", wait_start) + 2
+          
+          # OpenYAMM: PlayDevice waited for audren to consume the buffer while SDL held the device lock, so a video opening
+          # its own audio stream (SDL_OpenAudioDeviceStream) could block the main thread forever. The wait moves to
+          # WaitDevice, which SDL calls with no device lock held.
+          replacement = "\n".join([
+              "static bool SWITCHAUDIO_PlayDevice(SDL_AudioDevice *device, const Uint8 *buffer, int buflen)",
+              "{",
+              "    int current = -1;",
+              "    for (int i = 0; i < 2; i++) {",
+              "        if (device->hidden->buffer[i].state == AudioDriverWaveBufState_Free || device->hidden->buffer[i].state == AudioDriverWaveBufState_Done) {",
+              "            current = i;",
+              "            break;",
+              "        }",
+              "    }",
+              "",
+              "    /* paranoia */",
+              "    SDL_assert(buffer == device->hidden->buffer_tmp);",
+              "    SDL_assert(buflen == device->buffer_size);",
+              "",
+              "    if (current >= 0) {",
+              "        Uint8 *ptr = (Uint8 *)(device->hidden->pool + (current * device->buffer_size));",
+              "        memcpy(ptr, device->hidden->buffer_tmp, device->buffer_size);",
+              "        armDCacheFlush(ptr, device->buffer_size);",
+              "        audrvVoiceAddWaveBuf(&device->hidden->driver, 0, &device->hidden->buffer[current]);",
+              "    } else if (!audrvVoiceIsPlaying(&device->hidden->driver, 0)) {",
+              "        audrvVoiceStart(&device->hidden->driver, 0);",
+              "    }",
+              "",
+              "    /* OpenYAMM: hand the buffer over and return. SDL calls PlayDevice with the device lock held, so waiting for audren",
+              "       to consume a buffer here blocks every other thread that opens or resumes an audio stream (the video players do",
+              "       exactly that: SDL_OpenAudioDeviceStream). The wait lives in WaitDevice, which SDL calls without that lock. */",
+              "    audrvUpdate(&device->hidden->driver);",
+              "    return true;",
+              "}",
+              "",
+              "static bool SWITCHAUDIO_WaitDevice(SDL_AudioDevice *device)",
+              "{",
+              "    /* OpenYAMM: block here, outside the device lock, until one of the two wave buffers has been consumed. */",
+              "    for (;;) {",
+              "        audrvUpdate(&device->hidden->driver);",
+              "        for (int i = 0; i < 2; i++) {",
+              "            if (device->hidden->buffer[i].state == AudioDriverWaveBufState_Free || device->hidden->buffer[i].state == AudioDriverWaveBufState_Done) {",
+              "                return true;",
+              "            }",
+              "        }",
+              "        audrenWaitFrame();",
+              "    }",
+              "}",
+          ]) + "\n"
+          s = s[:start] + replacement + s[wait_end:]
+          if "OpenYAMM: block here" not in s or "while (device->hidden->buffer[current].state" in s:
+              raise SystemExit("SDL_switchaudio.c: audio wait patch not applied")
+          p.write_text(s, encoding="utf-8")
+          print("OPENYAMM_PATCHED_SDL_SWITCH_AUDIO")
+          PY_PATCH_SDL_SWITCH_AUDIO
+          
+                    cmake -S "$SDL_SRC" -B "$SDL_BLD" -G Ninja \
             -DCMAKE_TOOLCHAIN_FILE="$DEVKITPRO/cmake/Switch.cmake" \
             -DCMAKE_INSTALL_PREFIX="$DEVKITPRO/portlibs/switch" \
             -DCMAKE_BUILD_TYPE=Release \
