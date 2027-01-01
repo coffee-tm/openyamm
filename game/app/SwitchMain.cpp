@@ -52,7 +52,7 @@ void writeFully(int descriptor, const char *pData, size_t count)
 
 // No allocation, no locks, no std::string: this runs on the faulting thread, after whatever it was doing has already
 // failed once. A file per crash, truncated, beside the log it explains.
-void recordCrash(const char *pWhat, const ThreadExceptionDump *pDump)
+void recordCrash(const char *pWhat, const ThreadExceptionDump *pDump, const char *pDetail = nullptr)
 {
     // A buffer, not a std::string: building one allocates, and this runs on a thread whose heap may be exactly what
     // failed. The path is a literal plus this file's name, well inside 128 bytes.
@@ -94,6 +94,10 @@ void recordCrash(const char *pWhat, const ThreadExceptionDump *pDump)
             static_cast<unsigned long long>(pDump->cpu_gprs[5].x),
             static_cast<unsigned long long>(pDump->cpu_gprs[6].x),
             static_cast<unsigned long long>(pDump->cpu_gprs[7].x));
+    }
+    else if (pDetail != nullptr && pDetail[0] != '\0')
+    {
+        formatted = std::snprintf(text, sizeof(text), "[crash] %s: no register dump\n[crash] %s\n", pWhat, pDetail);
     }
     else
     {
@@ -137,10 +141,39 @@ const void *openyammSwitchExceptionHandlerAnchor()
 namespace
 {
 // An uncaught exception reaches the console as an abort with nothing printed, which is the second way a run ends with
-// no record of where it went. Recording before the abort at least says that a throw, not a fault, ended it.
+// no record of where it went. Recording before the abort at least says that a throw, not a fault, ended it, and the
+// exception itself says which throw it was: its message names the missing file, the failed allocation, the refused
+// thread. __cxa_call_terminate hands the exception to the handler as caught, so current_exception() still sees it.
+void describeActiveException(char *pOut, size_t count)
+{
+    try
+    {
+        const std::exception_ptr pException = std::current_exception();
+
+        if (pException == nullptr)
+        {
+            std::snprintf(pOut, count, "terminate called with no active exception");
+            return;
+        }
+
+        std::rethrow_exception(pException);
+    }
+    catch (const std::exception &exception)
+    {
+        std::snprintf(pOut, count, "uncaught exception: %s",
+            exception.what() != nullptr ? exception.what() : "(what() returned null)");
+    }
+    catch (...)
+    {
+        std::snprintf(pOut, count, "uncaught exception not derived from std::exception");
+    }
+}
+
 void recordTerminate()
 {
-    recordCrash("terminate", nullptr);
+    char detail[400] = {};
+    describeActiveException(detail, sizeof(detail));
+    recordCrash("terminate", nullptr, detail);
     std::abort();
 }
 } // namespace

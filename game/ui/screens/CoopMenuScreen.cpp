@@ -10,6 +10,8 @@
 #include <SDL3/SDL_clipboard.h>
 
 #include <algorithm>
+#include <exception>
+#include <iostream>
 
 namespace OpenYAMM::Game
 {
@@ -115,6 +117,12 @@ void CoopMenuScreen::refreshGames()
     if (!error.empty())
     {
         m_message = error;
+    }
+
+    if (!error.empty() || m_probeFrame)
+    {
+        std::cout << "[coop] refreshGames error=\"" << error << "\" lobby=\"" << m_lobby.text
+                  << "\" localOnly=" << int(m_localOnly) << std::endl;
     }
 }
 
@@ -228,11 +236,50 @@ void CoopMenuScreen::refreshCharacters()
 
 void CoopMenuScreen::drawScreen(float deltaSeconds)
 {
+    try
+    {
+        drawScreenFrame(deltaSeconds);
+    }
+    catch (const std::exception &exception)
+    {
+        std::cerr << "[coop] draw failed: " << exception.what() << std::endl;
+        throw;
+    }
+    catch (...)
+    {
+        std::cerr << "[coop] draw failed: unknown exception" << std::endl;
+        throw;
+    }
+}
+
+void CoopMenuScreen::drawScreenFrame(float deltaSeconds)
+{
+    m_probeFrame = m_probeDraws < 2;
+    ++m_probeDraws;
+
+    if (m_probeFrame)
+    {
+        std::cout << "[coop] draw begin" << std::endl;
+    }
+
     m_sinceRefreshSeconds += deltaSeconds;
     loadDesign("menu/coop");
     beginDesign("CoopMenu");
     drawDesign();
+
+    if (m_probeFrame)
+    {
+        std::cout << "[coop] draw design drawn" << std::endl;
+    }
+
     const State state = m_actions.state();
+
+    if (m_probeFrame)
+    {
+        std::cout << "[coop] draw state hosting=" << int(state.hosting) << " joined=" << int(state.joined)
+                  << " joining=" << int(state.joining) << " localAddress=\"" << state.localAddress
+                  << "\" character=\"" << state.ownCharacter << "\" rules=\"" << state.ownRules << "\"" << std::endl;
+    }
 
     if (!modalOpen() && keyPressed(SDL_SCANCODE_ESCAPE))
     {
@@ -256,6 +303,12 @@ void CoopMenuScreen::drawScreen(float deltaSeconds)
     }
 
     const bool inSession = state.hosting || state.joined || state.joining;
+
+    if (m_probeFrame)
+    {
+        std::cout << "[coop] draw tab=" << (m_tab == Tab::Join ? "join" : "host") << " session=" << int(inSession)
+                  << std::endl;
+    }
 
     if (inSession)
     {
@@ -557,9 +610,19 @@ void CoopMenuScreen::drawHost(const State &state)
 
 void CoopMenuScreen::drawJoin(const State &state)
 {
+    if (m_probeFrame)
+    {
+        std::cout << "[coop] join begin" << std::endl;
+    }
+
     if (!m_charactersRead)
     {
         refreshCharacters();
+    }
+
+    if (m_probeFrame)
+    {
+        std::cout << "[coop] join characters=" << m_characters.size() << std::endl;
     }
 
     // The games are asked for by themselves: on opening, every few seconds, and when the lobby's address changed
@@ -571,7 +634,18 @@ void CoopMenuScreen::drawJoin(const State &state)
         refreshGames();
     }
 
+    if (m_probeFrame)
+    {
+        std::cout << "[coop] join refreshed" << std::endl;
+    }
+
     m_browser.update();
+
+    if (m_probeFrame)
+    {
+        std::cout << "[coop] join browser updated" << std::endl;
+    }
+
     std::vector<CoopLobbyBrowser::Entry> found = m_browser.entries();
 
     // A game hosted on this network with a lobby answers both ways: listed once, by its address.
@@ -588,6 +662,11 @@ void CoopMenuScreen::drawJoin(const State &state)
     if (found.size() >= m_games.size() || m_sinceRefreshSeconds >= AnswerSeconds)
     {
         m_games = std::move(found);
+    }
+
+    if (m_probeFrame)
+    {
+        std::cout << "[coop] join games=" << m_games.size() << std::endl;
     }
 
     const float unit = designScale();

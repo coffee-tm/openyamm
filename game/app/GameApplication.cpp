@@ -18816,6 +18816,7 @@ void GameApplication::openCoopMenuScreen()
     };
     m_screenManager.setActiveScreen(
         std::make_unique<CoopMenuScreen>(*m_pAssetFileSystem, std::move(actions), &m_gameAudioSystem));
+    std::cout << "[coop] screen created" << std::endl;
 }
 
 void GameApplication::openSaveGameScreen()
@@ -19595,6 +19596,7 @@ void GameApplication::renderFrame(int width, int height, float mouseWheelDelta, 
         && !m_loadingOverlayActive)
     {
         m_openCoopMenuInGame = false;
+        std::cout << "[coop] title Multiplayer: opening the multiplayer screen" << std::endl;
         openPauseMenuScreen();
         openCoopMenuScreen();
     }

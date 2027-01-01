@@ -113,6 +113,9 @@ class CoopMenuScreen : public MenuDesignScreen
     };
 
     void drawScreen(float deltaSeconds) override;
+    // drawScreen's body, run inside an exception report that names the screen; the first frames also print the step
+    // they reached, so a crash inside one says where it happened even if it ends the process without a message.
+    void drawScreenFrame(float deltaSeconds);
     void drawSession(const State &state);
     void drawHost(const State &state);
     void drawJoin(const State &state);
@@ -155,6 +158,8 @@ class CoopMenuScreen : public MenuDesignScreen
     // The character files by name, and the one chosen to join with (empty: the game's own character).
     std::vector<std::pair<std::string, std::string>> m_characters;
     bool m_charactersRead = false;
+    unsigned m_probeDraws = 0;
+    bool m_probeFrame = false;
     std::string m_character;
     float m_charactersScroll = 0.0f;
 };

@@ -2,6 +2,8 @@
 
 #include "engine/net/NetAddress.h"
 
+#include <exception>
+#include <iostream>
 #include <memory>
 #include <mutex>
 #include <optional>
@@ -33,13 +35,41 @@ public:
             return;
         }
 
-        std::thread([pShared = m_pShared, withPort]()
-            {
-                const std::optional<Engine::NetAddress> address = Engine::parseNetAddress(withPort);
-                const std::lock_guard<std::mutex> lock(pShared->mutex);
-                pShared->address = address;
-                pShared->done = true;
-            }).detach();
+        // A lookup that fails ends the asking, not the game: an exception leaving a std::thread calls std::terminate,
+        // and a console that cannot start the thread (or a resolver that throws) must leave the game running with the
+        // lobby marked as not found, which the browser asks again after its retry delay.
+        const auto finish = [](const std::shared_ptr<Shared> &pShared, const std::optional<Engine::NetAddress> &address)
+        {
+            const std::lock_guard<std::mutex> lock(pShared->mutex);
+            pShared->address = address;
+            pShared->done = true;
+        };
+
+        try
+        {
+            std::thread([pShared = m_pShared, withPort, finish]()
+                {
+                    try
+                    {
+                        finish(pShared, Engine::parseNetAddress(withPort));
+                    }
+                    catch (const std::exception &exception)
+                    {
+                        std::cerr << "[coop] lobby lookup failed: " << exception.what() << std::endl;
+                        finish(pShared, std::nullopt);
+                    }
+                    catch (...)
+                    {
+                        std::cerr << "[coop] lobby lookup failed: unknown exception" << std::endl;
+                        finish(pShared, std::nullopt);
+                    }
+                }).detach();
+        }
+        catch (const std::exception &exception)
+        {
+            std::cerr << "[coop] lobby lookup thread could not start: " << exception.what() << std::endl;
+            finish(m_pShared, std::nullopt);
+        }
     }
 
     const std::string &text() const
