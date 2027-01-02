@@ -17146,9 +17146,52 @@ std::vector<std::string> GameApplication::coopContentIdentity() const
 {
     std::vector<std::string> lines;
 
-    for (const auto &[packageId, schema] : m_gameDataLoader.getLoadedContentPackageSchemas())
+    // The world packages this installation has, not only the one whose archives are open. A packaged release mounts
+    // the active world's maps, art and models alone (AssetFileSystem::mountContentPacks), and the mounted manifests
+    // behind getLoadedContentPackageSchemas are that world's and its dependencies' only. Two games with the same
+    // installed content but different active worlds then named different packages and could not join each other:
+    // a guest in Hesper, the preview world, was refused by a host in another world for a package the host has too.
+    // Every installed world's tables pack is mounted whatever the active world is, so every world's manifest can be
+    // read on both sides and both lists hold the same world packages.
+    std::vector<WorldManifest> installedWorlds;
+    std::string installedWorldError;
+
+    if (m_pAssetFileSystem != nullptr
+        && loadInstalledWorldManifests(*m_pAssetFileSystem, installedWorlds, installedWorldError))
     {
-        lines.push_back("package " + packageId + " schema " + std::to_string(schema));
+        std::unordered_set<std::string> worldPackageIds;
+
+        for (const WorldManifest &manifest : installedWorlds)
+        {
+            worldPackageIds.insert(manifest.id);
+        }
+
+        // What is not a world package: the engine's, the content mods' and the active ruleset's.
+        for (const auto &[packageId, schema] : m_gameDataLoader.getLoadedContentPackageSchemas())
+        {
+            if (!worldPackageIds.contains(packageId))
+            {
+                lines.push_back("package " + packageId + " schema " + std::to_string(schema));
+            }
+        }
+
+        for (const WorldManifest &manifest : installedWorlds)
+        {
+            lines.push_back("package " + manifest.id + " schema " + std::to_string(manifest.contentSchemaVersion));
+        }
+    }
+    else
+    {
+        if (!installedWorldError.empty())
+        {
+            std::cerr << "GameApplication: co-op content identity could not list the installed worlds: "
+                      << installedWorldError << '\n';
+        }
+
+        for (const auto &[packageId, schema] : m_gameDataLoader.getLoadedContentPackageSchemas())
+        {
+            lines.push_back("package " + packageId + " schema " + std::to_string(schema));
+        }
     }
 
     std::sort(lines.begin(), lines.end());
