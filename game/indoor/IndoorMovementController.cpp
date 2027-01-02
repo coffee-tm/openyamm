@@ -3169,6 +3169,8 @@ IndoorMoveState IndoorMovementController::resolveMoveSingleStep(
             }
         }
 
+        // Exact edges: the sloped underside of a stair landing, extended past its edge, would be a ceiling over the
+        // landing itself and hold the body there.
         IndoorCeilingSample ceiling = sampleIndoorCeiling(
             *m_pIndoorMapData,
             vertices,
@@ -3177,7 +3179,8 @@ IndoorMoveState IndoorMovementController::resolveMoveSingleStep(
             resolvedFootZ,
             floor.hasFloor && floor.sectorId >= 0 ? std::optional<int16_t>(floor.sectorId) : preferredSectorId,
             &nonBlockingMechanismFaceMask,
-            &geometryCache);
+            &geometryCache,
+            0.0f);
 
         if (ceiling.hasCeiling && !flying && resolvedFootZ + body.height > ceiling.height)
         {
@@ -4623,9 +4626,11 @@ IndoorMoveState IndoorMovementController::resolveMoveSingleStep(
 
         // A monster falling onto a slope it can walk rests on its body's round bottom, with its feet radius / normal.z
         // - radius over the ground under them: more than the landing's snap on any steep slope, so it never landed and
-        // slid along in the air (OY-878). It lands where the slope carries it.
+        // slid along in the air (OY-878). It lands where the slope carries it. So does the party, but only while nothing
+        // moves it: the short hops of a party walking over steep creases carry it past spots where a grounded one stops
+        // for good, and a landing there would stop it on slopes it can climb.
         if (nearestHit->type == SweptCollisionHitType::Floor
-            && !steepSlopesClimbable
+            && (!steepSlopesClimbable || (wasAirborne && stepX * stepX + stepY * stepY <= 0.0001f))
             && !flying
             && !lockVerticalPosition
             && !sweptRequest.jumpRequested

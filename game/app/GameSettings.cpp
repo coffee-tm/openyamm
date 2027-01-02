@@ -512,6 +512,7 @@ GameSettings GameSettings::createDefault()
     settings.shadows = true;
     settings.ambientOcclusion = true;
     settings.ambientOcclusionStrength = 50;
+    settings.softParticles = true;
     settings.antialiasing = 4;
     settings.sharpening = 50;
     settings.debugConsole = false;
@@ -523,7 +524,8 @@ GameSettings GameSettings::createDefault()
 bool migrateGameSettings(GameSettings &settings)
 {
     constexpr uint32_t PlayerChoicesSettingsProfileVersion = 5;
-    static_assert(CurrentSettingsProfileVersion == PlayerChoicesSettingsProfileVersion);
+    constexpr uint32_t SoftParticlesSettingsProfileVersion = 6;
+    static_assert(CurrentSettingsProfileVersion == SoftParticlesSettingsProfileVersion);
 
     if (settings.settingsProfileVersion > CurrentSettingsProfileVersion)
     {
@@ -545,6 +547,17 @@ bool migrateGameSettings(GameSettings &settings)
         migrated = true;
     }
 
+    if (settings.settingsProfileVersion < SoftParticlesSettingsProfileVersion)
+    {
+        // New and on by default with the high preset: a player without its ambient occlusion keeps the lighter mix.
+        if (!settings.fileState.storedKeys.contains("video.soft_particles"))
+        {
+            settings.softParticles = settings.softParticles && settings.ambientOcclusion;
+        }
+        settings.settingsProfileVersion = SoftParticlesSettingsProfileVersion;
+        migrated = true;
+    }
+
     return migrated;
 }
 
@@ -555,7 +568,7 @@ bool migrateLegacySwitchSettings(GameSettings &settings)
     // not compiled in); such a file already holds only the player's choices on top of the Switch defaults, so
     // relabel it and keep every value. Do not run Android's first-install migration here - its resets would
     // overwrite an existing console's settings. Future console-only changes get their own checks in this function.
-    constexpr uint32_t CurrentSwitchSettingsProfileVersion = 5;
+    constexpr uint32_t CurrentSwitchSettingsProfileVersion = 6;
     static_assert(CurrentSwitchSettingsProfileVersion == CurrentSettingsProfileVersion);
 
     if (settings.settingsProfileName == "switch"
@@ -1827,6 +1840,10 @@ std::optional<GameSettings> parseGameSettingsDocument(const IniDocument &documen
         {
             settings.bloomStrength = std::clamp(parsed, 0, 100);
         }
+    }
+    if (const std::optional<std::string> value = getIniValue(document, "video", "soft_particles"))
+    {
+        parseBoolValue(*value, settings.softParticles);
     }
     if (const std::optional<std::string> value = getIniValue(document, "video", "cinematic_grading"))
     {
@@ -3337,6 +3354,7 @@ std::vector<SettingsEntry> serializeGameSettings(const GameSettings &settings)
     serializer.add("ambient_occlusion_strength", settings.ambientOcclusionStrength);
     serializer.add("bloom", boolValue(settings.bloom));
     serializer.add("bloom_strength", settings.bloomStrength);
+    serializer.add("soft_particles", boolValue(settings.softParticles));
     serializer.add("cinematic_grading", boolValue(settings.cinematicGrading));
     serializer.add("cinematic_strength", settings.cinematicStrength);
     serializer.add("sharpening", settings.sharpening);

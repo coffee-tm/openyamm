@@ -601,19 +601,20 @@ actors:
   skin: m398_a
   animation:
     cast: Attack
-    run: Jog
-    stride_length: 1.4508
-    run_stride_length: 1.2224
+    run: Running
+    stride_length: 1.50
+    run_stride_length: 2.30
     sprint: Sprint
-    sprint_stride_length: 1.6588
-    upper_body_root: Bip01 Spine1
+    sprint_stride_length: 3.00
+    upper_body_root: B_Spine1
     look:
-      nodes: [Bip01 Head]
-      max_yaw_degrees: 45
-      max_pitch_degrees: 25
+      nodes: [B_Head]
+      max_yaw_degrees: 24
+      max_pitch_degrees: 15
+      min_pitch_degrees: -2
     events:
-      attack_melee: {impact: 0.75}
-      attack_ranged: {impact: 0.75}
+      attack_melee: {impact: 0.767}
+      attack_ranged: {impact: 0.767}
   clips:
     standing: Standing
     walking: Walking
@@ -622,13 +623,13 @@ actors:
     hit: Hit
     dying: Death
     dead: Dead
-    fidget: FidgetLong
+    fidget: Fidget
   attachments:
-  - model: worlds/mm7/models/mm7_m398_sword.glb
+  - model: worlds/mm7/models/mm7_m398_sword_opus.glb
     node: Sword
-  - model: worlds/mm7/models/mm7_m398_arrows.glb
+  - model: worlds/mm7/models/mm7_m398_arrows_opus.glb
     node: Arrows
-  - model: worlds/mm7/models/mm7_m398_arrows_flank.glb
+  - model: worlds/mm7/models/mm7_m398_arrows_flank_opus.glb
     node: ArrowsFlank
 
 # Skeleton Warrior (398), palette 63 blue
@@ -640,19 +641,20 @@ actors:
   skin: m398_b
   animation:
     cast: Attack
-    run: Jog
-    stride_length: 1.4508
-    run_stride_length: 1.2224
+    run: Running
+    stride_length: 1.50
+    run_stride_length: 2.30
     sprint: Sprint
-    sprint_stride_length: 1.6588
-    upper_body_root: Bip01 Spine1
+    sprint_stride_length: 3.00
+    upper_body_root: B_Spine1
     look:
-      nodes: [Bip01 Head]
-      max_yaw_degrees: 45
-      max_pitch_degrees: 25
+      nodes: [B_Head]
+      max_yaw_degrees: 24
+      max_pitch_degrees: 15
+      min_pitch_degrees: -2
     events:
-      attack_melee: {impact: 0.75}
-      attack_ranged: {impact: 0.75}
+      attack_melee: {impact: 0.767}
+      attack_ranged: {impact: 0.767}
   clips:
     standing: Standing
     walking: Walking
@@ -663,11 +665,11 @@ actors:
     dead: Dead
     fidget: Fidget
   attachments:
-  - model: worlds/mm7/models/mm7_m398_sword.glb
+  - model: worlds/mm7/models/mm7_m398_sword_opus.glb
     node: Sword
-  - model: worlds/mm7/models/mm7_m398_arrows.glb
+  - model: worlds/mm7/models/mm7_m398_arrows_opus.glb
     node: Arrows
-  - model: worlds/mm7/models/mm7_m398_arrows_flank.glb
+  - model: worlds/mm7/models/mm7_m398_arrows_flank_opus.glb
     node: ArrowsFlank
 
 # Skeleton Lord (399), palette 64 brown-red
@@ -679,19 +681,20 @@ actors:
   skin: m398_c
   animation:
     cast: Attack
-    run: Jog
-    stride_length: 1.4508
-    run_stride_length: 1.2224
+    run: Running
+    stride_length: 1.50
+    run_stride_length: 2.30
     sprint: Sprint
-    sprint_stride_length: 1.6588
-    upper_body_root: Bip01 Spine1
+    sprint_stride_length: 3.00
+    upper_body_root: B_Spine1
     look:
-      nodes: [Bip01 Head]
-      max_yaw_degrees: 45
-      max_pitch_degrees: 25
+      nodes: [B_Head]
+      max_yaw_degrees: 24
+      max_pitch_degrees: 15
+      min_pitch_degrees: -2
     events:
-      attack_melee: {impact: 0.75}
-      attack_ranged: {impact: 0.75}
+      attack_melee: {impact: 0.767}
+      attack_ranged: {impact: 0.767}
   clips:
     standing: Standing
     walking: Walking
@@ -702,11 +705,11 @@ actors:
     dead: Dead
     fidget: Fidget
   attachments:
-  - model: worlds/mm7/models/mm7_m398_sword.glb
+  - model: worlds/mm7/models/mm7_m398_sword_opus.glb
     node: Sword
-  - model: worlds/mm7/models/mm7_m398_arrows.glb
+  - model: worlds/mm7/models/mm7_m398_arrows_opus.glb
     node: Arrows
-  - model: worlds/mm7/models/mm7_m398_arrows_flank.glb
+  - model: worlds/mm7/models/mm7_m398_arrows_flank_opus.glb
     node: ArrowsFlank
 
 # MM7 Wight (m430, descriptors 421-423), Claude rig-first project level_generation/creatures/mm7_m430_claude:
@@ -731,8 +734,8 @@ actors:
       max_yaw_degrees: 45
       max_pitch_degrees: 25
     events:
-      attack_melee: {impact: 0.862}
-      attack_ranged: {impact: 0.862}
+      attack_melee: {impact: 0.600}
+      attack_ranged: {impact: 0.600}
   clips:
     standing: Standing
     walking: Walking
@@ -743,7 +746,7 @@ actors:
     dead: Dead
     fidget: Fidget
   attachments:
-  - model: worlds/mm7/models/mm7_m430_dagger.glb
+  - model: worlds/mm7/models/mm7_m430_dagger_astra.glb
     node: Dagger
 
 # Wraith (422), palette 112 white robe
@@ -765,8 +768,8 @@ actors:
       max_yaw_degrees: 45
       max_pitch_degrees: 25
     events:
-      attack_melee: {impact: 0.862}
-      attack_ranged: {impact: 0.862}
+      attack_melee: {impact: 0.600}
+      attack_ranged: {impact: 0.600}
   clips:
     standing: Standing
     walking: Walking
@@ -777,7 +780,7 @@ actors:
     dead: Dead
     fidget: Fidget
   attachments:
-  - model: worlds/mm7/models/mm7_m430_dagger.glb
+  - model: worlds/mm7/models/mm7_m430_dagger_astra.glb
     node: Dagger
 
 # Barrow Wight (423), palette 113 red robe
@@ -799,8 +802,8 @@ actors:
       max_yaw_degrees: 45
       max_pitch_degrees: 25
     events:
-      attack_melee: {impact: 0.862}
-      attack_ranged: {impact: 0.862}
+      attack_melee: {impact: 0.600}
+      attack_ranged: {impact: 0.600}
   clips:
     standing: Standing
     walking: Walking
@@ -811,7 +814,7 @@ actors:
     dead: Dead
     fidget: Fidget
   attachments:
-  - model: worlds/mm7/models/mm7_m430_dagger.glb
+  - model: worlds/mm7/models/mm7_m430_dagger_astra.glb
     node: Dagger
 
 # MM7 Lich (m270, descriptors 289-291), Claude rig-first project level_generation/creatures/mm7_m270_claude: skull,
@@ -827,22 +830,22 @@ actors:
   animation:
     cast: Attack
     run: Jog
-    stride_length: 1.7572
-    run_stride_length: 2.2601
+    stride_length: 1.23
+    run_stride_length: 1.55
     upper_body_root: B_Spine
     sockets:
-      staff_head: {node: Staff, offset: [0, 0.575, 0]}
+      staff_head: {node: Staff, offset: [0, 0.546, 0]}
     look:
       nodes: [B_Neck, B_Head]
       max_yaw_degrees: 45
       max_pitch_degrees: 25
     events:
-      attack_melee: {impact: 0.906}
-      attack_ranged: {impact: 0.906, glow: [staff_head], glow_effect: openyamm:fx/casting_sparkles}
-      cast: {impact: 0.906, glow: [staff_head], glow_effect: openyamm:fx/casting_sparkles}
+      attack_melee: {impact: 0.633}
+      attack_ranged: {impact: 0.633, glow: [staff_head], glow_effect: openyamm:fx/casting_sparkles, release: staff_head}
+      cast: {impact: 0.633, glow: [staff_head], glow_effect: openyamm:fx/casting_sparkles, release: staff_head}
   clips:
     standing: Standing
-    walking: Walk2
+    walking: Walking
     attack_melee: Attack
     attack_ranged: Attack
     hit: Hit
@@ -850,7 +853,7 @@ actors:
     dead: Dead
     fidget: Fidget
   attachments:
-  - model: worlds/mm7/models/mm7_m270_staff.glb
+  - model: worlds/mm7/models/mm7_m270_staff_opus.glb
     node: Staff
 
 # Power Lich (290), palette 272 silver chain
@@ -862,22 +865,22 @@ actors:
   animation:
     cast: Attack
     run: Jog
-    stride_length: 1.7572
-    run_stride_length: 2.2601
+    stride_length: 1.23
+    run_stride_length: 1.55
     upper_body_root: B_Spine
     sockets:
-      staff_head: {node: Staff, offset: [0, 0.575, 0]}
+      staff_head: {node: Staff, offset: [0, 0.546, 0]}
     look:
       nodes: [B_Neck, B_Head]
       max_yaw_degrees: 45
       max_pitch_degrees: 25
     events:
-      attack_melee: {impact: 0.906}
-      attack_ranged: {impact: 0.906, glow: [staff_head], glow_effect: openyamm:fx/casting_sparkles}
-      cast: {impact: 0.906, glow: [staff_head], glow_effect: openyamm:fx/casting_sparkles}
+      attack_melee: {impact: 0.633}
+      attack_ranged: {impact: 0.633, glow: [staff_head], glow_effect: openyamm:fx/casting_sparkles, release: staff_head}
+      cast: {impact: 0.633, glow: [staff_head], glow_effect: openyamm:fx/casting_sparkles, release: staff_head}
   clips:
     standing: Standing
-    walking: Walk2
+    walking: Walking
     attack_melee: Attack
     attack_ranged: Attack
     hit: Hit
@@ -885,7 +888,7 @@ actors:
     dead: Dead
     fidget: Fidget
   attachments:
-  - model: worlds/mm7/models/mm7_m270_staff.glb
+  - model: worlds/mm7/models/mm7_m270_staff_opus.glb
     node: Staff
 
 # Lich King (291), palette 273 rose-gold chain
@@ -897,22 +900,22 @@ actors:
   animation:
     cast: Attack
     run: Jog
-    stride_length: 1.7572
-    run_stride_length: 2.2601
+    stride_length: 1.23
+    run_stride_length: 1.55
     upper_body_root: B_Spine
     sockets:
-      staff_head: {node: Staff, offset: [0, 0.575, 0]}
+      staff_head: {node: Staff, offset: [0, 0.546, 0]}
     look:
       nodes: [B_Neck, B_Head]
       max_yaw_degrees: 45
       max_pitch_degrees: 25
     events:
-      attack_melee: {impact: 0.906}
-      attack_ranged: {impact: 0.906, glow: [staff_head], glow_effect: openyamm:fx/casting_sparkles}
-      cast: {impact: 0.906, glow: [staff_head], glow_effect: openyamm:fx/casting_sparkles}
+      attack_melee: {impact: 0.633}
+      attack_ranged: {impact: 0.633, glow: [staff_head], glow_effect: openyamm:fx/casting_sparkles, release: staff_head}
+      cast: {impact: 0.633, glow: [staff_head], glow_effect: openyamm:fx/casting_sparkles, release: staff_head}
   clips:
     standing: Standing
-    walking: Walk2
+    walking: Walking
     attack_melee: Attack
     attack_ranged: Attack
     hit: Hit
@@ -920,12 +923,10 @@ actors:
     dead: Dead
     fidget: Fidget
   attachments:
-  - model: worlds/mm7/models/mm7_m270_staff.glb
+  - model: worlds/mm7/models/mm7_m270_staff_opus.glb
     node: Staff
 
-# MM7 Ghoul (m470, descriptors 454-456), Claude rig-first project level_generation/creatures/mm7_m470_claude:
-# one-skin body with rigid curled claws, planted zombie lunge cut after the reach; tiers recolour only the hair.
-# Native stand 198 px x 1.0 = 198 units over the 1.730 m Standing pose (all tiers 1.0).
+# MM7 Ghoul, descriptors 454-456, mm7_m470_astra. Hair uses palettes 511, 517 and 525.
 # Ghast (454), palette 511 ash-blond hair
 - descriptor: Ghoul A
   model: worlds/mm7/models/mm7_m470.glb
@@ -935,18 +936,18 @@ actors:
   animation:
     cast: Attack
     run: Running
-    stride_length: 1.741
-    run_stride_length: 1.8
+    stride_length: 1.55
+    run_stride_length: 2.21
     sprint: Sprint
-    sprint_stride_length: 3.9194
+    sprint_stride_length: 3.919
     upper_body_root: B_Spine
     look:
       nodes: [B_Neck, B_Head]
-      max_yaw_degrees: 45
-      max_pitch_degrees: 25
+      max_yaw_degrees: 35
+      max_pitch_degrees: 15
     events:
-      attack_melee: {impact: 0.954}
-      attack_ranged: {impact: 0.954}
+      attack_melee: {impact: 0.63333}
+      attack_ranged: {impact: 0.63333}
   clips:
     standing: Standing
     walking: Walking
@@ -966,18 +967,18 @@ actors:
   animation:
     cast: Attack
     run: Running
-    stride_length: 1.741
-    run_stride_length: 1.8
+    stride_length: 1.55
+    run_stride_length: 2.21
     sprint: Sprint
-    sprint_stride_length: 3.9194
+    sprint_stride_length: 3.919
     upper_body_root: B_Spine
     look:
       nodes: [B_Neck, B_Head]
-      max_yaw_degrees: 45
-      max_pitch_degrees: 25
+      max_yaw_degrees: 35
+      max_pitch_degrees: 15
     events:
-      attack_melee: {impact: 0.954}
-      attack_ranged: {impact: 0.954}
+      attack_melee: {impact: 0.63333}
+      attack_ranged: {impact: 0.63333}
   clips:
     standing: Standing
     walking: Walking
@@ -997,18 +998,18 @@ actors:
   animation:
     cast: Attack
     run: Running
-    stride_length: 1.741
-    run_stride_length: 1.8
+    stride_length: 1.55
+    run_stride_length: 2.21
     sprint: Sprint
-    sprint_stride_length: 3.9194
+    sprint_stride_length: 3.919
     upper_body_root: B_Spine
     look:
       nodes: [B_Neck, B_Head]
-      max_yaw_degrees: 45
-      max_pitch_degrees: 25
+      max_yaw_degrees: 35
+      max_pitch_degrees: 15
     events:
-      attack_melee: {impact: 0.954}
-      attack_ranged: {impact: 0.954}
+      attack_melee: {impact: 0.63333}
+      attack_ranged: {impact: 0.63333}
   clips:
     standing: Standing
     walking: Walking
@@ -1710,12 +1711,12 @@ actors:
     sockets:
       arrow_release: Socket_Arrow_Release
     run: Jog
-    stride_length: 1.4323
-    run_stride_length: 2.4562
+    stride_length: 1.537
+    run_stride_length: 2.341
     upper_body_root: B_Spine
     look:
-      max_pitch_degrees: 25
-      max_yaw_degrees: 45
+      max_pitch_degrees: 15
+      max_yaw_degrees: 30
       nodes:
       - B_Neck
       - B_Head
@@ -1734,11 +1735,6 @@ actors:
     dying: Death
     dead: Dead
     fidget: Fidget
-  attachments:
-  - model: worlds/mm7/models/mm7_m214_bow.glb
-    node: Bow
-  - model: worlds/mm7/models/mm7_m214_arrow.glb
-    node: Arrow
 - descriptor: Elf Archer B
   model: worlds/mm7/models/mm7_m214.glb
   scale: 119.54
@@ -1748,12 +1744,12 @@ actors:
     sockets:
       arrow_release: Socket_Arrow_Release
     run: Jog
-    stride_length: 1.4323
-    run_stride_length: 2.4562
+    stride_length: 1.537
+    run_stride_length: 2.341
     upper_body_root: B_Spine
     look:
-      max_pitch_degrees: 25
-      max_yaw_degrees: 45
+      max_pitch_degrees: 15
+      max_yaw_degrees: 30
       nodes:
       - B_Neck
       - B_Head
@@ -1772,11 +1768,6 @@ actors:
     dying: Death
     dead: Dead
     fidget: Fidget
-  attachments:
-  - model: worlds/mm7/models/mm7_m214_bow.glb
-    node: Bow
-  - model: worlds/mm7/models/mm7_m214_arrow.glb
-    node: Arrow
 - descriptor: Elf Archer C
   model: worlds/mm7/models/mm7_m214.glb
   scale: 119.54
@@ -1786,12 +1777,12 @@ actors:
     sockets:
       arrow_release: Socket_Arrow_Release
     run: Jog
-    stride_length: 1.4323
-    run_stride_length: 2.4562
+    stride_length: 1.537
+    run_stride_length: 2.341
     upper_body_root: B_Spine
     look:
-      max_pitch_degrees: 25
-      max_yaw_degrees: 45
+      max_pitch_degrees: 15
+      max_yaw_degrees: 30
       nodes:
       - B_Neck
       - B_Head
@@ -1810,11 +1801,6 @@ actors:
     dying: Death
     dead: Dead
     fidget: Fidget
-  attachments:
-  - model: worlds/mm7/models/mm7_m214_bow.glb
-    node: Bow
-  - model: worlds/mm7/models/mm7_m214_arrow.glb
-    node: Arrow
 - descriptor: Elf Spearman A
   model: worlds/mm7/models/mm7_m218.glb
   scale: 101.49
@@ -2249,7 +2235,7 @@ actors:
 
 # ---- MM7 batch J peasants (2026-10-20): reduced exports of level_generation/creatures/mm7_<id>_reduce_claude/,
 # production projects mm7_<id>_claude/ (READMEs list the clips, gates and limits).
-# MM7 Peasant Dwarf Male m302 (322-330): one body, nine palette looks (cloth + hair ramps); club attachment on node Sword. Peasant: no attack clip (the native attack is the walk), attack binds to Standing; no run.
+# MM7 Peasant Dwarf Male m302 (322-330): one body, nine palette looks (cloth + hair ramps); club attachment on node Sword. Step and overhead club strike.
 - descriptor: Peasant Dwarf MaleA A
   model: worlds/mm7/models/mm7_m302.glb
   scale: 89.57
@@ -2258,19 +2244,22 @@ actors:
   animation:
     cast: Standing
     run: Jog
-    stride_length: 1.22
-    run_stride_length: 1.7295
+    stride_length: 1.0354
+    run_stride_length: 1.6052
     upper_body_root: B_Spine
     look:
-      max_pitch_degrees: 25
-      max_yaw_degrees: 45
+      max_pitch_degrees: 15
+      max_yaw_degrees: 30
       nodes:
       - B_Neck
       - B_Head
+    events:
+      attack_melee:
+        impact: 0.667
   clips:
     standing: Standing
     walking: Walking
-    attack_melee: Standing
+    attack_melee: Attack
     attack_ranged: Standing
     hit: Hit
     dying: Death
@@ -2287,19 +2276,22 @@ actors:
   animation:
     cast: Standing
     run: Jog
-    stride_length: 1.22
-    run_stride_length: 1.7295
+    stride_length: 1.0354
+    run_stride_length: 1.6052
     upper_body_root: B_Spine
     look:
-      max_pitch_degrees: 25
-      max_yaw_degrees: 45
+      max_pitch_degrees: 15
+      max_yaw_degrees: 30
       nodes:
       - B_Neck
       - B_Head
+    events:
+      attack_melee:
+        impact: 0.667
   clips:
     standing: Standing
     walking: Walking
-    attack_melee: Standing
+    attack_melee: Attack
     attack_ranged: Standing
     hit: Hit
     dying: Death
@@ -2316,19 +2308,22 @@ actors:
   animation:
     cast: Standing
     run: Jog
-    stride_length: 1.22
-    run_stride_length: 1.7295
+    stride_length: 1.0354
+    run_stride_length: 1.6052
     upper_body_root: B_Spine
     look:
-      max_pitch_degrees: 25
-      max_yaw_degrees: 45
+      max_pitch_degrees: 15
+      max_yaw_degrees: 30
       nodes:
       - B_Neck
       - B_Head
+    events:
+      attack_melee:
+        impact: 0.667
   clips:
     standing: Standing
     walking: Walking
-    attack_melee: Standing
+    attack_melee: Attack
     attack_ranged: Standing
     hit: Hit
     dying: Death
@@ -2345,19 +2340,22 @@ actors:
   animation:
     cast: Standing
     run: Jog
-    stride_length: 1.22
-    run_stride_length: 1.7295
+    stride_length: 1.0354
+    run_stride_length: 1.6052
     upper_body_root: B_Spine
     look:
-      max_pitch_degrees: 25
-      max_yaw_degrees: 45
+      max_pitch_degrees: 15
+      max_yaw_degrees: 30
       nodes:
       - B_Neck
       - B_Head
+    events:
+      attack_melee:
+        impact: 0.667
   clips:
     standing: Standing
     walking: Walking
-    attack_melee: Standing
+    attack_melee: Attack
     attack_ranged: Standing
     hit: Hit
     dying: Death
@@ -2374,19 +2372,22 @@ actors:
   animation:
     cast: Standing
     run: Jog
-    stride_length: 1.22
-    run_stride_length: 1.7295
+    stride_length: 1.0354
+    run_stride_length: 1.6052
     upper_body_root: B_Spine
     look:
-      max_pitch_degrees: 25
-      max_yaw_degrees: 45
+      max_pitch_degrees: 15
+      max_yaw_degrees: 30
       nodes:
       - B_Neck
       - B_Head
+    events:
+      attack_melee:
+        impact: 0.667
   clips:
     standing: Standing
     walking: Walking
-    attack_melee: Standing
+    attack_melee: Attack
     attack_ranged: Standing
     hit: Hit
     dying: Death
@@ -2403,19 +2404,22 @@ actors:
   animation:
     cast: Standing
     run: Jog
-    stride_length: 1.22
-    run_stride_length: 1.7295
+    stride_length: 1.0354
+    run_stride_length: 1.6052
     upper_body_root: B_Spine
     look:
-      max_pitch_degrees: 25
-      max_yaw_degrees: 45
+      max_pitch_degrees: 15
+      max_yaw_degrees: 30
       nodes:
       - B_Neck
       - B_Head
+    events:
+      attack_melee:
+        impact: 0.667
   clips:
     standing: Standing
     walking: Walking
-    attack_melee: Standing
+    attack_melee: Attack
     attack_ranged: Standing
     hit: Hit
     dying: Death
@@ -2432,19 +2436,22 @@ actors:
   animation:
     cast: Standing
     run: Jog
-    stride_length: 1.22
-    run_stride_length: 1.7295
+    stride_length: 1.0354
+    run_stride_length: 1.6052
     upper_body_root: B_Spine
     look:
-      max_pitch_degrees: 25
-      max_yaw_degrees: 45
+      max_pitch_degrees: 15
+      max_yaw_degrees: 30
       nodes:
       - B_Neck
       - B_Head
+    events:
+      attack_melee:
+        impact: 0.667
   clips:
     standing: Standing
     walking: Walking
-    attack_melee: Standing
+    attack_melee: Attack
     attack_ranged: Standing
     hit: Hit
     dying: Death
@@ -2461,19 +2468,22 @@ actors:
   animation:
     cast: Standing
     run: Jog
-    stride_length: 1.22
-    run_stride_length: 1.7295
+    stride_length: 1.0354
+    run_stride_length: 1.6052
     upper_body_root: B_Spine
     look:
-      max_pitch_degrees: 25
-      max_yaw_degrees: 45
+      max_pitch_degrees: 15
+      max_yaw_degrees: 30
       nodes:
       - B_Neck
       - B_Head
+    events:
+      attack_melee:
+        impact: 0.667
   clips:
     standing: Standing
     walking: Walking
-    attack_melee: Standing
+    attack_melee: Attack
     attack_ranged: Standing
     hit: Hit
     dying: Death
@@ -2490,19 +2500,22 @@ actors:
   animation:
     cast: Standing
     run: Jog
-    stride_length: 1.22
-    run_stride_length: 1.7295
+    stride_length: 1.0354
+    run_stride_length: 1.6052
     upper_body_root: B_Spine
     look:
-      max_pitch_degrees: 25
-      max_yaw_degrees: 45
+      max_pitch_degrees: 15
+      max_yaw_degrees: 30
       nodes:
       - B_Neck
       - B_Head
+    events:
+      attack_melee:
+        impact: 0.667
   clips:
     standing: Standing
     walking: Walking
-    attack_melee: Standing
+    attack_melee: Attack
     attack_ranged: Standing
     hit: Hit
     dying: Death
@@ -3297,7 +3310,7 @@ actors:
   attachments:
   - model: worlds/mm7/models/mm7_m322_staff.glb
     node: Sword
-# MM7 Peasant Goblin Male 7m452 (439-447): one body, nine palette looks (three regions); billhook attachment on node Sword; no attack.
+# MM7 Peasant Goblin Male 7m452 (439-447): one body, nine palette looks (three regions); billhook attachment on node Sword, two-handed Attack.
 - descriptor: Peasant Goblin Male A A
   model: worlds/mm7/models/mm7_7m452.glb
   scale: 107.79
@@ -3306,26 +3319,29 @@ actors:
   animation:
     cast: Standing
     run: Jog
-    stride_length: 1.957
-    run_stride_length: 1.7791
+    stride_length: 1.49
+    run_stride_length: 2.1
     upper_body_root: B_Spine
     look:
-      max_pitch_degrees: 25
-      max_yaw_degrees: 45
+      max_pitch_degrees: 15
+      max_yaw_degrees: 30
       nodes:
       - B_Neck
       - B_Head
+    events:
+      attack_melee:
+        impact: 0.8
   clips:
     standing: Standing
     walking: Walking
-    attack_melee: Standing
+    attack_melee: Attack
     attack_ranged: Standing
     hit: Hit
     dying: Death
     dead: Dead
     fidget: Fidget
   attachments:
-  - model: worlds/mm7/models/mm7_7m452_billhook.glb
+  - model: worlds/mm7/models/mm7_7m452_billhook_astra.glb
     node: Sword
 - descriptor: Peasant Goblin Male A B
   model: worlds/mm7/models/mm7_7m452.glb
@@ -3335,26 +3351,29 @@ actors:
   animation:
     cast: Standing
     run: Jog
-    stride_length: 1.957
-    run_stride_length: 1.7791
+    stride_length: 1.49
+    run_stride_length: 2.1
     upper_body_root: B_Spine
     look:
-      max_pitch_degrees: 25
-      max_yaw_degrees: 45
+      max_pitch_degrees: 15
+      max_yaw_degrees: 30
       nodes:
       - B_Neck
       - B_Head
+    events:
+      attack_melee:
+        impact: 0.8
   clips:
     standing: Standing
     walking: Walking
-    attack_melee: Standing
+    attack_melee: Attack
     attack_ranged: Standing
     hit: Hit
     dying: Death
     dead: Dead
     fidget: Fidget
   attachments:
-  - model: worlds/mm7/models/mm7_7m452_billhook.glb
+  - model: worlds/mm7/models/mm7_7m452_billhook_astra.glb
     node: Sword
 - descriptor: Peasant Goblin Male A C
   model: worlds/mm7/models/mm7_7m452.glb
@@ -3364,26 +3383,29 @@ actors:
   animation:
     cast: Standing
     run: Jog
-    stride_length: 1.957
-    run_stride_length: 1.7791
+    stride_length: 1.49
+    run_stride_length: 2.1
     upper_body_root: B_Spine
     look:
-      max_pitch_degrees: 25
-      max_yaw_degrees: 45
+      max_pitch_degrees: 15
+      max_yaw_degrees: 30
       nodes:
       - B_Neck
       - B_Head
+    events:
+      attack_melee:
+        impact: 0.8
   clips:
     standing: Standing
     walking: Walking
-    attack_melee: Standing
+    attack_melee: Attack
     attack_ranged: Standing
     hit: Hit
     dying: Death
     dead: Dead
     fidget: Fidget
   attachments:
-  - model: worlds/mm7/models/mm7_7m452_billhook.glb
+  - model: worlds/mm7/models/mm7_7m452_billhook_astra.glb
     node: Sword
 - descriptor: Peasant Goblin Male B A
   model: worlds/mm7/models/mm7_7m452.glb
@@ -3393,26 +3415,29 @@ actors:
   animation:
     cast: Standing
     run: Jog
-    stride_length: 1.957
-    run_stride_length: 1.7791
+    stride_length: 1.49
+    run_stride_length: 2.1
     upper_body_root: B_Spine
     look:
-      max_pitch_degrees: 25
-      max_yaw_degrees: 45
+      max_pitch_degrees: 15
+      max_yaw_degrees: 30
       nodes:
       - B_Neck
       - B_Head
+    events:
+      attack_melee:
+        impact: 0.8
   clips:
     standing: Standing
     walking: Walking
-    attack_melee: Standing
+    attack_melee: Attack
     attack_ranged: Standing
     hit: Hit
     dying: Death
     dead: Dead
     fidget: Fidget
   attachments:
-  - model: worlds/mm7/models/mm7_7m452_billhook.glb
+  - model: worlds/mm7/models/mm7_7m452_billhook_astra.glb
     node: Sword
 - descriptor: Peasant Goblin Male B B
   model: worlds/mm7/models/mm7_7m452.glb
@@ -3422,26 +3447,29 @@ actors:
   animation:
     cast: Standing
     run: Jog
-    stride_length: 1.957
-    run_stride_length: 1.7791
+    stride_length: 1.49
+    run_stride_length: 2.1
     upper_body_root: B_Spine
     look:
-      max_pitch_degrees: 25
-      max_yaw_degrees: 45
+      max_pitch_degrees: 15
+      max_yaw_degrees: 30
       nodes:
       - B_Neck
       - B_Head
+    events:
+      attack_melee:
+        impact: 0.8
   clips:
     standing: Standing
     walking: Walking
-    attack_melee: Standing
+    attack_melee: Attack
     attack_ranged: Standing
     hit: Hit
     dying: Death
     dead: Dead
     fidget: Fidget
   attachments:
-  - model: worlds/mm7/models/mm7_7m452_billhook.glb
+  - model: worlds/mm7/models/mm7_7m452_billhook_astra.glb
     node: Sword
 - descriptor: Peasant Goblin Male B C
   model: worlds/mm7/models/mm7_7m452.glb
@@ -3451,26 +3479,29 @@ actors:
   animation:
     cast: Standing
     run: Jog
-    stride_length: 1.957
-    run_stride_length: 1.7791
+    stride_length: 1.49
+    run_stride_length: 2.1
     upper_body_root: B_Spine
     look:
-      max_pitch_degrees: 25
-      max_yaw_degrees: 45
+      max_pitch_degrees: 15
+      max_yaw_degrees: 30
       nodes:
       - B_Neck
       - B_Head
+    events:
+      attack_melee:
+        impact: 0.8
   clips:
     standing: Standing
     walking: Walking
-    attack_melee: Standing
+    attack_melee: Attack
     attack_ranged: Standing
     hit: Hit
     dying: Death
     dead: Dead
     fidget: Fidget
   attachments:
-  - model: worlds/mm7/models/mm7_7m452_billhook.glb
+  - model: worlds/mm7/models/mm7_7m452_billhook_astra.glb
     node: Sword
 - descriptor: Peasant Goblin Male C A
   model: worlds/mm7/models/mm7_7m452.glb
@@ -3480,26 +3511,29 @@ actors:
   animation:
     cast: Standing
     run: Jog
-    stride_length: 1.957
-    run_stride_length: 1.7791
+    stride_length: 1.49
+    run_stride_length: 2.1
     upper_body_root: B_Spine
     look:
-      max_pitch_degrees: 25
-      max_yaw_degrees: 45
+      max_pitch_degrees: 15
+      max_yaw_degrees: 30
       nodes:
       - B_Neck
       - B_Head
+    events:
+      attack_melee:
+        impact: 0.8
   clips:
     standing: Standing
     walking: Walking
-    attack_melee: Standing
+    attack_melee: Attack
     attack_ranged: Standing
     hit: Hit
     dying: Death
     dead: Dead
     fidget: Fidget
   attachments:
-  - model: worlds/mm7/models/mm7_7m452_billhook.glb
+  - model: worlds/mm7/models/mm7_7m452_billhook_astra.glb
     node: Sword
 - descriptor: Peasant Goblin Male C B
   model: worlds/mm7/models/mm7_7m452.glb
@@ -3509,26 +3543,29 @@ actors:
   animation:
     cast: Standing
     run: Jog
-    stride_length: 1.957
-    run_stride_length: 1.7791
+    stride_length: 1.49
+    run_stride_length: 2.1
     upper_body_root: B_Spine
     look:
-      max_pitch_degrees: 25
-      max_yaw_degrees: 45
+      max_pitch_degrees: 15
+      max_yaw_degrees: 30
       nodes:
       - B_Neck
       - B_Head
+    events:
+      attack_melee:
+        impact: 0.8
   clips:
     standing: Standing
     walking: Walking
-    attack_melee: Standing
+    attack_melee: Attack
     attack_ranged: Standing
     hit: Hit
     dying: Death
     dead: Dead
     fidget: Fidget
   attachments:
-  - model: worlds/mm7/models/mm7_7m452_billhook.glb
+  - model: worlds/mm7/models/mm7_7m452_billhook_astra.glb
     node: Sword
 - descriptor: Peasant Goblin Male C C
   model: worlds/mm7/models/mm7_7m452.glb
@@ -3538,26 +3575,29 @@ actors:
   animation:
     cast: Standing
     run: Jog
-    stride_length: 1.957
-    run_stride_length: 1.7791
+    stride_length: 1.49
+    run_stride_length: 2.1
     upper_body_root: B_Spine
     look:
-      max_pitch_degrees: 25
-      max_yaw_degrees: 45
+      max_pitch_degrees: 15
+      max_yaw_degrees: 30
       nodes:
       - B_Neck
       - B_Head
+    events:
+      attack_melee:
+        impact: 0.8
   clips:
     standing: Standing
     walking: Walking
-    attack_melee: Standing
+    attack_melee: Attack
     attack_ranged: Standing
     hit: Hit
     dying: Death
     dead: Dead
     fidget: Fidget
   attachments:
-  - model: worlds/mm7/models/mm7_7m452_billhook.glb
+  - model: worlds/mm7/models/mm7_7m452_billhook_astra.glb
     node: Sword
 
 # Batch B (level_generation/creatures/mm7_batches/BATCH_B_stage)
@@ -5697,19 +5737,19 @@ actors:
   animation:
     sockets: {}
     cast: Attack
-    run: Walking
-    stride_length: 1.1923
-    run_stride_length: 1.678
+    run: Running
+    stride_length: 1.38
+    run_stride_length: 2.0
     sprint: Sprint
-    sprint_stride_length: 3.1567
+    sprint_stride_length: 2.45
     upper_body_root: B_Spine
     look:
       nodes: [B_Neck, B_Head]
       max_yaw_degrees: 30
-      max_pitch_degrees: 20
+      max_pitch_degrees: 12
     events:
-      attack_melee: {impact: 0.968}
-      attack_ranged: {impact: 0.968}
+      attack_melee: {impact: 0.8}
+      attack_ranged: {impact: 0.8}
   clips:
     standing: Standing
     walking: Walk2
@@ -5727,19 +5767,19 @@ actors:
   animation:
     sockets: {}
     cast: Attack
-    run: Walking
-    stride_length: 1.1923
-    run_stride_length: 1.678
+    run: Running
+    stride_length: 1.38
+    run_stride_length: 2.0
     sprint: Sprint
-    sprint_stride_length: 3.1567
+    sprint_stride_length: 2.45
     upper_body_root: B_Spine
     look:
       nodes: [B_Neck, B_Head]
       max_yaw_degrees: 30
-      max_pitch_degrees: 20
+      max_pitch_degrees: 12
     events:
-      attack_melee: {impact: 0.968}
-      attack_ranged: {impact: 0.968}
+      attack_melee: {impact: 0.8}
+      attack_ranged: {impact: 0.8}
   clips:
     standing: Standing
     walking: Walk2
@@ -5757,19 +5797,19 @@ actors:
   animation:
     sockets: {}
     cast: Attack
-    run: Walking
-    stride_length: 1.1923
-    run_stride_length: 1.678
+    run: Running
+    stride_length: 1.38
+    run_stride_length: 2.0
     sprint: Sprint
-    sprint_stride_length: 3.1567
+    sprint_stride_length: 2.45
     upper_body_root: B_Spine
     look:
       nodes: [B_Neck, B_Head]
       max_yaw_degrees: 30
-      max_pitch_degrees: 20
+      max_pitch_degrees: 12
     events:
-      attack_melee: {impact: 0.968}
-      attack_ranged: {impact: 0.968}
+      attack_melee: {impact: 0.8}
+      attack_ranged: {impact: 0.8}
   clips:
     standing: Standing
     walking: Walk2
@@ -7836,16 +7876,16 @@ actors:
     run_stride_length: 1.832
     upper_body_root: B_Spine
     sockets:
-      l_hand: {node: B_L_Hand, offset: [0.0412, 0.1454, 0.0039]}
-      r_hand: {node: B_R_Hand, offset: [0.0272, 0.1923, -0.0053]}
+      l_hand: {node: B_L_Hand, offset: [-0.0729, -0.0059, 0.0284]}
+      r_hand: {node: B_R_Hand, offset: [-0.0729, 0.0059, 0.0284]}
     look:
       nodes: [B_Neck, B_Head]
-      max_yaw_degrees: 25
-      max_pitch_degrees: 15
+      max_yaw_degrees: 20
+      max_pitch_degrees: 8
     events:
-      attack_melee: {impact: 1.035}
-      attack_ranged: {impact: 1.035, glow: [r_hand], glow_effect: openyamm:fx/casting_sparkles, release: r_hand}
-      cast: {impact: 1.0, glow: [r_hand, l_hand], glow_effect: openyamm:fx/casting_sparkles, release: r_hand}
+      attack_melee: {impact: 0.733}
+      attack_ranged: {impact: 0.733, glow: [r_hand], glow_effect: openyamm:fx/casting_sparkles, release: r_hand}
+      cast: {impact: 0.8, glow: [r_hand, l_hand], glow_effect: openyamm:fx/casting_sparkles, release: r_hand}
   clips: {standing: Standing, walking: Walking, attack_melee: Attack, attack_ranged: Attack, hit: Hit, dying: Death, dead: Dead,
     fidget: Fidget}
 - descriptor: AGog B
@@ -7860,16 +7900,16 @@ actors:
     run_stride_length: 1.832
     upper_body_root: B_Spine
     sockets:
-      l_hand: {node: B_L_Hand, offset: [0.0412, 0.1454, 0.0039]}
-      r_hand: {node: B_R_Hand, offset: [0.0272, 0.1923, -0.0053]}
+      l_hand: {node: B_L_Hand, offset: [-0.0729, -0.0059, 0.0284]}
+      r_hand: {node: B_R_Hand, offset: [-0.0729, 0.0059, 0.0284]}
     look:
       nodes: [B_Neck, B_Head]
-      max_yaw_degrees: 25
-      max_pitch_degrees: 15
+      max_yaw_degrees: 20
+      max_pitch_degrees: 8
     events:
-      attack_melee: {impact: 1.035}
-      attack_ranged: {impact: 1.035, glow: [r_hand], glow_effect: openyamm:fx/casting_sparkles, release: r_hand}
-      cast: {impact: 1.0, glow: [r_hand, l_hand], glow_effect: openyamm:fx/casting_sparkles, release: r_hand}
+      attack_melee: {impact: 0.733}
+      attack_ranged: {impact: 0.733, glow: [r_hand], glow_effect: openyamm:fx/casting_sparkles, release: r_hand}
+      cast: {impact: 0.8, glow: [r_hand, l_hand], glow_effect: openyamm:fx/casting_sparkles, release: r_hand}
   clips: {standing: Standing, walking: Walking, attack_melee: Attack, attack_ranged: Attack, hit: Hit, dying: Death, dead: Dead,
     fidget: Fidget}
   scale_reference: AGog A
@@ -7885,16 +7925,16 @@ actors:
     run_stride_length: 1.832
     upper_body_root: B_Spine
     sockets:
-      l_hand: {node: B_L_Hand, offset: [0.0412, 0.1454, 0.0039]}
-      r_hand: {node: B_R_Hand, offset: [0.0272, 0.1923, -0.0053]}
+      l_hand: {node: B_L_Hand, offset: [-0.0729, -0.0059, 0.0284]}
+      r_hand: {node: B_R_Hand, offset: [-0.0729, 0.0059, 0.0284]}
     look:
       nodes: [B_Neck, B_Head]
-      max_yaw_degrees: 25
-      max_pitch_degrees: 15
+      max_yaw_degrees: 20
+      max_pitch_degrees: 8
     events:
-      attack_melee: {impact: 1.035}
-      attack_ranged: {impact: 1.035, glow: [r_hand], glow_effect: openyamm:fx/casting_sparkles, release: r_hand}
-      cast: {impact: 1.0, glow: [r_hand, l_hand], glow_effect: openyamm:fx/casting_sparkles, release: r_hand}
+      attack_melee: {impact: 0.733}
+      attack_ranged: {impact: 0.733, glow: [r_hand], glow_effect: openyamm:fx/casting_sparkles, release: r_hand}
+      cast: {impact: 0.8, glow: [r_hand, l_hand], glow_effect: openyamm:fx/casting_sparkles, release: r_hand}
   clips:
     standing: Standing
     walking: Walk2
@@ -8545,9 +8585,15 @@ actors:
       nodes: [B_Neck, B_Head]
       max_yaw_degrees: 45
       max_pitch_degrees: 25
+    sockets:
+      mouth: {node: B_Head, offset: [0.004, -0.004, 0.128]}
     events:
-      attack_melee: {impact: 1.182}
-      attack_ranged: {impact: 1.182}
+      attack_melee: {impact: 0.600}
+      attack_ranged: {impact: 0.600}
+      fidget:
+        effects:
+        - {id: "openyamm:fx/blood_spit", socket: mouth, start: 0.63, end: 0.9}
+        - {id: "openyamm:fx/blood_spit", socket: mouth, start: 1.1, end: 1.24}
   clips:
     standing: Standing
     walking: Walk2
@@ -8558,7 +8604,7 @@ actors:
     dead: Dead
     fidget: Fidget
   attachments:
-  - model: worlds/mm7/models/mm7_m438_forearm.glb
+  - model: worlds/mm7/models/mm7_m438_forearm_astra.glb
     node: Sword
 
 # 428 Walking Dead, palette 119 pale grey
@@ -8578,9 +8624,15 @@ actors:
       nodes: [B_Neck, B_Head]
       max_yaw_degrees: 45
       max_pitch_degrees: 25
+    sockets:
+      mouth: {node: B_Head, offset: [0.004, -0.004, 0.128]}
     events:
-      attack_melee: {impact: 1.182}
-      attack_ranged: {impact: 1.182}
+      attack_melee: {impact: 0.600}
+      attack_ranged: {impact: 0.600}
+      fidget:
+        effects:
+        - {id: "openyamm:fx/blood_spit", socket: mouth, start: 0.63, end: 0.9}
+        - {id: "openyamm:fx/blood_spit", socket: mouth, start: 1.1, end: 1.24}
   clips:
     standing: Standing
     walking: Walk2
@@ -8591,7 +8643,7 @@ actors:
     dead: Dead
     fidget: Fidget
   attachments:
-  - model: worlds/mm7/models/mm7_m438_forearm.glb
+  - model: worlds/mm7/models/mm7_m438_forearm_astra.glb
     node: Sword
 
 # 429 Zombie, palette 123 black
@@ -8611,9 +8663,15 @@ actors:
       nodes: [B_Neck, B_Head]
       max_yaw_degrees: 45
       max_pitch_degrees: 25
+    sockets:
+      mouth: {node: B_Head, offset: [0.004, -0.004, 0.128]}
     events:
-      attack_melee: {impact: 1.182}
-      attack_ranged: {impact: 1.182}
+      attack_melee: {impact: 0.600}
+      attack_ranged: {impact: 0.600}
+      fidget:
+        effects:
+        - {id: "openyamm:fx/blood_spit", socket: mouth, start: 0.63, end: 0.9}
+        - {id: "openyamm:fx/blood_spit", socket: mouth, start: 1.1, end: 1.24}
   clips:
     standing: Standing
     walking: Walk2
@@ -8624,5 +8682,5 @@ actors:
     dead: Dead
     fidget: Fidget
   attachments:
-  - model: worlds/mm7/models/mm7_m438_forearm.glb
+  - model: worlds/mm7/models/mm7_m438_forearm_astra.glb
     node: Sword

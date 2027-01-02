@@ -516,6 +516,7 @@ function(openyamm_fetch_bgfx_stack)
     # GLES: mesa hands out a glPolygonMode pointer inside an ES context, where calling it is GL_INVALID_OPERATION.
     openyamm_patch_bgfx("${bgfxSourceDir}" bgfx-gles-polygon-mode)
     openyamm_patch_bgfx("${bgfxSourceDir}" bgfx-egl-opaque-window)
+    openyamm_patch_bgfx("${bgfxSourceDir}" bgfx-egl-wayland-frame-pacing)
     openyamm_patch_bgfx("${bgfxSourceDir}" bgfx-metal-ios-depth-format)
     # Switch bring-up only: prints one "[egl] ..." line per EGL step so the console's black screen can be traced to a
     # single call. Remove together with the OPENYAMM_SWITCH_TRACE option once the renderer comes up.

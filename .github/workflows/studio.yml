@@ -12,6 +12,7 @@ on:
     branches-ignore:
       - switch/next
       - test/upstream-3.30
+      - test/upstream-3.31
     paths:
       - "openyamm-studio/**"
       - ".github/workflows/studio.yml"
@@ -23,6 +24,7 @@ on:
     branches-ignore:
       - switch/next
       - test/upstream-3.30
+      - test/upstream-3.31
     paths:
       - "openyamm-studio/**"
       - ".github/workflows/studio.yml"

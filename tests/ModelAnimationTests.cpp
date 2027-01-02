@@ -66,7 +66,7 @@ TEST_CASE("ModelAnimation mm8 Ogre keeps club motion and recovery in the cooked 
     AssetFileSystem assets;
     REQUIRE(assets.initialize(sourceRoot, sourceRoot / "assets_dev", AssetScaleTier::X1));
     const ModelLoadResult body = GltfModelLoader().load(assets, "worlds/mm8/models/mm8_m440.glb");
-    const ModelLoadResult club = GltfModelLoader().load(assets, "worlds/mm8/models/mm8_m440_club.glb");
+    const ModelLoadResult club = GltfModelLoader().load(assets, "worlds/mm8/models/mm8_m440_club_astra.glb");
     REQUIRE_MESSAGE(body, body.error);
     REQUIRE_MESSAGE(club, club.error);
     const ModelAsset &asset = *body.asset;
@@ -83,9 +83,9 @@ TEST_CASE("ModelAnimation mm8 Ogre keeps club motion and recovery in the cooked 
     REQUIRE(attack);
     REQUIRE(death);
     REQUIRE(dead);
-    // The fastest tier has 0.5 s left after the native one-second attack wind-up.
-    constexpr float Impact = 26.0f / 30.0f;
-    CHECK(asset.clips[*attack].durationSeconds - Impact == doctest::Approx(0.5f));
+    // The swing lands at the impact time of the actor rows and keeps its recovery after it.
+    constexpr float Impact = 0.955f;
+    CHECK(asset.clips[*attack].durationSeconds == doctest::Approx(1.6f));
     ModelInstanceSystem instances;
     const ModelInstanceHandle handle = instances.create(body.asset);
     REQUIRE(instances.sample(handle, *attack, 0, {}));
@@ -129,8 +129,8 @@ TEST_CASE("ModelAnimation mm8 Vampire keeps claw, jaw, palm sockets and a held c
     ModelInstanceSystem instances;
     const ModelInstanceHandle handle = instances.create(loaded.asset);
     const uint32_t attack = *asset.findClip("Attack");
-    constexpr float Impact = 77.0f / 60.0f;
-    CHECK(asset.clips[attack].durationSeconds - Impact == doctest::Approx(43.0f / 60.0f));
+    constexpr float Impact = 0.5f;
+    CHECK(asset.clips[attack].durationSeconds - Impact == doctest::Approx(2.0f / 3.0f).epsilon(0.001));
     REQUIRE(instances.sample(handle, attack, 0, {}));
     const ModelMatrix initial = *instances.nodeMatrix(handle, "Socket_Palm_Right");
     REQUIRE(instances.sample(handle, attack, Impact, {}));
@@ -897,6 +897,28 @@ TEST_CASE("ModelAnimation a turret traverses behind its planted base and its pit
         }
     }
     CHECK(actorModelAimRotations(std::nullopt, 1, barrel, 0, 0, 0).empty());
+}
+
+TEST_CASE("ModelAnimation a look measures the head where the actor stands, not in the rest pose")
+{
+    using namespace OpenYAMM::Engine;
+    ModelAsset asset;
+    for (uint32_t i = 0; i < 2; ++i)
+    {
+        ModelNode &node = asset.nodes.emplace_back();
+        node.parentIndex = int(i) - 1;
+        node.transform.translation = {0.0f, i == 0 ? 0.2f : 0.5f, 0.0f};
+        node.matrix = composeModelTransform(node.transform);
+        asset.hierarchyOrder.push_back(i);
+    }
+    asset.nodes[0].childIndices = {1};
+    ModelAnimationChannel hips;
+    hips.nodeIndex = 0;
+    hips.target = ModelAnimationTarget::Translation;
+    hips.times = {0, 1};
+    hips.values = {{0, 1.0f, 0, 0}, {0, 0.9f, 0, 0}};
+    asset.clips.push_back({"Standing", 1, {hips}});
+    CHECK(OpenYAMM::Game::actorModelLookHeight(asset, 0, 1) == doctest::Approx(1.5f));
 }
 
 TEST_CASE("ModelAnimation stand-in minimum size changes the stand-in revision and resets with the slot")

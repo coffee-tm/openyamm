@@ -2687,6 +2687,101 @@ TEST_CASE("mm6 monthly shrines reward in their month and name the Seer when the 
     }
 }
 
+TEST_CASE("mm6 magic resistance rewards raise Mind, Body and Spirit, not Fire or Water (#231)")
+{
+    using namespace OpenYAMM::Game;
+    const std::filesystem::path sourceRoot = OPENYAMM_SOURCE_DIR;
+    const std::filesystem::path eventsDirectory = sourceRoot / "assets_dev/worlds/mm6/events";
+    const std::optional<std::string> supportLua =
+        readSourceTextFile(sourceRoot / "assets_dev/engine/scripts/common/event_support.lua");
+    const std::optional<std::string> commonLua = readSourceTextFile(eventsDirectory / "common/mm6_common.lua");
+    REQUIRE(supportLua.has_value());
+    REQUIRE(commonLua.has_value());
+
+    struct RewardCase
+    {
+        const char *pMapName;
+        uint16_t eventId;
+        int amount;
+        bool temporary;
+        const char *pLearnedEffect;
+    };
+    const std::array<RewardCase, 6> rewards = {{
+        {"6d05", 33, 5, false, nullptr},
+        {"6t6", 46, 10, false, nullptr},
+        {"outb1", 103, 10, false, "+10 Mind, Body and Spirit resistance permanent"},
+        {"outb2", 101, 5, false, "+5 Mind, Body and Spirit resistance permanent"},
+        {"outb2", 103, 30, true, "+30 Mind, Body and Spirit resistance temporary"},
+        {"oute1", 101, 20, true, "+20 Mind, Body and Spirit resistance temporary"},
+    }};
+
+    for (const RewardCase &reward : rewards)
+    {
+        CAPTURE(std::string(reward.pMapName));
+        CAPTURE(reward.eventId);
+        const std::string mapName = reward.pMapName;
+        const std::optional<std::string> mapLua =
+            readSourceTextFile(eventsDirectory / "maps" / (mapName + ".lua"));
+        const std::optional<std::string> overrideLua =
+            readSourceTextFile(eventsDirectory / "maps" / (mapName + "_magic_resistance.lua"));
+        REQUIRE(mapLua.has_value());
+        REQUIRE(overrideLua.has_value());
+        std::string error;
+        const std::optional<ScriptedEventProgram> program = ScriptedEventProgram::loadFromLuaText(
+            *supportLua + "\n\n" + *commonLua + "\n\n" + *mapLua + "\n\n" + *overrideLua,
+            "@magic-resistance.lua",
+            ScriptedEventScope::Map,
+            error);
+        REQUIRE_MESSAGE(program.has_value(), error.c_str());
+
+        if (reward.pLearnedEffect != nullptr)
+        {
+            REQUIRE(program->learnedEffect(reward.eventId).has_value());
+            CHECK_EQ(program->learnedEffect(reward.eventId)->effect, reward.pLearnedEffect);
+        }
+
+        PartySeed seed = {};
+        seed.members = {makeScriptedRegressionMember(), makeScriptedRegressionMember()};
+        Party party = {};
+        party.seed(seed);
+
+        for (uint32_t questBit : {1339u, 1340u, 1341u})
+        {
+            party.campaign().setQuestBit(questBit, true); // The Supreme Temple's other shrines.
+        }
+
+        EventRuntime runtime = {};
+        EventRuntimeState state = {};
+        const auto value = [&](EvtVariable variable)
+        {
+            return EventRuntime::getVariableValue(
+                state, EventRuntime::decodeVariable(static_cast<uint32_t>(variable)), &party, 0);
+        };
+        const std::array<EvtVariable, 3> raised = reward.temporary
+            ? std::array<EvtVariable, 3>{EvtVariable::MindResistanceBonus, EvtVariable::BodyResistanceBonus,
+                  EvtVariable::SpiritResistanceBonus}
+            : std::array<EvtVariable, 3>{EvtVariable::MindResistance, EvtVariable::BodyResistance,
+                  EvtVariable::SpiritResistance};
+        const std::array<int32_t, 3> before = {value(raised[0]), value(raised[1]), value(raised[2])};
+        const int32_t fire = value(EvtVariable::FireResistance);
+        const int32_t waterBonus = value(EvtVariable::WaterResistanceBonus);
+
+        // The second use gives nothing more.
+        for (int use = 0; use < 2; ++use)
+        {
+            REQUIRE(runtime.executeEventById(program, std::nullopt, reward.eventId, state, &party, nullptr));
+
+            for (size_t index = 0; index < raised.size(); ++index)
+            {
+                CHECK_EQ(value(raised[index]), before[index] + reward.amount);
+            }
+        }
+
+        CHECK_EQ(value(EvtVariable::FireResistance), fire);
+        CHECK_EQ(value(EvtVariable::WaterResistanceBonus), waterBonus);
+    }
+}
+
 TEST_CASE("mm6 obelisk dialogs reopen after collection and other dialogs")
 {
     const std::filesystem::path sourceRoot = OPENYAMM_SOURCE_DIR;
@@ -9374,7 +9469,7 @@ TEST_CASE("mm8 Ogre actor bindings resolve merged monster ids and the fitted clu
         CHECK_EQ(entry["skin"].as<std::string>(), "m440_" + std::string(1, char('a' + id - 31)));
         REQUIRE_EQ(entry["attachments"].size(), 1);
         CHECK_EQ(entry["attachments"][0]["node"].as<std::string>(), "Club");
-        CHECK_EQ(entry["attachments"][0]["model"].as<std::string>(), "worlds/mm8/models/mm8_m440_club.glb");
+        CHECK_EQ(entry["attachments"][0]["model"].as<std::string>(), "worlds/mm8/models/mm8_m440_club_astra.glb");
         CHECK(entry["scale"].as<float>() == doctest::Approx(154.312274f));
         // The MM8 creature post-process (2026-10-21) retimed the impact to the club's contact.
         CHECK(entry["animation"]["events"]["attack_melee"]["impact"].as<float>() == doctest::Approx(0.955f));
@@ -9406,8 +9501,8 @@ TEST_CASE("mm8 Vampire actor bindings resolve all tiers and dual palm spell rele
         CHECK_NE(animation["cast"].as<std::string>(), entry["clips"]["attack_melee"].as<std::string>());
         CHECK_EQ(animation["sockets"]["palm_left"].as<std::string>(), "Socket_Palm_Left");
         CHECK_EQ(animation["sockets"]["palm_right"].as<std::string>(), "Socket_Palm_Right");
-        CHECK(animation["events"]["attack_melee"]["impact"].as<float>() == doctest::Approx(1.482f));
-        CHECK(animation["events"]["cast"]["impact"].as<float>() == doctest::Approx(35.0f / 30.0f));
+        CHECK(animation["events"]["attack_melee"]["impact"].as<float>() == doctest::Approx(0.5f));
+        CHECK(animation["events"]["cast"]["impact"].as<float>() == doctest::Approx(0.6f));
         CHECK_EQ(animation["events"]["cast"]["glow"].as<std::vector<std::string>>(),
             std::vector<std::string>{"palm_left", "palm_right"});
     }

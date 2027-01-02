@@ -24,6 +24,89 @@ sections C and E included, and 66 others without a brief (ledger, "Other creatur
 6. After an install: change the State in `../astra_prompts/README.md`, run `../astra_prompts/build_ledger.py` and `cooked_check.py`.
 7. Commit and push only when the user asks; only our own files, `assets_source` first. Other sessions have uncommitted work in the same tree.
 
+**Astra-built characters get a Claude round before the user sees them again (user, 26 Dec): [CLAUDE_TOUCHUP.md](CLAUDE_TOUCHUP.md).**
+
+**Leads G, H, I, J, planned 2026-12-26 (Claude workers; rules: [waves/RULES.md](waves/RULES.md), review: [REVIEW_PANEL.md](REVIEW_PANEL.md); start: [waves/README.md](waves/README.md)).** G and H start at 14:00, I and J when both have finished. CLAIMED:
+G `mm7_m398`, `mm6_ske`, `mm8_m628`, `mm7_m270`, `mm8_m468`; H `mm8_ratman`, `mm8_m604`, `mm7_m254`, `mm8_m612`, `mm8_m520`; I `mm8_m540`, `mm6_ogr`, `mm8_m436`, `mm8_m480` (with `mm7_m461`), `mm8_m476`; J `mm6_min1`, `mm7_m286`, `mm8_m484`, `mm8_m488`, `mm8_m576`.
+Each lead adds its own state table here.
+
+**LEAD J IS PAUSED (user, 28 Dec, 14:22). Go on with [lead_messages/leadj_resume_20261228.md](lead_messages/leadj_resume_20261228.md), only on the user's word.**
+**Lead J, started 2026-12-28 14:14 (Claude workers; rules: [waves/RULES.md](waves/RULES.md), [REVIEW_PANEL.md](REVIEW_PANEL.md), [LEADJ_NOTES.md](LEADJ_NOTES.md); tasks and reviews: `lead_messages/<model>.md`).** CLAIMED: `mm8_m488`, `mm6_min1`, `mm7_m286`, `mm8_m484`, `mm8_m576`, projects `<model>_opus/`.
+Heavy jobs: `wave_heavy.sh j`. Nothing is installed or committed until the user says so. Own scripts: `leadj_*.{py,sh}`. m488 goes first of the minotaurs. Worker ids: `waves/state/leadj_agents.txt`.
+
+| Project | State (lead J) |
+|---|---|
+| `mm8_m488_opus` | paused while reading; nothing built. Next: measure, then STOP A (first of the minotaurs) |
+| `mm6_min1_opus` | paused before STOP 0: sprite height, skeleton and axe frame measured; no axe, no audition |
+| `mm7_m286_opus` | paused before STOP 0: first landmarks measured; no axe, no audition |
+| `mm8_m484_opus` | paused before STOP 0: landmarks by eye; no axe, no attack study; size question open |
+| `mm8_m576_opus` | paused at the start of the work to STOP A: widths measured, scripts copied, nothing modelled |
+
+**Lead I, started 2026-12-28 14:20 (Claude workers; rules: [waves/RULES.md](waves/RULES.md), [REVIEW_PANEL.md](REVIEW_PANEL.md); tasks and reviews: `lead_messages/<model>.md`).** CLAIMED: `mm6_ogr`, `mm8_m540`, `mm8_m436`, `mm8_m480`, `mm8_m476`, projects `<model>_opus/`.
+One Claude subagent per character, resumed for every round. Heavy jobs: `wave_heavy.sh i`. Nothing is installed or committed until the user says so. Own scripts: `leadi_*.{py,sh}`.
+
+| Project | State (lead I) |
+|---|---|
+| `mm6_ogr_opus` | PAUSED by the user 28 Dec 14:24, task written, nothing built yet; go on from lead_messages/leadi_resume_20261228.md |
+| `mm8_m540_opus` | PAUSED by the user 28 Dec 14:24, task written, nothing built yet; go on from lead_messages/leadi_resume_20261228.md |
+| `mm8_m436_opus` | PAUSED by the user 28 Dec 14:24, task written, nothing built yet; go on from lead_messages/leadi_resume_20261228.md |
+| `mm8_m480_opus` | PAUSED by the user 28 Dec 14:24, task written, nothing built yet; go on from lead_messages/leadi_resume_20261228.md |
+| `mm8_m476_opus` | PAUSED by the user 28 Dec 14:24, task written, nothing built yet; go on from lead_messages/leadi_resume_20261228.md |
+
+**Lead G, started 2026-12-26 14:00 (Claude workers; rules: [waves/RULES.md](waves/RULES.md), [REVIEW_PANEL.md](REVIEW_PANEL.md); tasks and reviews: `lead_messages/<model>.md`).** CLAIMED: `mm7_m398`, `mm6_ske`, `mm8_m628`, `mm7_m270`, `mm8_m468`, projects `<model>_opus/`.
+Heavy jobs through `wave_heavy.sh g <cap GB> ...`. Nothing is installed or committed until the user says so. Order of the skeletons: m398 to STOP A first. Workers since 27 December: ids in `waves/state/leadg_agents.txt`.
+**Reviewers for these five (user, 27 December): three times Astra 6.3 xhigh, no Opus:** `leadg_review.sh <model> <round>`.
+
+| Project | State (lead G) |
+|---|---|
+| `mm7_m398_opus` | **INSTALLED 28 Dec** on the user's word, LOD0-3 11,995 / 3,579 / 1,350 / 889; cooked_check 3,422 ok, gait gate passes, seen in the game by the lead. Back: `mm7_m398_opus/work/before_install/` |
+| `mm6_ske_opus` | **INSTALLED 28 Dec** on the user's word, LOD0-3 12,000 / 3,712 / 1,406 / 767; cooked_check 3,422 ok, gait gate passes, seen in the game by the lead. Back: `mm6_ske_opus/work/before_install/` |
+| `mm8_m628_opus` | **INSTALLED 28 Dec** on the user's word, LOD0-3 11,964 / 3,885 / 1,563 / 774; cooked_check 3,422 ok, gait gate passes, seen in the game by the lead. Back: `mm8_m628_opus/work/before_install/` |
+| `mm7_m270_opus` | **INSTALLED 28 Dec** on the user's word, LOD0-3 11,932 / 3,397 / 1,348 / 699; cooked_check 3,422 ok, gait gate passes, seen in the game by the lead. Back: `mm7_m270_opus/work/before_install/` |
+| `mm8_m468_opus` | **INSTALLED 28 Dec** on the user's word, LOD0-3 11,986 / 3,512 / 1,357 / 698; cooked_check 3,422 ok, gait gate passes, seen in the game by the lead. Back: `mm8_m468_opus/work/before_install/` |
+
+**Lead H, started 2026-12-26 14:00 (Claude workers; rules: [waves/RULES.md](waves/RULES.md), [REVIEW_PANEL.md](REVIEW_PANEL.md); tasks and reviews: `lead_messages/<model>.md`).** CLAIMED: `mm8_ratman`, `mm8_m604`, `mm7_m254`, `mm8_m612`, `mm8_m520`, projects `<model>_opus/`.
+One Claude subagent per character, resumed for every round. Heavy jobs: `wave_heavy.sh h`. Nothing is installed or committed until the user says so. Own scripts: `leadh_*.{py,sh}`. **All three reviewers of lead H's five are Astra (`gpt-6.3-astra`, xhigh), not two Opus and one Astra (user, 27 December 2026).** Started together with `opus_wave/leadh_review.sh <model> <round>` as one background command: `astra1` goes deepest into D, `astra2` into C, `astra3` into E; the same three sessions are resumed for a recheck. Workers and fixes stay Claude.
+
+| Project | State (lead H) |
+|---|---|
+| `mm8_ratman_opus` | FINISHED, new attack accepted by the user (28 Dec); ready/, not installed, waits for the word to install |
+| `mm8_m604_opus` | FINISHED with the new head on all levels (28 Dec); ready/ renewed, not installed, waits for the word to install |
+| `mm7_m254_opus` | FINISHED with gold G3 (picked by the user, 28 Dec); ready/ renewed, not installed, waits for the word to install |
+| `mm8_m612_opus` | FINISHED: calm skin without splotches (28 Dec), ready/ renewed, not installed; the user has not yet seen the final picture |
+| `mm8_m520_opus` | FINISHED, accepted by the user (28 Dec); waits in ready/, not installed |
+
+**Lead E, since 27 Dec 2026 the shorter way, asked for by the user: one review pass, High and Medium only, far levels in the same round: [leade_shorter_20261227.md](lead_messages/leade_shorter_20261227.md).**
+
+**Lead E, started 2026-12-26 (Astra workers, asked for by the user; rules: [BATCH5_NOTES.md](BATCH5_NOTES.md); tasks and reviews: `lead_messages/<model>.md`).** CLAIMED: `mm6_natf`, `mm8_m632`, `mm7_m214`, `mm7_7m452`, `mm7_m302`, projects `<model>_astra/`.
+One Codex session per character; its id is in the project README and is resumed for every round. Nothing is installed or committed until the user says so. Lead F has `mm6_mer1`, `mm7_m470`, `mm7_m430`, `mm7_m438`, `mm8_m440`. **Since 26 Dec midday: no new Codex round after the running one; then one Claude worker per character ([BATCH8_NOTES.md](BATCH8_NOTES.md)).** **A model is done only after [FINAL_REVIEW.md](FINAL_REVIEW.md): three fresh reviewers, fixes, the same three again; LOD1 to LOD3 are reduced after that (user, 26 Dec).** **Lead E's three reviewers are Astra 6.3 xhigh (user, 27 Dec): `leade_review.sh`.**
+
+| Project | State (lead E) |
+|---|---|
+| `mm6_natf_astra` | INSTALLED 28 Dec 2026 on the user's word: body 3cbfe09f with far levels, shadows and rows; old weapon files removed where new ones replace them; back-up in work/before_install |
+| `mm8_m632_astra` | INSTALLED 28 Dec 2026 on the user's word: body 49774924 with far levels, shadows and rows; old weapon files removed where new ones replace them; back-up in work/before_install |
+| `mm7_m214_astra` | INSTALLED 28 Dec 2026 on the user's word: body e36afca9 with far levels, shadows and rows; old weapon files removed where new ones replace them; back-up in work/before_install |
+| `mm7_7m452_astra` | INSTALLED 28 Dec 2026 on the user's word: body 5c0ea84f with far levels, shadows and rows; old weapon files removed where new ones replace them; back-up in work/before_install |
+| `mm7_m302_astra` | INSTALLED 28 Dec 2026 on the user's word: body 393f3854 with far levels, shadows and rows; the club keeps its file name; back-up in work/before_install |
+
+**Lead F, started 2026-12-26 (Astra workers, asked for by the user; rules: [BATCH6_NOTES.md](BATCH6_NOTES.md); tasks and reviews: `lead_messages/<model>.md`).** CLAIMED: `mm6_mer1`, `mm7_m470`, `mm7_m430`, `mm7_m438`, `mm8_m440`, projects `<model>_astra/`.
+One Codex session per character, started and resumed with `leadf_run.sh`; id in the project README. Heavy jobs through `leadf_heavy.sh`. Nothing is installed or committed until the user says so.
+
+**Reviewers of lead F are Astra (user, 27 Dec: "make the reviewers be astra 6.3 xhigh"): `leadf_review.sh <model> <scope> <pass>`, all three scopes at once, same sessions resumed in the next pass. The workers stay Claude.**
+**27 Dec: taken over by a new lead F on account `claude3d` after the weekly limit stopped the old session.** Start from [leadf_resume_20261227.md](lead_messages/leadf_resume_20261227.md). One new Claude worker per character; ids in `work/leadf_agents_20261227.txt` (not tracked). Each worker first repeats the last build and gates, because files of 26 Dec 17:25 to 17:55 may be half written.
+
+| Project | State (lead F) |
+|---|---|
+| `mm6_mer1_astra` | **INSTALLED 27 Dec** on the user's word (body, held thing, three rows); cooked_check 3,419 ok, gait gates pass, viewer ok. Committed 28 Dec, not pushed. Way back: `mm6_mer1_astra/work/before_install/`. |
+| `mm7_m470_astra` | **INSTALLED 27 Dec** on the user's word (body, held thing, three rows); cooked_check 3,419 ok, gait gates pass, viewer ok. Committed 28 Dec, not pushed. Way back: `mm7_m470_astra/work/before_install/`. |
+| `mm7_m430_astra` | **INSTALLED 27 Dec** on the user's word (body, held thing, three rows); cooked_check 3,419 ok, gait gates pass, viewer ok. Committed 28 Dec, not pushed. Way back: `mm7_m430_astra/work/before_install/`. |
+| `mm7_m438_astra` | **INSTALLED 27 Dec** on the user's word (body, held thing, three rows); cooked_check 3,419 ok, gait gates pass, viewer ok. Committed 28 Dec, not pushed. Way back: `mm7_m438_astra/work/before_install/`. |
+| `mm8_m440_astra` | **INSTALLED 27 Dec** on the user's word (body, held thing, three rows); cooked_check 3,419 ok, gait gates pass, viewer ok. Committed 28 Dec, not pushed. Way back: `mm8_m440_astra/work/before_install/`. |
+
+Lead F, UV and paint check after acceptance (26 Dec, asked by the user; `texture_quality.py`, near level, body / head atlas use): mer1 70.8 / 70.9 %, m470 69.5 / 65.1, m430 63.3 / 65.3, m438 65.4 / 64.9, m440 61.6 / 67.6; newest accepted bodies 73 to 78 %. Gate is 65 % minimum, fragments at most 3 %: **m440 fails** (12.4 % fragments, 349 islands, near and far levels share one atlas), **m430 body fails** narrowly. Paint sources are 1254 px sheets with several views: the ogre is only 575 px tall there against about 920 texels in the atlas. The lead missed this at STOP B. Proposed: new UVs and larger paint sheets for m440, repack and robe repaint for m430, sharper repaint for m438; waits for the user.
+
+Lead F, overall quality against the ten Claude models of 25 Dec (same viewer, camera and light: `review_astra_vs_claude/{body,head,hand,back}.png`): the Astra five are behind, about one tier, the merchant two. Main cause: paint sources. Claude workers used 28 to 54 pictures per character (one view per picture, garments and hands apart, as BRIEF.md "Paint" asks), these five 3 to 8 sheets with several views each. The lead accepted them on numbers and own old-against-new boards without this comparison. Proposal, waits for the user: repaint all five with the full set of views.
+
 **Second batch of lead A: finished and installed 2026-12-24 07:52, accepted by the user and committed the same day, not pushed.** Distance versions and shadow meshes lightened and installed the same day, 09:51 (user: "yes then do the distance version"): [REDUCTION_BATCH2.md](REDUCTION_BATCH2.md). At the commit `git add -f` the `scripts/*.json` of all five projects, git ignores them. (lead A: the five characters named above; rules: [BATCH2_NOTES.md](BATCH2_NOTES.md); tasks and reviews: `lead_messages/<model>.md`).
 Another session (lead B) has `mm7_m294`, `mm8_m444`, `mm7_m226`, `mm8_m472`, `mm6_thf` and its own section. Installs, `cooked_check.py` and `build_ledger.py` are run by one
 session at a time, with a message to the other before and after.
